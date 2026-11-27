@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lld-common-owners = { path = "../bald-lld-common-owners" }
-bald-gc-mark = { path = "../bald-gc-mark" }
-bald-layout-options = { path = "../bald-layout-options" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-script-name = { path = "../bald-script-name" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-layout-common-storage = { path = "../bald-layout-common-storage" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-version-script = { path = "../bald-version-script" }
+bald-lld-common-owners.workspace = true
+bald-gc-mark.workspace = true
+bald-layout-options.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-dso-selection-policy.workspace = true
+bald-dynamic.workspace = true
+bald-args-elf.workspace = true
+bald-script-name.workspace = true
+bald-args-diagnostics.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-input-origin.workspace = true
+bald-layout-common-storage.workspace = true
+bald-resolve-types.workspace = true
+bald-script-sections.workspace = true
+bald-version-script.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

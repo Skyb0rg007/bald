@@ -27,7 +27,7 @@ impl Demangler {
 ///
 /// Returns `None` for unrecognized encodings or inputs exceeding the parser's
 /// resource limits. For batches, reuse a [`Demangler`] to retain scratch capacity.
-pub fn demangle(name: &[u8]) -> Option<Vec<u8>> {
+pub fn demangle(name: &[u8]) -> Option<String> {
     let mut state = bald_msvc_reader::State::default();
-    state.parse(name).map(|s| s.as_bytes().to_vec())
+    state.parse(name).map(str::to_owned)
 }

@@ -7,27 +7,27 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
-bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
-bald-layout-bin-script = { path = "../bald-layout-bin-script" }
-bald-layout-script-replay = { path = "../bald-layout-script-replay" }
+bald-elf-arch-dynamic.workspace = true
+bald-aarch64-memtag.workspace = true
+bald-layout-bin-script.workspace = true
+bald-layout-script-replay.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-address-domains = { path = "../bald-address-domains" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dynamic-inputs = { path = "../bald-layout-dynamic-inputs" }
-bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-pauth-data = { path = "../bald-pauth-data" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-script-relocation-inputs = { path = "../bald-script-relocation-inputs" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-output-dyn-records = { path = "../bald-output-dyn-records" }
-bald-output-dyn-relocs = { path = "../bald-output-dyn-relocs" }
+bald-address-domains.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-dynamic-inputs.workspace = true
+bald-layout-dyn-inputs.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-pauth-data.workspace = true
+bald-resolve-types.workspace = true
+bald-script-relocation-inputs.workspace = true
+bald-script-sections.workspace = true
+bald-output-dyn-records.workspace = true
+bald-output-dyn-relocs.workspace = true
 
 [lints]
 workspace = true

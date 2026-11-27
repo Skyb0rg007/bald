@@ -7,6 +7,7 @@
 //! and LSDAs are carried through so exception frames resolve their handlers.
 
 use anyhow::{Context, Result, bail};
+use bald_eh_frame_read::Endian;
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_macho_types::UNWIND_SECOND_LEVEL_REGULAR;
 
@@ -221,7 +222,7 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<Fde> {
     // thousands: FDEs find theirs by binary search.
     let mut cie_enc: Vec<(usize, u8)> = Vec::new();
     let mut out: Vec<Fde> = Vec::new();
-    for entry in bald_eh_frame_read::records(eh) {
+    for entry in bald_eh_frame_read::records(eh, Endian::Little) {
         // Each input __eh_frame section may carry its own zero terminator,
         // and the output concatenates several such sections (plus alignment
         // padding). A zero therefore ends one contribution, not the synthetic

@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-execution = { path = "../bald-execution" }
-bald-chroot = { path = "../bald-chroot" }
-bald-ar = { path = "../bald-ar" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-macho-read = { path = "../bald-macho-read" }
-bald-args-common = { path = "../bald-args-common" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-macho-fat = { path = "../bald-macho-fat" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-performance-policy.workspace = true
+bald-execution.workspace = true
+bald-chroot.workspace = true
+bald-ar.workspace = true
+bald-coff-types.workspace = true
+bald-macho-read.workspace = true
+bald-args-common.workspace = true
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-elf-types.workspace = true
+bald-input-archive.workspace = true
+bald-input-load.workspace = true
+bald-input-storage.workspace = true
+bald-macho-fat.workspace = true
+bald-llvm-lto.workspace = true
 
 [dev-dependencies]
 bald-args = { path = "../bald-args" }

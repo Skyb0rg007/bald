@@ -11,67 +11,67 @@ rust-version.workspace = true
 fuzzing = []
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-wasm-replace-relink = { path = "../bald-wasm-replace-relink" }
-bald-wasm-room = { path = "../bald-wasm-room" }
-bald-execution = { path = "../bald-execution" }
+bald-error-core.workspace = true
+bald-wasm-replace-relink.workspace = true
+bald-wasm-room.workspace = true
+bald-execution.workspace = true
 rayon.workspace = true
-bald-wasm-lto = { path = "../bald-wasm-lto" }
-bald-toolchain-proof = { path = "../bald-toolchain-proof" }
-bald-lto-cache-dir = { path = "../bald-lto-cache-dir" }
-bald-relink-args = { path = "../bald-relink-args" }
-bald-cache-path-policy = { path = "../bald-cache-path-policy" }
-bald-subprocess = { path = "../bald-subprocess" }
-bald-error = { path = "../bald-error" }
-bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-relink-artifact = { path = "../bald-relink-artifact" }
-bald-special-output = { path = "../bald-special-output" }
-bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
-bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
-bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
-bald-wasm-args = { path = "../bald-wasm-args" }
-bald-wasm-image = { path = "../bald-wasm-image" }
-bald-wasm-memory-layout = { path = "../bald-wasm-memory-layout" }
-bald-wasm-memory-values = { path = "../bald-wasm-memory-values" }
-bald-wasm-imports = { path = "../bald-wasm-imports" }
-bald-wasm-import-names = { path = "../bald-wasm-import-names" }
-bald-wasm-gc-roots = { path = "../bald-wasm-gc-roots" }
-bald-wasm-gc-walk = { path = "../bald-wasm-gc-walk" }
-bald-wasm-archive-resolve = { path = "../bald-wasm-archive-resolve" }
-bald-wasm-load = { path = "../bald-wasm-load" }
-bald-wasm-select = { path = "../bald-wasm-select" }
-bald-wasm-wrap = { path = "../bald-wasm-wrap" }
-bald-wasm-reports = { path = "../bald-wasm-reports" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-partial = { path = "../bald-wasm-partial" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-output = { path = "../bald-wasm-output" }
-bald-wasm-features = { path = "../bald-wasm-features" }
-bald-wasm-dso = { path = "../bald-wasm-dso" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-incr = { path = "../bald-wasm-incr" }
-bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-name = { path = "../bald-input-name" }
+bald-wasm-lto.workspace = true
+bald-toolchain-proof.workspace = true
+bald-lto-cache-dir.workspace = true
+bald-relink-args.workspace = true
+bald-cache-path-policy.workspace = true
+bald-subprocess.workspace = true
+bald-error.workspace = true
+bald-wasm-incr-state.workspace = true
+bald-relink-reuse.workspace = true
+bald-relink-artifact.workspace = true
+bald-special-output.workspace = true
+bald-wasm-memory-types.workspace = true
+bald-wasm-gc-types.workspace = true
+bald-wasm-image-layout.workspace = true
+bald-wasm-args.workspace = true
+bald-wasm-image.workspace = true
+bald-wasm-memory-layout.workspace = true
+bald-wasm-memory-values.workspace = true
+bald-wasm-imports.workspace = true
+bald-wasm-import-names.workspace = true
+bald-wasm-gc-roots.workspace = true
+bald-wasm-gc-walk.workspace = true
+bald-wasm-archive-resolve.workspace = true
+bald-wasm-load.workspace = true
+bald-wasm-select.workspace = true
+bald-wasm-wrap.workspace = true
+bald-wasm-reports.workspace = true
+bald-wasm-resolution.workspace = true
+bald-wasm-partial.workspace = true
+bald-wasm-parse.workspace = true
+bald-wasm-output.workspace = true
+bald-wasm-features.workspace = true
+bald-wasm-dso.workspace = true
+bald-wasm-archive.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-incr.workspace = true
+bald-wasm-incr-snapshot.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-name.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-diagnostics.workspace = true
 hashbrown.workspace = true
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-env = { path = "../bald-env" }
-bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-reproduce = { path = "../bald-reproduce" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-stage = { path = "../bald-output-stage" }
-bald-output-retain = { path = "../bald-output-retain" }
-bald-timing = { path = "../bald-timing" }
+bald-input-load.workspace = true
+bald-input-storage.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-store.workspace = true
+bald-env.workspace = true
+bald-fast-relink-cache.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-reproduce.workspace = true
+bald-output-io.workspace = true
+bald-output-stage.workspace = true
+bald-output-retain.workspace = true
+bald-timing.workspace = true
 
 [lints]
 workspace = true

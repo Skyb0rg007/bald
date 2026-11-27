@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-input-file-name.workspace = true
 
 [lints]
 workspace = true

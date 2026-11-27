@@ -6,12 +6,12 @@ include.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
-bald-macho-types = { path = "../bald-macho-types" }
+bald-macho-types.workspace = true
 anyhow.workspace = true
 gimli.workspace = true
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-rel-support = { path = "../bald-macho-rel-support" }
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-rel-support.workspace = true
 [lints]
 workspace = true

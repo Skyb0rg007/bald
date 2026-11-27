@@ -5,8 +5,8 @@ name = "bald-input-patch-compare"
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-patch-spans = { path = "../bald-input-patch-spans" }
+bald-input-fingerprint.workspace = true
+bald-input-patch-spans.workspace = true
 [dev-dependencies]
 bald-elf-types = { path = "../bald-elf-types" }
 [lints]

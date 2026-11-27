@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-sections = { path = "../bald-script-sections" }
-bald-script-early = { path = "../bald-script-early" }
-bald-error = { path = "../bald-error" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-script-sections.workspace = true
+bald-script-early.workspace = true
+bald-error.workspace = true
+bald-args-diagnostics.workspace = true
 anyhow.workspace = true
-bald-script-gc-roots = { path = "../bald-script-gc-roots" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-version-script = { path = "../bald-version-script" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-script-name = { path = "../bald-script-name" }
+bald-script-gc-roots.workspace = true
+bald-dynamic.workspace = true
+bald-version-script.workspace = true
+bald-elf-types.workspace = true
+bald-script-name.workspace = true
 rustc-hash.workspace = true
-bald-input-name = { path = "../bald-input-name" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-name.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

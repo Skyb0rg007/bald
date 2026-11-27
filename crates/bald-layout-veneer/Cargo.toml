@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-layout-records = { path = "../bald-layout-records" }
-bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-veneer-ranges = { path = "../bald-veneer-ranges" }
-bald-veneer-routes = { path = "../bald-veneer-routes" }
-bald-veneer-bins = { path = "../bald-veneer-bins" }
-bald-veneer-calls = { path = "../bald-veneer-calls" }
-bald-veneer-boundaries = { path = "../bald-veneer-boundaries" }
-bald-veneer-pads = { path = "../bald-veneer-pads" }
-bald-veneer-moves = { path = "../bald-veneer-moves" }
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-layout-placement.workspace = true
+bald-elf-ppc64.workspace = true
+bald-layout-records.workspace = true
+bald-reloc-scan-ppc64.workspace = true
+bald-elf-ppc32.workspace = true
+bald-veneer-ranges.workspace = true
+bald-veneer-routes.workspace = true
+bald-veneer-bins.workspace = true
+bald-veneer-calls.workspace = true
+bald-veneer-boundaries.workspace = true
+bald-veneer-pads.workspace = true
+bald-veneer-moves.workspace = true
+bald-parallel-write.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-merge-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

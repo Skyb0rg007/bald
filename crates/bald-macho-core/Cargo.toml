@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-write = { path = "../bald-binary-write" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-arithmetic = { path = "../bald-arithmetic" }
+bald-binary-write.workspace = true
+bald-relink-reuse.workspace = true
+bald-aarch64-encoding.workspace = true
+bald-arithmetic.workspace = true
 bytemuck.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rustc-hash.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-ragged-table = { path = "../bald-ragged-table" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-input-types.workspace = true
+bald-macho-types.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-names.workspace = true
+bald-ragged-table.workspace = true
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

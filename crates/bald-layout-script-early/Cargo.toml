@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
+bald-error-core.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-script-operators = { path = "../bald-script-operators" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-layout-script-empty = { path = "../bald-layout-script-empty" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-early = { path = "../bald-script-early" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-error = { path = "../bald-error" }
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-script-operators.workspace = true
+bald-script-sections.workspace = true
+bald-layout-script-empty.workspace = true
+bald-address-domains.workspace = true
+bald-output-section-bits.workspace = true
+bald-script-expr.workspace = true
+bald-script-early.workspace = true
+bald-layout-script-state.workspace = true
+bald-error.workspace = true
 
 [dev-dependencies]
 bald-test-support-output-section = { path = "../bald-test-support-output-section" }

@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-room = { path = "../bald-wasm-room" }
-bald-wasm-global-order = { path = "../bald-wasm-global-order" }
-bald-layout-sequence = { path = "../bald-layout-sequence" }
-bald-ragged-table = { path = "../bald-ragged-table" }
-bald-wasm-data-order = { path = "../bald-wasm-data-order" }
-bald-wasm-dwarf = { path = "../bald-wasm-dwarf" }
-bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-segments = { path = "../bald-wasm-segments" }
-bald-wasm-select = { path = "../bald-wasm-select" }
-bald-wasm-strings = { path = "../bald-wasm-strings" }
+bald-wasm-room.workspace = true
+bald-wasm-global-order.workspace = true
+bald-layout-sequence.workspace = true
+bald-ragged-table.workspace = true
+bald-wasm-data-order.workspace = true
+bald-wasm-dwarf.workspace = true
+bald-wasm-memory-types.workspace = true
+bald-wasm-resolution.workspace = true
+bald-wasm-segments.workspace = true
+bald-wasm-select.workspace = true
+bald-wasm-strings.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

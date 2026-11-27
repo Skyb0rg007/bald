@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-arch = { path = "../bald-elf-replace-arch" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-object = { path = "../bald-elf-replace-object" }
-bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-arch.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-object.workspace = true
+bald-elf-replace-plan.workspace = true
+bald-elf-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

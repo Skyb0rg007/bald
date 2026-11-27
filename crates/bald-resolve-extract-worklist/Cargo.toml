@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
+bald-resolve-extract-seed-inputs.workspace = true
 rustc-hash.workspace = true
-bald-pool-topology = { path = "../bald-pool-topology" }
-bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
-bald-script-name = { path = "../bald-script-name" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-group-growing = { path = "../bald-resolve-group-growing" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-pool-topology.workspace = true
+bald-resolve-extract-shadows.workspace = true
+bald-script-name.workspace = true
+bald-resolve-extract-demand.workspace = true
+bald-input-name.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-performance-policy.workspace = true
+bald-resolve-extract-chosen.workspace = true
+bald-resolve-extract-queue.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-group-growing.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-types.workspace = true
+bald-parallel-write.workspace = true
 rayon.workspace = true
 
 [lints]

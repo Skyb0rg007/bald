@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-binary-read.workspace = true
+bald-macho-types.workspace = true
 
 [lints]
 workspace = true

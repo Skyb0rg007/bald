@@ -71,7 +71,7 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
             if section.replace(directive.source_section()).is_some_and(|last| last != directive.source_section()) {
                 ordinal += 1;
             }
-            let (name, value) = directive.value();
+            let (name, value) = (directive.name(), directive.value());
             if name.eq_ignore_ascii_case(b"failifmismatch") {
                 continue;
             }

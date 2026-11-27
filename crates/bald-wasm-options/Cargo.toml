@@ -9,11 +9,11 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 tempfile.workspace = true
-bald-lto-assembly = { path = "../bald-lto-assembly" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-lto-assembly.workspace = true
+bald-input-file-name.workspace = true
+bald-relink-reuse.workspace = true
+bald-llvm-lto-adapter.workspace = true
+bald-wasm-binary.workspace = true
 
 [lints]
 workspace = true

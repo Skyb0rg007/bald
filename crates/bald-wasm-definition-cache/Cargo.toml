@@ -6,11 +6,11 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-wasm-object.workspace = true
+bald-wasm-definitions.workspace = true
+bald-wasm-options.workspace = true
+bald-relink-reuse.workspace = true
 serde_json = "1"
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-resolution.workspace = true
 [lints]
 workspace = true

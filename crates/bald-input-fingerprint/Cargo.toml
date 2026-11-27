@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-patch-spans = { path = "../bald-input-patch-spans" }
-bald-input-window-proof = { path = "../bald-input-window-proof" }
-bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
+bald-input-patch-spans.workspace = true
+bald-input-window-proof.workspace = true
+bald-elf-x86-64.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
 bytemuck.workspace = true
-bald-elf-crel = { path = "../bald-elf-crel" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-input-types = { path = "../bald-input-types" }
+bald-elf-crel.workspace = true
+bald-binary-read.workspace = true
+bald-elf64-view.workspace = true
+bald-eh-frame-read.workspace = true
+bald-input-types.workspace = true
 twox-hash = { workspace = true, features = ["xxhash3_64", "alloc"] }
 
 [lints]

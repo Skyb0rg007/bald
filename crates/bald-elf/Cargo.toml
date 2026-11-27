@@ -12,13 +12,13 @@ default = ["lto"]
 lto = ["bald-lto/lto"]
 
 [dependencies]
-bald-lto = { path = "../bald-lto", default-features = false }
-bald-elf-frontend = { path = "../bald-elf-frontend" }
-bald-native-process = { path = "../bald-native-process" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-lto = { path = "../bald-lto", version = "1.0.0", default-features = false }
+bald-elf-frontend.workspace = true
+bald-native-process.workspace = true
+bald-bumpalloc.workspace = true
 
 [lints]
 workspace = true
 
 [build-dependencies]
-bald-build-runtime = { path = "../bald-build-runtime" }
+bald-build-runtime.workspace = true

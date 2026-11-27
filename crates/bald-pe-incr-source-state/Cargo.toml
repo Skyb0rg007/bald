@@ -6,8 +6,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-relink-reuse.workspace = true
+bald-input-cache-state.workspace = true
 
 [lints]
 workspace = true

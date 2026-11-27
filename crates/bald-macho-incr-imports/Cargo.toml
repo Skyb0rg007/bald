@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-dylib-search = { path = "../bald-macho-dylib-search" }
-bald-macho-dylib-directives = { path = "../bald-macho-dylib-directives" }
-bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
-bald-input-probe = { path = "../bald-input-probe" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-input-load = { path = "../bald-input-load" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
-bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
-bald-macho-incr-tables = { path = "../bald-macho-incr-tables" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-macho-dylib-search.workspace = true
+bald-macho-dylib-directives.workspace = true
+bald-macho-tbd-syntax.workspace = true
+bald-input-probe.workspace = true
+bald-input-cache-notes.workspace = true
+bald-macho-incr-objc.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-incr-state.workspace = true
+bald-input-load.workspace = true
+bald-macho-core.workspace = true
+bald-macho-driver-dylibs.workspace = true
+bald-macho-dylib.workspace = true
+bald-macho-incr-image.workspace = true
+bald-macho-incr-slots.workspace = true
+bald-macho-incr-tables.workspace = true
+bald-macho-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

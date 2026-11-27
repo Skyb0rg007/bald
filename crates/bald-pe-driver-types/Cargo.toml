@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-pe-definition-types = { path = "../bald-pe-definition-types" }
+bald-pe-warning.workspace = true
+bald-script-expr.workspace = true
+bald-script-sections.workspace = true
+bald-pe-definition-types.workspace = true
 rustc-hash.workspace = true
-bald-script-name = { path = "../bald-script-name" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-pe = { path = "../bald-args-pe" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-output-io = { path = "../bald-output-io" }
-bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pool-policy = { path = "../bald-pool-policy" }
-bald-version-script = { path = "../bald-version-script" }
+bald-script-name.workspace = true
+bald-pe-export-request.workspace = true
+bald-args-diagnostics.workspace = true
+bald-args-common.workspace = true
+bald-args-pe.workspace = true
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-output-io.workspace = true
+bald-pe-driver-directives.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pool-policy.workspace = true
+bald-version-script.workspace = true
 
 [lints]
 workspace = true

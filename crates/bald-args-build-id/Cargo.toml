@@ -8,9 +8,9 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-args-state = { path = "../bald-args-state" }
-bald-error = { path = "../bald-error" }
+bald-args-elf.workspace = true
+bald-args-state.workspace = true
+bald-error.workspace = true
 getrandom = "0.4.3"
 
 [lints]

@@ -1,4 +1,5 @@
-use bald_call_graph_sort::{Edge, MAX_CLUSTER_SIZE, NodeId, sort, sort_with_size};
+use bald_call_graph_sort::c3::{DEFAULT_MAX_CLUSTER_SIZE, sort, sort_with_max_cluster_size};
+use bald_call_graph_sort::{Edge, NodeId};
 
 fn node(value: usize) -> NodeId {
     NodeId::try_from(value).unwrap()
@@ -42,7 +43,7 @@ fn the_denser_chain_leads() {
 /// locality argument any more.
 #[test]
 fn clusters_stop_at_the_size_limit() {
-    let sizes = [MAX_CLUSTER_SIZE, MAX_CLUSTER_SIZE];
+    let sizes = [DEFAULT_MAX_CLUSTER_SIZE, DEFAULT_MAX_CLUSTER_SIZE];
     let edges = [Edge::new(node(0), node(1), 1000)];
     let order = sort(&sizes, &edges);
     assert_eq!(order.len(), 2);
@@ -82,5 +83,5 @@ fn macho_page_cap_preserves_the_default_and_splits_long_chains() {
     let sizes = vec![12; 2000];
     let edges: Vec<_> = (0..1999).map(|i| Edge::new(node(i), node(i + 1), i as u64 + 10)).collect();
     assert_eq!(sort(&sizes, &edges)[0], node(0));
-    assert_eq!(sort_with_size(&sizes, &edges, 16384)[0], node(635));
+    assert_eq!(sort_with_max_cluster_size(&sizes, &edges, 16384)[0], node(635));
 }

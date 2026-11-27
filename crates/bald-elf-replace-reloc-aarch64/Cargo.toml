@@ -8,11 +8,11 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-aarch64-errata = { path = "../bald-aarch64-errata" }
-bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
+bald-aarch64-encoding.workspace = true
+bald-aarch64-errata.workspace = true
+bald-elf-replace-reloc.workspace = true
+bald-elf-types.workspace = true
+bald-output-apply-aarch64.workspace = true
 
 [lints]
 workspace = true

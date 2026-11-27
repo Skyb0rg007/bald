@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-lto-runtime-symbols = { path = "../bald-lto-runtime-symbols" }
-bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-env.workspace = true
+bald-lto-runtime-symbols.workspace = true
+bald-llvm-lto-core.workspace = true
+bald-dynamic-library.workspace = true
+bald-llvm-lto-types.workspace = true
 anyhow = { workspace = true }
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
+bald-llvm-irsymtab.workspace = true
 
 [dev-dependencies]
 bald-test-support-bitcode = { path = "../bald-test-support-bitcode" }

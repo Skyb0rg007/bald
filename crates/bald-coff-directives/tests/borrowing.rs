@@ -1,25 +1,20 @@
-use bald_coff_directives::{Directive, append};
+use bald_coff_directives::directives;
 use std::borrow::Cow;
 
-fn parse(input: &[u8]) -> Vec<Directive<'_>> {
-    let mut out = vec![(Cow::Borrowed(b"KEEP".as_slice()), Some(Cow::Borrowed(b"old".as_slice())))];
-    append(input, &mut out);
-    out
+type Parts<'a> = (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>);
+
+fn parse(input: &[u8]) -> Vec<Parts<'_>> {
+    directives(input).map(|directive| directive.into_parts()).collect()
 }
 
 #[test]
-fn unquoted_tokens_borrow_the_section_and_follow_existing_directives() {
+fn unquoted_tokens_borrow_the_section() {
     let input = b"  /defaultlib:libcmt\t-include:x\n/merge:a=b:c /bare";
     let parsed = parse(input);
-    let expected: &[(&[u8], Option<&[u8]>)] = &[
-        (b"KEEP", Some(b"old")),
-        (b"defaultlib", Some(b"libcmt")),
-        (b"include", Some(b"x")),
-        (b"merge", Some(b"a=b:c")),
-        (b"bare", None),
-    ];
+    let expected: &[(&[u8], Option<&[u8]>)] =
+        &[(b"defaultlib", Some(b"libcmt")), (b"include", Some(b"x")), (b"merge", Some(b"a=b:c")), (b"bare", None)];
     assert_eq!(parsed.len(), expected.len());
-    for ((name, value), (want_name, want_value)) in parsed.iter().zip(expected).skip(1) {
+    for ((name, value), (want_name, want_value)) in parsed.iter().zip(expected) {
         assert_eq!((name.as_ref(), value.as_deref()), (*want_name, *want_value));
         assert!(matches!(name, Cow::Borrowed(_)) && matches!(value, None | Some(Cow::Borrowed(_))));
         let at = name.as_ptr() as usize - input.as_ptr() as usize;
@@ -30,7 +25,7 @@ fn unquoted_tokens_borrow_the_section_and_follow_existing_directives() {
 #[test]
 fn quoting_is_undone_into_owned_text() {
     let parsed = parse(b"/export:\"a b\" /x:\"\" /y:\\\\\\\"z \"/q\"uote");
-    let values: Vec<_> = parsed[1..].iter().map(|(name, value)| (name.as_ref(), value.as_deref())).collect();
+    let values: Vec<_> = parsed.iter().map(|(name, value)| (name.as_ref(), value.as_deref())).collect();
     assert_eq!(
         values,
         [
@@ -41,5 +36,5 @@ fn quoting_is_undone_into_owned_text() {
         ]
     );
     // A quoted token is rebuilt whole, its name included.
-    assert!(matches!(parsed[1], (Cow::Owned(_), Some(Cow::Owned(_)))));
+    assert!(matches!(parsed[0], (Cow::Owned(_), Some(Cow::Owned(_)))));
 }

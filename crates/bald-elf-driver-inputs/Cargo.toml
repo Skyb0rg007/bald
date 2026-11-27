@@ -7,33 +7,33 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-error-core = { path = "../bald-error-core" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-extract-globs = { path = "../bald-resolve-extract-globs" }
-bald-script-targets = { path = "../bald-script-targets" }
-bald-script-name = { path = "../bald-script-name" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-llvm-deplibs = { path = "../bald-llvm-deplibs" }
-bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-input-libsearch = { path = "../bald-input-libsearch" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-resolve-defsym = { path = "../bald-resolve-defsym" }
-bald-args-common = { path = "../bald-args-common" }
+bald-error.workspace = true
+bald-error-core.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-extract-globs.workspace = true
+bald-script-targets.workspace = true
+bald-script-name.workspace = true
+bald-input-storage.workspace = true
+bald-input-parse.workspace = true
+bald-llvm-deplibs.workspace = true
+bald-resolve-extract.workspace = true
+bald-input-libsearch.workspace = true
+bald-args-elf.workspace = true
+bald-parallel-write.workspace = true
+bald-performance-policy.workspace = true
+bald-input-cache-state.workspace = true
+bald-resolve-types.workspace = true
+bald-resolve-defsym.workspace = true
+bald-args-common.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input = { path = "../bald-input" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-elf32 = { path = "../bald-input-elf32" }
-bald-input-types = { path = "../bald-input-types" }
+bald-args-diagnostics.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input.workspace = true
+bald-input-load.workspace = true
+bald-input-elf32.workspace = true
+bald-input-types.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
 

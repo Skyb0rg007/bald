@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-coff-types = { path = "../bald-coff-types" }
+bald-coff-types.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-native-argv = { path = "../bald-native-argv" }
-bald-pdb-linker = { path = "../bald-pdb-linker" }
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-error.workspace = true
+bald-arithmetic.workspace = true
+bald-native-argv.workspace = true
+bald-pdb-linker.workspace = true
+bald-input-file-name.workspace = true
 bstr.workspace = true
-bald-id = { path = "../bald-id" }
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-id.workspace = true
+bald-pdb-model.workspace = true
 
 [lints]
 workspace = true

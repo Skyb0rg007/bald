@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-note = { path = "../bald-input-note" }
-bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-env.workspace = true
+bald-input-types.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-note.workspace = true
+bald-args-gnu-defaults.workspace = true
+bald-input-file-name.workspace = true
 anyhow.workspace = true
-bald-posix-glob = { path = "../bald-posix-glob" }
-bald-script-text = { path = "../bald-script-text" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-elf32 = { path = "../bald-input-elf32" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-name = { path = "../bald-input-name" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
+bald-posix-glob.workspace = true
+bald-script-text.workspace = true
+bald-args-elf.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-elf32.workspace = true
+bald-input-load.workspace = true
+bald-input-name.workspace = true
+bald-layout-dyn-common.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
 

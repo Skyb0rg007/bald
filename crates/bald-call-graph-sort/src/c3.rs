@@ -1,0 +1,200 @@
+//! Call-Chain Clustering: order text sections so that functions which call
+//! each other end up on the same pages.
+//!
+//! The heuristic is C³, from "Optimizing Function Placement for Large-Scale
+//! Data-Center Applications" (Ottoni & Maher), which is what lld's
+//! `--call-graph-profile-sort` implements and where the two constants below
+//! come from. Each section starts as its own cluster; a cluster is merged
+//! into its heaviest caller's cluster when the merge is both plausible (the
+//! edge carries a real share of the callee's incoming weight) and not
+//! ruinous (the combined cluster's density stays within a factor of the
+//! parts'). The clusters are then emitted densest first, so the hottest
+//! chains lead the section.
+
+use crate::{Edge, NodeId};
+use std::num::NonZeroU64;
+
+/// A cluster stops growing here: past a megabyte the pages it spans stop
+/// being a locality argument.
+pub const DEFAULT_MAX_CLUSTER_SIZE: u64 = 1024 * 1024;
+
+/// How much density a merge may cost, as a divisor of the parts' density.
+const MAX_DENSITY_DEGRADATION: f64 = 8.0;
+
+struct Cluster {
+    // Intrusive member list, headed by the leader's node. A tail points to
+    // itself. Concatenation touches only the old tail and the leader, so a
+    // growing callee chain never copies its members into successive callers.
+    next: NodeId,
+    tail: NodeId,
+    size: u64,
+    weight: u64,
+    /// The heaviest single call into this cluster's first section, and where
+    /// it came from.
+    // A candidate edge always has positive weight; its niche pays for the
+    // cached density without growing the 64-byte cluster on 64-bit hosts.
+    best_pred: Option<(NodeId, NonZeroU64)>,
+    density: f64,
+    /// The incoming weight this section had before any merging, which is
+    /// what "a real share" is measured against.
+    initial_weight: u64,
+    /// Merged away — its members now live in another cluster.
+    merged: bool,
+}
+
+impl Cluster {
+    fn density(&self) -> f64 {
+        self.density
+    }
+}
+
+fn density(weight: u64, size: u64) -> f64 {
+    if size == 0 {
+        return 0.0;
+    }
+    weight as f64 / size as f64
+}
+
+/// Sort `nodes` densest cluster first, ties by node index.
+fn sort_densest_first(clusters: &[Cluster], nodes: &mut [NodeId]) {
+    nodes.sort_by(|&a, &b| clusters[b.index()].density().total_cmp(&clusters[a.index()].density()).then(a.cmp(&b)));
+}
+
+/// Order `sizes.len()` nodes by the call graph. Returns the node indices of
+/// everything the graph mentions, hottest chain first; a node with no edges
+/// is not in the result, and the caller leaves it where it was.
+///
+/// # Panics
+///
+/// If an edge names a node outside `sizes`, or `sizes` has more nodes than
+/// [`NodeId`] can index.
+pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
+    sort_with_max_cluster_size(sizes, edges, DEFAULT_MAX_CLUSTER_SIZE)
+}
+/// [`sort`] with another cluster-size cap, such as a Mach-O target's page size.
+///
+/// # Panics
+///
+/// As [`sort`].
+pub fn sort_with_max_cluster_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> Vec<NodeId> {
+    if edges.is_empty() {
+        return Vec::new();
+    }
+    assert!(sizes.len() <= 1 << 32, "a call graph has more nodes than NodeId can index");
+    let mut clusters: Vec<Cluster> = sizes
+        .iter()
+        .enumerate()
+        .map(|(i, &size)| Cluster {
+            next: NodeId::from_usize_unchecked(i),
+            tail: NodeId::from_usize_unchecked(i),
+            size,
+            weight: 0,
+            best_pred: None,
+            density: 0.0,
+            initial_weight: 0,
+            merged: true,
+        })
+        .collect();
+    // Only the nodes the graph mentions take part.
+    for edge in edges {
+        for node in [edge.from, edge.to] {
+            clusters[node.index()].merged = false;
+        }
+        // As in lld, a self-call adds to the section's weight (its density)
+        // but is no candidate predecessor.
+        let to = &mut clusters[edge.to.index()];
+        to.weight = to.weight.saturating_add(edge.weight);
+        if edge.from == edge.to {
+            continue;
+        }
+        let Some(weight) = NonZeroU64::new(edge.weight) else {
+            continue;
+        };
+        if to.best_pred.is_none_or(|(_, w)| weight > w) {
+            to.best_pred = Some((edge.from, weight));
+        }
+    }
+    for c in &mut clusters {
+        c.initial_weight = c.weight;
+        if !c.merged {
+            c.density = density(c.weight, c.size);
+        }
+    }
+
+    // Union-find over cluster leaders: every later edge into a merged member
+    // means the cluster it joined.
+    let mut leader: Vec<NodeId> = (0..clusters.len()).map(NodeId::from_usize_unchecked).collect();
+    fn find(leader: &mut [NodeId], mut node: NodeId) -> NodeId {
+        while leader[node.index()] != node {
+            leader[node.index()] = leader[leader[node.index()].index()];
+            node = leader[node.index()];
+        }
+        node
+    }
+
+    // Densest first, so a hot callee gets to pick its caller before a cold
+    // one drags it away.
+    let mut order: Vec<NodeId> =
+        (0..clusters.len()).map(NodeId::from_usize_unchecked).filter(|&node| !clusters[node.index()].merged).collect();
+    sort_densest_first(&clusters, &mut order);
+
+    for &node in &order {
+        let this = find(&mut leader, node);
+        let Some((pred, weight)) = clusters[node.index()].best_pred else {
+            continue;
+        };
+        let pred = find(&mut leader, pred);
+        if pred == this {
+            continue;
+        }
+        // A call that accounts for a tenth of what reaches this section is
+        // not what the section is for.
+        if u128::from(weight.get()) * 10 <= u128::from(clusters[node.index()].initial_weight) {
+            continue;
+        }
+        let (size, weight_sum) = (
+            clusters[pred.index()].size.saturating_add(clusters[this.index()].size),
+            clusters[pred.index()].weight.saturating_add(clusters[this.index()].weight),
+        );
+        if size > max_cluster_size {
+            continue;
+        }
+        // Measured against the caller's cluster, as lld measures it.
+        let new_density = density(weight_sum, size);
+        if new_density < clusters[pred.index()].density() / MAX_DENSITY_DEGRADATION {
+            continue;
+        }
+        let tail = clusters[pred.index()].tail;
+        clusters[tail.index()].next = this;
+        let tail = clusters[this.index()].tail;
+        let target = &mut clusters[pred.index()];
+        target.tail = tail;
+        target.size = size;
+        target.weight = weight_sum;
+        target.density = new_density;
+        clusters[this.index()].density = 0.0;
+        clusters[this.index()].merged = true;
+        clusters[this.index()].size = 0;
+        clusters[this.index()].weight = 0;
+        leader[this.index()] = pred;
+    }
+
+    let mut out = Vec::with_capacity(order.len());
+    // Every surviving leader was a participating node. Reuse that list rather
+    // than allocating another and scanning even the untouched clusters. Its
+    // density order also leaves unchanged leaders in runs for the final sort.
+    // lld orders only clusters with bytes in them.
+    order.retain(|&node| !clusters[node.index()].merged && clusters[node.index()].size > 0);
+    sort_densest_first(&clusters, &mut order);
+    for mut node in order {
+        loop {
+            out.push(node);
+            let next = clusters[node.index()].next;
+            if next == node {
+                break;
+            }
+            node = next;
+        }
+    }
+    out
+}

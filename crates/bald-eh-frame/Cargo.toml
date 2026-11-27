@@ -7,27 +7,27 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-eh-frame-convert = { path = "../bald-eh-frame-convert" }
-bald-eh-frame-plan = { path = "../bald-eh-frame-plan" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error-core.workspace = true
+bald-elf-types.workspace = true
+bald-eh-frame-convert.workspace = true
+bald-eh-frame-plan.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-args-diagnostics.workspace = true
+bald-performance-policy.workspace = true
+bald-parallel-write.workspace = true
+bald-layout-placement.workspace = true
+bald-binary-read.workspace = true
+bald-eh-frame-read.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-layout-script-types.workspace = true
 
 [dev-dependencies]
 bald-test-support-eh-frame = { path = "../bald-test-support-eh-frame" }

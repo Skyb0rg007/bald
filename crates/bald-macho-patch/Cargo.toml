@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-incr-record = { path = "../bald-macho-incr-record" }
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-input-name = { path = "../bald-input-name" }
-bald-output-retain = { path = "../bald-output-retain" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-macho-incr-record.workspace = true
+bald-atomic-write.workspace = true
+bald-input-name.workspace = true
+bald-output-retain.workspace = true
+bald-macho-incr-state.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
 rustc-hash.workspace = true
-bald-ar = { path = "../bald-ar" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-input-load = { path = "../bald-input-load" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+bald-ar.workspace = true
+bald-input-archive.workspace = true
+bald-input-load.workspace = true
+bald-macho-types.workspace = true
+bald-macho-patch-snapshot.workspace = true
 memmap2.workspace = true
 
 [lints]
@@ -35,11 +35,11 @@ bald-macho-input = { path = "../bald-macho-input" }
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-macho-patch-proof = { path = "../bald-macho-patch-proof" }
-bald-output-io = { path = "../bald-output-io" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-output-clone = { path = "../bald-output-clone" }
+bald-fast-relink-commit.workspace = true
+bald-macho-patch-proof.workspace = true
+bald-output-io.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-output-clone.workspace = true
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-bald-output-patch-write = { path = "../bald-output-patch-write" }
+bald-output-patch-write.workspace = true

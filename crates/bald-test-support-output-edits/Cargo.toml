@@ -8,10 +8,10 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-bald-test-support-verdict = { path = "../bald-test-support-verdict" }
+bald-test-support-verdict.workspace = true
 
 [lints]
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-test-support-relink = { path = "../bald-test-support-relink" }
+bald-test-support-relink.workspace = true

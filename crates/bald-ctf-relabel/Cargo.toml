@@ -12,9 +12,9 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 memchr.workspace = true
-bald-ctf-types = { path = "../bald-ctf-types" }
-bald-ctf-read = { path = "../bald-ctf-read" }
-bald-ctf-validate = { path = "../bald-ctf-validate" }
+bald-ctf-types.workspace = true
+bald-ctf-read.workspace = true
+bald-ctf-validate.workspace = true
 
 [dev-dependencies]
 bald-ctf-link = { path = "../bald-ctf-link" }

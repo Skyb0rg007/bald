@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-archive-extract = { path = "../bald-archive-extract" }
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-pe-extract-types = { path = "../bald-pe-extract-types" }
+bald-archive-extract.workspace = true
+bald-archive-providers.workspace = true
+bald-pe-extract-types.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 

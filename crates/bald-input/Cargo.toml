@@ -7,27 +7,27 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-input-shared = { path = "../bald-input-shared" }
-bald-input-dedup = { path = "../bald-input-dedup" }
-bald-input-script-depth = { path = "../bald-input-script-depth" }
-bald-stack-work = { path = "../bald-stack-work" }
-bald-input-expansion-units = { path = "../bald-input-expansion-units" }
-bald-script-types = { path = "../bald-script-types" }
-bald-input-expansion-group = { path = "../bald-input-expansion-group" }
-bald-script-text = { path = "../bald-script-text" }
-bald-input-script = { path = "../bald-input-script" }
+bald-error-core.workspace = true
+bald-input-shared.workspace = true
+bald-input-dedup.workspace = true
+bald-input-script-depth.workspace = true
+bald-stack-work.workspace = true
+bald-input-expansion-units.workspace = true
+bald-script-types.workspace = true
+bald-input-expansion-group.workspace = true
+bald-script-text.workspace = true
+bald-input-script.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rayon.workspace = true
-bald-args-common = { path = "../bald-args-common" }
-bald-input-scan = { path = "../bald-input-scan" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-rank = { path = "../bald-input-rank" }
-bald-input-libsearch = { path = "../bald-input-libsearch" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-prefetch = { path = "../bald-input-prefetch" }
+bald-args-common.workspace = true
+bald-input-scan.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-input-rank.workspace = true
+bald-input-libsearch.workspace = true
+bald-input-load.workspace = true
+bald-input-prefetch.workspace = true
 
 [lints]
 workspace = true

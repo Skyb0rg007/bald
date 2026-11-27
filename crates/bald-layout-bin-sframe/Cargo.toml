@@ -9,12 +9,12 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 rayon.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-sframe = { path = "../bald-sframe" }
+bald-args-diagnostics.workspace = true
+bald-input-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-sframe.workspace = true
 
 [lints]
 workspace = true

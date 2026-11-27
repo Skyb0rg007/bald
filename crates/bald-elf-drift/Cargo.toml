@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
+bald-elf64-view.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

@@ -8,10 +8,10 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-args-common = { path = "../bald-args-common" }
-bald-args-values = { path = "../bald-args-values" }
-bald-args-state = { path = "../bald-args-state" }
-bald-chroot = { path = "../bald-chroot" }
+bald-args-common.workspace = true
+bald-args-values.workspace = true
+bald-args-state.workspace = true
+bald-chroot.workspace = true
 
 [lints]
 workspace = true

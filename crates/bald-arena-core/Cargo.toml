@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-arena-counter = { path = "../bald-arena-counter" }
+bald-arena-counter.workspace = true
 bytemuck.workspace = true
 libc.workspace = true
-bald-input-name = { path = "../bald-input-name" }
+bald-input-name.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-arena-stock = { path = "../bald-arena-stock" }
+bald-arena-stock.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }
@@ -22,5 +22,5 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-memory-advice = { path = "../bald-memory-advice" }
+bald-memory-advice.workspace = true
 rayon.workspace = true

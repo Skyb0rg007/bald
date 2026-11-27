@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-script-relro-types = { path = "../bald-script-relro-types" }
-bald-error = { path = "../bald-error" }
+bald-error-core.workspace = true
+bald-arithmetic.workspace = true
+bald-script-relro-types.workspace = true
+bald-error.workspace = true
 
 [lints]
 workspace = true

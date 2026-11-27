@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-relink-reason.workspace = true
+bald-input-name.workspace = true
+bald-input-cache-patch.workspace = true
 
 [lints]
 workspace = true

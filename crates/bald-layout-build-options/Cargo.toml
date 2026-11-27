@@ -8,33 +8,33 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-assign = { path = "../bald-layout-assign" }
-bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
-bald-layout-assign-locals = { path = "../bald-layout-assign-locals" }
-bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
-bald-layout-bin = { path = "../bald-layout-bin" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-default-names = { path = "../bald-layout-default-names" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-layout-dyn-info = { path = "../bald-layout-dyn-info" }
-bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
-bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-layout-errata = { path = "../bald-layout-errata" }
-bald-layout-options = { path = "../bald-layout-options" }
-bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-sframe = { path = "../bald-sframe" }
+bald-aarch64-errata-types.workspace = true
+bald-args-elf.workspace = true
+bald-dso-selection-policy.workspace = true
+bald-dynamic.workspace = true
+bald-elf-arm.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-assign.workspace = true
+bald-layout-assign-finish.workspace = true
+bald-layout-assign-locals.workspace = true
+bald-layout-assign-sections.workspace = true
+bald-layout-bin.workspace = true
+bald-layout-bin-names.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-default-names.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-layout-dyn-info.workspace = true
+bald-layout-dyn-options.workspace = true
+bald-layout-dyn-scan.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-layout-errata.workspace = true
+bald-layout-options.workspace = true
+bald-layout-orphan-diagnostics.workspace = true
+bald-reloc-scan.workspace = true
+bald-resolve-types.workspace = true
+bald-script-sections.workspace = true
+bald-sframe.workspace = true
 rustc-hash.workspace = true
 
 [lints]

@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-common = { path = "../bald-args-common" }
-bald-args-state = { path = "../bald-args-state" }
-bald-debug-probe = { path = "../bald-debug-probe" }
-bald-env = { path = "../bald-env" }
-bald-gcc-options = { path = "../bald-gcc-options" }
+bald-args-common.workspace = true
+bald-args-state.workspace = true
+bald-debug-probe.workspace = true
+bald-env.workspace = true
+bald-gcc-options.workspace = true
 
 [lints]
 workspace = true

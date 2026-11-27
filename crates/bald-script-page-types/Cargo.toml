@@ -8,11 +8,11 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-script-fill-eval = { path = "../bald-script-fill-eval" }
+bald-args-elf.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-dynamic.workspace = true
+bald-script-fill-eval.workspace = true
 
 [lints]
 workspace = true

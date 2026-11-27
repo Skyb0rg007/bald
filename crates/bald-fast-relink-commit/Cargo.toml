@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-name = { path = "../bald-input-name" }
+bald-input-cache-notes.workspace = true
+bald-input-name.workspace = true
 memmap2.workspace = true
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-env = { path = "../bald-env" }
+bald-fast-relink-plan.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-patch.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-store.workspace = true
+bald-performance-policy.workspace = true
+bald-env.workspace = true
 
 [lints]
 workspace = true

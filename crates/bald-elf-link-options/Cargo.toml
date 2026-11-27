@@ -7,40 +7,40 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-targets = { path = "../bald-args-targets" }
-bald-section-class = { path = "../bald-section-class" }
-bald-elf-error-policy = { path = "../bald-elf-error-policy" }
+bald-args-targets.workspace = true
+bald-section-class.workspace = true
+bald-elf-error-policy.workspace = true
 rayon.workspace = true
-bald-elf-common-policy = { path = "../bald-elf-common-policy" }
-bald-elf-target-defaults = { path = "../bald-elf-target-defaults" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-elf-rpath = { path = "../bald-elf-rpath" }
-bald-ppc64-calls = { path = "../bald-ppc64-calls" }
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-script-targets = { path = "../bald-script-targets" }
-bald-script-early = { path = "../bald-script-early" }
-bald-arm-attributes = { path = "../bald-arm-attributes" }
-bald-call-graph-types = { path = "../bald-call-graph-types" }
-bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
-bald-elf-m68k = { path = "../bald-elf-m68k" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-stack-policy = { path = "../bald-elf-stack-policy" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-replace-admit = { path = "../bald-elf-replace-admit" }
-bald-layout-control = { path = "../bald-layout-control" }
+bald-elf-common-policy.workspace = true
+bald-elf-target-defaults.workspace = true
+bald-layout-bin-names.workspace = true
+bald-elf-rpath.workspace = true
+bald-ppc64-calls.workspace = true
+bald-args-spelling.workspace = true
+bald-args-diagnostics.workspace = true
+bald-script-targets.workspace = true
+bald-script-early.workspace = true
+bald-arm-attributes.workspace = true
+bald-call-graph-types.workspace = true
+bald-aarch64-errata-types.workspace = true
+bald-elf-m68k.workspace = true
+bald-elf-loongarch.workspace = true
+bald-elf-arm.workspace = true
+bald-elf-stack-policy.workspace = true
+bald-args-elf.workspace = true
+bald-elf-replace-admit.workspace = true
+bald-layout-control.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rustc-hash.workspace = true
-bald-dynamic = { path = "../bald-dynamic" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
-bald-elf-sh4 = { path = "../bald-elf-sh4" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-options = { path = "../bald-layout-options" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-dynamic.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-elf-types.workspace = true
+bald-elf-sparc64.workspace = true
+bald-elf-sh4.workspace = true
+bald-input-types.workspace = true
+bald-layout-options.workspace = true
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

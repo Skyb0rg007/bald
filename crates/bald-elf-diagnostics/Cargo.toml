@@ -7,31 +7,31 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-script-name = { path = "../bald-script-name" }
-bald-elf-map = { path = "../bald-elf-map" }
-bald-elf-cross-reference = { path = "../bald-elf-cross-reference" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-script-decls = { path = "../bald-script-decls" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error-core.workspace = true
+bald-script-name.workspace = true
+bald-elf-map.workspace = true
+bald-elf-cross-reference.workspace = true
+bald-address-domains.workspace = true
+bald-script-decls.workspace = true
+bald-args-elf.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
 memchr.workspace = true
-bald-error = { path = "../bald-error" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-output-io = { path = "../bald-output-io" }
-bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
+bald-error.workspace = true
+bald-layout-bin-names.workspace = true
+bald-args-diagnostics.workspace = true
+bald-dynamic.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-elf-driver-inputs.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-output-io.workspace = true
+bald-elf-cross-refs.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

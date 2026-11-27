@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-warning = { path = "../bald-pe-warning" }
+bald-pe-warning.workspace = true
 rayon.workspace = true
 anyhow.workspace = true
-bald-args-common = { path = "../bald-args-common" }
-bald-input-load = { path = "../bald-input-load" }
-bald-pe-driver-types = { path = "../bald-pe-driver-types" }
-bald-pe-definition = { path = "../bald-pe-definition" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
-bald-pe-write-exports = { path = "../bald-pe-write-exports" }
-bald-pe-auto-export = { path = "../bald-pe-auto-export" }
-bald-pe-implib = { path = "../bald-pe-implib" }
-bald-output-io = { path = "../bald-output-io" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-extract-types = { path = "../bald-pe-extract-types" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-args-common.workspace = true
+bald-input-load.workspace = true
+bald-pe-driver-types.workspace = true
+bald-pe-definition.workspace = true
+bald-pe-export-request.workspace = true
+bald-pe-write-exports.workspace = true
+bald-pe-auto-export.workspace = true
+bald-pe-implib.workspace = true
+bald-output-io.workspace = true
+bald-coff-types.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-extract-types.workspace = true
+bald-pe-write-types.workspace = true
 
 [lints]
 workspace = true

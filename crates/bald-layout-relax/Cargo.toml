@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-reloc-records.workspace = true
+bald-layout-placement.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-relax-drift = { path = "../bald-layout-relax-drift" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-ragged-table = { path = "../bald-ragged-table" }
-bald-riscv-encoding = { path = "../bald-riscv-encoding" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-relax-drift.workspace = true
+bald-layout-types.workspace = true
+bald-resolve-types.workspace = true
+bald-ragged-table.workspace = true
+bald-riscv-encoding.workspace = true
 
 [lints]
 workspace = true

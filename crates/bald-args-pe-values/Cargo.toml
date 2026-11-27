@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-diagnostics.workspace = true
 anyhow.workspace = true
-bald-args-pe = { path = "../bald-args-pe" }
-bald-args-spelling = { path = "../bald-args-spelling" }
+bald-args-pe.workspace = true
+bald-args-spelling.workspace = true
 
 [lints]
 workspace = true

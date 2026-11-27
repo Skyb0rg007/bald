@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-parse-class = { path = "../bald-script-parse-class" }
-bald-script-name-lex = { path = "../bald-script-name-lex" }
-bald-script-parse-policy = { path = "../bald-script-parse-policy" }
-bald-script-clause-policy = { path = "../bald-script-clause-policy" }
-bald-script-parse-overlay = { path = "../bald-script-parse-overlay" }
-bald-script-fill-eval = { path = "../bald-script-fill-eval" }
-bald-script-parse-directives = { path = "../bald-script-parse-directives" }
-bald-script-name = { path = "../bald-script-name" }
-bald-error = { path = "../bald-error" }
-bald-script-parse-expr = { path = "../bald-script-parse-expr" }
-bald-script-parse-state = { path = "../bald-script-parse-state" }
-bald-script-decls = { path = "../bald-script-decls" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-script-types = { path = "../bald-script-types" }
+bald-error-core.workspace = true
+bald-script-expr.workspace = true
+bald-script-parse-class.workspace = true
+bald-script-name-lex.workspace = true
+bald-script-parse-policy.workspace = true
+bald-script-clause-policy.workspace = true
+bald-script-parse-overlay.workspace = true
+bald-script-fill-eval.workspace = true
+bald-script-parse-directives.workspace = true
+bald-script-name.workspace = true
+bald-error.workspace = true
+bald-script-parse-expr.workspace = true
+bald-script-parse-state.workspace = true
+bald-script-decls.workspace = true
+bald-script-sections.workspace = true
+bald-script-types.workspace = true
 
 [lints]
 workspace = true

@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-resolve-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-input-types.workspace = true
+bald-elf-abi.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-s390x = { path = "../bald-elf-s390x" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-elf-types.workspace = true
+bald-elf-s390x.workspace = true
+bald-reloc-scan.workspace = true
 
 [lints]
 workspace = true

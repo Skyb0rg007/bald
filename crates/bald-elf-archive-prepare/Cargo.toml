@@ -7,31 +7,31 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-gc-backrefs = { path = "../bald-elf-gc-backrefs" }
-bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-script-name = { path = "../bald-script-name" }
-bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
-bald-elf-archive-reuse = { path = "../bald-elf-archive-reuse" }
-bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
-bald-output-prepopulate = { path = "../bald-output-prepopulate" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-elf-gc-backrefs.workspace = true
+bald-lto-extraction-history.workspace = true
+bald-input-origin.workspace = true
+bald-script-name.workspace = true
+bald-link-lto-plugin.workspace = true
+bald-elf-archive-reuse.workspace = true
+bald-elf-archive-patch.workspace = true
+bald-layout-bin-names.workspace = true
+bald-resolve-scan-order.workspace = true
+bald-output-prepopulate.workspace = true
+bald-resolve-extract-types.workspace = true
 anyhow.workspace = true
-bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
-bald-elf-driver-state = { path = "../bald-elf-driver-state" }
-bald-elf-reports = { path = "../bald-elf-reports" }
-bald-gc-pre = { path = "../bald-gc-pre" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-materialize = { path = "../bald-input-materialize" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
-bald-link-lto = { path = "../bald-link-lto" }
-bald-output-io = { path = "../bald-output-io" }
-bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-timing = { path = "../bald-timing" }
+bald-elf-driver-inputs.workspace = true
+bald-elf-driver-state.workspace = true
+bald-elf-reports.workspace = true
+bald-gc-pre.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-materialize.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-merge-scan.workspace = true
+bald-link-lto.workspace = true
+bald-output-io.workspace = true
+bald-resolve-extract.workspace = true
+bald-timing.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

@@ -8,9 +8,9 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 serde_json = "1"
-bald-macho-fat = { path = "../bald-macho-fat" }
-bald-macho-read = { path = "../bald-macho-read" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
+bald-macho-fat.workspace = true
+bald-macho-read.workspace = true
+bald-macho-types.workspace = true
+bald-macho-tbd-syntax.workspace = true
 [lints]
 workspace = true

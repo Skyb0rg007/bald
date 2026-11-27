@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-env = { path = "../bald-env" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-args-common = { path = "../bald-args-common" }
+bald-error-core.workspace = true
+bald-env.workspace = true
+bald-input-file-name.workspace = true
+bald-args-common.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-types = { path = "../bald-args-types" }
-bald-error = { path = "../bald-error" }
-bald-output-io = { path = "../bald-output-io" }
-bald-reproduce = { path = "../bald-reproduce" }
-bald-timing = { path = "../bald-timing" }
+bald-args-diagnostics.workspace = true
+bald-args-types.workspace = true
+bald-error.workspace = true
+bald-output-io.workspace = true
+bald-reproduce.workspace = true
+bald-timing.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]

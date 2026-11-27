@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-local-value = { path = "../bald-layout-local-value" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-veneer-calls = { path = "../bald-veneer-calls" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-ppc64-calls = { path = "../bald-ppc64-calls" }
-bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-layout-local-value.workspace = true
+bald-elf-ppc64.workspace = true
+bald-veneer-calls.workspace = true
+bald-elf-types.workspace = true
+bald-elf-arm.workspace = true
+bald-layout-types.workspace = true
+bald-ppc64-calls.workspace = true
+bald-reloc-scan-ppc32.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

@@ -7,35 +7,35 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-groups = { path = "../bald-input-groups" }
-bald-input-facts = { path = "../bald-input-facts" }
-bald-input-policy = { path = "../bald-input-policy" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-memory-advice = { path = "../bald-memory-advice" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-byte-search = { path = "../bald-byte-search" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-section-class = { path = "../bald-section-class" }
-bald-input-relocations = { path = "../bald-input-relocations" }
-bald-input-section-classify = { path = "../bald-input-section-classify" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-decompress = { path = "../bald-input-decompress" }
+bald-input-groups.workspace = true
+bald-input-facts.workspace = true
+bald-input-policy.workspace = true
+bald-input-origin.workspace = true
+bald-memory-advice.workspace = true
+bald-performance-policy.workspace = true
+bald-byte-search.workspace = true
+bald-parallel-write.workspace = true
+bald-section-class.workspace = true
+bald-input-relocations.workspace = true
+bald-input-section-classify.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-decompress.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-binary-read = { path = "../bald-binary-read" }
+bald-error.workspace = true
+bald-binary-read.workspace = true
 bytemuck.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-input-elf32 = { path = "../bald-input-elf32" }
-bald-input-name = { path = "../bald-input-name" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-scan = { path = "../bald-input-scan" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf64-view.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-store.workspace = true
+bald-input-elf32.workspace = true
+bald-input-name.workspace = true
+bald-dynamic.workspace = true
+bald-input-scan.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

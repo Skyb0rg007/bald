@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-archive = { path = "../bald-input-archive" }
-bald-wasm-values = { path = "../bald-wasm-values" }
-bald-wasm-runtime = { path = "../bald-wasm-runtime" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-compress = { path = "../bald-wasm-compress" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-input-archive.workspace = true
+bald-wasm-values.workspace = true
+bald-wasm-runtime.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-compress.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-options.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-arithmetic.workspace = true
+bald-ragged-table.workspace = true
 
 [lints]
 workspace = true

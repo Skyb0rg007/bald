@@ -1,8 +1,7 @@
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
-#[cfg(test)]
-use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
-use bald_eh_frame_read::augmentation::parse_cie_for;
+use bald_eh_frame_read::Endian;
+use bald_eh_frame_read::augmentation::{AugmentationScan, fde_encoding};
 use bald_error::implementation::anyhow_context_message as context_error;
 use bald_error::implementation::{integer_context as integer, literal, message, missing, missing_message};
 use bald_got_types::GotTarget;
@@ -533,7 +532,7 @@ fn parse_records<'link, const HEADER: bool>(
     let mut live_target = None;
     let mut dropped_fde = false;
     let file_placements: &[Placement] = &placements[section.file().index()][..];
-    for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
+    for entry in bald_eh_frame_read::records(data, if obj.big_endian { Endian::Big } else { Endian::Little }) {
         let record = match entry? {
             // crtend-style terminator; we emit our own at the end. ld
             // ignores what follows one too.
@@ -574,8 +573,8 @@ fn parse_records<'link, const HEADER: bool>(
         }
         if cie_ptr == 0 {
             let absptr = if obj.elf32 { 4 } else { 8 };
-            let encoding = parse_cie_for(bytes, absptr, policy.lld).map_err(cie_error)?;
-            let raw = encoding.fde();
+            let scan = if policy.lld { AugmentationScan::UntilFirstR } else { AugmentationScan::All };
+            let raw = fde_encoding(bytes, absptr, scan).map_err(cie_error)?;
             let native = matches!(raw & 15, 0 | 8)
                 || if obj.elf32 { matches!(raw & 15, 3 | 11) } else { matches!(raw & 15, 4 | 12) };
             let relative = policy.pic && !policy.lld && raw & 0x70 == 0 && native;
@@ -880,7 +879,7 @@ mod tests {
     #[test]
     fn unsupported_cies_keep_their_category() {
         let category = |body: &[u8]| {
-            let error = parse_cie_for(&[&[0; 8][..], body].concat(), 8, false).unwrap_err();
+            let error = fde_encoding(&[&[0; 8][..], body].concat(), 8, AugmentationScan::All).unwrap_err();
             bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, cie_error(error)).kind()
         };
         assert_eq!(category(&[2, 0]), bald_error_core::ErrorKind::UnsupportedFeature);
@@ -890,7 +889,7 @@ mod tests {
     fn cie_augmentation_cannot_consume_instructions() {
         let mut cie = vec![0; 8];
         cie.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x7f, 16, 0, DW_EH_PE_PCREL]);
-        let error = parse_cie_fde_enc(&cie, 8).unwrap_err();
+        let error = fde_encoding(&cie, 8, AugmentationScan::All).unwrap_err();
         assert!(error.to_string().contains("truncated"), "{error}");
     }
 }

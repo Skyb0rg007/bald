@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-input-file-name.workspace = true
+bald-input-origin.workspace = true
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

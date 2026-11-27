@@ -5,8 +5,8 @@ name = "bald-elf-incr-cet-state"
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-relink-state-map = { path = "../bald-relink-state-map" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-relink-state-map.workspace = true
+bald-relink-reuse.workspace = true
 [dev-dependencies]
 bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
 bald-env = { path = "../bald-env" }

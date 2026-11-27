@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-definition-types = { path = "../bald-pe-definition-types" }
+bald-pe-definition-types.workspace = true
 memchr.workspace = true
 anyhow.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-pe-definition = { path = "../bald-pe-definition" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
-bald-args-spelling = { path = "../bald-args-spelling" }
+bald-coff.workspace = true
+bald-pe-definition.workspace = true
+bald-pe-export-request.workspace = true
+bald-args-spelling.workspace = true
 
 [lints]
 workspace = true

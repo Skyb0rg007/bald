@@ -7,29 +7,29 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-input-file-name.workspace = true
+bald-input-cache-state.workspace = true
+bald-relink-reuse.workspace = true
 serde_json = "1"
-bald-ar = { path = "../bald-ar" }
-bald-archive-extract = { path = "../bald-archive-extract" }
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-load-types = { path = "../bald-macho-load-types" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-ar.workspace = true
+bald-archive-extract.workspace = true
+bald-archive-providers.workspace = true
+bald-input-archive.workspace = true
+bald-input-load.workspace = true
+bald-input-storage.workspace = true
+bald-llvm-lto.workspace = true
+bald-macho-input.workspace = true
+bald-macho-load-types.workspace = true
+bald-macho-names.workspace = true
+bald-performance-policy.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-diagnostics.workspace = true
 
-bald-macho-read = { path = "../bald-macho-read" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-macho-read.workspace = true
+bald-macho-types.workspace = true
 
 [lints]
 workspace = true

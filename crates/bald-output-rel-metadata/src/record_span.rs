@@ -1,6 +1,6 @@
 //! The last record of an input's `.eh_frame`, found without decoding every
 //! record, for folding the padding that follows it into its length.
-use bald_eh_frame_read::{Entry, Error, Format, records_in};
+use bald_eh_frame_read::{Endian, Entry, Error, Format, records};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RecordSpan {
@@ -53,7 +53,7 @@ pub(crate) fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordS
         }
         // One checked step past whatever the fast scan stopped at.
         let base = bytes.len() - tail.len();
-        let next = match records_in(tail, big).next() {
+        let next = match records(tail, if big { Endian::Big } else { Endian::Little }).next() {
             Some(Ok(Entry::Record(record))) => {
                 last = Some(RecordSpan {
                     offset: base + record.offset(),
@@ -74,7 +74,7 @@ pub(crate) fn last_record_span(bytes: &[u8], big: bool) -> Result<Option<RecordS
 /// the failing record framed, so a full scan fails at the same record.
 #[cold]
 fn section_error(bytes: &[u8], big: bool, local: Error) -> Error {
-    records_in(bytes, big).find_map(Result::err).unwrap_or(local)
+    records(bytes, if big { Endian::Big } else { Endian::Little }).find_map(Result::err).unwrap_or(local)
 }
 
 #[cfg(test)]
@@ -100,7 +100,7 @@ mod tests {
             stream.extend_from_slice(&[0; 7]);
             let expected = |bytes: &[u8]| -> Result<Option<RecordSpan>, Error> {
                 let mut last = None;
-                for entry in records_in(bytes, big) {
+                for entry in records(bytes, if big { Endian::Big } else { Endian::Little }) {
                     if let Entry::Record(r) = entry? {
                         last = Some(RecordSpan { offset: r.offset(), end: r.end(), format: r.format() });
                     }

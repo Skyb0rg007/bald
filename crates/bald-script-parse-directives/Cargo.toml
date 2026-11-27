@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-parse-policy = { path = "../bald-script-parse-policy" }
-bald-script-clause-policy = { path = "../bald-script-clause-policy" }
-bald-script-types = { path = "../bald-script-types" }
-bald-script-name = { path = "../bald-script-name" }
-bald-script-targets = { path = "../bald-script-targets" }
-bald-script-operators = { path = "../bald-script-operators" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-parse-expr = { path = "../bald-script-parse-expr" }
-bald-script-parse-state = { path = "../bald-script-parse-state" }
-bald-script-decls = { path = "../bald-script-decls" }
+bald-script-parse-policy.workspace = true
+bald-script-clause-policy.workspace = true
+bald-script-types.workspace = true
+bald-script-name.workspace = true
+bald-script-targets.workspace = true
+bald-script-operators.workspace = true
+bald-script-expr.workspace = true
+bald-script-parse-expr.workspace = true
+bald-script-parse-state.workspace = true
+bald-script-decls.workspace = true
 
 [lints]
 workspace = true

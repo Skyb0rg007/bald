@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
+bald-rustc-unit-name.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -23,4 +23,4 @@ harness = false
 workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-bald-x86-features = { path = "../bald-x86-features" }
+bald-x86-features.workspace = true

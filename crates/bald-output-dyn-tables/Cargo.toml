@@ -7,29 +7,29 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-args-elf-formats = { path = "../bald-args-elf-formats" }
-bald-android-relocs = { path = "../bald-android-relocs" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-aarch64-pauth.workspace = true
+bald-address-domains.workspace = true
+bald-args-elf-formats.workspace = true
+bald-android-relocs.workspace = true
+bald-binary-write.workspace = true
+bald-elf-ppc64.workspace = true
+bald-elf-ppc32.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-error = { path = "../bald-error" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-output-plt = { path = "../bald-output-plt" }
-bald-output-plt-ppc64 = { path = "../bald-output-plt-ppc64" }
-bald-x86-retpoline = { path = "../bald-x86-retpoline" }
+bald-aarch64-encoding.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-error.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-types.workspace = true
+bald-output-plt.workspace = true
+bald-output-plt-ppc64.workspace = true
+bald-x86-retpoline.workspace = true
 
-bald-tlsdesc-types = { path = "../bald-tlsdesc-types" }
+bald-tlsdesc-types.workspace = true
 
 [lints]
 workspace = true

@@ -2,6 +2,7 @@
 //! referenced globals and unwind streams, written to a [`Sink`].
 
 use anyhow::Result;
+use bald_eh_frame_read::Endian;
 use bald_elf_abi::Sym;
 use bald_elf_types::STT_SECTION;
 use bald_gc_edges::{GcEdge, MergeOffset};
@@ -166,7 +167,7 @@ pub fn scan_section<S: Sink>(obj: &ObjectFile<'_>, si: usize, sink: &mut S) -> R
         };
         let mut cursor = 0usize;
         let mut cie_personalities: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
-        for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
+        for entry in bald_eh_frame_read::records(data, if obj.big_endian { Endian::Big } else { Endian::Little }) {
             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                 break;
             };

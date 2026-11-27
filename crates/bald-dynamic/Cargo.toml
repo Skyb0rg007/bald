@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-gnu-property-metadata = { path = "../bald-gnu-property-metadata" }
-bald-input-policy = { path = "../bald-input-policy" }
+bald-gnu-property-metadata.workspace = true
+bald-input-policy.workspace = true
 anyhow.workspace = true
 memchr.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rustc-hash.workspace = true
 bytemuck.workspace = true
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-name = { path = "../bald-input-name" }
-bald-dso-gnu-hash = { path = "../bald-dso-gnu-hash" }
-bald-dso-definitions = { path = "../bald-dso-definitions" }
+bald-aarch64-encoding.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-storage.workspace = true
+bald-input-name.workspace = true
+bald-dso-gnu-hash.workspace = true
+bald-dso-definitions.workspace = true
 
 [lints]
 workspace = true

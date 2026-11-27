@@ -7,35 +7,35 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wrap-rename = { path = "../bald-wrap-rename" }
-bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
-bald-resolve-script-opening = { path = "../bald-resolve-script-opening" }
-bald-error = { path = "../bald-error" }
-bald-resolve-load-order = { path = "../bald-resolve-load-order" }
-bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
-bald-resolve-extract-expressions = { path = "../bald-resolve-extract-expressions" }
-bald-script-name = { path = "../bald-script-name" }
+bald-wrap-rename.workspace = true
+bald-resolve-extract-seed-inputs.workspace = true
+bald-resolve-script-opening.workspace = true
+bald-error.workspace = true
+bald-resolve-load-order.workspace = true
+bald-resolve-extract-shadows.workspace = true
+bald-resolve-extract-expressions.workspace = true
+bald-script-name.workspace = true
 rustc-hash.workspace = true
-bald-resolve-extract-worklist = { path = "../bald-resolve-extract-worklist" }
-bald-resolve-queries = { path = "../bald-resolve-queries" }
-bald-resolve-extract-members = { path = "../bald-resolve-extract-members" }
-bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
-bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
-bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
-bald-resolve-group-libraries = { path = "../bald-resolve-group-libraries" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-extract-wrap = { path = "../bald-resolve-extract-wrap" }
+bald-resolve-extract-worklist.workspace = true
+bald-resolve-queries.workspace = true
+bald-resolve-extract-members.workspace = true
+bald-resolve-extract-chosen.workspace = true
+bald-resolve-extract-drain.workspace = true
+bald-resolve-extract-seeds.workspace = true
+bald-resolve-extract-demand.workspace = true
+bald-resolve-group-libraries.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-extract-wrap.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
-bald-input-materialize = { path = "../bald-input-materialize" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
+bald-input-materialize.workspace = true
+bald-input-storage.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-performance-policy.workspace = true
+bald-resolve-extract-queue.workspace = true
 
 [lints]
 workspace = true

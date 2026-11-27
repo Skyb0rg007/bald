@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-elf-frontend = { path = "../bald-elf-frontend" }
-bald-macho-frontend = { path = "../bald-macho-frontend" }
-bald-pe-frontend = { path = "../bald-pe-frontend" }
-bald-input-format = { path = "../bald-input-format" }
-bald-native-types = { path = "../bald-native-types" }
-bald-native-runtime = { path = "../bald-native-runtime" }
+bald-error-core.workspace = true
+bald-args-spelling.workspace = true
+bald-elf-frontend.workspace = true
+bald-macho-frontend.workspace = true
+bald-pe-frontend.workspace = true
+bald-input-format.workspace = true
+bald-native-types.workspace = true
+bald-native-runtime.workspace = true
 
 [lints]
 workspace = true

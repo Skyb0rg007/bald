@@ -8,21 +8,21 @@ edition.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-reloc-scan-loop = { path = "../bald-reloc-scan-loop" }
+bald-resolve-types.workspace = true
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-elf-abi.workspace = true
+bald-reloc-scan-loop.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-reloc-scan-tls-rescan = { path = "../bald-reloc-scan-tls-rescan" }
-bald-elf-i386 = { path = "../bald-elf-i386" }
-bald-i386-tls = { path = "../bald-i386-tls" }
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-input-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-types.workspace = true
+bald-reloc-scan.workspace = true
+bald-reloc-scan-tls-rescan.workspace = true
+bald-elf-i386.workspace = true
+bald-i386-tls.workspace = true
 
 [lints]
 workspace = true

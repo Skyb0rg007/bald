@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+bald-aarch64-encoding.workspace = true
 rayon.workspace = true
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-got-types = { path = "../bald-got-types" }
-bald-output-plt-ppc64 = { path = "../bald-output-plt-ppc64" }
-bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-segments = { path = "../bald-layout-segments" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-elf-ppc64.workspace = true
+bald-got-types.workspace = true
+bald-output-plt-ppc64.workspace = true
+bald-aarch64-errata-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-arm.workspace = true
+bald-elf-types.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-parallel-write.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-segments.workspace = true
+bald-layout-types.workspace = true
 
 [lints]
 workspace = true

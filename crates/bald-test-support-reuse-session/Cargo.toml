@@ -8,10 +8,10 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-env.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-storage.workspace = true
+bald-relink-reuse.workspace = true
 
 [lints]
 workspace = true

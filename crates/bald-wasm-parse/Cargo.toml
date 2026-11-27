@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-archive = { path = "../bald-input-archive" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-input-relocs = { path = "../bald-wasm-input-relocs" }
-bald-wasm-types = { path = "../bald-wasm-types" }
-bald-wasm-code-relocs = { path = "../bald-wasm-code-relocs" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-input-archive.workspace = true
+bald-wasm-value-types.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-input-relocs.workspace = true
+bald-wasm-types.workspace = true
+bald-wasm-code-relocs.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-options.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
-bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
+bald-wasm-const-expr.workspace = true
 
 [lints]
 workspace = true

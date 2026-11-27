@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-veneer-pads = { path = "../bald-veneer-pads" }
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-veneer-pads.workspace = true
 
 [lints]
 workspace = true

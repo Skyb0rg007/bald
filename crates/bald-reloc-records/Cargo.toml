@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-abi.workspace = true
 
 [dev-dependencies]
 bytemuck.workspace = true

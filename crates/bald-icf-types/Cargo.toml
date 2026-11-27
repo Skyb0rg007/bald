@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
+bald-reloc-records.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

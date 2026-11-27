@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-merge-radix = { path = "../bald-merge-radix" }
+bald-error.workspace = true
+bald-resolve-types.workspace = true
+bald-output-apply-routing.workspace = true
+bald-elf-types.workspace = true
+bald-address-domains.workspace = true
+bald-output-section-bits.workspace = true
+bald-merge-radix.workspace = true
 anyhow.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-output-apply-types.workspace = true
 
 [lints]
 workspace = true

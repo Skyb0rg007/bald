@@ -7,24 +7,24 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-note = { path = "../bald-input-note" }
-bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
-bald-elf-drift = { path = "../bald-elf-drift" }
-bald-input-elf32 = { path = "../bald-input-elf32" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-ar = { path = "../bald-ar" }
-bald-elf-archive-units = { path = "../bald-elf-archive-units" }
-bald-elf-image-headers = { path = "../bald-elf-image-headers" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
-bald-input-cache-check = { path = "../bald-input-cache-check" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-name = { path = "../bald-input-name" }
+bald-input-note.workspace = true
+bald-input-patch-bytes.workspace = true
+bald-elf-drift.workspace = true
+bald-input-elf32.workspace = true
+bald-input-cache-fingerprint.workspace = true
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
+bald-ar.workspace = true
+bald-elf-archive-units.workspace = true
+bald-elf-image-headers.workspace = true
+bald-elf-types.workspace = true
+bald-rustc-unit-name.workspace = true
+bald-input-cache-check.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-patch.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-name.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
 

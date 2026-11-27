@@ -7,8 +7,8 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-elf.workspace = true
+bald-elf-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
+bald-input-cache-notes.workspace = true
 rayon.workspace = true
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-extract-types.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-output-io = { path = "../bald-output-io" }
+bald-args-diagnostics.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-input-origin.workspace = true
+bald-input-file-name.workspace = true
+bald-output-io.workspace = true
 rustc-hash.workspace = true
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

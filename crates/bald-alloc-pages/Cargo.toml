@@ -9,7 +9,7 @@ edition.workspace = true
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]
-bald-env = { path = "../bald-env" }
+bald-env.workspace = true
 windows-sys = { version = "0.61.2", features = [
     "Win32_System_Memory",
     "Win32_System_SystemServices",
@@ -23,4 +23,4 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
-bald-memory-advice = { path = "../bald-memory-advice" }
+bald-memory-advice.workspace = true

@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-script-types = { path = "../bald-script-types" }
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-error.workspace = true
+bald-script-types.workspace = true
+bald-input-file-name.workspace = true
 anyhow.workspace = true
-bald-args-common = { path = "../bald-args-common" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-rank = { path = "../bald-input-rank" }
-bald-input-script = { path = "../bald-input-script" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-dedup = { path = "../bald-input-dedup" }
+bald-args-common.workspace = true
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
+bald-input-rank.workspace = true
+bald-input-script.workspace = true
+bald-input-load.workspace = true
+bald-input-dedup.workspace = true
 
 [lints]
 workspace = true

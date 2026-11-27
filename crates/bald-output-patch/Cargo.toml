@@ -7,32 +7,32 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-build-id-ledger = { path = "../bald-build-id-ledger" }
-bald-output-patch-windows = { path = "../bald-output-patch-windows" }
-bald-layout-mbind = { path = "../bald-layout-mbind" }
-bald-output-bytes = { path = "../bald-output-bytes" }
-bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
-bald-range-index = { path = "../bald-range-index" }
-bald-layout-records = { path = "../bald-layout-records" }
-bald-elf-byteorder = { path = "../bald-elf-byteorder" }
-bald-elf-code-fill = { path = "../bald-elf-code-fill" }
-bald-arm-exidx = { path = "../bald-arm-exidx" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-build-id-ledger.workspace = true
+bald-output-patch-windows.workspace = true
+bald-layout-mbind.workspace = true
+bald-output-bytes.workspace = true
+bald-input-patch-bytes.workspace = true
+bald-range-index.workspace = true
+bald-layout-records.workspace = true
+bald-elf-byteorder.workspace = true
+bald-elf-code-fill.workspace = true
+bald-arm-exidx.workspace = true
+bald-elf-arm.workspace = true
+bald-layout-placement.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-error = { path = "../bald-error" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-output-patch-validate = { path = "../bald-output-patch-validate" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-digest = { path = "../bald-output-digest" }
-bald-sha256 = { path = "../bald-sha256" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-error.workspace = true
+bald-input-cache-patch.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-types.workspace = true
+bald-output-patch-validate.workspace = true
+bald-output-io.workspace = true
+bald-output-digest.workspace = true
+bald-sha256.workspace = true
 
 [dev-dependencies]
 bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
@@ -49,4 +49,4 @@ name = "preview"
 harness = false
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-bald-output-patch-write = { path = "../bald-output-patch-write" }
+bald-output-patch-write.workspace = true

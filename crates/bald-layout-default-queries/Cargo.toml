@@ -8,17 +8,17 @@ description.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
-bald-address-domains = { path = "../bald-address-domains" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-defaults = { path = "../bald-layout-script-defaults" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-gnu-section-policy = { path = "../bald-gnu-section-policy" }
-bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-address-domains.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-defaults.workspace = true
+bald-args-elf.workspace = true
+bald-elf-types.workspace = true
+bald-gnu-section-policy.workspace = true
+bald-layout-insert-contract.workspace = true
+bald-layout-script-types.workspace = true
+bald-output-section-bits.workspace = true
+bald-script-expr.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

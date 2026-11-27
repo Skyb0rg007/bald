@@ -82,11 +82,11 @@ pub fn order(
         }) {
             let data = object.section_bytes(section);
             ensure!(data.len().is_multiple_of(16), "{}: malformed Mach-O call-graph profile", object.name);
+            ensure!(sizes.len() + data.len() / 8 <= u32::MAX as usize, "Mach-O call graph has too many nodes");
             for record in data.as_chunks::<16>().0 {
                 let from = target(u32::from_le_bytes(record[..4].try_into().unwrap()))?;
                 let to = target(u32::from_le_bytes(record[4..8].try_into().unwrap()))?;
                 if let (Some(from), Some(to)) = (from, to) {
-                    ensure!(sizes.len() <= u32::MAX as usize - 2, "Mach-O call graph has too many nodes");
                     let mut node = |atom: AtomId| {
                         *nodes[atom.object().index()][atom.section().index()].get_or_insert_with(|| {
                             let id = NodeId::new(sizes.len() as u32);
@@ -113,7 +113,7 @@ pub fn order(
             });
             combined[at].weight = combined[at].weight.saturating_add(edge.weight);
         }
-        bald_call_graph_sort::sort_with_size(&sizes, &combined, max_cluster_size)
+        bald_call_graph_sort::c3::sort_with_max_cluster_size(&sizes, &combined, max_cluster_size)
     });
     let mut ranked = vec![false; if order.len() == visit.len() - prefix { 0 } else { sizes.len() }];
     let fallback = if ranked.is_empty() {

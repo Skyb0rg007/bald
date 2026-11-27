@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-section-renames = { path = "../bald-macho-section-renames" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-section-renames.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
 rustc-hash.workspace = true
 
 [lints]

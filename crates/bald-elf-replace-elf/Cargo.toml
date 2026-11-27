@@ -8,9 +8,9 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-crel = { path = "../bald-elf-crel" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-crel.workspace = true
 memchr.workspace = true
 
 [lints]

@@ -9,19 +9,19 @@ edition.workspace = true
 [dependencies]
 rayon.workspace = true
 bstr.workspace = true
-bald-pe-auto-export = { path = "../bald-pe-auto-export" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-icf-candidates = { path = "../bald-pe-icf-candidates" }
-bald-pe-icf-refine = { path = "../bald-pe-icf-refine" }
-bald-pe-icf-targets = { path = "../bald-pe-icf-targets" }
-bald-pe-section-gc = { path = "../bald-pe-section-gc" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-pe-auto-export.workspace = true
+bald-relink-reuse.workspace = true
+bald-pe-export-request.workspace = true
+bald-binary-read.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-icf-candidates.workspace = true
+bald-pe-icf-refine.workspace = true
+bald-pe-icf-targets.workspace = true
+bald-pe-section-gc.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-types.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 

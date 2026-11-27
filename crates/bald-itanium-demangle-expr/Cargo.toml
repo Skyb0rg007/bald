@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-stack-work = { path = "../bald-stack-work" }
-bald-itanium-demangle-ast = { path = "../bald-itanium-demangle-ast" }
-bald-itanium-demangle-modern = { path = "../bald-itanium-demangle-modern" }
-bald-itanium-demangle-parse = { path = "../bald-itanium-demangle-parse" }
+bald-stack-work.workspace = true
+bald-itanium-demangle-ast.workspace = true
+bald-itanium-demangle-modern.workspace = true
+bald-itanium-demangle-parse.workspace = true
 
 [lints]
 workspace = true

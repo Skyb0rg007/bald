@@ -9,12 +9,12 @@ edition.workspace = true
 [dependencies]
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-byte-search = { path = "../bald-byte-search" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-types = { path = "../bald-input-types" }
-bald-name-routes = { path = "../bald-name-routes" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-script-name = { path = "../bald-script-name" }
+bald-byte-search.workspace = true
+bald-dynamic.workspace = true
+bald-input-types.workspace = true
+bald-name-routes.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-script-name.workspace = true
 
 [lints]
 workspace = true

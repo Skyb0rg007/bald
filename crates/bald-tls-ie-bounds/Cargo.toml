@@ -7,10 +7,10 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-got-types = { path = "../bald-got-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-elf-types.workspace = true
+bald-got-types.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

@@ -7,9 +7,9 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-input-note = { path = "../bald-input-note" }
-bald-ar = { path = "../bald-ar" }
-bald-input-name = { path = "../bald-input-name" }
+bald-input-note.workspace = true
+bald-ar.workspace = true
+bald-input-name.workspace = true
 rustc-hash.workspace = true
 
 [lints]

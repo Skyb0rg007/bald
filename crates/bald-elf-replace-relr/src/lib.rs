@@ -98,7 +98,7 @@ pub fn rewrite(
     }
     places.sort_unstable();
     places.dedup();
-    let words = bald_elf_relr::encode_relr_words(&mut places, 8);
+    let words = bald_elf_relr::encode(&mut places, bald_elf_relr::WordSize::Eight);
     let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
     let size = bytes.len() as u64;
     if size > state.relr.capacity {
@@ -126,7 +126,7 @@ mod tests {
         let mut places: Vec<u64> = vec![0x1000, 0x1008, 0x1018, 0x1200, 0x1208, 0x3000, 0x3002, 0x9ff8];
         places.extend((0..200).map(|n| 0x2_0000 + 16 * n));
         places.sort_unstable();
-        let words = bald_elf_relr::encode_relr_words(&mut places.clone(), 8);
+        let words = bald_elf_relr::encode(&mut places.clone(), bald_elf_relr::WordSize::Eight);
         let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         assert_eq!(decode(&bytes), Some(places));
         // A bitmap with no address before it, and a ragged table.

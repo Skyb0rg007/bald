@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace = { path = "../bald-elf-replace" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-elf-replace.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-types.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-fingerprint.workspace = true
 
 [lints]
 workspace = true

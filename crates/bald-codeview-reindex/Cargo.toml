@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-codeview-types = { path = "../bald-codeview-types" }
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-codeview-types.workspace = true
+bald-pdb-model.workspace = true
 anyhow.workspace = true
 
 [dev-dependencies]

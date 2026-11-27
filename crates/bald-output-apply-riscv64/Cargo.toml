@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
-bald-got-types = { path = "../bald-got-types" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
-bald-elf-byteorder = { path = "../bald-elf-byteorder" }
-bald-riscv-encoding = { path = "../bald-riscv-encoding" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-reloc-scan.workspace = true
+bald-output-debug-relocs.workspace = true
+bald-got-types.workspace = true
+bald-output-apply-routing.workspace = true
+bald-output-apply-util.workspace = true
+bald-elf-byteorder.workspace = true
+bald-riscv-encoding.workspace = true
+bald-binary-write.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-reloc = { path = "../bald-reloc" }
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-reloc.workspace = true
+bald-ragged-table.workspace = true
 
 [lints]
 workspace = true

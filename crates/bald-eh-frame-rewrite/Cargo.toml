@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 
 [lints]
 workspace = true

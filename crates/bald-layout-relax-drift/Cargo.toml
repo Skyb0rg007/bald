@@ -8,16 +8,16 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-riscv-encoding = { path = "../bald-riscv-encoding" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-riscv-encoding.workspace = true
+bald-elf-loongarch.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-address-domains.workspace = true
+bald-output-section-bits.workspace = true
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-types.workspace = true
 
 [lints]
 workspace = true

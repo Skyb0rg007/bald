@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-gnu-property-metadata = { path = "../bald-gnu-property-metadata" }
+bald-gnu-property-metadata.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
-bald-layout-records = { path = "../bald-layout-records" }
+bald-aarch64-encoding.workspace = true
+bald-args-diagnostics.workspace = true
+bald-args-elf.workspace = true
+bald-binary-read.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-attrs.workspace = true
+bald-layout-records.workspace = true
 
 [lints]
 workspace = true

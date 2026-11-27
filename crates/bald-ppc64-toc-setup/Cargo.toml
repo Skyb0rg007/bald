@@ -8,8 +8,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-reloc-records = { path = "../bald-reloc-records" }
+bald-elf-ppc64.workspace = true
+bald-reloc-records.workspace = true
 
 [lints]
 workspace = true

@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace = { path = "../bald-elf-replace" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
-bald-elf-replace-old = { path = "../bald-elf-replace-old" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
+bald-elf-replace.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-inputs.workspace = true
+bald-elf-replace-old.workspace = true
+bald-elf-types.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

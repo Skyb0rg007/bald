@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
-bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
-bald-elf-image-headers = { path = "../bald-elf-image-headers" }
-bald-code-rewrite = { path = "../bald-code-rewrite" }
+bald-elf64-view.workspace = true
+bald-aarch64-pauth.workspace = true
+bald-input-patch-relocs.workspace = true
+bald-elf-image-headers.workspace = true
+bald-code-rewrite.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-input-patch-spans = { path = "../bald-input-patch-spans" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-cache-patch.workspace = true
+bald-input-patch-spans.workspace = true
+bald-layout-types.workspace = true
 
 [lints]
 workspace = true

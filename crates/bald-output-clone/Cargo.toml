@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 memmap2.workspace = true
-bald-output-stage = { path = "../bald-output-stage" }
+bald-output-stage.workspace = true
 libc.workspace = true
 rayon.workspace = true
 
@@ -19,4 +19,4 @@ tempfile.workspace = true
 workspace = true
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-bald-output-patch-write = { path = "../bald-output-patch-write" }
+bald-output-patch-write.workspace = true

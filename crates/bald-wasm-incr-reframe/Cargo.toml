@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-room = { path = "../bald-wasm-room" }
-bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
+bald-wasm-room.workspace = true
+bald-wasm-incr-state.workspace = true
 anyhow.workspace = true
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-types = { path = "../bald-wasm-types" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
-bald-wasm-emit = { path = "../bald-wasm-emit" }
+bald-wasm-binary.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-types.workspace = true
+bald-wasm-value-types.workspace = true
+bald-wasm-emit.workspace = true
 
 [lints]
 workspace = true

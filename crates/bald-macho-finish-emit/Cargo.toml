@@ -7,30 +7,30 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-write-inputs = { path = "../bald-macho-write-inputs" }
-bald-macho-read = { path = "../bald-macho-read" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-execution = { path = "../bald-execution" }
-bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
-bald-sha256 = { path = "../bald-sha256" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-arithmetic = { path = "../bald-arithmetic" }
+bald-error.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-write-inputs.workspace = true
+bald-macho-read.workspace = true
+bald-symbol-pattern.workspace = true
+bald-execution.workspace = true
+bald-macho-link-synthetics.workspace = true
+bald-sha256.workspace = true
+bald-macho-dylib.workspace = true
+bald-arithmetic.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-commands = { path = "../bald-macho-commands" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-finish-dyld = { path = "../bald-macho-finish-dyld" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-linkedit = { path = "../bald-macho-linkedit" }
-bald-macho-map = { path = "../bald-macho-map" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-sign = { path = "../bald-macho-sign" }
-bald-macho-write = { path = "../bald-macho-write" }
+bald-macho-types.workspace = true
+bald-macho-commands.workspace = true
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-finish-dyld.workspace = true
+bald-macho-input.workspace = true
+bald-macho-linkedit.workspace = true
+bald-macho-map.workspace = true
+bald-macho-names.workspace = true
+bald-macho-sign.workspace = true
+bald-macho-write.workspace = true
 memchr.workspace = true
 rayon.workspace = true
 

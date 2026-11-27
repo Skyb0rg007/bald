@@ -7,52 +7,52 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-coff-directive-option = { path = "../bald-coff-directive-option" }
-bald-pe-script-synthetic = { path = "../bald-pe-script-synthetic" }
-bald-pe-write-image = { path = "../bald-pe-write-image" }
-bald-pe-script-placement = { path = "../bald-pe-script-placement" }
+bald-error.workspace = true
+bald-coff-directive-option.workspace = true
+bald-pe-script-synthetic.workspace = true
+bald-pe-write-image.workspace = true
+bald-pe-script-placement.workspace = true
 
-bald-pe-guid-policy = { path = "../bald-pe-guid-policy" }
-bald-pe-debug-layout = { path = "../bald-pe-debug-layout" }
-bald-pe-auto-export = { path = "../bald-pe-auto-export" }
-bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
-bald-pe-incr-pseudo-record = { path = "../bald-pe-incr-pseudo-record" }
-bald-execution = { path = "../bald-execution" }
-bald-pe-unresolved = { path = "../bald-pe-unresolved" }
-bald-pe-security = { path = "../bald-pe-security" }
-bald-pe-incr-symbol-policy = { path = "../bald-pe-incr-symbol-policy" }
-bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
-bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }
-bald-pe-gnu-symbols = { path = "../bald-pe-gnu-symbols" }
-bald-pe-coff-symtab = { path = "../bald-pe-coff-symtab" }
+bald-pe-guid-policy.workspace = true
+bald-pe-debug-layout.workspace = true
+bald-pe-auto-export.workspace = true
+bald-pe-incr-record-types.workspace = true
+bald-pe-incr-pseudo-record.workspace = true
+bald-execution.workspace = true
+bald-pe-unresolved.workspace = true
+bald-pe-security.workspace = true
+bald-pe-incr-symbol-policy.workspace = true
+bald-pe-incr-refs.workspace = true
+bald-pe-directory-merge.workspace = true
+bald-pe-gnu-symbols.workspace = true
+bald-pe-coff-symtab.workspace = true
 rustc-hash.workspace = true
-bald-pe-incr-reserve = { path = "../bald-pe-incr-reserve" }
-bald-pe-incr-record = { path = "../bald-pe-incr-record" }
-bald-pe-incr-ordered-merges = { path = "../bald-pe-incr-ordered-merges" }
-bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-pe-section-discovery = { path = "../bald-pe-section-discovery" }
-bald-pe-section-plan = { path = "../bald-pe-section-plan" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pdb-model = { path = "../bald-pdb-model" }
-bald-pe-incremental = { path = "../bald-pe-incremental" }
-bald-pe-image-relocations = { path = "../bald-pe-image-relocations" }
-bald-pe-local-imports = { path = "../bald-pe-local-imports" }
-bald-pe-image-metadata = { path = "../bald-pe-image-metadata" }
-bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+bald-pe-incr-reserve.workspace = true
+bald-pe-incr-record.workspace = true
+bald-pe-incr-ordered-merges.workspace = true
+bald-pe-incr-state.workspace = true
+bald-pe-section-discovery.workspace = true
+bald-pe-section-plan.workspace = true
+bald-coff-types.workspace = true
+bald-pdb-model.workspace = true
+bald-pe-incremental.workspace = true
+bald-pe-image-relocations.workspace = true
+bald-pe-local-imports.workspace = true
+bald-pe-image-metadata.workspace = true
+bald-pe-image-layout.workspace = true
 anyhow.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-map = { path = "../bald-pe-map" }
-bald-pe-pdb = { path = "../bald-pe-pdb" }
-bald-pe-write-headers = { path = "../bald-pe-write-headers" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-map.workspace = true
+bald-pe-pdb.workspace = true
+bald-pe-write-headers.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-types.workspace = true
 rayon.workspace = true
-bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
-bald-pe-write-exports = { path = "../bald-pe-write-exports" }
-bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
-bald-timing = { path = "../bald-timing" }
+bald-pe-write-prepare.workspace = true
+bald-pe-write-exports.workspace = true
+bald-pe-write-reloc.workspace = true
+bald-timing.workspace = true
 
 [lints]
 workspace = true

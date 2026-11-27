@@ -7,79 +7,79 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-elf-map = { path = "../bald-elf-map" }
-bald-symbol-insertion = { path = "../bald-symbol-insertion" }
-bald-elf-provide-facts = { path = "../bald-elf-provide-facts" }
-bald-elf-needed = { path = "../bald-elf-needed" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-script-wrap = { path = "../bald-script-wrap" }
-bald-input-script = { path = "../bald-input-script" }
-bald-elf-header-symbols = { path = "../bald-elf-header-symbols" }
-bald-elf-partial-align = { path = "../bald-elf-partial-align" }
-bald-script-object-values = { path = "../bald-script-object-values" }
-bald-layout-script-output = { path = "../bald-layout-script-output" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-elf-prepare = { path = "../bald-elf-prepare" }
-bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
-bald-elf-partial-policy = { path = "../bald-elf-partial-policy" }
-bald-script-page-types = { path = "../bald-script-page-types" }
-bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-elf-replan = { path = "../bald-elf-replan" }
+bald-input-parse.workspace = true
+bald-input-cache-state.workspace = true
+bald-elf-map.workspace = true
+bald-symbol-insertion.workspace = true
+bald-elf-provide-facts.workspace = true
+bald-elf-needed.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-script-wrap.workspace = true
+bald-input-script.workspace = true
+bald-elf-header-symbols.workspace = true
+bald-elf-partial-align.workspace = true
+bald-script-object-values.workspace = true
+bald-layout-script-output.workspace = true
+bald-layout-script-state.workspace = true
+bald-elf-prepare.workspace = true
+bald-elf-cross-refs.workspace = true
+bald-elf-partial-policy.workspace = true
+bald-script-page-types.workspace = true
+bald-output-rel-metadata.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-orphan-diagnostics.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-relink-reuse.workspace = true
+bald-elf-replan.workspace = true
 
-bald-args-elf-formats = { path = "../bald-args-elf-formats" }
-bald-join = { path = "../bald-join" }
-bald-layout-common-storage = { path = "../bald-layout-common-storage" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-relocatable = { path = "../bald-layout-script-relocatable" }
-bald-output-prepopulate = { path = "../bald-output-prepopulate" }
-bald-output-unmap = { path = "../bald-output-unmap" }
-bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-output-binary = { path = "../bald-output-binary" }
-bald-output-records = { path = "../bald-output-records" }
-bald-output-policy = { path = "../bald-output-policy" }
-bald-resolve-shards = { path = "../bald-resolve-shards" }
-bald-elf-common-policy = { path = "../bald-elf-common-policy" }
-bald-elf-finish-resolution = { path = "../bald-elf-finish-resolution" }
-bald-resolve-comdat = { path = "../bald-resolve-comdat" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-output-rel-compress = { path = "../bald-output-rel-compress" }
-bald-args-common = { path = "../bald-args-common" }
-bald-error = { path = "../bald-error" }
+bald-args-elf-formats.workspace = true
+bald-join.workspace = true
+bald-layout-common-storage.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-relocatable.workspace = true
+bald-output-prepopulate.workspace = true
+bald-output-unmap.workspace = true
+bald-output-gdb-inputs.workspace = true
+bald-layout-bin-names.workspace = true
+bald-output-binary.workspace = true
+bald-output-records.workspace = true
+bald-output-policy.workspace = true
+bald-resolve-shards.workspace = true
+bald-elf-common-policy.workspace = true
+bald-elf-finish-resolution.workspace = true
+bald-resolve-comdat.workspace = true
+bald-args-elf.workspace = true
+bald-output-rel-compress.workspace = true
+bald-args-common.workspace = true
+bald-error.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-diagnostics = { path = "../bald-elf-diagnostics" }
-bald-elf-driver-state = { path = "../bald-elf-driver-state" }
-bald-elf-memory = { path = "../bald-elf-memory" }
-bald-pool-topology = { path = "../bald-pool-topology" }
-bald-elf-link-options = { path = "../bald-elf-link-options" }
-bald-elf-post = { path = "../bald-elf-post" }
-bald-elf-section-edits = { path = "../bald-elf-section-edits" }
-bald-elf-reports = { path = "../bald-elf-reports" }
-bald-gc-pre = { path = "../bald-gc-pre" }
-bald-gnu-properties = { path = "../bald-gnu-properties" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-load = { path = "../bald-input-load" }
-bald-layout = { path = "../bald-layout" }
-bald-layout-build-options = { path = "../bald-layout-build-options" }
-bald-layout-bin = { path = "../bald-layout-bin" }
-bald-layout-options = { path = "../bald-layout-options" }
-bald-output = { path = "../bald-output" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-build = { path = "../bald-output-build" }
-bald-output-image-edits = { path = "../bald-output-image-edits" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-rel = { path = "../bald-output-rel" }
-bald-relative-report = { path = "../bald-relative-report" }
-bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-timing = { path = "../bald-timing" }
+bald-args-diagnostics.workspace = true
+bald-elf-types.workspace = true
+bald-elf-diagnostics.workspace = true
+bald-elf-driver-state.workspace = true
+bald-elf-memory.workspace = true
+bald-pool-topology.workspace = true
+bald-elf-link-options.workspace = true
+bald-elf-post.workspace = true
+bald-elf-section-edits.workspace = true
+bald-elf-reports.workspace = true
+bald-gc-pre.workspace = true
+bald-gnu-properties.workspace = true
+bald-input-types.workspace = true
+bald-input-load.workspace = true
+bald-layout.workspace = true
+bald-layout-build-options.workspace = true
+bald-layout-bin.workspace = true
+bald-layout-options.workspace = true
+bald-output.workspace = true
+bald-output-apply-types.workspace = true
+bald-output-build.workspace = true
+bald-output-image-edits.workspace = true
+bald-output-io.workspace = true
+bald-output-rel.workspace = true
+bald-relative-report.workspace = true
+bald-process-lifetime.workspace = true
+bald-timing.workspace = true
 rayon.workspace = true
 
 [lints]

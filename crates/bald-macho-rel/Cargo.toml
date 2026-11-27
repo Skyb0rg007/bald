@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-rel-debug = { path = "../bald-macho-rel-debug" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-macho-partial-reuse = { path = "../bald-macho-partial-reuse" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-macho-literal-fold = { path = "../bald-macho-literal-fold" }
+bald-macho-rel-debug.workspace = true
+bald-symbol-pattern.workspace = true
+bald-macho-partial-reuse.workspace = true
+bald-relink-reuse.workspace = true
+bald-macho-literal-fold.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rustc-hash.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-eh-prune = { path = "../bald-macho-eh-prune" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-rel-support = { path = "../bald-macho-rel-support" }
-bald-macho-rel-symbols = { path = "../bald-macho-rel-symbols" }
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-macho-types.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-eh-prune.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-core.workspace = true
+bald-macho-input.workspace = true
+bald-macho-rel-support.workspace = true
+bald-macho-rel-symbols.workspace = true
+bald-ragged-table.workspace = true
 
 [dev-dependencies]
 bald-test-support-lld = { path = "../bald-test-support-lld" }

@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dso-definitions = { path = "../bald-dso-definitions" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-dso-definitions.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

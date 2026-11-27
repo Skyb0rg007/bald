@@ -5,13 +5,13 @@ name = "bald-pe-incr-weak-users"
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-coff = { path = "../bald-coff" }
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
-bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-relink-frontier = { path = "../bald-relink-frontier" }
-bald-relink-state-map = { path = "../bald-relink-state-map" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-coff.workspace = true
+bald-cache-codec.workspace = true
+bald-pe-incr-refs.workspace = true
+bald-pe-incr-state.workspace = true
+bald-relink-frontier.workspace = true
+bald-relink-state-map.workspace = true
+bald-relink-reuse.workspace = true
 [dev-dependencies]
 bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
 bald-env = { path = "../bald-env" }

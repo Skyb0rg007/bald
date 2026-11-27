@@ -6,17 +6,17 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-arm.workspace = true
+bald-elf-abi.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
+bald-args-diagnostics.workspace = true
+bald-binary-read.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-script-types.workspace = true
+bald-resolve-types.workspace = true
+bald-reloc-records.workspace = true
 [lints]
 workspace = true

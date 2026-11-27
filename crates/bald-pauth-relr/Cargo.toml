@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
-bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
-bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
-bald-aarch64-pauth-got = { path = "../bald-aarch64-pauth-got" }
-bald-elf-relr = { path = "../bald-elf-relr" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-pauth-data = { path = "../bald-pauth-data" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-aarch64-auth-relr.workspace = true
+bald-aarch64-pauth.workspace = true
+bald-aarch64-pauth-got.workspace = true
+bald-elf-relr.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-pauth-data.workspace = true
+bald-resolve-types.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

@@ -7,52 +7,52 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
-bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
-bald-layout-gnu-got-exports = { path = "../bald-layout-gnu-got-exports" }
-bald-reloc-recovery-records = { path = "../bald-reloc-recovery-records" }
-bald-reloc-recovery = { path = "../bald-reloc-recovery" }
+bald-error-core.workspace = true
+bald-aarch64-memtag.workspace = true
+bald-elf-reserved-symbols.workspace = true
+bald-layout-gnu-got-exports.workspace = true
+bald-reloc-recovery-records.workspace = true
+bald-reloc-recovery.workspace = true
 
-bald-got-types = { path = "../bald-got-types" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-layout-version-checks = { path = "../bald-layout-version-checks" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-reloc-scan-i386 = { path = "../bald-reloc-scan-i386" }
-bald-reloc-scan-riscv64 = { path = "../bald-reloc-scan-riscv64" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
-bald-reloc-scan-x86-64 = { path = "../bald-reloc-scan-x86-64" }
-bald-reloc-scan-arm = { path = "../bald-reloc-scan-arm" }
-bald-reloc-scan-sh4 = { path = "../bald-reloc-scan-sh4" }
-bald-reloc-scan-loongarch64 = { path = "../bald-reloc-scan-loongarch64" }
-bald-reloc-scan-sparc64 = { path = "../bald-reloc-scan-sparc64" }
-bald-reloc-scan-s390x = { path = "../bald-reloc-scan-s390x" }
-bald-reloc-scan-m68k = { path = "../bald-reloc-scan-m68k" }
-bald-reloc-scan-aarch64 = { path = "../bald-reloc-scan-aarch64" }
-bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-error = { path = "../bald-error" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-got-types.workspace = true
+bald-args-diagnostics.workspace = true
+bald-layout-version-checks.workspace = true
+bald-input-origin.workspace = true
+bald-script-sections.workspace = true
+bald-reloc-scan-i386.workspace = true
+bald-reloc-scan-riscv64.workspace = true
+bald-elf-ppc64.workspace = true
+bald-reloc-scan-ppc32.workspace = true
+bald-reloc-scan-x86-64.workspace = true
+bald-reloc-scan-arm.workspace = true
+bald-reloc-scan-sh4.workspace = true
+bald-reloc-scan-loongarch64.workspace = true
+bald-reloc-scan-sparc64.workspace = true
+bald-reloc-scan-s390x.workspace = true
+bald-reloc-scan-m68k.workspace = true
+bald-reloc-scan-aarch64.workspace = true
+bald-reloc-scan-ppc64.workspace = true
+bald-layout-placement.workspace = true
+bald-error.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-reloc = { path = "../bald-reloc" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-version-script = { path = "../bald-version-script" }
+bald-args-elf.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-layout-types.workspace = true
+bald-performance-policy.workspace = true
+bald-reloc.workspace = true
+bald-reloc-scan.workspace = true
+bald-version-script.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
-bald-layout-script-flags = { path = "../bald-layout-script-flags" }
+bald-layout-script-flags.workspace = true
 
-bald-tls-ie-bounds = { path = "../bald-tls-ie-bounds" }
+bald-tls-ie-bounds.workspace = true
 
 [lints]
 workspace = true

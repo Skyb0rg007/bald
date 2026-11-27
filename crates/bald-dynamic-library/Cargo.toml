@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-execution = { path = "../bald-execution" }
+bald-error.workspace = true
+bald-execution.workspace = true
 anyhow = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

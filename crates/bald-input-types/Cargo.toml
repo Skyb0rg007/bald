@@ -7,24 +7,24 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-input-facts = { path = "../bald-input-facts" }
-bald-error = { path = "../bald-error" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-section-class = { path = "../bald-section-class" }
-bald-input-relocations = { path = "../bald-input-relocations" }
+bald-env.workspace = true
+bald-input-facts.workspace = true
+bald-error.workspace = true
+bald-binary-read.workspace = true
+bald-reloc-records.workspace = true
+bald-input-origin.workspace = true
+bald-parallel-write.workspace = true
+bald-section-class.workspace = true
+bald-input-relocations.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-script = { path = "../bald-input-script" }
-bald-input-storage = { path = "../bald-input-storage" }
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-name.workspace = true
+bald-input-script.workspace = true
+bald-input-storage.workspace = true
 
 [lints]
 workspace = true

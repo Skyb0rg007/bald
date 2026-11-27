@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-types = { path = "../bald-input-types" }
+bald-input-types.workspace = true
 rustc-hash.workspace = true
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-incr-live = { path = "../bald-macho-incr-live" }
-bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-incr-live.workspace = true
+bald-macho-incr-refs.workspace = true
+bald-macho-incr-state.workspace = true
+bald-macho-names.workspace = true
+bald-macho-patch-snapshot.workspace = true
+bald-macho-types.workspace = true
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-use bald_coff_directives::append;
+use bald_coff_directives::directives;
 use std::{borrow::Cow, hint::black_box, time::Instant};
 
 fn input(shape: &str, length: usize, count: usize) -> Vec<u8> {
@@ -58,17 +58,13 @@ fn main() {
     let length = fields[1].parse().unwrap();
     let count = fields[2].parse().unwrap();
     let input = input(fields[0], length, count);
-    let run = || {
-        let mut out = Vec::new();
-        append(black_box(&input), &mut out);
-        out
-    };
+    let run = || directives(black_box(&input)).collect::<Vec<_>>();
     let out = run();
     let count = out.len();
     let mut fingerprint = 0u64;
     let mut owned = 0usize;
-    for (name, value) in &out {
-        for field in std::iter::once(name).chain(value.iter()) {
+    for (name, value) in out.iter().cloned().map(bald_coff_directives::Directive::into_parts) {
+        for field in std::iter::once(&name).chain(value.iter()) {
             owned += usize::from(matches!(field, Cow::Owned(_)));
             fingerprint =
                 field.iter().fold(fingerprint, |hash, &byte| hash.wrapping_mul(31).wrapping_add(u64::from(byte)));

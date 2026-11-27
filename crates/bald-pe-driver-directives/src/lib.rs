@@ -15,11 +15,8 @@ pub fn validate(
         if gnu && !bald_coff_types::SyntheticObject::from_options(&object.name) {
             for bytes in object.raw_directives() {
                 let mut sources = Vec::new();
-                bald_coff_directives::append_sources(bytes, &mut sources);
-                for source in sources
-                    .iter()
-                    .filter(|source| !source.value().0.is_empty() && !bald_coff_directives::gnu_supported(source))
-                {
+                bald_coff_directive_sources::append_section(bytes, 0, &mut sources);
+                for source in sources.iter().filter(|source| !source.name().is_empty() && !source.gnu_supported()) {
                     // GNU ld quotes the option up to the next one, trailing
                     // blanks included; the section's NUL padding ends it.
                     let tail = source.raw_tail();

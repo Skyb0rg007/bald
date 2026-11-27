@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-lto-build-lib = { path = "../bald-lto-build-lib" }
+bald-lto-build-lib.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -8,9 +8,9 @@ edition.workspace = true
 [dependencies]
 twox-hash.workspace = true
 anyhow.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-dwarf-read = { path = "../bald-dwarf-read" }
-bald-error = { path = "../bald-error" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-binary-read.workspace = true
+bald-dwarf-read.workspace = true
+bald-error.workspace = true
+bald-relink-reuse.workspace = true
 [lints]
 workspace = true

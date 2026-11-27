@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-riscv-encoding = { path = "../bald-riscv-encoding" }
+bald-binary-read.workspace = true
+bald-binary-write.workspace = true
+bald-elf-replace-reloc.workspace = true
+bald-elf-types.workspace = true
+bald-riscv-encoding.workspace = true
 
 [lints]
 workspace = true

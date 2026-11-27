@@ -9,14 +9,14 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 rayon.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-policy = { path = "../bald-input-policy" }
-bald-input-relocations = { path = "../bald-input-relocations" }
-bald-input-types = { path = "../bald-input-types" }
-bald-section-class = { path = "../bald-section-class" }
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-input-name.workspace = true
+bald-input-policy.workspace = true
+bald-input-relocations.workspace = true
+bald-input-types.workspace = true
+bald-section-class.workspace = true
 
 [lints]
 workspace = true

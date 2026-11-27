@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-resolve-lazy-buffers = { path = "../bald-resolve-lazy-buffers" }
-bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
-bald-resolve-extract-members = { path = "../bald-resolve-extract-members" }
-bald-resolve-extract-waiting = { path = "../bald-resolve-extract-waiting" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-resolve-lazy-buffers.workspace = true
+bald-resolve-lazy-providers.workspace = true
+bald-resolve-extract-members.workspace = true
+bald-resolve-extract-waiting.workspace = true
+bald-resolve-extract-queue.workspace = true
+bald-resolve-scan-order.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-input-types.workspace = true
+bald-parallel-write.workspace = true
+bald-resolve-extract-chosen.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
 
 [lints]
 workspace = true

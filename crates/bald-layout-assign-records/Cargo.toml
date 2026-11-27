@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-byte-search = { path = "../bald-byte-search" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-got-types = { path = "../bald-got-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-assign-values = { path = "../bald-layout-assign-values" }
-bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-version-script = { path = "../bald-version-script" }
+bald-byte-search.workspace = true
+bald-input-storage.workspace = true
+bald-got-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-assign-values.workspace = true
+bald-layout-symbol-range.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-types.workspace = true
+bald-resolve-types.workspace = true
+bald-version-script.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

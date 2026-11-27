@@ -7,47 +7,47 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-gnu-got-exports = { path = "../bald-layout-gnu-got-exports" }
-bald-layout-dyn-strings = { path = "../bald-layout-dyn-strings" }
-bald-layout-dynamic-inputs = { path = "../bald-layout-dynamic-inputs" }
-bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
-bald-layout-import-flags = { path = "../bald-layout-import-flags" }
-bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
-bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
-bald-elf-error-policy = { path = "../bald-elf-error-policy" }
-bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
-bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
-bald-pauth-relr = { path = "../bald-pauth-relr" }
-bald-aarch64-pauth-got = { path = "../bald-aarch64-pauth-got" }
-bald-pauth-data = { path = "../bald-pauth-data" }
-bald-layout-dynamic-discard = { path = "../bald-layout-dynamic-discard" }
-bald-got-types = { path = "../bald-got-types" }
-bald-android-relocs = { path = "../bald-android-relocs" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-resolve-defsym = { path = "../bald-resolve-defsym" }
+bald-layout-gnu-got-exports.workspace = true
+bald-layout-dyn-strings.workspace = true
+bald-layout-dynamic-inputs.workspace = true
+bald-aarch64-memtag.workspace = true
+bald-layout-import-flags.workspace = true
+bald-layout-dyn-options.workspace = true
+bald-layout-dyn-claims.workspace = true
+bald-elf-error-policy.workspace = true
+bald-layout-dyn-version-nodes.workspace = true
+bald-aarch64-auth-relr.workspace = true
+bald-pauth-relr.workspace = true
+bald-aarch64-pauth-got.workspace = true
+bald-pauth-data.workspace = true
+bald-layout-dynamic-discard.workspace = true
+bald-got-types.workspace = true
+bald-android-relocs.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-dyn-inputs.workspace = true
+bald-resolve-types.workspace = true
+bald-resolve-defsym.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-hash = { path = "../bald-elf-hash" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-input-types = { path = "../bald-input-types" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-dyn-got = { path = "../bald-layout-dyn-got" }
-bald-layout-dyn-init = { path = "../bald-layout-dyn-init" }
-bald-layout-dyn-plt = { path = "../bald-layout-dyn-plt" }
-bald-layout-dyn-info = { path = "../bald-layout-dyn-info" }
-bald-layout-dyn-refs = { path = "../bald-layout-dyn-refs" }
-bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-reloc = { path = "../bald-reloc" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-elf-types.workspace = true
+bald-elf-hash.workspace = true
+bald-script-sections.workspace = true
+bald-args-elf.workspace = true
+bald-input-types.workspace = true
+bald-dynamic.workspace = true
+bald-layout-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-dyn-got.workspace = true
+bald-layout-dyn-init.workspace = true
+bald-layout-dyn-plt.workspace = true
+bald-layout-dyn-info.workspace = true
+bald-layout-dyn-refs.workspace = true
+bald-layout-dyn-scan.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-reloc.workspace = true
+bald-reloc-scan.workspace = true
 
-bald-tlsdesc = { path = "../bald-tlsdesc" }
+bald-tlsdesc.workspace = true
 
 [lints]
 workspace = true

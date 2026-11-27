@@ -7,30 +7,30 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-s390x = { path = "../bald-elf-s390x" }
-bald-reloc-ifunc-address = { path = "../bald-reloc-ifunc-address" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
-bald-elf-error-policy = { path = "../bald-elf-error-policy" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-x86-got-relax = { path = "../bald-x86-got-relax" }
-bald-got-types = { path = "../bald-got-types" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic.workspace = true
+bald-elf-s390x.workspace = true
+bald-reloc-ifunc-address.workspace = true
+bald-layout-placement.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-elf-x86-64.workspace = true
+bald-elf-error-policy.workspace = true
+bald-args-diagnostics.workspace = true
+bald-x86-got-relax.workspace = true
+bald-got-types.workspace = true
+bald-args-elf.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
-bald-elf-m68k = { path = "../bald-elf-m68k" }
-bald-elf-sh4 = { path = "../bald-elf-sh4" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-elf-ppc64.workspace = true
+bald-elf-loongarch.workspace = true
+bald-elf-ppc32.workspace = true
+bald-elf-sparc64.workspace = true
+bald-elf-m68k.workspace = true
+bald-elf-sh4.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-layout-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

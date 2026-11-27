@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dso-definitions = { path = "../bald-dso-definitions" }
+bald-dso-definitions.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-dso-aliases = { path = "../bald-dso-aliases" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-layout-dyn-strings = { path = "../bald-layout-dyn-strings" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-args-diagnostics.workspace = true
+bald-dynamic.workspace = true
+bald-dso-aliases.workspace = true
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-input-types.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-layout-dyn-strings.workspace = true
+bald-layout-types.workspace = true
+bald-resolve-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

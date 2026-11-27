@@ -8,36 +8,36 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-output-apply-arm-site = { path = "../bald-output-apply-arm-site" }
-bald-output-apply-x86-64-errors = { path = "../bald-output-apply-x86-64-errors" }
-bald-output-apply-errors = { path = "../bald-output-apply-errors" }
-bald-elf-error-policy = { path = "../bald-elf-error-policy" }
-bald-reloc-recovery = { path = "../bald-reloc-recovery" }
-bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
-bald-veneer-routes = { path = "../bald-veneer-routes" }
-bald-output-apply-ppc32 = { path = "../bald-output-apply-ppc32" }
-bald-output-apply-m68k = { path = "../bald-output-apply-m68k" }
-bald-output-apply-s390x = { path = "../bald-output-apply-s390x" }
-bald-output-apply-merge = { path = "../bald-output-apply-merge" }
-bald-output-apply-loongarch64 = { path = "../bald-output-apply-loongarch64" }
-bald-output-apply-sparc64 = { path = "../bald-output-apply-sparc64" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-i386-tls = { path = "../bald-i386-tls" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-output-apply-arm-site.workspace = true
+bald-output-apply-x86-64-errors.workspace = true
+bald-output-apply-errors.workspace = true
+bald-elf-error-policy.workspace = true
+bald-reloc-recovery.workspace = true
+bald-output-debug-relocs.workspace = true
+bald-veneer-routes.workspace = true
+bald-output-apply-ppc32.workspace = true
+bald-output-apply-m68k.workspace = true
+bald-output-apply-s390x.workspace = true
+bald-output-apply-merge.workspace = true
+bald-output-apply-loongarch64.workspace = true
+bald-output-apply-sparc64.workspace = true
+bald-output-apply-routing.workspace = true
+bald-i386-tls.workspace = true
+bald-elf-arm.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
-bald-output-apply-aarch64-site = { path = "../bald-output-apply-aarch64-site" }
-bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
-bald-output-apply-sh4 = { path = "../bald-output-apply-sh4" }
-bald-output-apply-ppc64 = { path = "../bald-output-apply-ppc64" }
-bald-output-apply-riscv64 = { path = "../bald-output-apply-riscv64" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
-bald-output-apply-x86-64 = { path = "../bald-output-apply-x86-64" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-aarch64.workspace = true
+bald-output-apply-aarch64-site.workspace = true
+bald-output-apply-i386.workspace = true
+bald-output-apply-sh4.workspace = true
+bald-output-apply-ppc64.workspace = true
+bald-output-apply-riscv64.workspace = true
+bald-output-apply-types.workspace = true
+bald-output-apply-util.workspace = true
+bald-output-apply-x86-64.workspace = true
 
 [lints]
 workspace = true

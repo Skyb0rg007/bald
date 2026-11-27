@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-execution = { path = "../bald-execution" }
+bald-error.workspace = true
+bald-execution.workspace = true
 hashbrown.workspace = true
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-name = { path = "../bald-input-name" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-segments = { path = "../bald-wasm-segments" }
-bald-wasm-compress = { path = "../bald-wasm-compress" }
+bald-input-fingerprint.workspace = true
+bald-input-name.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-segments.workspace = true
+bald-wasm-compress.workspace = true
 anyhow.workspace = true
 
 [lints]

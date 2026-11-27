@@ -7,32 +7,32 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-script-loadaddr = { path = "../bald-layout-script-loadaddr" }
-bald-layout-script-phdr-members = { path = "../bald-layout-script-phdr-members" }
-bald-layout-script-empty = { path = "../bald-layout-script-empty" }
-bald-script-empty-policy = { path = "../bald-script-empty-policy" }
-bald-script-type-choices = { path = "../bald-script-type-choices" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-script-symbol-types = { path = "../bald-script-symbol-types" }
-bald-script-decls = { path = "../bald-script-decls" }
-bald-script-early = { path = "../bald-script-early" }
-bald-script-relro-types = { path = "../bald-script-relro-types" }
-bald-script-memory = { path = "../bald-script-memory" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-loadaddr.workspace = true
+bald-layout-script-phdr-members.workspace = true
+bald-layout-script-empty.workspace = true
+bald-script-empty-policy.workspace = true
+bald-script-type-choices.workspace = true
+bald-address-domains.workspace = true
+bald-output-section-bits.workspace = true
+bald-script-symbol-types.workspace = true
+bald-script-decls.workspace = true
+bald-script-early.workspace = true
+bald-script-relro-types.workspace = true
+bald-script-memory.workspace = true
+bald-relink-reuse.workspace = true
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-layout-placement.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-bounds = { path = "../bald-layout-script-bounds" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-env = { path = "../bald-script-env" }
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-bounds.workspace = true
+bald-layout-script-types.workspace = true
+bald-script-sections.workspace = true
+bald-script-expr.workspace = true
+bald-script-env.workspace = true
 
 [dev-dependencies]
 bald-test-support-output-section = { path = "../bald-test-support-output-section" }

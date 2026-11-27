@@ -8,11 +8,11 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-wasm-tables = { path = "../bald-wasm-tables" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-tables.workspace = true
+bald-wasm-value-types.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-types.workspace = true
 
 [lints]
 workspace = true

@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-error = { path = "../bald-error" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-pdb-uses = { path = "../bald-pdb-uses" }
-bald-pdb-linker = { path = "../bald-pdb-linker" }
-bald-pdb-dbi = { path = "../bald-pdb-dbi" }
-bald-pdb-msf-write = { path = "../bald-pdb-msf-write" }
-bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
-bald-codeview-types = { path = "../bald-codeview-types" }
-bald-pdb-type-merge = { path = "../bald-pdb-type-merge" }
-bald-pdb-sections = { path = "../bald-pdb-sections" }
-bald-pdb-index = { path = "../bald-pdb-index" }
-bald-pdb-symbols = { path = "../bald-pdb-symbols" }
-bald-pdb-type-server = { path = "../bald-pdb-type-server" }
-bald-pdb-msf = { path = "../bald-pdb-msf" }
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-pe-warning.workspace = true
+bald-error.workspace = true
+bald-input-file-name.workspace = true
+bald-pdb-uses.workspace = true
+bald-pdb-linker.workspace = true
+bald-pdb-dbi.workspace = true
+bald-pdb-msf-write.workspace = true
+bald-pdb-incremental-state.workspace = true
+bald-codeview-types.workspace = true
+bald-pdb-type-merge.workspace = true
+bald-pdb-sections.workspace = true
+bald-pdb-index.workspace = true
+bald-pdb-symbols.workspace = true
+bald-pdb-type-server.workspace = true
+bald-pdb-msf.workspace = true
+bald-pdb-model.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

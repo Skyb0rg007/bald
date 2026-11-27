@@ -7,28 +7,28 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-args-targets = { path = "../bald-args-targets" }
-bald-env = { path = "../bald-env" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-args-pe-defaults = { path = "../bald-args-pe-defaults" }
-bald-args-script-command = { path = "../bald-args-script-command" }
-bald-args-values = { path = "../bald-args-values" }
+bald-args-targets.workspace = true
+bald-env.workspace = true
+bald-args-elf.workspace = true
+bald-args-pe-defaults.workspace = true
+bald-args-script-command.workspace = true
+bald-args-values.workspace = true
 anyhow.workspace = true
-bald-args-common = { path = "../bald-args-common" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-pe-options = { path = "../bald-args-pe-options" }
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-args-state = { path = "../bald-args-state" }
-bald-driver-options = { path = "../bald-driver-options" }
-bald-native-argv = { path = "../bald-native-argv" }
-bald-response = { path = "../bald-response" }
-bald-args-native = { path = "../bald-args-native" }
-bald-args-lto = { path = "../bald-args-lto" }
-bald-args-pe-compat = { path = "../bald-args-pe-compat" }
-bald-args-pe-gnu = { path = "../bald-args-pe-gnu" }
-bald-args-parse-a = { path = "../bald-args-parse-a" }
-bald-args-parse-b = { path = "../bald-args-parse-b" }
-bald-args-parse-c = { path = "../bald-args-parse-c" }
+bald-args-common.workspace = true
+bald-args-diagnostics.workspace = true
+bald-args-pe-options.workspace = true
+bald-args-spelling.workspace = true
+bald-args-state.workspace = true
+bald-driver-options.workspace = true
+bald-native-argv.workspace = true
+bald-response.workspace = true
+bald-args-native.workspace = true
+bald-args-lto.workspace = true
+bald-args-pe-compat.workspace = true
+bald-args-pe-gnu.workspace = true
+bald-args-parse-a.workspace = true
+bald-args-parse-b.workspace = true
+bald-args-parse-c.workspace = true
 
 [lints]
 workspace = true

@@ -9,12 +9,12 @@ publish = false
 
 [dependencies]
 tempfile.workspace = true
-bald-test-support-base = { path = "../bald-test-support-base" }
-bald-test-support-lld = { path = "../bald-test-support-lld" }
+bald-test-support-base.workspace = true
+bald-test-support-lld.workspace = true
 
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-coff-types.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-write-types.workspace = true
 
 [lints]
 workspace = true

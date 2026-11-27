@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-lto-request = { path = "../bald-lto-request" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-lto-request.workspace = true
+bald-llvm-lto-types.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-cache-generation = { path = "../bald-cache-generation" }
-bald-pe-incr-metadata = { path = "../bald-pe-incr-metadata" }
-bald-pe-incr-guard = { path = "../bald-pe-incr-guard" }
-bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-pe-incr-image = { path = "../bald-pe-incr-image" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-incr = { path = "../bald-pe-incr" }
-bald-pe-incr-pdb = { path = "../bald-pe-incr-pdb" }
-bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-pe-incremental = { path = "../bald-pe-incremental" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-pdb = { path = "../bald-pe-pdb" }
-bald-pdb-uses = { path = "../bald-pdb-uses" }
+bald-cache-generation.workspace = true
+bald-pe-incr-metadata.workspace = true
+bald-pe-incr-guard.workspace = true
+bald-pe-incr-tables.workspace = true
+bald-pe-incr-model.workspace = true
+bald-pe-incr-image.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-pe-incr.workspace = true
+bald-pe-incr-pdb.workspace = true
+bald-pe-incr-state.workspace = true
+bald-pe-incremental.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-pdb.workspace = true
+bald-pdb-uses.workspace = true
 
 [lints]
 workspace = true

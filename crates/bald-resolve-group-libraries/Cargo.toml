@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
-bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-chosen.workspace = true
+bald-resolve-extract-demand.workspace = true
+bald-resolve-extract-seed-inputs.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-scan-order.workspace = true
 rustc-hash.workspace = true
 
 [lints]

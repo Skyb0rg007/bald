@@ -8,10 +8,10 @@ description.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-elf-types.workspace = true
+bald-elf-reloc-names.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
 
 [lints]
 workspace = true

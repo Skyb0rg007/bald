@@ -12,12 +12,12 @@ default = ["lto"]
 lto = ["bald-lto-built/lto"]
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-lto-built = { path = "../bald-lto-built", default-features = false }
-bald-link-isolate = { path = "../bald-link-isolate" }
-bald-link-api = { path = "../bald-link-api" }
-bald-pe-frontend = { path = "../bald-pe-frontend" }
-bald-native-types = { path = "../bald-native-types" }
+bald-error-core.workspace = true
+bald-lto-built = { path = "../bald-lto-built", version = "1.0.0", default-features = false }
+bald-link-isolate.workspace = true
+bald-link-api.workspace = true
+bald-pe-frontend.workspace = true
+bald-native-types.workspace = true
 
 [lints]
 workspace = true

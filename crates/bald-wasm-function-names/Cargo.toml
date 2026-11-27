@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-parse.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-binary.workspace = true
 rayon.workspace = true
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-ragged-table.workspace = true
 
 [lints]
 workspace = true

@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dso-definitions = { path = "../bald-dso-definitions" }
-bald-resolve-demand-preparation = { path = "../bald-resolve-demand-preparation" }
-bald-resolve-demand-state = { path = "../bald-resolve-demand-state" }
-bald-script-name = { path = "../bald-script-name" }
+bald-dso-definitions.workspace = true
+bald-resolve-demand-preparation.workspace = true
+bald-resolve-demand-state.workspace = true
+bald-script-name.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

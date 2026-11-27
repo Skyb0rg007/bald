@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-load-order = { path = "../bald-wasm-load-order" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-options.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-load-order.workspace = true
+bald-wasm-archive.workspace = true
 
 [lints]
 workspace = true

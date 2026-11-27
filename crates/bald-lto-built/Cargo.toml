@@ -11,15 +11,15 @@ default = []
 lto = []
 
 [dependencies]
-bald-env = { path = "../bald-env" }
+bald-env.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
-bald-sha256 = { path = "../bald-sha256" }
+bald-sha256.workspace = true
 serde_json = "1"
 
 [build-dependencies]
 anyhow.workspace = true
-bald-lto-build-lib = { path = "../bald-lto-build-lib" }
+bald-lto-build-lib.workspace = true
 
 [dev-dependencies]
 bald-dynamic-library = { path = "../bald-dynamic-library" }

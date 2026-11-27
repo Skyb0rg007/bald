@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-build-id-ledger = { path = "../bald-build-id-ledger" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-old = { path = "../bald-elf-replace-old" }
-bald-elf-replace-quiet = { path = "../bald-elf-replace-quiet" }
-bald-elf-replace-state = { path = "../bald-elf-replace-state" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-patch = { path = "../bald-output-patch" }
-bald-timing = { path = "../bald-timing" }
+bald-build-id-ledger.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-old.workspace = true
+bald-elf-replace-quiet.workspace = true
+bald-elf-replace-state.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-cache-state.workspace = true
+bald-output-io.workspace = true
+bald-output-patch.workspace = true
+bald-timing.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

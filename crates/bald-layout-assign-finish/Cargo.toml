@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-ppc64-save-restore = { path = "../bald-ppc64-save-restore" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
-bald-got-types = { path = "../bald-got-types" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-layout-records = { path = "../bald-layout-records" }
-bald-folded-sections = { path = "../bald-folded-sections" }
-bald-arm-attributes = { path = "../bald-arm-attributes" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-error = { path = "../bald-error" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-ppc64-save-restore.workspace = true
+bald-elf-arm.workspace = true
+bald-aarch64-memtag.workspace = true
+bald-got-types.workspace = true
+bald-args-elf.workspace = true
+bald-layout-merge-types.workspace = true
+bald-args-diagnostics.workspace = true
+bald-layout-records.workspace = true
+bald-folded-sections.workspace = true
+bald-arm-attributes.workspace = true
+bald-layout-placement.workspace = true
+bald-error.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-assign-state = { path = "../bald-layout-assign-state" }
-bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-elf-types.workspace = true
+bald-elf-ppc64.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-layout-assign-state.workspace = true
+bald-layout-assign-symbols.workspace = true
+bald-layout-types.workspace = true
 
 [lints]
 workspace = true

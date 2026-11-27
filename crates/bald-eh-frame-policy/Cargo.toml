@@ -6,21 +6,21 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
+bald-error-core.workspace = true
+bald-elf-ppc64-abi.workspace = true
+bald-elf-loongarch.workspace = true
 
-bald-eh-frame-rewrite = { path = "../bald-eh-frame-rewrite" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
+bald-eh-frame-rewrite.workspace = true
+bald-elf-abi.workspace = true
+bald-eh-frame-read.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
 
-bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-elf-reloc-names.workspace = true
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-layout-placement.workspace = true
 [lints]
 workspace = true

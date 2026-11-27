@@ -15,7 +15,7 @@ fn check_pairs(text: &str) -> usize {
     for line in text.lines() {
         let (input, expected) = line.split_once('\t').unwrap();
         let actual = demangle(input.as_bytes());
-        assert_eq!(actual.as_deref().unwrap_or(input.as_bytes()), expected.as_bytes(), "{input}");
+        assert_eq!(actual.as_deref().unwrap_or(input), expected, "{input}");
         let mut out = b"prefix\0".to_vec();
         let success = state.demangle(input.as_bytes(), &mut out);
         if success {
@@ -52,7 +52,7 @@ fn executable_oracle_compatibility() {
     for suffix in [b"\xff".as_slice(), b"\x01", b"\n", b"\x7f", b"\xc3\xa9"] {
         let mut input = b"?f@@YAHH@Z".to_vec();
         input.extend_from_slice(suffix);
-        assert_eq!(demangle(&input).unwrap(), b"int __cdecl f(int)");
+        assert_eq!(demangle(&input).unwrap(), "int __cdecl f(int)");
     }
 }
 
@@ -101,7 +101,7 @@ fn check_arbitrary(state: &mut Demangler, input: &[u8]) {
     assert_eq!(&output[..9], b"unchanged");
     if let Some(text) = first {
         assert!(text.len() <= 65536);
-        assert_eq!(&output[9..], text);
+        assert_eq!(&output[9..], text.as_bytes());
     } else {
         assert_eq!(output, b"unchanged");
     }
@@ -195,7 +195,7 @@ fn scratch_state_does_not_retain_mutable_input_or_old_indices() {
             assert_eq!(output, before);
         }
         assert_eq!(output, saved);
-        assert_eq!(demangle(format!("?fn{index}@@YAHH@Z").as_bytes()).unwrap(), expected);
+        assert_eq!(demangle(format!("?fn{index}@@YAHH@Z").as_bytes()).unwrap().as_bytes(), expected);
         previous_outputs.push(output);
     }
     for (index, output) in previous_outputs.iter().enumerate() {

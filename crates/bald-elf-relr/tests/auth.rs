@@ -1,4 +1,4 @@
-use bald_elf_relr::{encode_auth_relr, encode_relr_words};
+use bald_elf_relr::{WordSize, encode, encode_auth};
 
 fn decode(words: &[u64]) -> Vec<u64> {
     let mut result = Vec::new();
@@ -30,7 +30,7 @@ fn authenticated_runs_round_trip_even_addresses_and_alignment_changes() {
         vec![100, 100, 108, 108, 112, 120, 0],
     ];
     for mut addresses in cases {
-        let encoded = encode_auth_relr(&mut addresses);
+        let encoded = encode_auth(&mut addresses);
         addresses.dedup();
         let mut actual = decode(&encoded);
         actual.sort_unstable();
@@ -47,7 +47,7 @@ fn aligned_authenticated_encoding_matches_existing_relr() {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             addresses.push((state >> 40) * 8);
         }
-        assert_eq!(encode_auth_relr(&mut addresses), encode_relr_words(&mut addresses, 8));
+        assert_eq!(encode_auth(&mut addresses), encode(&mut addresses, WordSize::Eight));
     }
 }
 
@@ -60,7 +60,7 @@ fn mixed_residue_authenticated_encoding_preserves_every_site() {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             addresses.push((state >> 48) * 2);
         }
-        let encoded = encode_auth_relr(&mut addresses);
+        let encoded = encode_auth(&mut addresses);
         addresses.dedup();
         let mut actual = decode(&encoded);
         actual.sort_unstable();

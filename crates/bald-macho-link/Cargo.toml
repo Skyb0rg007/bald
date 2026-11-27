@@ -7,31 +7,31 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
-bald-macho-aliases = { path = "../bald-macho-aliases" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-error.workspace = true
+bald-macho-reloc-target.workspace = true
+bald-macho-aliases.workspace = true
+bald-symbol-pattern.workspace = true
 
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-dylib-plan = { path = "../bald-macho-dylib-plan" }
-bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-macho-link-image = { path = "../bald-macho-link-image" }
+bald-macho-types.workspace = true
+bald-macho-names.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-dylib-plan.workspace = true
+bald-process-lifetime.workspace = true
+bald-macho-dylib.workspace = true
+bald-macho-link-image.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-discover = { path = "../bald-macho-discover" }
-bald-macho-exports = { path = "../bald-macho-exports" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-finish = { path = "../bald-macho-finish" }
-bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
-bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
-bald-macho-layout = { path = "../bald-macho-layout" }
-bald-macho-prepare = { path = "../bald-macho-prepare" }
-bald-macho-thunks = { path = "../bald-macho-thunks" }
+bald-macho-patch-snapshot.workspace = true
+bald-macho-core.workspace = true
+bald-macho-discover.workspace = true
+bald-macho-exports.workspace = true
+bald-macho-input.workspace = true
+bald-macho-finish.workspace = true
+bald-macho-finish-emit.workspace = true
+bald-macho-link-synthetics.workspace = true
+bald-macho-layout.workspace = true
+bald-macho-prepare.workspace = true
+bald-macho-thunks.workspace = true
 
 [lints]
 workspace = true

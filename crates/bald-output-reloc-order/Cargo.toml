@@ -8,9 +8,9 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-abi.workspace = true
+bald-elf-arch-dynamic.workspace = true
+bald-elf-types.workspace = true
 
 [lints]
 workspace = true

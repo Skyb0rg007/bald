@@ -7,35 +7,35 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-unmap = { path = "../bald-output-unmap" }
-bald-arm-cmse = { path = "../bald-arm-cmse" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-error = { path = "../bald-error" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-output-gdb-rust = { path = "../bald-output-gdb-rust" }
-bald-dwarf-read = { path = "../bald-dwarf-read" }
-bald-output-gdb-index = { path = "../bald-output-gdb-index" }
-bald-output-gdb-units = { path = "../bald-output-gdb-units" }
-bald-output-gdb-reuse = { path = "../bald-output-gdb-reuse" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-debug-compress = { path = "../bald-debug-compress" }
-bald-output-debug-names = { path = "../bald-output-debug-names" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-elf-section-table = { path = "../bald-elf-section-table" }
+bald-output-unmap.workspace = true
+bald-arm-cmse.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-types.workspace = true
+bald-error.workspace = true
+bald-input-storage.workspace = true
+bald-output-gdb-rust.workspace = true
+bald-dwarf-read.workspace = true
+bald-output-gdb-index.workspace = true
+bald-output-gdb-units.workspace = true
+bald-output-gdb-reuse.workspace = true
+bald-input-cache-state.workspace = true
+bald-relink-reuse.workspace = true
+bald-args-elf.workspace = true
+bald-debug-compress.workspace = true
+bald-output-debug-names.workspace = true
+bald-symbol-pattern.workspace = true
+bald-elf-section-table.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-decompress = { path = "../bald-input-decompress" }
-bald-output-debug-split = { path = "../bald-output-debug-split" }
-bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-patch = { path = "../bald-output-patch" }
-bald-output-populate = { path = "../bald-output-populate" }
+bald-args-diagnostics.workspace = true
+bald-binary-read.workspace = true
+bald-elf-types.workspace = true
+bald-input-decompress.workspace = true
+bald-output-debug-split.workspace = true
+bald-output-gdb-inputs.workspace = true
+bald-output-io.workspace = true
+bald-output-patch.workspace = true
+bald-output-populate.workspace = true
 memmap2.workspace = true
 
 [lints]

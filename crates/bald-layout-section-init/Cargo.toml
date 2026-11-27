@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-class-state = { path = "../bald-script-class-state" }
-bald-input-types = { path = "../bald-input-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-script-class-state.workspace = true
+bald-input-types.workspace = true
+bald-script-sections.workspace = true
+bald-layout-placement.workspace = true
+bald-arithmetic.workspace = true
+bald-elf-types.workspace = true
+bald-address-domains.workspace = true
+bald-output-section-bits.workspace = true
+bald-layout-merge-types.workspace = true
 
 [lints]
 workspace = true

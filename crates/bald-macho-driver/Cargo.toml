@@ -7,56 +7,56 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-macho-reexport-memo = { path = "../bald-macho-reexport-memo" }
-bald-env = { path = "../bald-env" }
-bald-macho-map = { path = "../bald-macho-map" }
-bald-macho-dependency-info = { path = "../bald-macho-dependency-info" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-relink-artifact = { path = "../bald-relink-artifact" }
-bald-output-retain = { path = "../bald-output-retain" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-input-types = { path = "../bald-input-types" }
-bald-macho-patch = { path = "../bald-macho-patch" }
+bald-error-core.workspace = true
+bald-macho-reexport-memo.workspace = true
+bald-env.workspace = true
+bald-macho-map.workspace = true
+bald-macho-dependency-info.workspace = true
+bald-input-file-name.workspace = true
+bald-relink-reason.workspace = true
+bald-relink-reuse.workspace = true
+bald-relink-artifact.workspace = true
+bald-output-retain.workspace = true
+bald-macho-types.workspace = true
+bald-macho-input.workspace = true
+bald-input-types.workspace = true
+bald-macho-patch.workspace = true
 rayon.workspace = true
-bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
-bald-macho-linkedit = { path = "../bald-macho-linkedit" }
-bald-macho-load-types = { path = "../bald-macho-load-types" }
+bald-macho-finish-emit.workspace = true
+bald-macho-linkedit.workspace = true
+bald-macho-load-types.workspace = true
 anyhow.workspace = true
-bald-macho-coalesce = { path = "../bald-macho-coalesce" }
+bald-macho-coalesce.workspace = true
 rustc-hash.workspace = true
-bald-error = { path = "../bald-error" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-macho = { path = "../bald-args-macho" }
-bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
-bald-macho-driver-load = { path = "../bald-macho-driver-load" }
-bald-macho-driver-ld64 = { path = "../bald-macho-driver-ld64" }
-bald-macho-driver-lto = { path = "../bald-macho-driver-lto" }
-bald-macho-relink-probe = { path = "../bald-macho-relink-probe" }
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-load = { path = "../bald-input-load" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-link = { path = "../bald-macho-link" }
-bald-macho-rel = { path = "../bald-macho-rel" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-stage = { path = "../bald-output-stage" }
-bald-timing = { path = "../bald-timing" }
+bald-error.workspace = true
+bald-args-diagnostics.workspace = true
+bald-args-common.workspace = true
+bald-args-macho.workspace = true
+bald-macho-driver-dylibs.workspace = true
+bald-macho-driver-load.workspace = true
+bald-macho-driver-ld64.workspace = true
+bald-macho-driver-lto.workspace = true
+bald-macho-relink-probe.workspace = true
+bald-fast-relink-probe.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-load.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-core.workspace = true
+bald-macho-link.workspace = true
+bald-macho-rel.workspace = true
+bald-output-io.workspace = true
+bald-output-stage.workspace = true
+bald-timing.workspace = true
 
 [lints]
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-macho-incr = { path = "../bald-macho-incr" }
-bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
-bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
-bald-macho-patch-proof = { path = "../bald-macho-patch-proof" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-incr.workspace = true
+bald-macho-incr-imports.workspace = true
+bald-macho-incr-linkedit.workspace = true
+bald-macho-patch-proof.workspace = true
+bald-macho-incr-place.workspace = true

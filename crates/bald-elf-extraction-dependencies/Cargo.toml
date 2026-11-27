@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
+bald-dynamic.workspace = true
+bald-input-types.workspace = true
+bald-layout-dyn-common.workspace = true
 rustc-hash.workspace = true
 
 [lints]

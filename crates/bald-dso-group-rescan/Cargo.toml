@@ -5,9 +5,9 @@ edition.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
-bald-dynamic = { path = "../bald-dynamic" }
-bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic.workspace = true
+bald-dso-selection-policy.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
 [lints]
 workspace = true

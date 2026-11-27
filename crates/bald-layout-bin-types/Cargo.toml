@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-layout-default-names = { path = "../bald-layout-default-names" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
+bald-layout-bin-names.workspace = true
+bald-layout-default-names.workspace = true
+bald-script-sections.workspace = true
+bald-symbol-pattern.workspace = true
+bald-layout-orphan-diagnostics.workspace = true
 rayon.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
-bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-input-storage.workspace = true
+bald-elf-types.workspace = true
+bald-layout-placement.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-classify.workspace = true
+bald-layout-bin-merge-dedup.workspace = true
+bald-layout-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-merge-types.workspace = true
 
 [lints]
 workspace = true

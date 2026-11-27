@@ -8,10 +8,10 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-bald-pe-import = { path = "../bald-pe-import" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-pe-import.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-prepare.workspace = true
+bald-pe-write-types.workspace = true
 
 [lints]
 workspace = true

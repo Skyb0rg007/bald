@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
-bald-layout-builtin-segments = { path = "../bald-layout-builtin-segments" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-script-inserts = { path = "../bald-script-inserts" }
-bald-script-env = { path = "../bald-script-env" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-script-symbol-types = { path = "../bald-script-symbol-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-layout-insert-contract.workspace = true
+bald-layout-builtin-segments.workspace = true
+bald-arithmetic.workspace = true
+bald-layout-placement.workspace = true
+bald-script-inserts.workspace = true
+bald-script-env.workspace = true
+bald-script-expr.workspace = true
+bald-layout-script-types.workspace = true
+bald-script-symbol-types.workspace = true
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-script-sections.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-error.workspace = true
+bald-layout-script-state.workspace = true
 
 [lints]
 workspace = true

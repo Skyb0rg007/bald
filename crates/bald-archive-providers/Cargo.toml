@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-ragged-table.workspace = true
 
 [lints]
 workspace = true

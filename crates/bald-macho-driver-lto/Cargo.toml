@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-lto-cache-dir = { path = "../bald-lto-cache-dir" }
-bald-input-probe = { path = "../bald-input-probe" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-input-load = { path = "../bald-input-load" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
-bald-args-macho = { path = "../bald-args-macho" }
-bald-macho-driver-archive = { path = "../bald-macho-driver-archive" }
-bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-load-types = { path = "../bald-macho-load-types" }
-bald-macho-names = { path = "../bald-macho-names" }
+bald-error-core.workspace = true
+bald-lto-cache-dir.workspace = true
+bald-input-probe.workspace = true
+bald-symbol-pattern.workspace = true
+bald-macho-types.workspace = true
+bald-llvm-irsymtab.workspace = true
+bald-archive-providers.workspace = true
+bald-input-load.workspace = true
+bald-llvm-lto.workspace = true
+bald-llvm-lto-types.workspace = true
+bald-llvm-lto-adapter.workspace = true
+bald-args-macho.workspace = true
+bald-macho-driver-archive.workspace = true
+bald-macho-driver-paths.workspace = true
+bald-macho-input.workspace = true
+bald-macho-load-types.workspace = true
+bald-macho-names.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

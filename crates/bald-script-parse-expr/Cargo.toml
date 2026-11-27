@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-name-lex = { path = "../bald-script-name-lex" }
-bald-script-parse-policy = { path = "../bald-script-parse-policy" }
-bald-script-sort-kind = { path = "../bald-script-sort-kind" }
-bald-script-clause-policy = { path = "../bald-script-clause-policy" }
-bald-script-parse-selectors = { path = "../bald-script-parse-selectors" }
-bald-script-sort-policy = { path = "../bald-script-sort-policy" }
-bald-script-fill-eval = { path = "../bald-script-fill-eval" }
-bald-script-name = { path = "../bald-script-name" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-script-operators = { path = "../bald-script-operators" }
-bald-script-fold = { path = "../bald-script-fold" }
-bald-script-file-match = { path = "../bald-script-file-match" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-number = { path = "../bald-script-number" }
-bald-script-parse-state = { path = "../bald-script-parse-state" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-script-name-lex.workspace = true
+bald-script-parse-policy.workspace = true
+bald-script-sort-kind.workspace = true
+bald-script-clause-policy.workspace = true
+bald-script-parse-selectors.workspace = true
+bald-script-sort-policy.workspace = true
+bald-script-fill-eval.workspace = true
+bald-script-name.workspace = true
+bald-symbol-pattern.workspace = true
+bald-script-operators.workspace = true
+bald-script-fold.workspace = true
+bald-script-file-match.workspace = true
+bald-script-expr.workspace = true
+bald-script-number.workspace = true
+bald-script-parse-state.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

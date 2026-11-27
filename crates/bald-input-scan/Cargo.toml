@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-byte-search = { path = "../bald-byte-search" }
+bald-byte-search.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-elf-crel = { path = "../bald-elf-crel" }
-bald-input-elf32 = { path = "../bald-input-elf32" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-error.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf64-view.workspace = true
+bald-elf-crel.workspace = true
+bald-input-elf32.workspace = true
+bald-input-name.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-llvm-irsymtab.workspace = true
+bald-parallel-write.workspace = true
 
 [lints]
 workspace = true

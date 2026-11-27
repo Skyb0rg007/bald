@@ -1,6 +1,6 @@
 impl super::CoffObject<'_> {
     pub fn has_non_gnu_directives(&self) -> bool {
-        self.directives.iter().any(|source| !bald_coff_directives::gnu_supported(source))
+        self.directives.iter().any(|source| !source.gnu_supported())
     }
     /// Retain only directives with GNU PE semantics. Raw bytes remain available
     /// to the DEF parser and diagnostics; synthetic command-line objects bypass
@@ -9,7 +9,7 @@ impl super::CoffObject<'_> {
         if bald_coff_types::SyntheticObject::from_options(&self.name) {
             return;
         }
-        self.directives.retain(bald_coff_directives::gnu_supported);
+        self.directives.retain(|source| source.gnu_supported());
         self.directive_start = 0;
     }
 }

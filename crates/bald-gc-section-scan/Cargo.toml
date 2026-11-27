@@ -8,13 +8,13 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-gc-edges = { path = "../bald-gc-edges" }
-bald-input-types = { path = "../bald-input-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-section-class = { path = "../bald-section-class" }
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-eh-frame-read.workspace = true
+bald-gc-edges.workspace = true
+bald-input-types.workspace = true
+bald-reloc-records.workspace = true
+bald-section-class.workspace = true
 
 [lints]
 workspace = true

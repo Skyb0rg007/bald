@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
-bald-name-table = { path = "../bald-name-table" }
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-name-table.workspace = true
+bald-parallel-write.workspace = true
 rayon.workspace = true
 hashbrown.workspace = true
 

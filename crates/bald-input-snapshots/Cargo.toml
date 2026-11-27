@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-note = { path = "../bald-input-note" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-name = { path = "../bald-input-name" }
+bald-input-storage.workspace = true
+bald-input-note.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-name.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
 libc.workspace = true

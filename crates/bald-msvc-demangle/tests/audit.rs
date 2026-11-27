@@ -4,14 +4,14 @@ fn auto_non_type_template_arguments_discard_only_the_deduced_type() {
     {
         let mangled = format!("??$nttp@{argument}@ns@@YAXXZ");
         let expected = format!("void __cdecl ns::nttp<{value}>(void)");
-        assert_eq!(bald_msvc_demangle::demangle(mangled.as_bytes()), Some(expected.into_bytes()), "{mangled}");
+        assert_eq!(bald_msvc_demangle::demangle(mangled.as_bytes()), Some(expected), "{mangled}");
     }
 }
 #[test]
 fn literal_operator_suffix_adjoins_the_quotes() {
     assert_eq!(
         bald_msvc_demangle::demangle(b"??__K_lit@ns@@YAH_K@Z"),
-        Some(b"int __cdecl ns::operator \"\"_lit(unsigned __int64)".to_vec())
+        Some("int __cdecl ns::operator \"\"_lit(unsigned __int64)".to_owned())
     );
 }
 
@@ -102,6 +102,6 @@ fn llvm_auto_nttp_reference_grammar() {
         ),
         ("??0?$AutoNTTPClass@$FBA@A@@@QEAA@XZ", "public: __cdecl AutoNTTPClass<{16, 0}>::AutoNTTPClass<{16, 0}>(void)"),
     ] {
-        assert_eq!(bald_msvc_demangle::demangle(mangled.as_bytes()), Some(expected.as_bytes().to_vec()), "{mangled}");
+        assert_eq!(bald_msvc_demangle::demangle(mangled.as_bytes()), Some(expected.to_owned()), "{mangled}");
     }
 }

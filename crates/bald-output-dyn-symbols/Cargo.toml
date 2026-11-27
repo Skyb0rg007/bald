@@ -7,26 +7,26 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-ifunc-aliases = { path = "../bald-layout-ifunc-aliases" }
-bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
-bald-got-types = { path = "../bald-got-types" }
-bald-layout-segments = { path = "../bald-layout-segments" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-ifunc-aliases.workspace = true
+bald-layout-symbol-range.workspace = true
+bald-got-types.workspace = true
+bald-layout-segments.workspace = true
+bald-layout-placement.workspace = true
 anyhow.workspace = true
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-types.workspace = true
 bytemuck.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-error = { path = "../bald-error" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-types = { path = "../bald-input-cache-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-error.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
-bald-script-rejected = { path = "../bald-script-rejected" }
+bald-script-rejected.workspace = true
 
 [lints]
 workspace = true

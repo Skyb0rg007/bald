@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-object.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-options.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

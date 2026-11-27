@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-alloc-pages = { path = "../bald-alloc-pages" }
-bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
-bald-ar = { path = "../bald-ar" }
-bald-wasm-inputs = { path = "../bald-wasm-inputs" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-lto = { path = "../bald-wasm-lto" }
-bald-wasm-dso = { path = "../bald-wasm-dso" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-input-cache-state.workspace = true
+bald-input-file-name.workspace = true
+bald-alloc-pages.workspace = true
+bald-wasm-incr-snapshot.workspace = true
+bald-ar.workspace = true
+bald-wasm-inputs.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-lto.workspace = true
+bald-wasm-dso.workspace = true
+bald-wasm-archive.workspace = true
+bald-wasm-options.workspace = true
 anyhow.workspace = true
-bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-llvm-lto.workspace = true
 hashbrown.workspace = true
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-pool = { path = "../bald-pool" }
-bald-env = { path = "../bald-env" }
+bald-input-load.workspace = true
+bald-input-storage.workspace = true
+bald-input-archive.workspace = true
+bald-pool.workspace = true
+bald-env.workspace = true
 
 [lints]
 workspace = true

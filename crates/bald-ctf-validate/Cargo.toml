@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-ctf-types = { path = "../bald-ctf-types" }
+bald-ctf-types.workspace = true
 
 [lints]
 workspace = true

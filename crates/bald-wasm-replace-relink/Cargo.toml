@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-ar = { path = "../bald-ar" }
-bald-elf-replace-churn = { path = "../bald-elf-replace-churn" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-name = { path = "../bald-input-name" }
-bald-output-retain = { path = "../bald-output-retain" }
-bald-wasm-incr = { path = "../bald-wasm-incr" }
-bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-replace = { path = "../bald-wasm-replace" }
-bald-wasm-replace-state = { path = "../bald-wasm-replace-state" }
+bald-ar.workspace = true
+bald-elf-replace-churn.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-name.workspace = true
+bald-output-retain.workspace = true
+bald-wasm-incr.workspace = true
+bald-wasm-incr-snapshot.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-replace.workspace = true
+bald-wasm-replace-state.workspace = true
 hashbrown.workspace = true
 memchr.workspace = true
 memmap2.workspace = true

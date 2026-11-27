@@ -7,41 +7,41 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-incr-data = { path = "../bald-macho-incr-data" }
-bald-macho-incr-clear = { path = "../bald-macho-incr-clear" }
-bald-macho-incr-sign = { path = "../bald-macho-incr-sign" }
-bald-macho-incr-pull = { path = "../bald-macho-incr-pull" }
-bald-output-clone = { path = "../bald-output-clone" }
-bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
-bald-macho-incr-body = { path = "../bald-macho-incr-body" }
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
-bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
-bald-macho-incr-exports = { path = "../bald-macho-incr-exports" }
-bald-macho-incr-next = { path = "../bald-macho-incr-next" }
-bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
-bald-output-retain = { path = "../bald-output-retain" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-macho-incr-data.workspace = true
+bald-macho-incr-clear.workspace = true
+bald-macho-incr-sign.workspace = true
+bald-macho-incr-pull.workspace = true
+bald-output-clone.workspace = true
+bald-macho-incr-objc.workspace = true
+bald-macho-incr-body.workspace = true
+bald-relink-reason.workspace = true
+bald-macho-incr-imports.workspace = true
+bald-macho-incr-changed.workspace = true
+bald-macho-incr-exports.workspace = true
+bald-macho-incr-next.workspace = true
+bald-macho-incr-slots.workspace = true
+bald-output-retain.workspace = true
+bald-performance-policy.workspace = true
+bald-macho-types.workspace = true
 memmap2.workspace = true
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-load = { path = "../bald-input-load" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
-bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-macho-incr-tables = { path = "../bald-macho-incr-tables" }
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
-bald-output-io = { path = "../bald-output-io" }
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-load.workspace = true
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-incr-image.workspace = true
+bald-macho-incr-linkedit.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-incr-state.workspace = true
+bald-macho-incr-tables.workspace = true
+bald-macho-patch-snapshot.workspace = true
+bald-output-io.workspace = true
 rustc-hash.workspace = true
 
 [lints]
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-macho-patch = { path = "../bald-macho-patch" }
+bald-macho-patch.workspace = true

@@ -7,40 +7,40 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lld-common-owners = { path = "../bald-lld-common-owners" }
-bald-lto-assembly = { path = "../bald-lto-assembly" }
-bald-link-lto-select = { path = "../bald-link-lto-select" }
-bald-lto-rescan = { path = "../bald-lto-rescan" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-error = { path = "../bald-error" }
-bald-link-lto-generated = { path = "../bald-link-lto-generated" }
-bald-resolve-extract-globs = { path = "../bald-resolve-extract-globs" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
-bald-lto-index = { path = "../bald-lto-index" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-script-name = { path = "../bald-script-name" }
-bald-lto-comdat = { path = "../bald-lto-comdat" }
-bald-elf-reports = { path = "../bald-elf-reports" }
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
-bald-lto-symbols = { path = "../bald-lto-symbols" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
-bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-dynamic = { path = "../bald-dynamic" }
+bald-lld-common-owners.workspace = true
+bald-lto-assembly.workspace = true
+bald-link-lto-select.workspace = true
+bald-lto-rescan.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-error.workspace = true
+bald-link-lto-generated.workspace = true
+bald-resolve-extract-globs.workspace = true
+bald-args-diagnostics.workspace = true
+bald-lto-extraction-history.workspace = true
+bald-lto-index.workspace = true
+bald-input-file-name.workspace = true
+bald-script-name.workspace = true
+bald-lto-comdat.workspace = true
+bald-elf-reports.workspace = true
+bald-llvm-irsymtab.workspace = true
+bald-link-lto-plugin.workspace = true
+bald-lto-symbols.workspace = true
+bald-input-origin.workspace = true
+bald-gcc-lto-discovery.workspace = true
+bald-resolve-extract.workspace = true
+bald-dynamic.workspace = true
 anyhow.workspace = true
-bald-input-rank = { path = "../bald-input-rank" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-scan = { path = "../bald-input-scan" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-lto = { path = "../bald-lto" }
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-lto-resolution = { path = "../bald-lto-resolution" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-version-script = { path = "../bald-version-script" }
+bald-input-rank.workspace = true
+bald-input-load.workspace = true
+bald-input-parse.workspace = true
+bald-input-scan.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-lto.workspace = true
+bald-lto-abi.workspace = true
+bald-lto-resolution.workspace = true
+bald-script-sections.workspace = true
+bald-version-script.workspace = true
 rustc-hash.workspace = true
 tempfile.workspace = true
 

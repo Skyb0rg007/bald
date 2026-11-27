@@ -1,5 +1,5 @@
 use bald_eh_frame::decode_pc_begin_in;
-use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
+use bald_eh_frame_read::augmentation::{AugmentationScan, fde_encoding};
 
 #[test]
 fn signed_native_personality_uses_the_target_word() {
@@ -13,9 +13,9 @@ fn signed_native_personality_uses_the_target_word() {
         cie.push(0x1b);
         let length = (cie.len() - 4) as u32;
         cie[..4].copy_from_slice(&length.to_le_bytes());
-        assert_eq!(parse_cie_fde_enc(&cie, word).unwrap(), 0x1b);
+        assert_eq!(fde_encoding(&cie, word, AugmentationScan::All).unwrap(), 0x1b);
         cie.truncate(cie.len() - 2);
-        assert!(parse_cie_fde_enc(&cie, word).is_err());
+        assert!(fde_encoding(&cie, word, AugmentationScan::All).is_err());
     }
 }
 

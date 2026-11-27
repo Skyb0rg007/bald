@@ -1,10 +1,26 @@
+//! Checked, zero-copy framing of `.eh_frame` sections: each record's
+//! length, CIE id or CIE pointer, and bytes. Record contents are left to the
+//! caller, except for the FDE pointer encoding a CIE's augmentation
+//! declares, which [`augmentation::fde_encoding`] reads.
+
 use bald_binary_read::{read_u32_le, read_u64_le};
 use std::fmt;
 
+/// A record's length encoding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Format {
+    /// A four-byte length and a four-byte CIE id or pointer.
     Dwarf32,
+    /// The escape `0xffffffff`, an eight-byte length, and an eight-byte CIE
+    /// id or pointer.
     Dwarf64,
+}
+
+/// The byte order of a section's lengths and ids: its target's.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Endian {
+    Little,
+    Big,
 }
 
 impl Format {
@@ -149,16 +165,11 @@ pub struct Records<'a> {
     big: bool,
 }
 
+/// The records of a section, in order. The byte order only selects a byte
+/// swap of the two framing fields; nothing else here reads content.
 #[inline]
-pub const fn records(bytes: &[u8]) -> Records<'_> {
-    records_in(bytes, false)
-}
-
-/// Records of a section in the given byte order. The order only selects a
-/// byte swap of the two framing fields; nothing else here reads content.
-#[inline]
-pub const fn records_in(bytes: &[u8], big: bool) -> Records<'_> {
-    Records { bytes, offset: 0, failed: false, big }
+pub const fn records(bytes: &[u8], endian: Endian) -> Records<'_> {
+    Records { bytes, offset: 0, failed: false, big: matches!(endian, Endian::Big) }
 }
 
 impl<'a> Iterator for Records<'a> {
@@ -245,7 +256,7 @@ mod tests {
     #[test]
     fn reads_dwarf32_records_without_copying() {
         let bytes = [4, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0, 1, 2, 3, 4];
-        let entries: Vec<_> = records(&bytes).collect::<Result<_, _>>().unwrap();
+        let entries: Vec<_> = records(&bytes, Endian::Little).collect::<Result<_, _>>().unwrap();
         let Entry::Record(cie) = entries[0] else { panic!("expected CIE") };
         let Entry::Record(fde) = entries[1] else { panic!("expected FDE") };
         assert!(cie.is_cie());
@@ -263,7 +274,9 @@ mod tests {
         bytes.extend_from_slice(&12u64.to_le_bytes());
         bytes.extend_from_slice(&7u64.to_le_bytes());
         bytes.extend_from_slice(&[1, 2, 3, 4]);
-        let Entry::Record(record) = records(&bytes).next().unwrap().unwrap() else { panic!("expected record") };
+        let Entry::Record(record) = records(&bytes, Endian::Little).next().unwrap().unwrap() else {
+            panic!("expected record")
+        };
         assert_eq!(record.format(), Format::Dwarf64);
         assert_eq!(record.id(), 7);
         assert_eq!(record.body(), &[1, 2, 3, 4]);
@@ -272,7 +285,7 @@ mod tests {
     #[test]
     fn continues_after_terminators() {
         let bytes = [0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0];
-        let mut entries = records(&bytes);
+        let mut entries = records(&bytes, Endian::Little);
         assert_eq!(entries.next().unwrap().unwrap(), Entry::Terminator { offset: 0 });
         assert!(matches!(
             entries.next().unwrap().unwrap(),
@@ -284,28 +297,34 @@ mod tests {
     fn rejects_reserved_and_truncated_lengths() {
         let reserved = 0xffff_fff0u32.to_le_bytes();
         assert!(matches!(
-            records(&reserved).next().unwrap(),
+            records(&reserved, Endian::Little).next().unwrap(),
             Err(Error { kind: ErrorKind::ReservedInitialLength(_), .. })
         ));
-        assert!(matches!(records(&[1, 2, 3]).next().unwrap(), Err(Error { kind: ErrorKind::TruncatedLength, .. })));
+        assert!(matches!(
+            records(&[1, 2, 3], Endian::Little).next().unwrap(),
+            Err(Error { kind: ErrorKind::TruncatedLength, .. })
+        ));
         let truncated_extended = u32::MAX.to_le_bytes();
         assert!(matches!(
-            records(&truncated_extended).next().unwrap(),
+            records(&truncated_extended, Endian::Little).next().unwrap(),
             Err(Error { kind: ErrorKind::TruncatedExtendedLength, .. })
         ));
         let too_short = [2, 0, 0, 0, 0, 0];
         assert!(matches!(
-            records(&too_short).next().unwrap(),
+            records(&too_short, Endian::Little).next().unwrap(),
             Err(Error { kind: ErrorKind::RecordTooShort { .. }, .. })
         ));
         let overrun = [8, 0, 0, 0, 0, 0, 0, 0];
-        assert!(matches!(records(&overrun).next().unwrap(), Err(Error { kind: ErrorKind::RecordOverrun { .. }, .. })));
+        assert!(matches!(
+            records(&overrun, Endian::Little).next().unwrap(),
+            Err(Error { kind: ErrorKind::RecordOverrun { .. }, .. })
+        ));
     }
 
     #[test]
     fn ignores_short_zero_alignment_tail() {
         let bytes = [4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        assert_eq!(records(&bytes).count(), 1);
+        assert_eq!(records(&bytes, Endian::Little).count(), 1);
     }
 }
 

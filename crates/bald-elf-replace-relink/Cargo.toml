@@ -7,57 +7,57 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-refused = { path = "../bald-elf-replace-refused" }
-bald-elf-replace-again = { path = "../bald-elf-replace-again" }
-bald-elf-replace-admit = { path = "../bald-elf-replace-admit" }
-bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
-bald-elf-replace-zeroed = { path = "../bald-elf-replace-zeroed" }
-bald-elf-replace-needed = { path = "../bald-elf-replace-needed" }
-bald-elf-replace-first = { path = "../bald-elf-replace-first" }
-bald-elf-replace-room = { path = "../bald-elf-replace-room" }
-bald-input-member-hashes = { path = "../bald-input-member-hashes" }
-bald-elf-replace-properties = { path = "../bald-elf-replace-properties" }
-bald-elf-replace-complete = { path = "../bald-elf-replace-complete" }
-bald-elf-replace-loads = { path = "../bald-elf-replace-loads" }
-bald-build-id-ledger = { path = "../bald-build-id-ledger" }
-bald-elf-ctf = { path = "../bald-elf-ctf" }
-bald-elf-replace-imports = { path = "../bald-elf-replace-imports" }
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-elf-replace-demand = { path = "../bald-elf-replace-demand" }
-bald-elf-replace-writable = { path = "../bald-elf-replace-writable" }
-bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-replace = { path = "../bald-elf-replace" }
-bald-elf-replace-symtab = { path = "../bald-elf-replace-symtab" }
-bald-elf-replace-churn = { path = "../bald-elf-replace-churn" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-notes = { path = "../bald-elf-replace-notes" }
-bald-elf-replace-object = { path = "../bald-elf-replace-object" }
-bald-elf-replace-old = { path = "../bald-elf-replace-old" }
-bald-elf-replace-ctf = { path = "../bald-elf-replace-ctf" }
-bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
-bald-elf-replace-reach = { path = "../bald-elf-replace-reach" }
-bald-elf-replace-resolve = { path = "../bald-elf-replace-resolve" }
-bald-elf-replace-state = { path = "../bald-elf-replace-state" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
-bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-name = { path = "../bald-input-name" }
-bald-version-script = { path = "../bald-version-script" }
-bald-elf-replace-localized = { path = "../bald-elf-replace-localized" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-patch = { path = "../bald-output-patch" }
-bald-timing = { path = "../bald-timing" }
+bald-elf-replace-refused.workspace = true
+bald-elf-replace-again.workspace = true
+bald-elf-replace-admit.workspace = true
+bald-elf-replace-spaced.workspace = true
+bald-elf-replace-zeroed.workspace = true
+bald-elf-replace-needed.workspace = true
+bald-elf-replace-first.workspace = true
+bald-elf-replace-room.workspace = true
+bald-input-member-hashes.workspace = true
+bald-elf-replace-properties.workspace = true
+bald-elf-replace-complete.workspace = true
+bald-elf-replace-loads.workspace = true
+bald-build-id-ledger.workspace = true
+bald-elf-ctf.workspace = true
+bald-elf-replace-imports.workspace = true
+bald-atomic-write.workspace = true
+bald-elf-replace-demand.workspace = true
+bald-elf-replace-writable.workspace = true
+bald-elf-replace-inputs.workspace = true
+bald-args-common.workspace = true
+bald-args-elf.workspace = true
+bald-elf-replace.workspace = true
+bald-elf-replace-symtab.workspace = true
+bald-elf-replace-churn.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-notes.workspace = true
+bald-elf-replace-object.workspace = true
+bald-elf-replace-old.workspace = true
+bald-elf-replace-ctf.workspace = true
+bald-elf-replace-plan.workspace = true
+bald-elf-replace-reach.workspace = true
+bald-elf-replace-resolve.workspace = true
+bald-elf-replace-state.workspace = true
+bald-elf-types.workspace = true
+bald-elf-replace-folds.workspace = true
+bald-elf-replace-kept.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-fast-relink-probe.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-load.workspace = true
+bald-input-name.workspace = true
+bald-version-script.workspace = true
+bald-elf-replace-localized.workspace = true
+bald-output-io.workspace = true
+bald-output-patch.workspace = true
+bald-timing.workspace = true
 memmap2.workspace = true
 rustc-hash.workspace = true
 

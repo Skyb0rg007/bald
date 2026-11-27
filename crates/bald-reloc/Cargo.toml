@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-s390x = { path = "../bald-elf-s390x" }
-bald-got-types = { path = "../bald-got-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-elf-abi.workspace = true
+bald-aarch64-memtag.workspace = true
+bald-elf-ppc32.workspace = true
+bald-elf-s390x.workspace = true
+bald-got-types.workspace = true
+bald-parallel-write.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
 rayon.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-elf-relr = { path = "../bald-elf-relr" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-elf-relr.workspace = true
+bald-layout-types.workspace = true
+bald-reloc-scan.workspace = true
 
 [lints]
 workspace = true

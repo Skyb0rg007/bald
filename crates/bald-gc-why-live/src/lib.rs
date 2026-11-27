@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_eh_frame_read::Endian;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::SHF_ALLOC;
@@ -76,7 +77,10 @@ pub fn why_live(
                 let mut scratch = Vec::new();
                 let relas = obj.relas_for(si)?.in_offset_order(&mut scratch);
                 let mut cursor = 0;
-                for record in bald_eh_frame_read::records_in(obj.section_bytes(si)?, obj.big_endian) {
+                for record in bald_eh_frame_read::records(
+                    obj.section_bytes(si)?,
+                    if obj.big_endian { Endian::Big } else { Endian::Little },
+                ) {
                     let Ok(bald_eh_frame_read::Entry::Record(record)) = record else { break };
                     if record.format() != bald_eh_frame_read::Format::Dwarf32 {
                         break;

@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
-bald-input-materialize = { path = "../bald-input-materialize" }
-bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
+bald-resolve-extract-seed-inputs.workspace = true
+bald-input-materialize.workspace = true
+bald-resolve-extract-shadows.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error.workspace = true
+bald-resolve-extract-chosen.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-performance-policy.workspace = true
+bald-resolve-extract-queue.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-types.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]

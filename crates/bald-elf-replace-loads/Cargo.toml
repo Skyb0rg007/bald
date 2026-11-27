@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-dso = { path = "../bald-elf-replace-dso" }
-bald-elf-replace = { path = "../bald-elf-replace" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
-bald-elf-replace-object = { path = "../bald-elf-replace-object" }
-bald-elf-replace-old = { path = "../bald-elf-replace-old" }
-bald-elf-replace-state = { path = "../bald-elf-replace-state" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-name = { path = "../bald-input-name" }
-bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
+bald-elf-replace-dso.workspace = true
+bald-elf-replace.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-inputs.workspace = true
+bald-elf-replace-object.workspace = true
+bald-elf-replace-old.workspace = true
+bald-elf-replace-state.workspace = true
+bald-elf-types.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-name.workspace = true
+bald-layout-bin-attrs.workspace = true
 rustc-hash.workspace = true
 
 [lints]

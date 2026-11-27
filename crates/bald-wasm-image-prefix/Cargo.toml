@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-write = { path = "../bald-binary-write" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
-bald-wasm-types = { path = "../bald-wasm-types" }
-bald-wasm-tables = { path = "../bald-wasm-tables" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-dso = { path = "../bald-wasm-dso" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-binary-write.workspace = true
+bald-wasm-value-types.workspace = true
+bald-wasm-types.workspace = true
+bald-wasm-tables.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-dso.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-options.workspace = true
 anyhow.workspace = true
 
 [lints]

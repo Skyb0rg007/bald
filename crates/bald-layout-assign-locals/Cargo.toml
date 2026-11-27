@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-local-value = { path = "../bald-layout-local-value" }
-bald-got-types = { path = "../bald-got-types" }
-bald-args-common = { path = "../bald-args-common" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-folded-sections = { path = "../bald-folded-sections" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-assign-state = { path = "../bald-layout-assign-state" }
-bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-layout-local-value.workspace = true
+bald-got-types.workspace = true
+bald-args-common.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-folded-sections.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-assign-state.workspace = true
+bald-layout-assign-symbols.workspace = true
+bald-parallel-write.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

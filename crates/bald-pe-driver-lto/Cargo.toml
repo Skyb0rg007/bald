@@ -7,33 +7,33 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-coff-directive-option = { path = "../bald-coff-directive-option" }
-bald-env = { path = "../bald-env" }
-bald-lto-cache-dir = { path = "../bald-lto-cache-dir" }
-bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
-bald-pe-lto-selection = { path = "../bald-pe-lto-selection" }
-bald-pe-lto-policy = { path = "../bald-pe-lto-policy" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-lto-support = { path = "../bald-pe-lto-support" }
-bald-lto-runtime-symbols = { path = "../bald-lto-runtime-symbols" }
+bald-error-core.workspace = true
+bald-coff-directive-option.workspace = true
+bald-env.workspace = true
+bald-lto-cache-dir.workspace = true
+bald-pe-driver-directives.workspace = true
+bald-pe-lto-selection.workspace = true
+bald-pe-lto-policy.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-lto-support.workspace = true
+bald-lto-runtime-symbols.workspace = true
 bstr.workspace = true
-bald-pe-auto-export = { path = "../bald-pe-auto-export" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
-bald-input-probe = { path = "../bald-input-probe" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-pe-auto-export.workspace = true
+bald-pe-export-request.workspace = true
+bald-input-probe.workspace = true
+bald-coff-types.workspace = true
+bald-llvm-lto-bridge.workspace = true
+bald-llvm-lto-types.workspace = true
+bald-llvm-lto-adapter.workspace = true
+bald-llvm-lto.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-coff = { path = "../bald-coff" }
-bald-input-load = { path = "../bald-input-load" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-error.workspace = true
+bald-coff.workspace = true
+bald-input-load.workspace = true
+bald-pe-write-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
+bald-pe-command-symbols.workspace = true
 
 [lints]
 workspace = true

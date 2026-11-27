@@ -10,7 +10,7 @@ edition.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-bald-input-name = { path = "../bald-input-name" }
+bald-input-name.workspace = true
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
@@ -24,4 +24,4 @@ tempfile.workspace = true
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-execution = { path = "../bald-execution" }
+bald-execution.workspace = true

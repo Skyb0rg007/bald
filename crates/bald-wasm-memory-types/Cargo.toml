@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-ragged-table = { path = "../bald-ragged-table" }
-bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
-bald-wasm-inputs = { path = "../bald-wasm-inputs" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-strings = { path = "../bald-wasm-strings" }
-bald-wasm-values = { path = "../bald-wasm-values" }
+bald-ragged-table.workspace = true
+bald-wasm-const-expr.workspace = true
+bald-wasm-definitions.workspace = true
+bald-wasm-inputs.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-strings.workspace = true
+bald-wasm-values.workspace = true
 hashbrown.workspace = true
 
 [lints]

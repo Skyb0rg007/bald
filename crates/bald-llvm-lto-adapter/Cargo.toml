@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
-bald-lto-profile = { path = "../bald-lto-profile" }
-bald-execution = { path = "../bald-execution" }
-bald-lto-built = { path = "../bald-lto-built" }
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-llvm-locate = { path = "../bald-llvm-locate" }
-bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
-bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-sha256 = { path = "../bald-sha256" }
+bald-env.workspace = true
+bald-dynamic-library.workspace = true
+bald-lto-profile.workspace = true
+bald-execution.workspace = true
+bald-lto-built.workspace = true
+bald-llvm-irsymtab.workspace = true
+bald-llvm-locate.workspace = true
+bald-llvm-lto-core.workspace = true
+bald-llvm-lto-bridge.workspace = true
+bald-llvm-lto-types.workspace = true
+bald-sha256.workspace = true
 anyhow = { workspace = true }
-bald-lto-build-lib = { path = "../bald-lto-build-lib" }
+bald-lto-build-lib.workspace = true
 tempfile.workspace = true
 serde_json = "1"
-bald-lto-request = { path = "../bald-lto-request" }
+bald-lto-request.workspace = true
 
 [dev-dependencies]
 bald-lto-built = { path = "../bald-lto-built", features = ["lto"] }

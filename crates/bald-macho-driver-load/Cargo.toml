@@ -7,34 +7,34 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-args-macho = { path = "../bald-args-macho" }
-bald-macho-eh-prune = { path = "../bald-macho-eh-prune" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-macho-sign-reuse = { path = "../bald-macho-sign-reuse" }
-bald-input-copy-hash = { path = "../bald-input-copy-hash" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-ar = { path = "../bald-ar" }
-bald-args-common = { path = "../bald-args-common" }
-bald-error = { path = "../bald-error" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-driver-archive = { path = "../bald-macho-driver-archive" }
-bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
-bald-macho-driver-lto = { path = "../bald-macho-driver-lto" }
-bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-macho-fat = { path = "../bald-macho-fat" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-load-types = { path = "../bald-macho-load-types" }
-bald-macho-read = { path = "../bald-macho-read" }
+bald-error-core.workspace = true
+bald-args-macho.workspace = true
+bald-macho-eh-prune.workspace = true
+bald-input-file-name.workspace = true
+bald-macho-sign-reuse.workspace = true
+bald-input-copy-hash.workspace = true
+bald-macho-core.workspace = true
+bald-ar.workspace = true
+bald-args-common.workspace = true
+bald-error.workspace = true
+bald-input-load.workspace = true
+bald-input-storage.workspace = true
+bald-llvm-lto.workspace = true
+bald-macho-types.workspace = true
+bald-macho-driver-archive.workspace = true
+bald-macho-driver-dylibs.workspace = true
+bald-macho-driver-lto.workspace = true
+bald-macho-driver-paths.workspace = true
+bald-macho-dylib.workspace = true
+bald-macho-fat.workspace = true
+bald-macho-input.workspace = true
+bald-macho-load-types.workspace = true
+bald-macho-read.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-diagnostics.workspace = true
 
 [lints]
 workspace = true

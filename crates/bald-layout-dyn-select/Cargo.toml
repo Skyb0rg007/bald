@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-script-early = { path = "../bald-script-early" }
-bald-dso-definitions = { path = "../bald-dso-definitions" }
-bald-dso-group-rescan = { path = "../bald-dso-group-rescan" }
-bald-layout-dyn-demand = { path = "../bald-layout-dyn-demand" }
-bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
+bald-error.workspace = true
+bald-script-early.workspace = true
+bald-dso-definitions.workspace = true
+bald-dso-group-rescan.workspace = true
+bald-layout-dyn-demand.workspace = true
+bald-dso-selection-policy.workspace = true
 rayon.workspace = true
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-layout-dyn-loader = { path = "../bald-layout-dyn-loader" }
+bald-args-elf.workspace = true
+bald-dynamic.workspace = true
+bald-input-types.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-layout-dyn-loader.workspace = true
 rustc-hash.workspace = true
 
 [lints]

@@ -7,38 +7,38 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-sh4 = { path = "../bald-elf-sh4" }
-bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-section-class = { path = "../bald-section-class" }
-bald-error = { path = "../bald-error" }
-bald-output-rel-tables = { path = "../bald-output-rel-tables" }
-bald-elf-partial-align = { path = "../bald-elf-partial-align" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
-bald-output-rel-compress = { path = "../bald-output-rel-compress" }
-bald-elf-byteorder = { path = "../bald-elf-byteorder" }
-bald-output-rel-copy = { path = "../bald-output-rel-copy" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-elf-sh4.workspace = true
+bald-layout-assign-finish.workspace = true
+bald-args-diagnostics.workspace = true
+bald-section-class.workspace = true
+bald-error.workspace = true
+bald-output-rel-tables.workspace = true
+bald-elf-partial-align.workspace = true
+bald-layout-script-types.workspace = true
+bald-input-cache-state.workspace = true
+bald-relink-reuse.workspace = true
+bald-output-rel-metadata.workspace = true
+bald-output-rel-compress.workspace = true
+bald-elf-byteorder.workspace = true
+bald-output-rel-copy.workspace = true
+bald-layout-placement.workspace = true
+bald-arithmetic.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 memmap2.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-output-rel-plan = { path = "../bald-output-rel-plan" }
-bald-output-rel-addends = { path = "../bald-output-rel-addends" }
-bald-output-io = { path = "../bald-output-io" }
-bald-layout-script-output = { path = "../bald-layout-script-output" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-sframe = { path = "../bald-sframe" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-output-rel-plan.workspace = true
+bald-output-rel-addends.workspace = true
+bald-output-io.workspace = true
+bald-layout-script-output.workspace = true
+bald-layout-script-state.workspace = true
+bald-sframe.workspace = true
 
 [lints]
 workspace = true

@@ -6,10 +6,10 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-eh-frame-policy.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-elf-types.workspace = true
+bald-resolve-types.workspace = true
 [lints]
 workspace = true

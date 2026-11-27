@@ -6,14 +6,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-coff = { path = "../bald-coff" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-pe-incr-place = { path = "../bald-pe-incr-place" }
-bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
-bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-relink-state-map = { path = "../bald-relink-state-map" }
+bald-cache-codec.workspace = true
+bald-coff.workspace = true
+bald-pe-incr-model.workspace = true
+bald-pe-incr-place.workspace = true
+bald-pe-incr-record-types.workspace = true
+bald-pe-incr-state.workspace = true
+bald-pe-write-plan.workspace = true
+bald-relink-state-map.workspace = true
 
 [lints]
 workspace = true

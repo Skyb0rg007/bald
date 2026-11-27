@@ -7,36 +7,36 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-resolve-bind-undefined = { path = "../bald-resolve-bind-undefined" }
-bald-elf-error-policy = { path = "../bald-elf-error-policy" }
-bald-script-gc-roots = { path = "../bald-script-gc-roots" }
-bald-resolve-wrap-metadata = { path = "../bald-resolve-wrap-metadata" }
-bald-resolve-wrappers = { path = "../bald-resolve-wrappers" }
-bald-script-name = { path = "../bald-script-name" }
-bald-resolve-section-names = { path = "../bald-resolve-section-names" }
-bald-undefined-references = { path = "../bald-undefined-references" }
-bald-resolve-shard-state = { path = "../bald-resolve-shard-state" }
-bald-byte-search = { path = "../bald-byte-search" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-resolve-shards = { path = "../bald-resolve-shards" }
+bald-error.workspace = true
+bald-lto-abi.workspace = true
+bald-resolve-bind-undefined.workspace = true
+bald-elf-error-policy.workspace = true
+bald-script-gc-roots.workspace = true
+bald-resolve-wrap-metadata.workspace = true
+bald-resolve-wrappers.workspace = true
+bald-script-name.workspace = true
+bald-resolve-section-names.workspace = true
+bald-undefined-references.workspace = true
+bald-resolve-shard-state.workspace = true
+bald-byte-search.workspace = true
+bald-script-sections.workspace = true
+bald-resolve-shards.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bytemuck.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-resolve-defsym = { path = "../bald-resolve-defsym" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-resolve-symver = { path = "../bald-resolve-symver" }
-bald-resolve-tls = { path = "../bald-resolve-tls" }
-bald-version-script = { path = "../bald-version-script" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-args-diagnostics.workspace = true
+bald-args-elf.workspace = true
+bald-dynamic.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-parallel-write.workspace = true
+bald-resolve-defsym.workspace = true
+bald-resolve-types.workspace = true
+bald-resolve-symver.workspace = true
+bald-resolve-tls.workspace = true
+bald-version-script.workspace = true
+bald-layout-bin-names.workspace = true
 
 [lints]
 workspace = true

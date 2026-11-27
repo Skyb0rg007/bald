@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-execution = { path = "../bald-execution" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-output-prepopulate = { path = "../bald-output-prepopulate" }
-bald-output-policy = { path = "../bald-output-policy" }
-bald-args-common = { path = "../bald-args-common" }
+bald-execution.workspace = true
+bald-parallel-write.workspace = true
+bald-output-prepopulate.workspace = true
+bald-output-policy.workspace = true
+bald-args-common.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-estimate = { path = "../bald-elf-estimate" }
-bald-output-populate = { path = "../bald-output-populate" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-output-io = { path = "../bald-output-io" }
-bald-pool-policy = { path = "../bald-pool-policy" }
+bald-elf-types.workspace = true
+bald-elf-estimate.workspace = true
+bald-output-populate.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-names.workspace = true
+bald-input-storage.workspace = true
+bald-output-io.workspace = true
+bald-pool-policy.workspace = true
 rayon.workspace = true
 
 [lints]
@@ -30,7 +30,7 @@ workspace = true
 bald-input-arena-seed = { path = "../bald-input-arena-seed" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-arena-stock = { path = "../bald-arena-stock" }
+bald-arena-stock.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
-bald-pool-topology = { path = "../bald-pool-topology" }
+bald-pool-topology.workspace = true

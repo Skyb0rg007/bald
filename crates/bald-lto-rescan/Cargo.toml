@@ -7,14 +7,14 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-lto-resolution = { path = "../bald-lto-resolution" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-name = { path = "../bald-input-name" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
+bald-elf-types.workspace = true
+bald-dynamic.workspace = true
+bald-lto-abi.workspace = true
+bald-lto-resolution.workspace = true
+bald-input-types.workspace = true
+bald-input-name.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-extract-demand.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]

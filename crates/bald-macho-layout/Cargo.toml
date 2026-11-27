@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-macho-section-renames = { path = "../bald-macho-section-renames" }
-bald-layout-sequence = { path = "../bald-layout-sequence" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-error.workspace = true
+bald-macho-section-renames.workspace = true
+bald-layout-sequence.workspace = true
+bald-relink-reuse.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-dylib.workspace = true
 anyhow.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-types.workspace = true
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
 
 [lints]
 workspace = true

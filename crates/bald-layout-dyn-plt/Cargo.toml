@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-sections = { path = "../bald-script-sections" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-layout-dyn-got = { path = "../bald-layout-dyn-got" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-x86-retpoline = { path = "../bald-x86-retpoline" }
+bald-script-sections.workspace = true
+bald-elf-types.workspace = true
+bald-elf-arch-dynamic.workspace = true
+bald-elf-ppc64.workspace = true
+bald-layout-dyn-got.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-x86-retpoline.workspace = true
 
 [lints]
 workspace = true

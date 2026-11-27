@@ -6,9 +6,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }
+bald-pe-incr-pseudo-state.workspace = true
+bald-pe-incr-model.workspace = true
+bald-pe-incr-ordered-state.workspace = true
 
 [lints]
 workspace = true

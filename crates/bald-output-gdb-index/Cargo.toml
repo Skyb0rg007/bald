@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-output-gdb-cu-vector = { path = "../bald-output-gdb-cu-vector" }
-bald-output-gdb-pub-reuse = { path = "../bald-output-gdb-pub-reuse" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-output-gdb-units = { path = "../bald-output-gdb-units" }
-bald-output-gdb-hash = { path = "../bald-output-gdb-hash" }
-bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
-bald-output-gdb-symbols = { path = "../bald-output-gdb-symbols" }
-bald-dwarf-read = { path = "../bald-dwarf-read" }
-bald-binary-read = { path = "../bald-binary-read" }
+bald-error.workspace = true
+bald-output-gdb-cu-vector.workspace = true
+bald-output-gdb-pub-reuse.workspace = true
+bald-relink-reuse.workspace = true
+bald-output-gdb-units.workspace = true
+bald-output-gdb-hash.workspace = true
+bald-output-gdb-inputs.workspace = true
+bald-output-gdb-symbols.workspace = true
+bald-dwarf-read.workspace = true
+bald-binary-read.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

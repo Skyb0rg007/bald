@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-codeview-types = { path = "../bald-codeview-types" }
-bald-pdb-model = { path = "../bald-pdb-model" }
-bald-pdb-msf-write = { path = "../bald-pdb-msf-write" }
+bald-error.workspace = true
+bald-codeview-types.workspace = true
+bald-pdb-model.workspace = true
+bald-pdb-msf-write.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 

@@ -6,9 +6,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-frontier = { path = "../bald-relink-frontier" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-relink-state-map = { path = "../bald-relink-state-map" }
+bald-relink-frontier.workspace = true
+bald-relink-reuse.workspace = true
+bald-relink-state-map.workspace = true
 
 [dev-dependencies]
 bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }

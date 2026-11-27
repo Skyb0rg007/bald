@@ -7,26 +7,26 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
+bald-error.workspace = true
+bald-arithmetic.workspace = true
+bald-eh-frame-read.workspace = true
 rustc-hash.workspace = true
-bald-script-rejected = { path = "../bald-script-rejected" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-env = { path = "../bald-script-env" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
+bald-script-rejected.workspace = true
+bald-script-expr.workspace = true
+bald-script-env.workspace = true
+bald-layout-script-state.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-placement.workspace = true
+bald-input-cache-state.workspace = true
+bald-cache-metadata-types.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-output-patch = { path = "../bald-output-patch" }
+bald-elf-types.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-output-patch.workspace = true
 
 [lints]
 workspace = true

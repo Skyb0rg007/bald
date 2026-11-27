@@ -8,10 +8,10 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-arm-pc = { path = "../bald-elf-arm-pc" }
-bald-error = { path = "../bald-error" }
+bald-elf-types.workspace = true
+bald-elf-arm.workspace = true
+bald-elf-arm-pc.workspace = true
+bald-error.workspace = true
 
 [lints]
 workspace = true

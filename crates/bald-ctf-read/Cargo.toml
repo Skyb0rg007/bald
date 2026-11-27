@@ -8,8 +8,8 @@ description.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-ctf-types = { path = "../bald-ctf-types" }
-bald-ctf-wire = { path = "../bald-ctf-wire" }
+bald-ctf-types.workspace = true
+bald-ctf-wire.workspace = true
 
 [dev-dependencies]
 bald-ctf-validate = { path = "../bald-ctf-validate" }

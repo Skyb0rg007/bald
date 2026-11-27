@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-write = { path = "../bald-binary-write" }
-bald-binary-read = { path = "../bald-binary-read" }
+bald-binary-write.workspace = true
+bald-binary-read.workspace = true
 
 [lints]
 workspace = true

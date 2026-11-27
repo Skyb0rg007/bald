@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
-bald-wasm-inputs = { path = "../bald-wasm-inputs" }
-bald-wasm-names = { path = "../bald-wasm-names" }
+bald-archive-providers.workspace = true
+bald-wasm-archive.workspace = true
+bald-wasm-inputs.workspace = true
+bald-wasm-names.workspace = true
 anyhow.workspace = true
 
 [lints]

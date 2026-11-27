@@ -8,8 +8,8 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-bald-input-name = { path = "../bald-input-name" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-name.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

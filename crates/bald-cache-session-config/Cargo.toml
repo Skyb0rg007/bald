@@ -7,11 +7,11 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-input-probe-digests = { path = "../bald-input-probe-digests" }
-bald-relink-lazy-layout = { path = "../bald-relink-lazy-layout" }
-bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-name = { path = "../bald-input-name" }
+bald-input-probe-digests.workspace = true
+bald-relink-lazy-layout.workspace = true
+bald-cache-metadata-types.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-name.workspace = true
 
 [lints]
 workspace = true

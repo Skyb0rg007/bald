@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rayon.workspace = true
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-arithmetic = { path = "../bald-arithmetic" }
+bald-parallel-write.workspace = true
+bald-arithmetic.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-macho-commands = { path = "../bald-macho-commands" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+bald-macho-commands.workspace = true
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-link-synthetics.workspace = true
+bald-macho-names.workspace = true
+bald-macho-reloc-target.workspace = true
 
 [lints]
 workspace = true

@@ -7,15 +7,15 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-live-state = { path = "../bald-macho-live-state" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-live-state.workspace = true
+bald-macho-reloc-target.workspace = true
+bald-macho-types.workspace = true
 
 [lints]
 workspace = true

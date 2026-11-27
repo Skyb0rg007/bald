@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-storage = { path = "../bald-input-storage" }
-bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
+bald-input-storage.workspace = true
+bald-elf-ppc64-abi.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
 
 [lints]
 workspace = true

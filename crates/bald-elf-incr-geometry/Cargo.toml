@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-ar = { path = "../bald-ar" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-types = { path = "../bald-input-types" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-input-fingerprint.workspace = true
+bald-ar.workspace = true
+bald-input-cache-fingerprint.workspace = true
+bald-input-cache-patch.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-types.workspace = true
+bald-relink-reuse.workspace = true
 rustc-hash.workspace = true
 
 [lints]

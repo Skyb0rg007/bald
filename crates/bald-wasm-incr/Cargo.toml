@@ -7,29 +7,29 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-room = { path = "../bald-wasm-room" }
-bald-output-patch-write = { path = "../bald-output-patch-write" }
-bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-wasm-incr-reframe = { path = "../bald-wasm-incr-reframe" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-output-stage = { path = "../bald-output-stage" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-retain = { path = "../bald-output-retain" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-name = { path = "../bald-input-name" }
-bald-ar = { path = "../bald-ar" }
-bald-wasm-incr-fingerprint = { path = "../bald-wasm-incr-fingerprint" }
-bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-room.workspace = true
+bald-output-patch-write.workspace = true
+bald-wasm-incr-state.workspace = true
+bald-relink-reason.workspace = true
+bald-wasm-incr-reframe.workspace = true
+bald-wasm-binary.workspace = true
+bald-output-stage.workspace = true
+bald-output-io.workspace = true
+bald-output-retain.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-archive.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-load.workspace = true
+bald-input-name.workspace = true
+bald-ar.workspace = true
+bald-wasm-incr-fingerprint.workspace = true
+bald-wasm-incr-snapshot.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-parse.workspace = true
 
 [lints]
 workspace = true

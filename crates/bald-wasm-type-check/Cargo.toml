@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-wasm-rec-types = { path = "../bald-wasm-rec-types" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-rec-types.workspace = true
+bald-wasm-value-types.workspace = true
 
 [lints]
 workspace = true

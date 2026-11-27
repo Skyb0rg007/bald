@@ -8,9 +8,9 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-error = { path = "../bald-error" }
-bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
+bald-aarch64-encoding.workspace = true
+bald-error.workspace = true
+bald-output-apply-aarch64.workspace = true
 
 [lints]
 workspace = true

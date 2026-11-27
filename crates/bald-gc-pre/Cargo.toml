@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
-bald-gc-edges = { path = "../bald-gc-edges" }
-bald-gc-section-scan = { path = "../bald-gc-section-scan" }
+bald-error.workspace = true
+bald-cache-gc-codec.workspace = true
+bald-gc-edges.workspace = true
+bald-gc-section-scan.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-store.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-script-sections.workspace = true
 
 [dev-dependencies]
 bald-input-parse = { path = "../bald-input-parse" }
@@ -32,4 +32,4 @@ name = "rank"
 harness = false
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-bald-x86-features = { path = "../bald-x86-features" }
+bald-x86-features.workspace = true

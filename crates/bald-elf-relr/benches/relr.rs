@@ -1,5 +1,5 @@
 //! Includes fresh input copying, sorting, encoding and output destruction.
-use bald_elf_relr::encode_relr_words;
+use bald_elf_relr::{WordSize, encode};
 use std::{hint::black_box, time::Instant};
 
 fn main() {
@@ -7,6 +7,7 @@ fn main() {
     let case = args.get(1).map(String::as_str).unwrap_or("8-dense");
     let (word, shape) = case.split_once('-').unwrap();
     let word: u64 = word.parse().unwrap();
+    let size = if word == 4 { WordSize::Four } else { WordSize::Eight };
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
     let mut input: Vec<u64> = (0..65_536u64)
         .map(|i| {
@@ -28,11 +29,11 @@ fn main() {
             input.swap(i, state as usize % (i + 1));
         }
     }
-    let output = encode_relr_words(&mut input.clone(), word);
+    let output = encode(&mut input.clone(), size);
     let fingerprint = output.iter().fold(0u64, |h, &v| h.wrapping_mul(0x100000001b3).wrapping_add(v));
     let start = Instant::now();
     for _ in 0..iterations {
-        black_box(encode_relr_words(&mut black_box(&input).clone(), black_box(word)));
+        black_box(encode(&mut black_box(&input).clone(), black_box(size)));
     }
     println!(
         "{{\"ns\":{},\"addresses\":{},\"words\":{},\"fingerprint\":{fingerprint}}}",

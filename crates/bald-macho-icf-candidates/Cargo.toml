@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-icf-types = { path = "../bald-macho-icf-types" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-names = { path = "../bald-macho-names" }
+bald-relink-reuse.workspace = true
+bald-binary-read.workspace = true
+bald-macho-types.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-icf-types.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-names.workspace = true
 rayon.workspace = true
 
 rustc-hash.workspace = true

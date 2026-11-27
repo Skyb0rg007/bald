@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-dylib.workspace = true
 rustc-hash.workspace = true
 
 [lints]

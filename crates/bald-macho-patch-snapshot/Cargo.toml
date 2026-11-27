@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-read = { path = "../bald-macho-read" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-debug = { path = "../bald-macho-debug" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-read.workspace = true
+bald-input-cache-io.workspace = true
+bald-cache-codec.workspace = true
+bald-atomic-write.workspace = true
+bald-binary-read.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-cache-notes.workspace = true
+bald-macho-types.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-core.workspace = true
+bald-macho-debug.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-names.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

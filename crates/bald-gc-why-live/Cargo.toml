@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-section-class = { path = "../bald-section-class" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-eh-frame-read.workspace = true
+bald-section-class.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

@@ -8,15 +8,15 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
+bald-error-core.workspace = true
 rayon.workspace = true
-bald-script-name = { path = "../bald-script-name" }
-bald-native-runtime = { path = "../bald-native-runtime" }
-bald-native-types = { path = "../bald-native-types" }
-bald-input-format = { path = "../bald-input-format" }
-bald-error = { path = "../bald-error" }
-bald-macho-driver = { path = "../bald-macho-driver" }
-bald-pool = { path = "../bald-pool" }
+bald-script-name.workspace = true
+bald-native-runtime.workspace = true
+bald-native-types.workspace = true
+bald-input-format.workspace = true
+bald-error.workspace = true
+bald-macho-driver.workspace = true
+bald-pool.workspace = true
 
 [lints]
 workspace = true

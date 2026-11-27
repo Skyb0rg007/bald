@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-dylib-merge = { path = "../bald-macho-dylib-merge" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-dylib-merge.workspace = true
+bald-macho-types.workspace = true
+bald-macho-core.workspace = true
+bald-macho-dylib.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-names.workspace = true
 rustc-hash.workspace = true
 
 [lints]

@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-stage = { path = "../bald-output-stage" }
+bald-output-stage.workspace = true
 
 [lints]
 workspace = true
@@ -16,7 +16,7 @@ workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-bald-env = { path = "../bald-env" }
+bald-env.workspace = true
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",

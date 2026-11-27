@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-icf-unwind = { path = "../bald-icf-unwind" }
-bald-icf-initial = { path = "../bald-icf-initial" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-icf-partition = { path = "../bald-icf-partition" }
-bald-icf-relocations = { path = "../bald-icf-relocations" }
-bald-icf-types = { path = "../bald-icf-types" }
-bald-input-types = { path = "../bald-input-types" }
+bald-icf-unwind.workspace = true
+bald-icf-initial.workspace = true
+bald-reloc-records.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-icf-partition.workspace = true
+bald-icf-relocations.workspace = true
+bald-icf-types.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

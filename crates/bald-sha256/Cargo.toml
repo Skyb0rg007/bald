@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-x86-features = { path = "../bald-x86-features" }
+bald-x86-features.workspace = true
 
 [[bench]]
 name = "digest"

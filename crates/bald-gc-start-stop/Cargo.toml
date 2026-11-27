@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dynamic = { path = "../bald-dynamic" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-section-class = { path = "../bald-section-class" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-gc-edges = { path = "../bald-gc-edges" }
-bald-gc-pre = { path = "../bald-gc-pre" }
-bald-input-types = { path = "../bald-input-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-version-script = { path = "../bald-version-script" }
+bald-dynamic.workspace = true
+bald-script-sections.workspace = true
+bald-layout-bin-names.workspace = true
+bald-section-class.workspace = true
+bald-args-elf.workspace = true
+bald-elf-types.workspace = true
+bald-gc-edges.workspace = true
+bald-gc-pre.workspace = true
+bald-input-types.workspace = true
+bald-parallel-write.workspace = true
+bald-resolve-types.workspace = true
+bald-version-script.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

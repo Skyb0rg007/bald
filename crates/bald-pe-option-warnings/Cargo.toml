@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-args-pe = { path = "../bald-args-pe" }
-bald-coff = { path = "../bald-coff" }
-bald-pe-write-symbols = { path = "../bald-pe-write-symbols" }
+bald-pe-warning.workspace = true
+bald-args-pe.workspace = true
+bald-coff.workspace = true
+bald-pe-write-symbols.workspace = true
 
 [lints]
 workspace = true

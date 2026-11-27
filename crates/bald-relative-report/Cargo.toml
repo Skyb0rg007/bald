@@ -9,15 +9,15 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc = { path = "../bald-reloc" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-got-types.workspace = true
+bald-reloc-scan.workspace = true
+bald-elf-types.workspace = true
+bald-elf-arch-dynamic.workspace = true
+bald-input-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-types.workspace = true
+bald-reloc.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

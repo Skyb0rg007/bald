@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-icf-partition = { path = "../bald-icf-partition" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-icf-types = { path = "../bald-macho-icf-types" }
-bald-macho-input = { path = "../bald-macho-input" }
+bald-relink-reuse.workspace = true
+bald-icf-partition.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-icf-types.workspace = true
+bald-macho-input.workspace = true
 
 [lints]
 workspace = true

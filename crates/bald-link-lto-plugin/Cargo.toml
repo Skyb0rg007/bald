@@ -7,40 +7,40 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lto-control = { path = "../bald-lto-control" }
-bald-env = { path = "../bald-env" }
-bald-wrap-rename = { path = "../bald-wrap-rename" }
-bald-elf-lto-relink = { path = "../bald-elf-lto-relink" }
-bald-lto-rescan = { path = "../bald-lto-rescan" }
-bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
-bald-resolve-extract-worklist = { path = "../bald-resolve-extract-worklist" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
-bald-lto-assembly = { path = "../bald-lto-assembly" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-input-rank = { path = "../bald-input-rank" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-lto-runtime-symbols = { path = "../bald-lto-runtime-symbols" }
+bald-lto-control.workspace = true
+bald-env.workspace = true
+bald-wrap-rename.workspace = true
+bald-elf-lto-relink.workspace = true
+bald-lto-rescan.workspace = true
+bald-lto-extraction-history.workspace = true
+bald-resolve-extract-worklist.workspace = true
+bald-resolve-extract-demand.workspace = true
+bald-lto-assembly.workspace = true
+bald-llvm-lto-types.workspace = true
+bald-input-rank.workspace = true
+bald-input-parse.workspace = true
+bald-input-archive.workspace = true
+bald-input-storage.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-lto-runtime-symbols.workspace = true
 rustc-hash.workspace = true
-bald-script-name = { path = "../bald-script-name" }
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
-bald-lto-index = { path = "../bald-lto-index" }
+bald-script-name.workspace = true
+bald-llvm-irsymtab.workspace = true
+bald-resolve-extract.workspace = true
+bald-input-file-name.workspace = true
+bald-dynamic-library.workspace = true
+bald-lto-index.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
-bald-execution = { path = "../bald-execution" }
-bald-error = { path = "../bald-error" }
-bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
-bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-scan = { path = "../bald-input-scan" }
-bald-input-types = { path = "../bald-input-types" }
-bald-lto = { path = "../bald-lto" }
-bald-lto-abi = { path = "../bald-lto-abi" }
+bald-execution.workspace = true
+bald-error.workspace = true
+bald-gcc-lto-discovery.workspace = true
+bald-gcc-lto-route.workspace = true
+bald-input-load.workspace = true
+bald-input-scan.workspace = true
+bald-input-types.workspace = true
+bald-lto.workspace = true
+bald-lto-abi.workspace = true
 
 [dev-dependencies]
 bald-dynamic = { path = "../bald-dynamic" }

@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-archive = { path = "../bald-input-archive" }
-bald-wasm-strings = { path = "../bald-wasm-strings" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-values = { path = "../bald-wasm-values" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-compress = { path = "../bald-wasm-compress" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-segments = { path = "../bald-wasm-segments" }
+bald-input-archive.workspace = true
+bald-wasm-strings.workspace = true
+bald-wasm-definitions.workspace = true
+bald-wasm-resolution.workspace = true
+bald-wasm-values.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-compress.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-segments.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-ragged-table.workspace = true
 
 [lints]
 workspace = true

@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-output-clone = { path = "../bald-output-clone" }
-bald-output-stage = { path = "../bald-output-stage" }
+bald-error-core.workspace = true
+bald-output-clone.workspace = true
+bald-output-stage.workspace = true
 anyhow.workspace = true
 memmap2.workspace = true
-bald-error = { path = "../bald-error" }
-bald-special-output = { path = "../bald-special-output" }
+bald-error.workspace = true
+bald-special-output.workspace = true
 
 [dev-dependencies]
 libc.workspace = true
@@ -22,7 +22,7 @@ rayon.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rayon.workspace = true
-bald-output-windows-map = { path = "../bald-output-windows-map" }
+bald-output-windows-map.workspace = true
 
 [lints]
 workspace = true

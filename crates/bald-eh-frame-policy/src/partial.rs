@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_eh_frame_read::{Entry, Format, Record, records_in};
+use bald_eh_frame_read::{Endian, Entry, Format, Record, records};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_placement::{Deletions, SectionDels};
 use rustc_hash::FxHashMap;
@@ -17,7 +17,12 @@ fn pointer_format(record: Record<'_>, word: usize) -> Option<u8> {
     if record.format() != Format::Dwarf32 {
         return None;
     }
-    let encoding = bald_eh_frame_read::augmentation::parse_cie_fde_enc(record.bytes(), word).ok()?;
+    let encoding = bald_eh_frame_read::augmentation::fde_encoding(
+        record.bytes(),
+        word,
+        bald_eh_frame_read::augmentation::AugmentationScan::All,
+    )
+    .ok()?;
     let width = match encoding & 15 {
         0 | 8 => word as u8,
         2 | 10 => 2,
@@ -90,7 +95,7 @@ fn additions<const GC: bool>(
     let mut earlier = FxHashMap::default();
     let mut ranges = Vec::new();
     let mut relocation_offsets = None;
-    for entry in records_in(bytes, object.big_endian) {
+    for entry in records(bytes, if object.big_endian { Endian::Big } else { Endian::Little }) {
         let entry = match entry {
             Ok(entry) => entry,
             Err(_) => return Ok(Vec::new()),

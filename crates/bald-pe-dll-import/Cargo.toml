@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-definition-types = { path = "../bald-pe-definition-types" }
+bald-pe-definition-types.workspace = true
 bstr.workspace = true
-bald-byte-search = { path = "../bald-byte-search" }
+bald-byte-search.workspace = true
 anyhow.workspace = true
-bald-pe-implib = { path = "../bald-pe-implib" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-implib-archive = { path = "../bald-pe-implib-archive" }
+bald-pe-implib.workspace = true
+bald-pe-write-types.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-implib-archive.workspace = true
 
 [dev-dependencies]
 

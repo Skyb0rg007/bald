@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-placement.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-branch-chain = { path = "../bald-branch-chain" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-resolve-types.workspace = true
+bald-branch-chain.workspace = true
 
 [lints]
 workspace = true

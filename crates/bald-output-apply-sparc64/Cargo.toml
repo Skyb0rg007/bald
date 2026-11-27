@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
-bald-got-types = { path = "../bald-got-types" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
+bald-output-debug-relocs.workspace = true
+bald-got-types.workspace = true
+bald-output-apply-routing.workspace = true
+bald-output-apply-util.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-reloc = { path = "../bald-reloc" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-reloc-scan-sparc64 = { path = "../bald-reloc-scan-sparc64" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-elf-sparc64.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-reloc.workspace = true
+bald-reloc-scan.workspace = true
+bald-elf-abi.workspace = true
+bald-reloc-scan-sparc64.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

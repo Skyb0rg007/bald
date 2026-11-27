@@ -7,43 +7,43 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
-bald-pe-incr-selection-order = { path = "../bald-pe-incr-selection-order" }
-bald-pe-incr-weak-state = { path = "../bald-pe-incr-weak-state" }
-bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
-bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
-bald-pe-incr-absolute = { path = "../bald-pe-incr-absolute" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-manifest.workspace = true
+bald-pe-incr-selection-order.workspace = true
+bald-pe-incr-weak-state.workspace = true
+bald-pe-incr-source-state.workspace = true
+bald-pe-incr-selection.workspace = true
+bald-pe-incr-absolute.workspace = true
+bald-input-cache-state.workspace = true
 
-bald-pe-incr-pseudo-live = { path = "../bald-pe-incr-pseudo-live" }
-bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
-bald-pe-incr-root-patch = { path = "../bald-pe-incr-root-patch" }
-bald-pe-incr-cold = { path = "../bald-pe-incr-cold" }
-bald-pe-incr-ordered = { path = "../bald-pe-incr-ordered" }
-bald-cache-generation = { path = "../bald-cache-generation" }
-bald-pe-incr-guard = { path = "../bald-pe-incr-guard" }
-bald-pe-incr-emit = { path = "../bald-pe-incr-emit" }
-bald-pe-incr-live-users = { path = "../bald-pe-incr-live-users" }
-bald-pe-incr-metadata = { path = "../bald-pe-incr-metadata" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-pe-incr-symbol-policy = { path = "../bald-pe-incr-symbol-policy" }
-bald-pe-incr-symtab = { path = "../bald-pe-incr-symtab" }
-bald-pe-incr-sections = { path = "../bald-pe-incr-sections" }
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
+bald-pe-incr-pseudo-live.workspace = true
+bald-pe-incr-roots.workspace = true
+bald-pe-incr-root-patch.workspace = true
+bald-pe-incr-cold.workspace = true
+bald-pe-incr-ordered.workspace = true
+bald-cache-generation.workspace = true
+bald-pe-incr-guard.workspace = true
+bald-pe-incr-emit.workspace = true
+bald-pe-incr-live-users.workspace = true
+bald-pe-incr-metadata.workspace = true
+bald-pe-incr-model.workspace = true
+bald-pe-incr-symbol-policy.workspace = true
+bald-pe-incr-symtab.workspace = true
+bald-pe-incr-sections.workspace = true
+bald-relink-reason.workspace = true
+bald-pe-incr-refs.workspace = true
 memmap2.workspace = true
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-incr-pull = { path = "../bald-pe-incr-pull" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-pe-incr-pdb = { path = "../bald-pe-incr-pdb" }
-bald-pe-incr-directories = { path = "../bald-pe-incr-directories" }
-bald-pe-incr-image = { path = "../bald-pe-incr-image" }
-bald-pe-incr-place = { path = "../bald-pe-incr-place" }
-bald-pe-incr-expand = { path = "../bald-pe-incr-expand" }
-bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-coff-archive.workspace = true
+bald-pe-incr-pull.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-pe-incr-state.workspace = true
+bald-pe-incr-pdb.workspace = true
+bald-pe-incr-directories.workspace = true
+bald-pe-incr-image.workspace = true
+bald-pe-incr-place.workspace = true
+bald-pe-incr-expand.workspace = true
+bald-pe-incr-tables.workspace = true
+bald-pe-write-plan.workspace = true
 rustc-hash.workspace = true
 
 [lints]

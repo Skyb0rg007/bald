@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-execution = { path = "../bald-execution" }
-bald-output-compare-policy = { path = "../bald-output-compare-policy" }
+bald-error.workspace = true
+bald-execution.workspace = true
+bald-output-compare-policy.workspace = true
 anyhow.workspace = true
-bald-output-io = { path = "../bald-output-io" }
-bald-output-populate = { path = "../bald-output-populate" }
-bald-output-stage = { path = "../bald-output-stage" }
+bald-output-io.workspace = true
+bald-output-populate.workspace = true
+bald-output-stage.workspace = true
 libc.workspace = true
 memmap2.workspace = true
 
@@ -24,5 +24,5 @@ tempfile.workspace = true
 workspace = true
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
-bald-pool-topology = { path = "../bald-pool-topology" }
+bald-pool-topology.workspace = true
 rayon.workspace = true

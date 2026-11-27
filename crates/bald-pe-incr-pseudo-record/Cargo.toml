@@ -6,17 +6,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-pe-incr-absolute = { path = "../bald-pe-incr-absolute" }
-bald-pe-incr-common = { path = "../bald-pe-incr-common" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-incr-pseudo-scopes = { path = "../bald-pe-incr-pseudo-scopes" }
+bald-pe-incr-model.workspace = true
+bald-pe-incr-absolute.workspace = true
+bald-pe-incr-common.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-pe-incr-pseudo-scopes.workspace = true
 
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
-bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }
-bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-plan.workspace = true
+bald-pe-incr-pseudo-state.workspace = true
+bald-pe-incr-ordered-state.workspace = true
+bald-pe-write-prepare.workspace = true
 
 [lints]
 workspace = true

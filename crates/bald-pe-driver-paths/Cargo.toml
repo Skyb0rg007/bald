@@ -7,32 +7,32 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-coff-directive-option = { path = "../bald-coff-directive-option" }
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-args-common = { path = "../bald-args-common" }
-bald-pe-binary-input = { path = "../bald-pe-binary-input" }
-bald-pe-input-policy = { path = "../bald-pe-input-policy" }
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-error-core.workspace = true
+bald-coff-directive-option.workspace = true
+bald-pe-warning.workspace = true
+bald-script-expr.workspace = true
+bald-args-common.workspace = true
+bald-pe-binary-input.workspace = true
+bald-pe-input-policy.workspace = true
+bald-input-file-name.workspace = true
 bstr.workspace = true
-bald-input-script = { path = "../bald-input-script" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-error = { path = "../bald-error" }
-bald-vfs-overlay = { path = "../bald-vfs-overlay" }
-bald-input-load = { path = "../bald-input-load" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-input-probe = { path = "../bald-input-probe" }
-bald-pe-extract-types = { path = "../bald-pe-extract-types" }
-bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
+bald-input-script.workspace = true
+bald-llvm-lto.workspace = true
+bald-error.workspace = true
+bald-vfs-overlay.workspace = true
+bald-input-load.workspace = true
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-coff-types.workspace = true
+bald-symbol-pattern.workspace = true
+bald-input-probe.workspace = true
+bald-pe-extract-types.workspace = true
+bald-pe-driver-directives.workspace = true
 anyhow.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
+bald-input-storage.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-state.workspace = true
 
 [lints]
 workspace = true

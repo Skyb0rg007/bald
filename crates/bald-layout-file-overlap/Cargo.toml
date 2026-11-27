@@ -9,8 +9,8 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-error.workspace = true
+bald-layout-merge-types.workspace = true
 
 [lints]
 workspace = true

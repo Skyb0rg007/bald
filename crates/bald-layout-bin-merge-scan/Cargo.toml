@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-merge-eligibility = { path = "../bald-merge-eligibility" }
+bald-error-core.workspace = true
+bald-merge-eligibility.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 bytemuck.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
-bald-memory-advice = { path = "../bald-memory-advice" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-elf-types.workspace = true
+bald-binary-read.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-store.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-merge-core.workspace = true
+bald-memory-advice.workspace = true
+bald-layout-bin-names.workspace = true
+bald-parallel-write.workspace = true
+bald-performance-policy.workspace = true
 
 [[bench]]
 name = "pipeline"

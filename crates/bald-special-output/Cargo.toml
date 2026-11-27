@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-error = { path = "../bald-error" }
+bald-error-core.workspace = true
+bald-error.workspace = true
 anyhow.workspace = true
 
 [dev-dependencies]
@@ -18,4 +18,4 @@ tempfile.workspace = true
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-output-stage = { path = "../bald-output-stage" }
+bald-output-stage.workspace = true

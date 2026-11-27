@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-itanium-demangle-ast = { path = "../bald-itanium-demangle-ast" }
-bald-itanium-demangle-expr = { path = "../bald-itanium-demangle-expr" }
-bald-itanium-demangle-modern = { path = "../bald-itanium-demangle-modern" }
-bald-itanium-demangle-print = { path = "../bald-itanium-demangle-print" }
+bald-itanium-demangle-ast.workspace = true
+bald-itanium-demangle-expr.workspace = true
+bald-itanium-demangle-modern.workspace = true
+bald-itanium-demangle-print.workspace = true
 
 [dev-dependencies]
 bald-test-support-codecs = { path = "../bald-test-support-codecs" }

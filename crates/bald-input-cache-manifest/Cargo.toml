@@ -5,12 +5,12 @@ edition.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-cache-format.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-name.workspace = true
+bald-input-fingerprint.workspace = true
 memmap2.workspace = true
 [dev-dependencies]
 tempfile.workspace = true

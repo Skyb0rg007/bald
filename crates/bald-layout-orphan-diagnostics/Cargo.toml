@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-default-names = { path = "../bald-layout-default-names" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-default-names.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-names.workspace = true
+bald-layout-placement.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-args-diagnostics.workspace = true
+bald-args-elf.workspace = true
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

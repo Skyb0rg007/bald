@@ -7,27 +7,27 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-targets = { path = "../bald-args-targets" }
-bald-lto-control = { path = "../bald-lto-control" }
-bald-error = { path = "../bald-error" }
-bald-args-script-files = { path = "../bald-args-script-files" }
-bald-driver-options = { path = "../bald-driver-options" }
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-args-pe-values = { path = "../bald-args-pe-values" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-package-metadata = { path = "../bald-args-package-metadata" }
-bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
+bald-args-targets.workspace = true
+bald-lto-control.workspace = true
+bald-error.workspace = true
+bald-args-script-files.workspace = true
+bald-driver-options.workspace = true
+bald-args-spelling.workspace = true
+bald-args-pe-values.workspace = true
+bald-args-common.workspace = true
+bald-args-package-metadata.workspace = true
+bald-aarch64-errata-types.workspace = true
 anyhow.workspace = true
-bald-args-script = { path = "../bald-args-script" }
-bald-args-state = { path = "../bald-args-state" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-args-macho = { path = "../bald-args-macho" }
-bald-args-pe = { path = "../bald-args-pe" }
-bald-args-pe-gnu = { path = "../bald-args-pe-gnu" }
-bald-args-values = { path = "../bald-args-values" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-control = { path = "../bald-layout-control" }
+bald-args-script.workspace = true
+bald-args-state.workspace = true
+bald-args-diagnostics.workspace = true
+bald-args-elf.workspace = true
+bald-args-macho.workspace = true
+bald-args-pe.workspace = true
+bald-args-pe-gnu.workspace = true
+bald-args-values.workspace = true
+bald-elf-types.workspace = true
+bald-layout-control.workspace = true
 
 [lints]
 workspace = true

@@ -7,18 +7,18 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-byte-search = { path = "../bald-byte-search" }
+bald-byte-search.workspace = true
 rayon.workspace = true
-bald-input-types = { path = "../bald-input-types" }
+bald-input-types.workspace = true
 bstr.workspace = true
 anyhow.workspace = true
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-version-script = { path = "../bald-version-script" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-demangle = { path = "../bald-demangle" }
-bald-error = { path = "../bald-error" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-symbol-pattern.workspace = true
+bald-version-script.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-demangle.workspace = true
+bald-error.workspace = true
+bald-args-diagnostics.workspace = true
 rustc-hash.workspace = true
 
 [lints]

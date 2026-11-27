@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-dwarf-read = { path = "../bald-dwarf-read" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
+bald-symbol-pattern.workspace = true
+bald-dwarf-read.workspace = true
+bald-output-apply-util.workspace = true
+bald-binary-write.workspace = true
+bald-elf-ppc64-abi.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-elf-types.workspace = true
+bald-elf-ppc32.workspace = true
+bald-elf-ppc64.workspace = true
+bald-elf-sparc64.workspace = true
+bald-elf-loongarch.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-output-apply-routing.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

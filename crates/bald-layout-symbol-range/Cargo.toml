@@ -7,15 +7,15 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
 rustc-hash.workspace = true
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-order = { path = "../bald-layout-script-order" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-script-env = { path = "../bald-script-env" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types.workspace = true
+bald-layout-script-order.workspace = true
+bald-layout-script-types.workspace = true
+bald-script-env.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
 
 [dev-dependencies]
 bald-test-support-output-section = { path = "../bald-test-support-output-section" }

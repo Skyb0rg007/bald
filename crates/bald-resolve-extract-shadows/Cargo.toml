@@ -6,15 +6,15 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-elf-types.workspace = true
+bald-resolve-lazy-providers.workspace = true
+bald-input-name.workspace = true
+bald-input-origin.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-extract-queue.workspace = true
+bald-resolve-scan-order.workspace = true
 rustc-hash.workspace = true
 [dev-dependencies]
 bald-dynamic = { path = "../bald-dynamic" }

@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+bald-macho-patch-snapshot.workspace = true
 
 [lints]
 workspace = true

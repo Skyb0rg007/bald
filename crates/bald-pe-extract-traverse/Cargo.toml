@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-extract-scan = { path = "../bald-pe-extract-scan" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-input-load = { path = "../bald-input-load" }
-bald-archive-extract = { path = "../bald-archive-extract" }
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
-bald-pe-extract-types = { path = "../bald-pe-extract-types" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-pe-extract-scan.workspace = true
+bald-llvm-lto.workspace = true
+bald-input-file-name.workspace = true
+bald-input-load.workspace = true
+bald-archive-extract.workspace = true
+bald-archive-providers.workspace = true
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-driver-lto.workspace = true
+bald-pe-extract-types.workspace = true
+bald-pe-write-types.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
