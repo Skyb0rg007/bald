@@ -24,7 +24,7 @@ input.
 | Object/linking metadata and supported format | `bald-wasm-parse`: module header, linking version, symbols, section/body framing, function/code counts, data metadata, constructors and COMDATs. Semantics bald cannot implement are rejected. |
 | Relocation target, symbol kind, index, width, padding and chunk bounds | `bald-wasm-input-relocs`; `bald-wasm-patch` checks computed values and overflow. A type-correct module does not prove its linking metadata correct. |
 | Symbol resolution and cross-object compatibility | `bald-wasm-select`, `bald-wasm-imports`, `bald-wasm-gc`, `bald-wasm-tables`: function signatures, globals, tags, tables, weak/strong selection, duplicates, imports/exports and typed trap recovery. |
-| ABI and feature compatibility | `bald-wasm-features` and memory/table layout: memory32/64, table widths, shared memory/TLS, allowed/used/disallowed features (no `=` required prefix, as in current wasm-ld) and layout limits. |
+| ABI and feature compatibility | `bald-wasm-features` and memory/table layout: memory32/64, table widths, shared memory/TLS, allowed/used/disallowed features and layout limits. |
 | Type identity and remapping | `bald-wasm-types`, `bald-wasm-rec-types`, `bald-wasm-type-check`: recursive groups, type kinds, references, canonical identity and the subtype relationships linking depends on. |
 | Expressions and operands bald transforms | Initializers, GC/typed-reference type relocations, passive data/element indices, relocation compression. Bald decodes what each transform needs and copies other instruction bytes unchanged. |
 | Generated output | Layout, index maps, imports/exports, synthetic functions and relocation application, checked during construction and verified independently in tests. |
@@ -40,9 +40,6 @@ stricter than LLD. Each is a deliberate defensive choice, not a claim about
 what every linker must do. An out-of-range unsigned memory offset
 (`R_WASM_MEMORY_ADDR_LEB`/`LEB64`) stays a link error even where a reference
 linker truncates, as does a memory64 address too wide for a 32-bit field.
-Otherwise signed and fixed-width address fields wrap modulo the address width,
-as in wasm-ld, because compilers fold negative offsets such as `arr-1200` into
-them.
 
 ## Outside the linker's remit
 
@@ -56,10 +53,6 @@ The shared-library reader (`bald-wasm-dso`) checks export indices in every
 namespace, duplicate export names, section order and uniqueness,
 function/code counts, function/tag type indices and global reference types
 before keeping interface entries. Exact function exports are unsupported.
-
-`wasmparser` is not a production dependency. It remains a dev-dependency of the
-parser crates for differential tests and benchmarks, and a patched fork in
-`third-party/wasmparser` serves as a development oracle.
 
 Operand-stack and initializer type errors in tests are caught by Node's
 validator (`crates/bald/tests/wasm_links/external_validation_contract.rs`). Commands are in
