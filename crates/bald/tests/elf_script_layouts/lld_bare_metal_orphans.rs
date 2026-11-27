@@ -104,3 +104,44 @@ fn lld_orphan_after_rodata_does_not_take_a_dropped_empty_sections_region() {
         reference.0
     );
 }
+
+/// `(p_paddr, p_filesz)` of each PT_LOAD in an ELF64 little-endian file.
+fn elf64_loads(file: &Path) -> Vec<(u64, u64)> {
+    let bytes = std::fs::read(file).expect("read output");
+    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let half = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
+    let (phoff, phentsize, phnum) = (word(32) as usize, half(54), half(56));
+    (0..phnum)
+        .map(|index| phoff + index * phentsize)
+        .filter(|&at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) == 1)
+        .map(|at| (word(at + 24), word(at + 32)))
+        .collect()
+}
+
+/// A flash section after `.data >RAM AT>FLASH` and on the code's page keeps
+/// a LOAD of its own, as in LLD: joined to the code's, that LOAD's load
+/// range would span `.data`'s image and give its bytes twice.
+#[test]
+fn a_later_flash_section_does_not_join_a_load_across_another_image() {
+    let t = TestDir::new();
+    let source = ".section .text,\"ax\"\n.globl _start\n_start: .fill 6,1,0xc3\n\
+                  .section .data,\"aw\"\n.quad 1\n.section .ro_after,\"a\"\n.quad 3\n";
+    let Some(object) = clang(&t, "x86_64-unknown-linux-gnu", "fw.s", source, &[]) else { return };
+    std::fs::write(
+        t.path("fw.ld"),
+        "MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 1M RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 64K }\n\
+         SECTIONS { .text : { *(.text) } >FLASH .data : { *(.data) } >RAM AT>FLASH .ro : { *(.ro_after) } >FLASH }\n",
+    )
+    .unwrap();
+    let object = object.to_str().unwrap();
+    let args = |out: &'static str| ["-T", "fw.ld", object, "-o", out];
+    link(&reference_lld_path(Flavor::LdLld), t.dir.path(), &args("fw.lld"), "reference ld.lld");
+    link(&bald_as(t.dir.path(), "ld.lld"), t.dir.path(), &args("fw.bald"), "bald as ld.lld");
+    let loads = elf64_loads(&t.path("fw.bald"));
+    for (i, &(start, size)) in loads.iter().enumerate() {
+        for &(other, other_size) in &loads[i + 1..] {
+            assert!(start + size <= other || other + other_size <= start, "LOADs overlap: {loads:x?}");
+        }
+    }
+    assert_eq!(loads, elf64_loads(&t.path("fw.lld")));
+}
