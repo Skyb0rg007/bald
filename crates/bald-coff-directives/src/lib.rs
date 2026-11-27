@@ -1,89 +1,92 @@
+//! Tokenize the linker options a COFF object's `.drectve` section holds.
+//!
+//! A `.drectve` section is a command-line fragment, split as lld-link's
+//! `TokenizeWindowsCommandLine` splits one: whitespace separates options
+//! only outside quotes, and the quotes themselves are dropped wherever they
+//! sit. clang emits `/FAILIFMISMATCH:"name=a value with spaces"`, GCC
+//! `-export:"dval",data`.
 use std::borrow::Cow;
+use std::ops::Range;
 
-/// An option's name and its `:`-separated value, if any. Both borrow the
+/// One option: its name and its `:`-separated value, if any. Both borrow the
 /// section unless quoting had to be undone.
-pub type Directive<'a> = (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>);
-
-/// A parsed option with its producer syntax retained for GNU compatibility.
-#[derive(Clone)]
-pub struct SourceDirective<'a> {
-    value: Directive<'a>,
-    gnu_export: bool,
-    source_section: u32,
-    raw_tail: &'a [u8],
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Directive<'a> {
+    name: Cow<'a, [u8]>,
+    value: Option<Cow<'a, [u8]>>,
+    start: usize,
+    end: usize,
 }
 
-impl<'a> SourceDirective<'a> {
+impl<'a> Directive<'a> {
+    /// The name, without its leading `/` or `-`. A bare token, such as an
+    /// input file (which lld-link refuses), has an empty name and its whole
+    /// text as the value.
     #[inline]
-    pub const fn value(&self) -> &Directive<'a> {
-        &self.value
+    pub fn name(&self) -> &[u8] {
+        &self.name
     }
 
-    /// Whether the export uses GNU's exact lowercase dash spelling.
     #[inline]
-    pub const fn gnu_export(&self) -> bool {
-        self.gnu_export
+    pub fn value(&self) -> Option<&[u8]> {
+        self.value.as_deref()
     }
 
-    /// The source section identifier supplied to `append_section`.
+    /// Where the option's text, quotes included, sits in the section.
     #[inline]
-    pub const fn source_section(&self) -> u32 {
-        self.source_section
+    pub const fn span(&self) -> Range<usize> {
+        self.start..self.end
     }
 
-    /// The original section bytes from this option's start to the section's end.
+    /// The name and value, still borrowing the section where they can.
     #[inline]
-    pub const fn raw_tail(&self) -> &'a [u8] {
-        self.raw_tail
+    pub fn into_parts(self) -> (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>) {
+        (self.name, self.value)
     }
 }
 
-/// Append the options `data` holds, in order.
-pub fn append<'a>(data: &'a [u8], directives: &mut Vec<Directive<'a>>) {
-    parse(data, |directive, _, _| directives.push(directive));
+/// The options `data` holds, in order.
+#[inline]
+pub const fn directives(data: &[u8]) -> Directives<'_> {
+    Directives { data, at: 0 }
 }
 
-/// Retain whether an export used GNU's exact lowercase dash spelling.
-pub fn append_sources<'a>(data: &'a [u8], directives: &mut Vec<SourceDirective<'a>>) {
-    append_section(data, 0, directives);
+/// The iterator [`directives`] returns.
+#[derive(Clone, Debug)]
+pub struct Directives<'a> {
+    data: &'a [u8],
+    at: usize,
 }
 
-pub fn append_section<'a>(data: &'a [u8], source_section: u32, directives: &mut Vec<SourceDirective<'a>>) {
-    parse(data, |value, gnu_export, raw_tail| {
-        directives.push(SourceDirective { value, gnu_export, source_section, raw_tail })
-    });
-}
+impl<'a> Iterator for Directives<'a> {
+    type Item = Directive<'a>;
 
-fn parse<'a>(data: &'a [u8], mut push: impl FnMut(Directive<'a>, bool, &'a [u8])) {
-    // `.drectve` is a command-line fragment, split as lld-link's
-    // TokenizeWindowsCommandLine splits one: whitespace separates options
-    // only outside quotes, and the quotes themselves are dropped wherever
-    // they sit. clang emits `/FAILIFMISMATCH:"name=a value with spaces"`,
-    // GCC `-export:"dval",data`.
-    let mut at = 0;
-    while at < data.len() {
-        while at < data.len() && separator(data[at]) {
-            at += 1;
-        }
-        let start = at;
-        let (end, token) = token(data, at);
-        at = end;
-        if !token.is_empty() && split(&token).is_none() {
-            // A bare token (an input, or an option behind a byte-order
-            // mark), which lld-link refuses: an empty name with the token
-            // as its value.
-            push((Cow::Borrowed(b""), Some(token)), false, &data[start..]);
-            continue;
-        }
-        let raw = &data[start..end];
-        let gnu_export = raw.starts_with(b"-export:") || raw == b"-export";
-        let directive = match token {
-            Cow::Borrowed(token) => split(token).map(|(name, value)| (Cow::Borrowed(name), value.map(Cow::Borrowed))),
-            Cow::Owned(token) => split(&token)
-                .map(|(name, value)| (Cow::Owned(name.to_vec()), value.map(|value| Cow::Owned(value.to_vec())))),
-        };
-        if let Some(directive) = directive {
-            push(directive, gnu_export, &data[start..]);
+    fn next(&mut self) -> Option<Directive<'a>> {
+        let data = self.data;
+        loop {
+            while self.at < data.len() && separator(data[self.at]) {
+                self.at += 1;
+            }
+            if self.at == data.len() {
+                return None;
+            }
+            let start = self.at;
+            let (end, token) = token(data, start);
+            self.at = end;
+            if token.is_empty() {
+                continue;
+            }
+            let (name, value) = match token {
+                Cow::Borrowed(token) => match split(token) {
+                    Some((name, value)) => (Cow::Borrowed(name), value.map(Cow::Borrowed)),
+                    None => (Cow::Borrowed(b"".as_slice()), Some(Cow::Borrowed(token))),
+                },
+                Cow::Owned(token) => match split(&token) {
+                    Some((name, value)) => (Cow::Owned(name.to_vec()), value.map(|value| Cow::Owned(value.to_vec()))),
+                    None => (Cow::Borrowed(b"".as_slice()), Some(Cow::Owned(token))),
+                },
+            };
+            return Some(Directive { name, value, start, end });
         }
     }
 }
@@ -202,23 +205,12 @@ fn token(data: &[u8], start: usize) -> (usize, Cow<'_, [u8]>) {
     }
 }
 
-/// The dash directives understood by BFD's PE DEF/common-alignment readers.
-pub fn gnu_supported(source: &SourceDirective<'_>) -> bool {
-    source.raw_tail.first() == Some(&b'-')
-        && matches!(
-            source.value.0.as_ref(),
-            b"export" | b"aligncomm" | b"exclude-symbols" | b"heap" | b"stack" | b"attr"
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn parse(data: &[u8]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-        let mut out = Vec::new();
-        append(data, &mut out);
-        out.into_iter().map(|(name, value)| (name.into_owned(), value.map(Cow::into_owned))).collect()
+        directives(data).map(|d| (d.name().to_vec(), d.value().map(<[u8]>::to_vec))).collect()
     }
 
     fn owned(expected: &[(&[u8], Option<&[u8]>)]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
@@ -239,39 +231,6 @@ mod tests {
             parse(b"\"/export:a b\" /x:\\\"q\\\\\"r\" -y"),
             owned(&[(b"export".as_slice(), Some(b"a b".as_slice())), (b"x", Some(b"\"q\\r")), (b"y", None),])
         );
-    }
-
-    #[test]
-    fn export_producer_syntax_is_retained_without_changing_tokens() {
-        let mut parsed = Vec::new();
-        append_sources(b"-export:a,@3 /EXPORT:b,@4 /export:c -EXPORT:d", &mut parsed);
-        assert_eq!(parsed.iter().map(|d| d.gnu_export).collect::<Vec<_>>(), [true, false, false, false]);
-        assert_eq!(
-            parsed.iter().map(|d| d.value.0.as_ref()).collect::<Vec<_>>(),
-            [b"export".as_slice(), b"EXPORT", b"export", b"EXPORT"]
-        );
-    }
-
-    #[test]
-    fn raw_provenance_respects_quoted_spelling_and_corrupt_fragments() {
-        for data in [
-            b"\"-export:a,@3\" -ex\"port\":b /EXPORT:c".as_slice(),
-            b" -export:\"unterminated",
-            b"\0\0",
-            b"/export:\"a\\\"b\" -x:",
-        ] {
-            let mut plain = Vec::new();
-            append(data, &mut plain);
-            let mut sources = Vec::new();
-            append_sources(data, &mut sources);
-            assert_eq!(plain.len(), sources.len());
-            for (plain, source) in plain.iter().zip(&sources) {
-                assert_eq!(plain, &source.value);
-            }
-        }
-        let mut sources = Vec::new();
-        append_sources(b"\"-export:a,@3\" -ex\"port\":b /EXPORT:c", &mut sources);
-        assert!(sources.iter().all(|s| !s.gnu_export));
     }
 
     #[test]
@@ -300,5 +259,12 @@ mod tests {
             parse(b"/defaultlib:\"x\\\\\" /include:y"),
             owned(&[(b"defaultlib".as_slice(), Some(b"x\\".as_slice())), (b"include", Some(b"y")),])
         );
+    }
+
+    #[test]
+    fn spans_cover_each_option_with_its_quotes() {
+        let data = b" /a:b\t\"/c d\"\0-e";
+        let spans: Vec<_> = directives(data).map(|d| &data[d.span()]).collect();
+        assert_eq!(spans, [b"/a:b".as_slice(), b"\"/c d\"", b"-e"]);
     }
 }

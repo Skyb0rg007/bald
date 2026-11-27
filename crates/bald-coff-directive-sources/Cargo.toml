@@ -1,0 +1,13 @@
+[package]
+name = "bald-coff-directive-sources"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-coff-directives = { path = "../bald-coff-directives" }
+
+[lints]
+workspace = true

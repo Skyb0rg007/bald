@@ -1232,7 +1232,7 @@ dependencies = [
  "bald-binary-read",
  "bald-coff-archive",
  "bald-coff-directive-option",
- "bald-coff-directives",
+ "bald-coff-directive-sources",
  "bald-coff-types",
  "bald-error",
  "bald-error-core",
@@ -1261,6 +1261,13 @@ dependencies = [
 [[package]]
 name = "bald-coff-directive-option"
 version = "1.0.0"
+
+[[package]]
+name = "bald-coff-directive-sources"
+version = "1.0.0"
+dependencies = [
+ "bald-coff-directives",
+]
 
 [[package]]
 name = "bald-coff-directives"
@@ -12918,7 +12925,7 @@ dependencies = [
  "bald-args-pe-values",
  "bald-coff",
  "bald-coff-directive-option",
- "bald-coff-directives",
+ "bald-coff-directive-sources",
  "bald-coff-types",
  "bald-input-file-name",
  "bald-pe-gnu-directives",
