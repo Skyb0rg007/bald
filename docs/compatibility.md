@@ -608,11 +608,14 @@ RISC-V.
   place sections themselves (`-T` scripts, `--section-start`,
   `-Ttext`/`-Tdata`/`-Tbss`). rustc passes `-O1` for optimized builds;
   `--gc-sections` does not count, since rustc passes it to every build.
-  `--incremental` and `--no-incremental` override the default. clang's C and
-  C++ release builds without LTO, and Mach-O release links, carry none of
-  these signals (the compiler, not the linker, gets `-O2`), nor does a GCC
-  release build whose link step is not given its `-O` level: pass
-  `--no-incremental` for the smallest, reproducible output.
+  `--incremental` and `--no-incremental` override the default. Without any
+  of these (clang gives a C or C++ link no `-O`), the section-name tables of
+  the first eight objects named on the command line decide, startup objects
+  such as `crt1.o` skipped: DWARF (`.debug_info`) or CodeView (`.debug$S`)
+  in one keeps the layout; none in any drops it; with no object to read
+  (only archives, say) it stays. So a release build with debug information
+  whose link carries no release flag, such as clang's RelWithDebInfo, keeps
+  the layout: pass `--no-incremental` for the smallest, reproducible output.
 - **Duplicate definitions.** Where input order picks between weak definitions
   a patch cannot prove identical, the link is full. A changed object's COMDAT
   copy is assumed equal to the one already in the output (one-definition

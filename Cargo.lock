@@ -414,6 +414,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-common",
  "bald-args-state",
+ "bald-debug-probe",
  "bald-env",
  "bald-gcc-options",
 ]
@@ -1355,6 +1356,14 @@ dependencies = [
  "memchr",
  "miniz_oxide",
  "ruzstd",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-debug-probe"
+version = "1.0.0"
+dependencies = [
+ "memchr",
  "tempfile",
 ]
 

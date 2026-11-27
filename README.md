@@ -122,13 +122,12 @@ bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives
 Links leave room in the output for later relinks to patch it in place, unless
 the command line looks like a release build (`-O1` and above, an LTO level of
 1 and above, `-s`, ICF, `-r`, or a GCC driver given `-O1` and above, `-Os`,
-`-Oz` or `-Ofast`) or places sections itself (`-T`, `--section-start`). `--no-incremental` (`/INCREMENTAL:NO`) turns this off and
-`--incremental` turns it on; see
+`-Oz` or `-Ofast`) or places sections itself (`-T`, `--section-start`).
+Otherwise the link's own objects decide: compiled with `-g`, the link leaves
+room; without debug information, it does not. `--no-incremental`
+(`/INCREMENTAL:NO`) turns this off and `--incremental` turns it on, for
+example for an optimized build you relink often; see
 [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking).
-clang's C and C++ release builds without LTO pass the linker none of these
-(`-O2` goes to the compiler): add `-Wl,--no-incremental` to their link flags for
-the smallest, reproducible output, and `-Wl,--incremental` to any release
-build you relink often.
 
 Prefer a command-line option where one exists. Bald reads these environment
 variables:

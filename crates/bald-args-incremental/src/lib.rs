@@ -4,6 +4,10 @@
 use bald_args_common::IcfArg;
 use bald_args_state::ParseState;
 
+/// Whether objects at these paths carry debug information; `None` when
+/// none could be read.
+pub type DebugProbe = fn(&[&std::path::Path]) -> Option<bool>;
+
 /// What a link knows besides its command line.
 #[derive(Clone, Copy, Debug)]
 pub struct Hints {
@@ -13,6 +17,10 @@ pub struct Hints {
     /// The compiler driver that runs the link optimizes: GCC's `-O2` in
     /// `COLLECT_GCC_OPTIONS`, which reaches the linker as no option.
     pub compiler_optimized: bool,
+    /// Whether the link's own objects carry debug information (see
+    /// `bald_debug_probe::sample`), asked only when nothing else decides.
+    /// Parsing without one reads no input.
+    pub debug_info: Option<DebugProbe>,
 }
 
 /// A native link's [`Hints`]: the test switch, and a GCC driver's `-O`.
@@ -21,12 +29,16 @@ pub fn hints() -> Hints {
     let compiler_optimized = (options.as_deref().and_then(std::ffi::OsStr::to_str))
         .and_then(bald_gcc_options::split)
         .is_some_and(|options| bald_gcc_options::optimized(&options));
-    Hints { allowed: bald_env::default_incremental(), compiler_optimized }
+    Hints {
+        allowed: bald_env::default_incremental(),
+        compiler_optimized,
+        debug_info: Some(|paths| bald_debug_probe::sample(paths.iter().copied())),
+    }
 }
 
 impl Default for Hints {
     fn default() -> Self {
-        Self { allowed: true, compiler_optimized: false }
+        Self { allowed: true, compiler_optimized: false, debug_info: None }
     }
 }
 
@@ -39,10 +51,12 @@ impl Default for Hints {
 /// links (`-plugin-opt=O<n>`, `--lto-O<n>`): level 1 and above count too. A
 /// `-T` script or a section address fixes where sections go, and the slack
 /// would push them into each other or out of their memory regions. lld-link
-/// command lines decide it in the PE driver. Without `allowed`, the default
-/// is off everywhere.
+/// command lines decide it in the PE driver. Otherwise, with nothing on the
+/// command line to go by (clang passes C and C++ links no `-O`), the link's
+/// own objects decide: on with debug information, off without; on when
+/// there are none to read. Without `allowed`, the default is off everywhere.
 pub fn finish(state: &mut ParseState<'_>, hints: Hints) {
-    let Hints { allowed, compiler_optimized } = hints;
+    let Hints { allowed, compiler_optimized, debug_info } = hints;
     if state.elf_link.incremental_explicit || allowed && state.pe.lld_link {
         return;
     }
@@ -55,6 +69,16 @@ pub fn finish(state: &mut ParseState<'_>, hints: Hints) {
             || lto_optimized(state)
             || state.script.explicit_script
             || !state.elf_layout.section_start.is_empty());
+    if state.elf_link.incremental
+        && state.common.chroot.is_none()
+        && let Some(probe) = debug_info
+    {
+        let paths: Vec<_> = (state.input.inputs.iter())
+            .filter(|input| input.direct)
+            .filter_map(|input| input.kind.file_path().map(std::path::Path::new))
+            .collect();
+        state.elf_link.incremental = probe(&paths) != Some(false);
+    }
 }
 
 /// An LLVM LTO level of 1 or above: the last `O<n>` plugin option (which
