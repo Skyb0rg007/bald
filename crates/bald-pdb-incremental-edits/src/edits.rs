@@ -255,6 +255,48 @@ pub fn retire_definitions(
     Ok(changed)
 }
 
+/// Leave each `LF_UDT_SRC_LINE`/`LF_UDT_MOD_SRC_LINE` among the IPI records
+/// `old` (a re-placed module's, before `appended`) that names a type one
+/// appended there names too naming no type, in place, rehashed in `hashes`:
+/// where a type is declared then has only its new answer, as in a fresh
+/// PDB. Returns the byte ranges it changed.
+pub fn retire_source_lines(
+    records: &mut types::Records,
+    hashes: &mut [u8],
+    old: &[u32],
+    appended: std::ops::Range<usize>,
+) -> Result<Vec<std::ops::Range<usize>>> {
+    let udt = |record: &[u8]| -> Option<u32> {
+        if !matches!(types::u16_at(record, 2).ok()?, 0x1606 | 0x1607) {
+            return None;
+        }
+        Some(u32::from_le_bytes(record.get(4..8)?.try_into().ok()?)).filter(|&udt| udt != 0)
+    };
+    let named: FxHashSet<u32> = appended.clone().filter_map(|i| records.get(i).and_then(udt)).collect();
+    let mut changed = Vec::new();
+    if named.is_empty() {
+        return Ok(changed);
+    }
+    for &index in old {
+        let ordinal = (index - types::FIRST) as usize;
+        if ordinal >= appended.start || !records.get(ordinal).and_then(udt).is_some_and(|u| named.contains(&u)) {
+            continue;
+        }
+        let start = records.offsets[ordinal] as usize;
+        let end = start + records.get(ordinal).context("a source line record is missing")?.len();
+        records.bytes[start + 4..start + 8].fill(0);
+        let hash = types::hash_value(&records.bytes[start..end])?;
+        hashes
+            .get_mut(ordinal * 4..ordinal * 4 + 4)
+            .context("ID hash stream is short")?
+            .copy_from_slice(&hash.to_le_bytes());
+        changed.push(start..end);
+    }
+    changed.sort_unstable_by_key(|range| range.start);
+    changed.dedup();
+    Ok(changed)
+}
+
 /// Whether recorded type records (raw, or their digest) are `input`.
 pub fn same_types(stored: &[u8], input: &[u8]) -> bool {
     if is_digest(stored) { stored == type_digest(input).as_slice() } else { stored == input }

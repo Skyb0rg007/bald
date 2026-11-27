@@ -173,23 +173,29 @@ pub fn tls_form(shared: bool, interposable: bool) -> TlsForm {
 /// executable supplies an imported routine's address itself, from a
 /// canonical PLT entry, as mold does. A PIC image would need a dynamic
 /// relocation in the read-only frame data, which bald does not emit, so that
-/// is refused.
+/// is refused. A PC-relative one (`relative`) to an import is the same.
 pub fn scan_eh_frame_absolute(
     common: &ScanCommonInputs<'_>,
     pic: bool,
     obj: &ObjectFile,
     file_idx: FileId,
     shndx: usize,
-    absolute: u32,
+    (absolute, relative): (u32, u32),
     imports: &mut Vec<(GlobalId, ImportKind)>,
 ) -> Result<()> {
     let mut relative_fields = None;
     for rela in obj.relas_for(shndx)? {
-        if rela.rtype() != absolute {
+        let si = SymbolId::from_u32(rela.sym()).index();
+        let import = (si.checked_sub(obj.first_global))
+            .and_then(|index| common.resolution.file_globals[file_idx.index()].get(index).copied())
+            .filter(|g| common.global_flags[g.index()] & GF_DYNAMIC != 0);
+        // A PC-relative personality needs an address only for an import.
+        let relative = rela.rtype() == relative && import.is_some();
+        if rela.rtype() != absolute && !relative {
             continue;
         }
-        let si = SymbolId::from_u32(rela.sym()).index();
         if pic
+            && !relative
             && !common.lld
             && bald_eh_frame_policy::converted_field(
                 obj,
@@ -204,16 +210,14 @@ pub fn scan_eh_frame_absolute(
         }
         if pic {
             return Err(bald_error::unsupported(format!(
-                "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
+                "{}: {} pointer to `{}` in .eh_frame needs a dynamic relocation, which \
                  bald does not emit there; recompile with -fPIC",
                 obj.name,
+                if relative { "a PC-relative" } else { "an absolute" },
                 obj.sym_display_name(si)
             )));
         }
-        if let Some(index) = si.checked_sub(obj.first_global)
-            && let Some(&g) = common.resolution.file_globals[file_idx.index()].get(index)
-            && common.global_flags[g.index()] & GF_DYNAMIC != 0
-        {
+        if let Some(g) = import {
             imports.push((g, ImportKind::Direct));
             imports.push((g, ImportKind::AbsRef));
         }

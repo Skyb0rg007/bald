@@ -78,7 +78,7 @@ pub fn prepare_link_expanded<'link>(
         || raw.iter().any(|input| matches!(input, bald_input_types::RawInput::Lto(_)));
     // The output's own ifuncs observe relocation order; bitcode hides symbol
     // types. Capture their views now, materializing names only if used
-    // (docs/output-order-policy.md); other links retain input order.
+    // (clanker-docs/output-order-policy.md); other links retain input order.
     let mut lld_symbol_names = if linking.ld_lld && ranks_observable {
         bald_symbol_insertion_names::deferred::capture(input_context.storage(), &raw)
     } else {

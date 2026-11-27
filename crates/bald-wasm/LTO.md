@@ -9,13 +9,11 @@ bitcode and returns object bytes directly. There is no subprocess route. Input
 selection, symbol resolution and final linking stay in bald.
 
 Every Wasm LTO link requires a matching helper; a missing one fails the link
-rather than reducing optimization. The helper reads resolution fields through
-LLVM's IR symbol table and falls back to libLTO's metadata reader when a
-producer table is missing or mismatched. LLVM fatal errors terminate the
+rather than reducing optimization. LLVM fatal errors terminate the
 linker; atomic publication leaves any existing output intact.
 
 Native LTO uses the same helper with different fallbacks; see
-[LLVM LTO (Mach-O and PE)](../../docs/compatibility.md#llvm-lto-mach-o-and-pe).
+[LLVM LTO (Mach-O and PE)](../../clanker-docs/compatibility.md#llvm-lto-mach-o-and-pe).
 
 ## Build-time and runtime requirements
 
@@ -79,8 +77,7 @@ sources carried by this Bald, and the helper's own SHA-256 is verified before
 loading. This permits several tested LLVM builds without assuming that a
 matching major or version string guarantees C++ ABI compatibility. A missing
 or unsuitable entry continues discovery; a damaged entry is reported among
-the skipped candidates. Installing a catalog is recorded for incremental
-dependency tracking. With none, the helper compiled and embedded by Cargo is extracted
+the skipped candidates. With none, the helper compiled and embedded by Cargo is extracted
 into a private cache (`$XDG_CACHE_HOME/bald/lto`, `~/.cache/bald/lto`, or
 `%LOCALAPPDATA%/bald/lto`). Its content hash isolates builds, and its runtime
 identity is checked against libLTO. Explicit helper paths (`--lto-adapter`,
@@ -95,9 +92,7 @@ libLLVM, as in Debian's `llvm-<major>-dev`) with its `clang++`, bald builds
 the helper from the sources it carries into `$XDG_CACHE_HOME/bald/lto/built`,
 the first time a link needs it (about ten seconds), and later links load
 it. Development files are located beside libLTO or beside the actual loaded
-LLVM core image, which also supports relocated libLTO wrappers. A lock makes concurrent links build it once; it is published by an
-atomic rename after it compiles and is checked against the loaded LLVM. The
-entry is keyed by the LLVM runtime, libLTO's path and the helper sources.
+LLVM core image.
 A cached helper is checked and reused before looking for development files;
 later links need the LLVM runtime, but no longer need the SDK or `clang++`.
 With neither a matching helper nor those files, the link fails naming libLTO, the reason, the
@@ -145,8 +140,7 @@ https://github.com/kevinheavey/bald bald-lto-build` and
 `bald-lto-build --llvm-config /usr/lib/llvm-18/bin/llvm-config --install-dir
 "$(dirname "$(command -v bald)")"`. The SDK must provide LLVM as a shared
 library. The helper is published only after it compiles and passes a load and
-version check. Without `--install-dir` or `--output` it is written to
-`target/ci-test/libbald-lto.so` (or the platform equivalent).
+version check.
 
 ## Helper-only release packages
 
@@ -171,34 +165,6 @@ sources change. This covers tested runtime builds, not every installation
 with the same version number. Some compiler distributions do not expose the
 shared C++ runtime a helper needs; use complete runtime/backend packages for
 those.
-
-## Why the C++ helper is needed
-
-LLVM's [public LTO C interface](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.8/llvm/include/llvm-c/lto.h)
-can run full LTO and ThinLTO (`bald-llvm-lto-capi` uses it for the Mach-O
-fallback), but it cannot express the same link decisions (checked against
-LLVM 18 and 22):
-
-- There is no setter for per-symbol prevailing/visible/final/redefined
-  resolutions; preserving a name is not selecting its definition.
-- Removing rejected COMDAT bodies also needs ThinLTO summaries rebuilt, which
-  the C bitcode writer cannot do: a read/write round trip turns a ThinLTO input
-  into full-LTO bitcode.
-- The legacy interface's optimization options are process-global, and its
-  ThinLTO route cannot enforce an embedded thread limit.
-- Distributed indexes and selective saved stages need C++ summary APIs.
-- LLVM 22's `lto_runtime_lib_symbols_list` has no target argument and returns
-  an empty list, while the C++ query returns 469 names for wasm32 Emscripten.
-
-[`native_lto_capi`](../bald/tests/native_lto_capi.rs) shows the difference:
-with a competing native `LARGEST` COMDAT, the C API folds the IR candidate
-before the native winner is selected, while the helper removes the rejected
-IR body and calls the native winner.
-[`c_api_limits`](../bald-llvm-lto/tests/c_api_limits.rs) records the summary
-round-trip and runtime-hint comparisons
-(`BALD_REQUIRE_NATIVE_LTO=1` makes a missing SDK fail instead of skip). An
-unconditional C API fallback is not equivalent; extending LLVM's C API for
-resolutions and summaries would be.
 
 ## Toolchain packages
 
@@ -279,41 +245,15 @@ targets from that revision with the same CMake settings, install the `LLVM`,
 shared-library aliases), and pass that prefix's `bin/llvm-config`,
 `--clang` and `--llvm-license` to the packager.
 
-`--host-lto thin` and `--instrument`/`--pgo-profile=FILE` optimize LLVM
-itself. Do not distribute the instrumented package or train on the
-applications used for performance validation.
-
-`scripts/build-wasm-wine-backend.py` cross-builds a static MinGW Windows
-backend with the helper embedded in libLTO, for Wine testing only.
-
 ## LTO controls
 
-Beyond the options in the [README](README.md#lto), Wasm LTO supports
-`--lto-CGO0`..`3`, `--lto-partitions=N`, `--save-temps`,
-`--thinlto-cache-dir=DIR`, `--thinlto-cache-policy=POLICY`,
-`--lto-debug-pass-manager`, `-mllvm OPTION`, and distributed ThinLTO's
-`--thinlto-emit-index-files`, `--thinlto-emit-imports-files`,
-`--thinlto-index-only[=FILE]`, `--thinlto-prefix-replace` and
-`--thinlto-object-suffix-replace`. Index-only links write no final output and
-leave an existing one intact. Backend compilation must use the LLVM version
-that generated the index.
+Distributed ThinLTO backend compilation must use the LLVM version that
+generated the index.
 
 An `--incremental` link that names no `--thinlto-cache-dir` keeps a ThinLTO
 cache at its relink cache's path plus `.thinlto`
 (`<output>.bald-cache.thinlto`; none with `BALD_CACHE=0`), pruned after a week
 unused and to at most a tenth of the free space or 8 GiB unless
-`--thinlto-cache-policy` says otherwise, so an edit recompiles only the
-modules it reaches. Index-only and emitting links keep none.
-
-An unchanged relink of an LTO link reuses its output, as it does for native
-objects; any changed input links in full (LTO's output is never patched).
-Besides the inputs and command line, the proof covers `PATH`,
-`BALD_LTO_ADAPTER`, and every file discovery consulted, present or absent:
-the packaged backend's manifest, libLTO (or the `clang` whose installation
-supplied it), the LLVM runtime it loads and the helper's candidates, by
-size and times; these are not listed in `--dependency-file`. A link with
-`-mllvm` options, which can write files of their own, keeps linking in full.
-
-Mixed native/bitcode definitions follow strength and original input order.
-Wrapping uses per-symbol `LinkerRedefined` resolutions, so other IR
-optimization proceeds normally.
+`--thinlto-cache-policy` says otherwise. Index-only and emitting links keep
+none. An unchanged relink of an LTO link reuses its output; any changed input
+links in full. A link with `-mllvm` options always links in full.

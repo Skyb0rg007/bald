@@ -65,8 +65,7 @@ taskset -c 0-15 uv run --script scripts/bench-wasm-scorecard.py \
   list its files in `fingerprint_files`. LTO rows have no persistent ThinLTO
   cache.
 
-Do not pool 53-workload results from the older corpus with 49-workload
-aggregates.
+Do not pool results from the older 53-workload corpus.
 
 ## Corpus maintenance and diagnostics
 
@@ -180,24 +179,23 @@ fresh-link samples in one headline number.
 
 ### Baseline gates
 
-`--baseline before` requires identical output bytes, at most 3% more
-instructions and no output growth, in both passes. Cross-linker comparisons
+`--baseline before` applies the
+[`before` guards](bench-many-core.md#qualifying-a-source-change) in both
+passes. Cross-linker comparisons
 require semantic equivalence. Failed arms are unavailable, not wins;
 `link-failed` does not prove a feature is unsupported in every version of
 that linker.
 
 ## Measurement
 
-Uses the ELF harness's `bench_exec`, `bench_stats`, `bench_env` and
-`bench_manifest` helpers and the same rules: balanced seeded orders, direct
-exec timing to linker-parent exit (no shell or wrapper), counters in separate
-runs covering at least 99% of the interval, outputs removed before each
-sample and byte-checked after, and `strace` provenance with hashes rechecked
-between passes (include runtime-check tools in `input_sha256` and backend
-executables in `fingerprint_files`). CPU is GNU time's user+system at 0.01 s
-resolution, so very short links can report zero; RSS is the largest single
-process, not a cgroup aggregate. Wins need the 95% upper bound below 1 in
-both passes (no practical margin or suite-wide adjustment).
+Uses the ELF harness's helpers and its
+[measurement contract](../BENCHMARKS.md#measurement-contract) for ordering,
+timing boundary and provenance. Counters run separately and must cover at
+least 99% of the interval. Include runtime-check tools in `input_sha256` and
+backend executables in `fingerprint_files`. CPU is GNU time's user+system at
+0.01 s resolution, so very short links can report zero; RSS is the largest
+single process, not a cgroup aggregate. Wins need the 95% upper bound below 1
+in both passes (no practical margin or suite-wide adjustment).
 
 `summary.md` is the readable scorecard; `summary.json` holds all cells.
 Publish raw campaigns outside Git. Older subprocess-timed campaigns used a

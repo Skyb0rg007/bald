@@ -12,6 +12,7 @@
 pub struct Function {
     pub name: String,
     pub local: bool,
+    pub weak: bool,
     pub body: u32,
 }
 
@@ -24,6 +25,7 @@ pub struct Data {
     pub address: u64,
     pub size: u64,
     pub read_only: bool,
+    pub weak: bool,
 }
 
 /// An object's contribution to a custom section, by the section's name:
@@ -49,6 +51,11 @@ pub struct Object {
     /// Its code and data chunks the link left out, by their indices in the
     /// object: what a patch may place anew (`dead` names some of them).
     pub unplaced: (Vec<u32>, Vec<u32>),
+    /// What the full link makes of the object beyond its symbols' places:
+    /// its constructors and the exports it names, hashed, sorted.
+    pub interface: Vec<u64>,
+    /// The global names it refers to and does not define.
+    pub uses: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,7 +71,7 @@ pub struct State {
     pub objects: Vec<Object>,
 }
 
-const MAGIC: &[u8; 8] = b"BWAREPLC";
+const MAGIC: &[u8; 8] = b"BWAREPL2";
 
 fn word(out: &mut Vec<u8>, value: u64) {
     out.extend(value.to_le_bytes());
@@ -112,12 +119,12 @@ impl State {
             word(&mut out, object.functions.len() as u64);
             for f in &object.functions {
                 string(&mut out, &f.name);
-                word(&mut out, u64::from(f.local) | u64::from(f.body) << 1);
+                word(&mut out, u64::from(f.local) | u64::from(f.weak) << 1 | u64::from(f.body) << 2);
             }
             word(&mut out, object.data.len() as u64);
             for d in &object.data {
                 string(&mut out, &d.name);
-                word(&mut out, u64::from(d.local) | u64::from(d.read_only) << 1);
+                word(&mut out, u64::from(d.local) | u64::from(d.read_only) << 1 | u64::from(d.weak) << 2);
                 word(&mut out, d.address);
                 word(&mut out, d.size);
             }
@@ -135,6 +142,10 @@ impl State {
                 word(&mut out, chunks.len() as u64);
                 chunks.iter().for_each(|&c| word(&mut out, u64::from(c)));
             }
+            word(&mut out, object.interface.len() as u64);
+            object.interface.iter().for_each(|&item| word(&mut out, item));
+            word(&mut out, object.uses.len() as u64);
+            object.uses.iter().for_each(|name| string(&mut out, name));
         }
         out
     }
@@ -152,14 +163,16 @@ impl State {
             for _ in 0..functions.capacity() {
                 let name = input.string()?;
                 let flags = input.word()?;
-                functions.push(Function { name, local: flags & 1 != 0, body: u32::try_from(flags >> 1).ok()? });
+                let (local, weak, body) = (flags & 1 != 0, flags & 2 != 0, u32::try_from(flags >> 2).ok()?);
+                functions.push(Function { name, local, weak, body });
             }
             let mut data = Vec::with_capacity(input.count(32)?);
             for _ in 0..data.capacity() {
                 let name = input.string()?;
                 let flags = input.word()?;
                 let (address, size) = (input.word()?, input.word()?);
-                data.push(Data { name, local: flags & 1 != 0, read_only: flags & 2 != 0, address, size });
+                let (local, read_only, weak) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
+                data.push(Data { name, local, read_only, weak, address, size });
             }
             let mut customs = Vec::with_capacity(input.count(24)?);
             for _ in 0..customs.capacity() {
@@ -175,7 +188,9 @@ impl State {
                     chunks.push(u32::try_from(input.word()?).ok()?);
                 }
             }
-            objects.push(Object { name, functions, data, customs, dead, unplaced });
+            let interface = (0..input.count(8)?).map(|_| input.word()).collect::<Option<_>>()?;
+            let uses = (0..input.count(8)?).map(|_| input.string()).collect::<Option<_>>()?;
+            objects.push(Object { name, functions, data, customs, dead, unplaced, interface, uses });
         }
         input.0.is_empty().then_some(Self { output, memory, replaced, objects })
     }
@@ -238,17 +253,20 @@ mod tests {
             replaced: true,
             objects: vec![Object {
                 name: "rg.abc.rcgu.o".into(),
-                functions: vec![Function { name: "_RNvCs1_2rg6search".into(), local: false, body: 7 }],
+                functions: vec![Function { name: "_RNvCs1_2rg6search".into(), local: false, weak: true, body: 7 }],
                 data: vec![Data {
                     name: ".L__unnamed_3".into(),
                     local: true,
                     address: 4096,
                     size: 12,
                     read_only: true,
+                    weak: false,
                 }],
                 customs: vec![Custom { section: ".debug_info".into(), offset: 100, len: 40 }],
                 dead: vec!["_RNvCs1_2rg6unused".into()],
                 unplaced: (vec![3], vec![0, 2]),
+                interface: vec![1, 5],
+                uses: vec!["_RNvCs1_2rg4core".into()],
             }],
         };
         let bytes = state.encode();

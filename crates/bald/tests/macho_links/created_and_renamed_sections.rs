@@ -1,7 +1,7 @@
 use crate::support::{Ld64Pairs, MACOS13, header_section, macho_tools, section_bytes};
-use bald_test_support_macho::image::le64;
+use bald_test_support_macho::image::{chained_imports, le64};
 use bald_test_support_macho::lld_pairs::Image;
-use bald_test_support_macho::macho::{assert_success, llvm_tool, objdump};
+use bald_test_support_macho::macho::{assert_success, llvm_tool};
 
 #[test]
 fn created_pieces_append_to_one_output_section() {
@@ -102,8 +102,8 @@ fn renames_apply_to_input_and_synthetic_sections_in_order() {
                     "{flags:?} {segment},{name} reference={reference}"
                 );
             }
-            let fixups = objdump(&["--macho", "--chained-fixups"], &out);
-            assert!(fixups.contains("_ext"), "{flags:?} reference={reference}:\n{fixups}");
+            let imports = chained_imports(&image.data);
+            assert!(imports.iter().any(|(name, _)| name == "_ext"), "{flags:?} reference={reference}: {imports:?}");
         }
     }
     for reference in [false, true] {

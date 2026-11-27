@@ -71,8 +71,8 @@ under [scripts/](scripts/README.md).
   separate capability and never appear in a cold-link comparison.
 - Headline links read warm inputs. Any change to input mapping, advice,
   readahead or read-versus-map policy must also be timed with uncached inputs
-  (`scripts/bench-cold-inputs.py`): warm harnesses hid a 5.5x cold regression
-  for six weeks.
+  (`scripts/bench-cold-inputs.py`); warm harnesses once hid a 5.5x cold
+  regression.
 - Write outputs to a disk-backed filesystem (ext4 on the reference hosts).
   tmpfs hides the filesystem work linkers differ on, and switching from ext4
   to tmpfs alone reversed some rankings; it is only a development diagnostic.
@@ -185,8 +185,8 @@ The inconclusive rows are full-LTO links dominated by the compiler backend.
 - 2026-10-18 integrated-main Ryzen matrix (plain): 14 Bald wins, one Mold win
   (Chrome ARM debug reuse/fork), 69 not established.
 
-An earlier Mold release silently put one branch of `chrome-debug-arm64` at the
-wrong address, so runs comparing against it compared against wrong output.
+Runs against an earlier Mold release, which misplaced a `chrome-debug-arm64`
+branch, compared against wrong output.
 
 ### PE/COFF (Windows)
 
@@ -279,9 +279,6 @@ The LLVM links pass `-O2`, so both linkers fold identical functions; Bald's
 `scripts/bench-macho.py` corpus did not predict real Rust links. Mac source
 comparisons use a 0.5% cumulative slowdown budget per workload.
 
-In fork mode a macOS Bald child keeps the mapped output open until it exits,
-because closing it writes back dirty pages after the parent has returned.
-
 ### ELF cross-links on macOS
 
 On the M4 (2026-10-13), across static, PIE and shared synthetic x86-64 and
@@ -303,18 +300,7 @@ cover Wasm and RISC-V scaling.
 - LTO measurements include work the linker orchestrates.
 - "Lower latency" is `1 - Bald/Wild`; speedup is `Wild/Bald`.
 
-Lessons that shaped the design:
-
-- Fusing copy and relocation pays consistently; parallelizing
-  sub-millisecond bookkeeping loops usually does not.
-- Worker width must follow workload shape. More workers can amplify
-  file-open, page-fault and inode-lock contention.
-- Reusing validated parse-derived data transforms edit-link latency, but warm
-  relinks must never be presented as cold links.
-- Allocator swaps and speculative work need end-to-end measurement; local
-  instruction or phase wins often do not reach caller latency.
-
-Rejected experiments are in [docs/performance-notes.md](docs/performance-notes.md).
+Rejected experiments are in [clanker-docs/performance-notes.md](clanker-docs/performance-notes.md).
 
 ## Large-C++ corpus
 
@@ -322,8 +308,8 @@ The 21 workloads in
 [Mold's README](https://github.com/rui314/mold/blob/99d79c429bda8630330c806b33ca724a770ac637/README.md#benchmark):
 Blender, Chromium, Clang, ClickHouse, Firefox, Godot, LibreOffice, PyTorch
 and TensorFlow in debug and release, plus Chromium debug/release ARM64 and
-Firefox debug ARM64. PGO selection trains on some of them (see
-[pgo/README.md](pgo/README.md)), so they are not unseen holdouts.
+Firefox debug ARM64. PGO selection trains on some of them
+([pgo/README.md](pgo/README.md)).
 
 Inputs are pinned to [Zenodo record 21882261](https://zenodo.org/records/21882261)
 (archive MD5 `b0f80c0367464bc93df37dee8582ef9c`, 27,026,675,752 bytes;

@@ -206,6 +206,9 @@ impl Env for Context<'_, '_> {
     fn dot(&self) -> u64 {
         self.env.dot()
     }
+    fn align_dot(&self) -> u64 {
+        self.env.align_dot()
+    }
     fn dot_section(&self) -> Option<SectionRef> {
         self.env.dot_section()
     }

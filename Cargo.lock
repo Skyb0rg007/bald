@@ -2834,6 +2834,7 @@ dependencies = [
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
  "bald-elf-replace-unwind",
+ "bald-elf-replace-valid",
  "bald-elf-types",
  "bald-input-name",
  "bald-rayon",
@@ -3566,6 +3567,20 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
  "bald-elf-replace-state",
+]
+
+[[package]]
+name = "bald-elf-replace-valid"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-image",
+ "bald-elf-section-contracts",
+ "bald-elf-types",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-section-class",
 ]
 
 [[package]]
@@ -18590,6 +18605,7 @@ dependencies = [
  "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-replace-check",
  "bald-wasm-replace-state",
  "bald-wasm-room",
  "memmap2",
@@ -18991,10 +19007,22 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-parse",
  "bald-wasm-patch",
+ "bald-wasm-replace-check",
  "bald-wasm-replace-image",
  "bald-wasm-replace-state",
  "bald-wasm-room",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-replace-check"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-object",
+ "bald-wasm-replace-state",
+ "bald-wasm-types",
+ "hashbrown 0.15.5",
+ "twox-hash",
 ]
 
 [[package]]

@@ -188,7 +188,7 @@ fn objc_selector_stubs_have_symbols() {
 
 /// ld64.lld 23 accepts `-objc_stubs_small`: on arm64 it writes 12-byte selector
 /// stubs that branch to `_objc_msgSend`'s stub, and on x86_64 it warns and uses
-/// the fast form. Undocumented in docs/compatibility.md.
+/// the fast form. Undocumented in clanker-docs/compatibility.md.
 #[test]
 fn objc_stubs_small_is_accepted() {
     if !have_tools() {

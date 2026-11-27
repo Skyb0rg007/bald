@@ -2353,3 +2353,80 @@ fn i386_shared_library_pc32_to_a_preemptible_symbol_is_a_dynamic_record() {
     asm_link_ok(&t, &[lib.to_str().unwrap()], &[("main.s", main)], &exe);
     assert_eq!(run_in(&t, &exe), Some(0));
 }
+
+/// A frame naming its personality routine PC-relative (`0x1b`), as gas
+/// writes `.cfi_personality 0x1b`, through an R_386_PC32: an executable
+/// gives the routine a shared library defines a PLT entry's address, as LLD
+/// does, and a shared library is told to recompile instead of an internal
+/// error.
+#[test]
+fn a_pc_relative_personality_from_a_shared_library_gets_a_plt_entry() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit x86 toolchain");
+        return;
+    }
+    let t = T::new();
+    let (source, object) = (t.path("p.s"), t.path("p.o"));
+    std::fs::write(
+        &source,
+        ".text\n.globl f\nf: .cfi_startproc\n.cfi_personality 0x1b, __gxx_personality_v0\nret\n.cfi_endproc\n",
+    )
+    .unwrap();
+    object32(&source, &object, &[]);
+    let (routine, routine_object) = (t.path("pers.s"), t.path("pers.o"));
+    std::fs::write(
+        &routine,
+        ".text\n.globl __gxx_personality_v0\n.type __gxx_personality_v0,@function\n__gxx_personality_v0: ret\n",
+    )
+    .unwrap();
+    object32(&routine, &routine_object, &[]);
+    let lld = bald_test_support_base::bald_as(t.dir.path(), "ld.lld");
+    let link = |args: &[&std::ffi::OsStr]| Command::new(&lld).env("BALD_CACHE", "0").args(args).output().unwrap();
+    let library = t.path("libpers.so");
+    let out = link(&[
+        "-m".as_ref(),
+        "elf_i386".as_ref(),
+        "-shared".as_ref(),
+        routine_object.as_os_str(),
+        "-o".as_ref(),
+        library.as_os_str(),
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let exe = t.path("e");
+    let out = link(&[
+        "-m".as_ref(),
+        "elf_i386".as_ref(),
+        "-e".as_ref(),
+        "f".as_ref(),
+        object.as_os_str(),
+        library.as_os_str(),
+        "-o".as_ref(),
+        exe.as_os_str(),
+    ]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let frames = Command::new("llvm-dwarfdump").arg("--eh-frame").arg(&exe).output().unwrap();
+    let frames = String::from_utf8_lossy(&frames.stdout);
+    let personality =
+        frames.lines().find_map(|l| l.trim().strip_prefix("Personality Address:")).expect("a personality");
+    let personality = u64::from_str_radix(personality.trim(), 16).unwrap();
+    let plt = sections(&exe).lines().find(|l| l.contains(" .plt ")).map(str::to_owned).expect("a .plt");
+    let fields: Vec<&str> = plt.split_whitespace().collect();
+    let at = fields.iter().position(|f| *f == "PROGBITS").unwrap();
+    let (start, size) =
+        (u64::from_str_radix(fields[at + 1], 16).unwrap(), u64::from_str_radix(fields[at + 3], 16).unwrap());
+    assert!((start + 16..start + size).contains(&personality), "{personality:#x} outside .plt at {start:#x}+{size:#x}");
+    let out = link(&[
+        "-m".as_ref(),
+        "elf_i386".as_ref(),
+        "-shared".as_ref(),
+        object.as_os_str(),
+        library.as_os_str(),
+        "-o".as_ref(),
+        t.path("p.so").as_os_str(),
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("recompile with -fPIC") && !stderr.contains("internal"),
+        "{stderr}"
+    );
+}

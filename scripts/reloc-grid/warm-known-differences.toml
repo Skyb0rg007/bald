@@ -21,5 +21,5 @@
 #   msg          regex over the first error line (or the panic)
 #
 # Classes: bug (confirmed bald bug, give the repro), backlog (a
-# ff79dcc5d:CORRECTNESS-BACKLOG.md id), documented (a docs/compatibility.md
+# ff79dcc5d:CORRECTNESS-BACKLOG.md id), documented (a clanker-docs/compatibility.md
 # exception), harness (the cell cannot judge this). First match wins.

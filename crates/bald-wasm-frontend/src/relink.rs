@@ -3,7 +3,7 @@
 //! read and every library candidate it missed, and the next link with the
 //! same command line proves from those whether the output can stand as it
 //! is, or which objects to patch into it (`crates/bald-wasm/README.md`,
-//! "Relinks" and "Patches").
+//! "Relinks").
 
 use bald_fast_relink_plan::ForeignVerdict;
 use bald_input_cache_state::{CacheCommit, CacheSession};

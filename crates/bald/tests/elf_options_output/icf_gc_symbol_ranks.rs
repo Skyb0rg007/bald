@@ -47,7 +47,7 @@ fn link_and_run(dir: &Path, bald: bool) -> Option<i32> {
 /// int cb(void) {return sel;}`) listed before `a1.o` (`int gif(void); extern
 /// int sel; int api(void){... gif ... sel ...}`) therefore gets `GLOB_DAT sel`
 /// before `GLOB_DAT gif`. The program exits 0 with LLD and segfaults with bald
-/// (docs/output-order-policy.md promises imported IFUNCs bind after the rest of
+/// (clanker-docs/output-order-policy.md promises imported IFUNCs bind after the rest of
 /// the output).
 #[test]
 fn lld_sysv_imported_ifunc_binds_after_archive_inserted_definitions() {

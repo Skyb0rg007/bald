@@ -20,6 +20,23 @@ fn raw_and_decoy(t: &RetainedLinks, stem: &str, suffix: &str) -> (PathBuf, PathB
     (dir.join(OsStr::from_bytes(&raw)), dir.join(format!("{stem}\u{fffd}{suffix}")))
 }
 
+/// Whether `dir`'s filesystem keeps non-UTF-8 names; APFS refuses them with
+/// `EILSEQ`, so these tests only run where native bytes can exist.
+fn native_names(dir: &Path) -> bool {
+    let probe = dir.join(OsStr::from_bytes(b"probe\xff"));
+    match std::fs::write(&probe, []) {
+        Ok(()) => {
+            std::fs::remove_file(&probe).unwrap();
+            true
+        }
+        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+            eprintln!("skipping: the filesystem refuses non-UTF-8 names");
+            false
+        }
+        Err(error) => panic!("cannot create {}: {error}", probe.display()),
+    }
+}
+
 /// Assemble `folder/m.o` defining `_answer` as `value`.
 fn member(arch: &str, folder: &Path, value: u64) {
     std::fs::write(folder.join("m.s"), format!(".data\n.globl _answer\n_answer: .quad {value}\n")).unwrap();
@@ -47,6 +64,9 @@ fn thin_archive_members_follow_native_parent_and_edits() {
         return;
     }
     let t = RetainedLinks::new();
+    if !native_names(t.md.dir.path()) {
+        return;
+    }
     let (raw, decoy) = raw_and_decoy(&t, "d", "");
     std::fs::create_dir(&raw).unwrap();
     std::fs::create_dir(&decoy).unwrap();
@@ -75,6 +95,9 @@ fn autolink_deduplication_tells_native_from_replacement_paths() {
         return;
     }
     let t = RetainedLinks::new();
+    if !native_names(t.md.dir.path()) {
+        return;
+    }
     let (raw, decoy) = raw_and_decoy(&t, "d", "");
     std::fs::create_dir(&raw).unwrap();
     std::fs::create_dir(&decoy).unwrap();
@@ -101,6 +124,9 @@ fn dependency_info_records_native_input_and_output_names() {
         return;
     }
     let t = RetainedLinks::new();
+    if !native_names(t.md.dir.path()) {
+        return;
+    }
     let (raw, decoy) = raw_and_decoy(&t, "a", ".o");
     let ledger = t.path("dependencies");
     for arch in ARCHES {

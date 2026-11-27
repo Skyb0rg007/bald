@@ -2,7 +2,7 @@
 //!
 //! Compares what a program can observe (sections, segments, dynamic tags,
 //! symbols, dynamic relocations and symbol contents) while ignoring orders
-//! that `docs/output-order-policy.md` leaves free. Runtime-visible orders
+//! that `clanker-docs/output-order-policy.md` leaves free. Runtime-visible orders
 //! (`DT_NEEDED`, init/fini arrays, IRELATIVE) are compared exactly.
 pub mod compare;
 pub mod model;

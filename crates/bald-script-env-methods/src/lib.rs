@@ -57,10 +57,11 @@ pub enum Query {
     AssignmentName = 29,
     SectionRefProcessed = 30,
     SectionLmaEffectful = 31,
+    AlignDot = 32,
 }
 
 impl Query {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Dot,
         Self::Symbol,
         Self::SymbolSection,
@@ -93,6 +94,7 @@ impl Query {
         Self::AssignmentName,
         Self::SectionRefProcessed,
         Self::SectionLmaEffectful,
+        Self::AlignDot,
     ];
 
     pub const fn id(self) -> u8 {
@@ -107,6 +109,7 @@ impl Query {
     pub const fn member(self) -> &'static str {
         match self {
             Self::Dot => "dot",
+            Self::AlignDot => "align_dot",
             Self::Symbol => "symbol",
             Self::SymbolSection => "symbol_section",
             Self::SaneExpr => "sane_expr",
@@ -172,6 +175,7 @@ impl Hook {
 pub fn observe(env: &dyn Env, query: Query, name: Option<&[u8]>, section: Option<&SectionRef>) -> Option<Value> {
     let value = match query {
         Query::Dot => serde_json::to_value(env.dot()),
+        Query::AlignDot => serde_json::to_value(env.align_dot()),
         Query::Symbol => serde_json::to_value(env.symbol(name?)),
         Query::SymbolSection => serde_json::to_value(env.symbol_section(name?)),
         Query::SaneExpr => serde_json::to_value(env.sane_expr()),
