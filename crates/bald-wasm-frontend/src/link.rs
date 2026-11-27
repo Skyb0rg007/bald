@@ -28,7 +28,7 @@ pub fn link(
     if let Some(seed) = bald_input_storage::CompactArenaSeed::reserve(storage.clone(), 1) {
         seed.install_worker(0);
     }
-    let cache_paths = bald_cache_path_policy::CachePaths::explicit(&bald_env::cache(false));
+    let cache_paths = bald_cache_path_policy::CachePaths::explicit(&bald_env::cache(opts.cache.as_deref(), false));
     if let Some(paths) = &cache_paths {
         paths.check_declared(&opts.output)?;
         for path in [

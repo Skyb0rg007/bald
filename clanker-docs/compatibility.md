@@ -224,7 +224,9 @@ patch, unless given `--no-incremental` or any of `-O1` and above, an LTO
 level of 1 and above, `-s`, ICF, `-r`, `-T` or a section address, or run by
 a GCC driver given `-O1` and above. With none of these, it does so only if
 its objects have debug information. So a clang release build with debug
-information is incremental: pass `--no-incremental`. An incremental LTO
+information is incremental: pass `--no-incremental`, or set
+`BALD_INCREMENTAL=0` where the command line is out of reach
+(`BALD_INCREMENTAL=1` is `--incremental`). An incremental LTO
 link keeps a ThinLTO or GCC LTO cache beside its output.
 
 ### LTO

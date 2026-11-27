@@ -77,3 +77,48 @@ fn objects_without_debug_information_link_in_full_by_default() {
     // A startup object built with -g does not make a release link incremental.
     assert_eq!(link(&["crt1.o", "release.o"], &[]), link(&["crt1.o", "release.o"], &["--no-incremental"]));
 }
+
+/// `BALD_INCREMENTAL` is `--incremental` or `--no-incremental` for a
+/// command line that gives neither, and either option wins over it. It
+/// holds whatever the defaults would choose, the test switch included.
+#[test]
+fn incremental_variable_stands_for_the_options() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("entry.s", ENTRY, &["-g"]);
+    let link = |flags: &[&str], variable: Option<&str>| {
+        let mut command = Command::new(bald_executable());
+        command.current_dir(t.dir.path()).args(["--no-fork", "-o", "out", "entry.o"]).args(flags);
+        command.env("BALD_CACHE", "0");
+        match variable {
+            Some(value) => command.env("BALD_INCREMENTAL", value),
+            None => command.env_remove("BALD_INCREMENTAL"),
+        };
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(run(&t.path("out")).status.code(), Some(42));
+        std::fs::read(t.path("out")).unwrap()
+    };
+    let incremental = link(&["--incremental"], None);
+    let full = link(&["--no-incremental"], None);
+    assert_ne!(incremental, full);
+    // -O1 makes the default full: the variable turns the layout on all the
+    // same, as `--incremental` does.
+    assert_eq!(link(&["-O1"], Some("1")), link(&["-O1", "--incremental"], None));
+    assert_eq!(link(&[], Some("1")), incremental);
+    assert_eq!(link(&[], Some("0")), full);
+    assert_eq!(link(&["--no-incremental"], Some("1")), full);
+    assert_eq!(link(&["--incremental"], Some("0")), incremental);
+    for refused in ["", "yes", "on", "2"] {
+        let output = Command::new(bald_executable())
+            .current_dir(t.dir.path())
+            .args(["--no-fork", "-o", "refused", "entry.o"])
+            .env("BALD_INCREMENTAL", refused)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "BALD_INCREMENTAL={refused:?} accepted");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("BALD_INCREMENTAL"), "{refused:?}");
+    }
+}

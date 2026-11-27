@@ -372,6 +372,46 @@ fn a_fifo_beside_the_output_holds_no_relink_cache() {
     }
 }
 
+/// `--cache` takes what `BALD_CACHE` takes, in either spelling, and wins
+/// over it.
+#[test]
+fn cache_option_matches_the_variable_and_wins_over_it() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    let link = |output: &str, option: &[&str], variable: Option<&str>| {
+        let mut command = Command::new(BALD);
+        // Without a fork the cache is stored before the link exits.
+        command.current_dir(t.path("")).arg("--no-fork").args(option).arg("-o").arg(output).args(&t.objects);
+        match variable {
+            Some(value) => command.env("BALD_CACHE", value),
+            None => command.env_remove("BALD_CACHE"),
+        };
+        command.output().unwrap()
+    };
+    assert_success(&link("joined", &["--cache=joined.cache"], None));
+    assert!(t.path("joined.cache").exists() && !t.path("joined.bald-cache").exists());
+    assert_success(&link("separate", &["--cache", "separate.cache"], None));
+    assert!(t.path("separate.cache").exists());
+    assert_success(&link("both", &["--cache=option.cache"], Some("variable.cache")));
+    assert!(t.path("option.cache").exists() && !t.path("variable.cache").exists());
+    assert_success(&link("off", &["--cache=0"], Some("variable.cache")));
+    assert!(!t.path("off.bald-cache").exists() && !t.path("variable.cache").exists());
+    for refused in ["on", "1", "OFF", ""] {
+        let output = link("refused", &[&format!("--cache={refused}")], None);
+        assert!(!output.status.success(), "--cache={refused:?} accepted");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("expected 0 or a path"), "--cache={refused:?}: {stderr}");
+    }
+}
+
 /// An output that is a symbolic link to `/proc/self/fd/1` (what
 /// `/dev/stdout` names) is written through, as GNU ld does: the bytes reach
 /// the linker's standard output, even when that is a regular file. A link

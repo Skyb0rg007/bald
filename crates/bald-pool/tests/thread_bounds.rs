@@ -59,6 +59,12 @@ fn staged_expansion_preserves_the_initial_pool_bound() {
 fn environment_requests_obey_the_same_bound_and_explicit_precedence() {
     // Isolate process environment from the parallel test runner.
     if std::env::var_os("BALD_TEST_WORKER_CHILD").is_some() {
+        // As `--threads` does, the variable refuses a count past the bound
+        // rather than capping it.
+        if std::env::var("BALD_THREADS").unwrap() != MAX_THREADS.to_string() {
+            assert!(bald_env::check().is_err());
+            return;
+        }
         let environment = bald_env::workers();
         assert!(environment.configured());
         assert_eq!(threads(environment, None), MAX_THREADS);

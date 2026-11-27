@@ -16,9 +16,16 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     (chroot, pe_gnu, mut pe_flags, lld, driver): (Option<PathBuf>, bool, slash::Flags, bool, Driver),
     native_argv: bald_native_argv::Parse,
     script_remap: Option<bald_args_elf::InputRemap>,
+    requested_incremental: Option<bool>,
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
+    // BALD_INCREMENTAL stands for `--[no-]incremental` ahead of every
+    // argument, so that any on the command line (`/INCREMENTAL[:NO]` too)
+    // wins.
+    if let Some(on) = requested_incremental {
+        state.elf_link.set_incremental(on);
+    }
     state.common.chroot = chroot;
     state.script.file_remap = script_remap;
     state.input.native_argv = native_argv;

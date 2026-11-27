@@ -108,6 +108,7 @@ fn extension(driver: Driver, arg: &str) -> bool {
             | "--chroot"
             | "-chroot"
             | "--lto-adapter"
+            | "--cache"
             | "--no-fork"
             | "-no-fork"
             | "--fork"

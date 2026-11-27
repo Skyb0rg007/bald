@@ -485,6 +485,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-driver-options",
+ "bald-env",
  "bald-pool-policy",
 ]
 
@@ -15239,6 +15240,9 @@ dependencies = [
 [[package]]
 name = "bald-pool-policy"
 version = "1.0.0"
+dependencies = [
+ "bald-env",
+]
 
 [[package]]
 name = "bald-pool-topology"

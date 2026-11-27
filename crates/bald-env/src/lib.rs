@@ -1,7 +1,7 @@
 //! The one place the linker reads its environment: [`Var`] lists every
 //! variable, and typed helpers parse the ones with shared meaning.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 macro_rules! vars {
@@ -38,6 +38,9 @@ vars! {
     LargePages = "BALD_LARGE_PAGES",
     /// Worker-pool size when `--threads` is absent.
     Threads = "BALD_THREADS",
+    /// `0` or `1`: `--no-incremental` or `--incremental` for links whose
+    /// command line says neither.
+    Incremental = "BALD_INCREMENTAL",
 
     // Diagnostics and test controls. Every Bald variable outside the README
     // is named `BALD_INTERNAL_*`, and may change or go in any release.
@@ -207,6 +210,7 @@ pub fn check() -> Result<(), EnvError> {
     cache_mode_value(Var::Cache, get(Var::Cache))?;
     personality()?;
     worker_config_value(get(Var::Threads))?;
+    switch(Var::Incremental)?;
     lto_adapter_value(get(Var::LtoAdapter))?;
     switch(Var::LargePages)?;
     ctf_limits_value()?;
@@ -304,33 +308,58 @@ pub enum CacheMode {
     Path(PathBuf),
 }
 
-/// The relink cache mode for a link; `unprovable` turns it off. The cache
+/// The relink cache mode for a link: `--cache`'s value when the command line
+/// gave one, else `BALD_CACHE`'s; `unprovable` turns it off. The cache
 /// proves inputs through the current link's path namespace. A redirected special
 /// output (`-o /dev/null`) links into a fresh temporary file each time:
 /// there is nothing to reuse.
-pub fn cache(unprovable: bool) -> CacheMode {
+pub fn cache(option: Option<&str>, unprovable: bool) -> CacheMode {
     if unprovable {
         return CacheMode::Disabled;
     }
-    checked(cache_mode_value(Var::Cache, get(Var::Cache)))
+    match option.map(OsStr::new) {
+        Some(value) => cache_word(value).unwrap_or_else(|| panic!("{}", cache_option_error(value))),
+        None => checked(cache_mode_value(Var::Cache, get(Var::Cache))),
+    }
 }
 
 const CACHE_VALUES: &str = "0 or a path";
 
-/// `0` turns the cache off and anything else names it, except a word that
-/// reads as a switch: `BALD_CACHE=on` would otherwise make a cache file
-/// named `on`.
+/// `--cache=VALUE`, which takes what `BALD_CACHE` takes; the parser calls
+/// this so a refused value fails the link before it starts.
+pub fn check_cache_option(value: &str) -> Result<&str, String> {
+    match cache_word(OsStr::new(value)) {
+        Some(_) => Ok(value),
+        None => Err(cache_option_error(OsStr::new(value))),
+    }
+}
+
+fn cache_option_error(value: &OsStr) -> String {
+    format!("invalid --cache={value:?}: expected {CACHE_VALUES}")
+}
+
 fn cache_mode_value(var: Var, value: Option<OsString>) -> Parsed<CacheMode> {
     let Some(value) = present(var, value, CACHE_VALUES)? else {
         return Ok(CacheMode::Default);
     };
+    match cache_word(&value) {
+        Some(mode) => Ok(mode),
+        None => refuse(var, value, CACHE_VALUES),
+    }
+}
+
+/// `0` turns the cache off and anything else names it, except an empty
+/// value or a word that reads as a switch: `on` would otherwise make a
+/// cache file named `on`.
+fn cache_word(value: &OsStr) -> Option<CacheMode> {
     let switch = ["1", "on", "off", "true", "false", "yes", "no"];
-    Ok(match value {
+    Some(match value {
+        value if value.is_empty() => return None,
         value if value == "0" => CacheMode::Disabled,
         value if switch.iter().any(|word| value.as_encoded_bytes().eq_ignore_ascii_case(word.as_bytes())) => {
-            return refuse(var, value, CACHE_VALUES);
+            return None;
         }
-        value if !holds_cache(Path::new(&value)) => CacheMode::Disabled,
+        value if !holds_cache(Path::new(value)) => CacheMode::Disabled,
         value => CacheMode::Path(PathBuf::from(value)),
     })
 }
@@ -386,6 +415,11 @@ pub fn layout() -> LayoutConfig {
     LayoutConfig { aarch64_branch_range: checked(branch_range_value(get(Var::InternalTestAarch64BranchRange))) }
 }
 
+/// The most workers `--threads` and `BALD_THREADS` may ask for: a bound on
+/// user-controlled pool allocation before Rayon reserves per-worker state,
+/// still wider than current supported hardware.
+pub const MAX_THREADS: usize = 4096;
+
 /// What `BALD_THREADS` asks for: a worker count, or nothing.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WorkerConfig(Option<usize>);
@@ -405,7 +439,7 @@ pub fn workers() -> WorkerConfig {
 }
 
 fn worker_config_value(value: Option<OsString>) -> Parsed<WorkerConfig> {
-    let threads = count(Var::Threads, value, 1..=usize::MAX as u64, "a positive integer")?;
+    let threads = count(Var::Threads, value, 1..=MAX_THREADS as u64, "a count from 1 to 4096")?;
     Ok(WorkerConfig(threads.map(|threads| threads as usize)))
 }
 
@@ -498,6 +532,13 @@ fn equiv_explain_value() -> Parsed<Option<OsString>> {
 /// level more than this.
 pub const MAX_INCREMENTAL_CODE_LEVEL: u8 = 3;
 
+/// `BALD_INCREMENTAL`: the incremental layout on or off, as
+/// `--incremental` and `--no-incremental` ask, for a link whose command line
+/// gives neither; `None` leaves it to the link's defaults.
+pub fn incremental() -> Option<bool> {
+    checked(switch(Var::Incremental))
+}
+
 /// Whether a link without `--[no-]incremental` may take the incremental
 /// layout by default (`BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0`: not).
 pub fn default_incremental() -> bool {
@@ -581,6 +622,21 @@ mod tests {
     }
 
     #[test]
+    fn cache_option_takes_what_the_variable_takes() {
+        for value in ["0", "/tmp/shared.cache", "cache-dir"] {
+            assert_eq!(check_cache_option(value), Ok(value), "{value:?}");
+            let from_variable = cache_mode_value(Var::Cache, os(value)).unwrap();
+            assert_eq!(cache(Some(value), false), from_variable, "{value:?}");
+        }
+        for refused in ["", "1", "on", "OFF", "off", "True", "false", "yes", "no"] {
+            assert!(check_cache_option(refused).is_err(), "{refused:?}");
+            assert!(cache_mode_value(Var::Cache, os(refused)).is_err(), "{refused:?}");
+        }
+        assert_eq!(check_cache_option("on"), Err(r#"invalid --cache="on": expected 0 or a path"#.to_owned()));
+        assert_eq!(cache(Some("cache-dir"), true), CacheMode::Disabled);
+    }
+
+    #[test]
     fn errors_name_the_variable_and_what_it_takes() {
         let error = cache_mode_value(Var::Cache, os("on")).unwrap_err();
         assert_eq!(error.to_string(), r#"invalid BALD_CACHE="on": expected 0 or a path"#);
@@ -640,7 +696,16 @@ mod tests {
     fn worker_count_is_a_canonical_positive_integer() {
         assert_eq!(worker_config_value(None), Ok(WorkerConfig::default()));
         assert_eq!(worker_config_value(os("12")), Ok(WorkerConfig(Some(12))));
-        for refused in ["", "not-a-number", "0", "-4", "+4", "04", " 4", "4 ", "1e3", "99999999999999999999999"] {
+        // As `--threads` does: a count past the bound is refused, not capped.
+        assert_eq!(worker_config_value(os(&MAX_THREADS.to_string())), Ok(WorkerConfig(Some(MAX_THREADS))));
+        let past = (MAX_THREADS + 1).to_string();
+        let error = worker_config_value(os(&past)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(r#"invalid BALD_THREADS="{past}": expected a count from 1 to {MAX_THREADS}"#)
+        );
+        for refused in ["", "not-a-number", "0", "-4", "+4", "04", " 4", "4 ", "1e3", "0x10", "99999999999999999999999"]
+        {
             assert!(worker_config_value(os(refused)).is_err(), "{refused:?}");
         }
     }

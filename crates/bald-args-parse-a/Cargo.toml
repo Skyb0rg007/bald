@@ -11,6 +11,7 @@ bald-driver-options = { path = "../bald-driver-options" }
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-args-pe-values = { path = "../bald-args-pe-values" }
 bald-pool-policy = { path = "../bald-pool-policy" }
+bald-env = { path = "../bald-env" }
 anyhow.workspace = true
 bald-args-script = { path = "../bald-args-script" }
 bald-args-state = { path = "../bald-args-state" }

@@ -14,12 +14,13 @@ use bald_wasm_incr_state::stamp::OutputStamp;
 use bald_wasm_options::Options;
 
 /// Whether this link keeps a relink cache: under `--incremental`, or when
-/// `BALD_CACHE` names one. Recording costs a full link several percent and
-/// leaves files beside the output, which a one-off link has no use for.
+/// `--cache` or `BALD_CACHE` names one. Recording costs a full link several
+/// percent and leaves files beside the output, which a one-off link has no
+/// use for.
 fn caching(opts: &Options) -> Option<bald_env::CacheMode> {
     // WebAssembly links take no `--chroot`. A special output (a FIFO or
     // device) is written through and cannot be reopened to prove or patch.
-    let mode = bald_env::cache(bald_special_output::is_special(&opts.output));
+    let mode = bald_env::cache(opts.cache.as_deref(), bald_special_output::is_special(&opts.output));
     let wanted = match mode {
         bald_env::CacheMode::Disabled => false,
         bald_env::CacheMode::Default => opts.incremental,

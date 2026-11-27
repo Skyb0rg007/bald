@@ -146,7 +146,7 @@ fn run(
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
     // cache is off.
-    let mut cache_mode = bald_env::cache(redirect.is_some());
+    let mut cache_mode = bald_env::cache(parsed.common.cache.as_deref(), redirect.is_some());
     // An output reached through a symbolic link keeps its cache beside the
     // name the build uses, not beside wherever the link points today.
     if matches!(cache_mode, bald_env::CacheMode::Default) && parsed.common.output != parsed.common.output_name {

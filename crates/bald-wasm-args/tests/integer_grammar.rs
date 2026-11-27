@@ -45,3 +45,13 @@ fn wasm_integer_options_reject_signs_and_whitespace() {
         }
     }
 }
+
+#[test]
+fn wasm_thread_count_has_the_native_bound() {
+    let max = bald_env::MAX_THREADS;
+    assert!(parse(&["-o", "test.wasm", &format!("--threads={max}"), "input.o"], false).is_ok());
+    let Err(error) = parse(&["-o", "test.wasm", &format!("--threads={}", max + 1), "input.o"], false) else {
+        panic!("--threads={} accepted", max + 1);
+    };
+    assert!(error.to_string().contains(&format!("expected a count in 1..={max}")), "{error}");
+}

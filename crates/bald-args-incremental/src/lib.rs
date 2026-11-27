@@ -11,6 +11,9 @@ pub type DebugProbe = fn(&[&std::path::Path]) -> Option<bool>;
 /// What a link knows besides its command line.
 #[derive(Clone, Copy, Debug)]
 pub struct Hints {
+    /// `BALD_INCREMENTAL`: the layout on or off as if the command line had
+    /// said so, where it does not (see `bald_env::incremental`).
+    pub requested: Option<bool>,
     /// Whether the layout may be the default at all (see
     /// `bald_env::default_incremental`).
     pub allowed: bool,
@@ -23,13 +26,15 @@ pub struct Hints {
     pub debug_info: Option<DebugProbe>,
 }
 
-/// A native link's [`Hints`]: the test switch, and a GCC driver's `-O`.
+/// A native link's [`Hints`]: `BALD_INCREMENTAL`, the test switch, and a
+/// GCC driver's `-O`.
 pub fn hints() -> Hints {
     let options = bald_env::get(bald_env::Var::CollectGccOptions);
     let compiler_optimized = (options.as_deref().and_then(std::ffi::OsStr::to_str))
         .and_then(bald_gcc_options::split)
         .is_some_and(|options| bald_gcc_options::optimized(&options));
     Hints {
+        requested: bald_env::incremental(),
         allowed: bald_env::default_incremental(),
         compiler_optimized,
         debug_info: Some(|paths| bald_debug_probe::sample(paths.iter().copied())),
@@ -38,7 +43,7 @@ pub fn hints() -> Hints {
 
 impl Default for Hints {
     fn default() -> Self {
-        Self { allowed: true, compiler_optimized: false, debug_info: None }
+        Self { requested: None, allowed: true, compiler_optimized: false, debug_info: None }
     }
 }
 
@@ -56,7 +61,7 @@ impl Default for Hints {
 /// own objects decide: on with debug information, off without; on when
 /// there are none to read. Without `allowed`, the default is off everywhere.
 pub fn finish(state: &mut ParseState<'_>, hints: Hints) {
-    let Hints { allowed, compiler_optimized, debug_info } = hints;
+    let Hints { requested: _, allowed, compiler_optimized, debug_info } = hints;
     if state.elf_link.incremental_explicit || allowed && state.pe.lld_link {
         return;
     }

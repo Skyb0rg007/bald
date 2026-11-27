@@ -98,7 +98,7 @@ pub fn pdb_environment(
     // are Bald's own process controls, which say nothing about the link.
     let inputs: rustc_hash::FxHashSet<&str> = inputs.iter().filter_map(|input| input.kind.file_path()).collect();
     let option = |arg: &&str| {
-        const PROCESS: [&str; 5] = ["--no-fork", "--fork", "--stats", "--perf", "--threads"];
+        const PROCESS: [&str; 6] = ["--no-fork", "--fork", "--stats", "--perf", "--threads", "--cache"];
         !inputs.contains(arg)
             && !PROCESS
                 .iter()

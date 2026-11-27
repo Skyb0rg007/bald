@@ -110,6 +110,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         (chroot, pe_gnu, slash::Flags::for_program(program), lld, driver),
         native_argv,
         script_remap,
+        incremental.requested,
         &mut bald_args_spelling::JoinedValues::new(&mut argv, syntax),
     );
     let parsed = match parsed {
@@ -529,6 +530,7 @@ fn build_common_args<'arg>(
         discard_locals,
         temporaries,
         stats,
+        cache,
         fork,
         quick_exit,
         threads,
@@ -583,6 +585,7 @@ fn build_common_args<'arg>(
         discard_locals,
         temporaries,
         stats,
+        cache,
         icf,
         llvm_options,
         fork,

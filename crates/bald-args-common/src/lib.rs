@@ -164,6 +164,8 @@ pub struct CommonArgs<'arg> {
     /// `-X`, `--discard-none` or neither: the `.L` locals `.symtab` keeps.
     pub temporaries: Temporaries,
     pub stats: bool,
+    /// `--cache=0|PATH`, which `bald_env::cache` prefers to `BALD_CACHE`.
+    pub cache: Option<String>,
     pub icf: IcfArg,
     pub llvm_options: Vec<String>,
     pub fork: bool,

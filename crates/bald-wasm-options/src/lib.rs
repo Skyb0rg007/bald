@@ -55,6 +55,8 @@ pub struct Options {
     pub time: bool,
     /// `--stats`: say how a relink reused the previous output, or why not.
     pub stats: bool,
+    /// `--cache=0|PATH`, which `bald_env::cache` prefers to `BALD_CACHE`.
+    pub cache: Option<String>,
     /// Record where each object's chunks went, for a later patch. Set by
     /// the link, not by an option.
     pub record_patch: bool,
@@ -270,6 +272,7 @@ impl Default for Options {
             trace: false,
             time: false,
             stats: false,
+            cache: None,
             record_patch: false,
             incremental: false,
             time_trace: None,

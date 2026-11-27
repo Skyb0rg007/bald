@@ -201,6 +201,8 @@ pub struct CommonState {
     pub discard_locals: bool,
     pub temporaries: bald_args_common::Temporaries,
     pub stats: bool,
+    /// `--cache=0|PATH`, checked; `None` leaves it to `BALD_CACHE`.
+    pub cache: Option<String>,
     pub fork: bool,
     pub quick_exit: bool,
     pub threads: Option<usize>,
@@ -707,6 +709,7 @@ impl Default for CommonState {
             discard_locals: false,
             temporaries: bald_args_common::Temporaries::OutsideMerge,
             stats: false,
+            cache: None,
             fork: true,
             quick_exit: true,
             threads: None,

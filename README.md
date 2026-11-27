@@ -113,20 +113,22 @@ Links are incremental by default except for release builds; see
 [incremental layout](clanker-docs/compatibility.md#incremental-layout).
 `--no-incremental` and `--incremental` override that.
 
-Prefer a command-line option where one exists. Bald reads these environment
-variables:
+Each environment variable below stands for the option beside it, takes the
+same values, and applies only where the command line does not give that
+option: an option always wins.
 
-| Variable | Effect |
-|---|---|
-| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only. |
-| `BALD_PERSONALITY` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
-| `BALD_THREADS` | Worker-pool size when `--threads` is absent. |
-| `BALD_LTO_ADAPTER` | LLVM LTO helper path, like `--lto-adapter=PATH` (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |
-| `BALD_LARGE_PAGES` | `0` disables large pages on Windows; `1` is the default. |
+| Variable | Option | Effect |
+|---|---|---|
+| `BALD_CACHE` | `--cache=0\|PATH` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only. |
+| `BALD_INCREMENTAL` | `--incremental` (`1`), `--no-incremental` (`0`) | The incremental layout on or off. Unset: the default above. |
+| `BALD_PERSONALITY` | `--personality=gnu\|lld` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
+| `BALD_THREADS` | `--threads=N` | Worker-pool size, from 1 to 4096. |
+| `BALD_LTO_ADAPTER` | `--lto-adapter=PATH` | LLVM LTO helper path (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |
+| `BALD_LARGE_PAGES` | none | `0` disables large pages on Windows; `1` is the default. It has no option because the allocator reads it before the command line. |
 
 Values are exact: a link refuses an empty value, a word in another case,
-`BALD_THREADS=+4`, and `BALD_CACHE=on` (rather than make a cache file named
-`on`), naming the variable. Unset one to take its default. Variables named
+`BALD_THREADS=+4`, and `BALD_CACHE=on` or `--cache=on` (rather than make a
+cache file named `on`), naming the variable or option. Unset one to take its default. Variables named
 `BALD_INTERNAL_*` are for Bald's own tests and diagnostics, and may change or
 go in any release.
 

@@ -71,6 +71,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-l" if state.macho.ld64_syntax => state.input.push(InputKind::Lib(String::new())),
         "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
+        // BALD_CACHE as an option, which wins over the variable.
+        "--cache" => set_cache(state.common, next(arg)?)?,
+        s if s.starts_with("--cache=") => set_cache(state.common, &s["--cache=".len()..])?,
         "-s" if state.macho.ld64_syntax => {
             state.macho.warnings.push("Option `-s' is obsolete. Please modernize your usage.".into())
         }
@@ -287,6 +290,11 @@ fn input_format_checked(name: &str, lld: bool) -> Result<bool> {
     }
     check_input_format(if lld && name == "elf" { "default" } else { name })
 }
+fn set_cache(common: &mut CommonState, value: &str) -> Result<()> {
+    common.cache = Some(bald_env::check_cache_option(value).map_err(anyhow::Error::msg)?.to_owned());
+    Ok(())
+}
+
 fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
     common.threads = Some(thread_count(value, common.llvm_grammar && !common.lld)?);
     common.invalid_thread_jobs = (common.lld

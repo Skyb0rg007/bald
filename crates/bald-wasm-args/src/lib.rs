@@ -149,25 +149,26 @@ enum Named {
 pub type DebugProbe = fn(&[&std::path::Path]) -> Option<bool>;
 
 pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
-    parse_with(args, process_lifetime, true, None)
+    parse_with(args, process_lifetime, None, true, None)
 }
 
-/// A link's parse: [`parse`], with the incremental layout by default only
-/// when `default_incremental` (see `bald_env::default_incremental`), and
-/// then, when the command line does not decide, only if the link's objects
+/// A link's parse: [`parse`], with the incremental layout as
+/// `BALD_INCREMENTAL` asks where the command line gives no
+/// `--[no-]incremental`; otherwise by default only when
+/// `bald_env::default_incremental`, and then only if the link's objects
 /// carry debug information. [`parse`] reads no input to decide.
 pub fn parse_link(
     args: &[&str],
     process_lifetime: bool,
-    default_incremental: bool,
 ) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let probe: DebugProbe = |paths| bald_debug_probe::sample(paths.iter().copied());
-    parse_with(args, process_lifetime, default_incremental, Some(probe))
+    parse_with(args, process_lifetime, bald_env::incremental(), bald_env::default_incremental(), Some(probe))
 }
 
 fn parse_with(
     args: &[&str],
     process_lifetime: bool,
+    requested_incremental: Option<bool>,
     default_incremental: bool,
     debug_info: Option<DebugProbe>,
 ) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
@@ -191,7 +192,8 @@ fn parse_with(
     let mut allow_muldefs = false;
     let mut static_libraries = None;
     let mut explicit_gc = None;
-    let mut explicit_incremental = None;
+    // BALD_INCREMENTAL, which `--[no-]incremental` overrides.
+    let mut explicit_incremental = requested_incremental;
     let mut explicit_merge_data_segments = None;
     let mut explicit_entry = false;
     let mut explicit_export_dynamic = None;
@@ -440,6 +442,7 @@ fn parse_with(
             "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
             "--lto-O" => opts.lto_optimization = Some(lto_level(value()?)?),
             "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
+            "--cache" => opts.cache = Some(bald_env::check_cache_option(value()?).map_err(message)?.to_owned()),
             "--lto-CGO" => opts.lto_adapter.codegen_level = Some(codegen_level(value()?)?),
             "--lto-partitions" => {
                 let n = bald_lld_lto_options::lto_partitions(value()?)?;
@@ -575,6 +578,11 @@ fn parse_with(
                     .is_none()
                     .then_some(text);
                 ensure!(n != 0, "thread count must be positive");
+                ensure!(
+                    n <= bald_env::MAX_THREADS,
+                    "--threads: expected a count in 1..={}, got {text}",
+                    bald_env::MAX_THREADS
+                );
                 opts.threads = Some(n);
             }
             "--no-entry" => {
@@ -878,27 +886,23 @@ mod tests {
     }
 
     #[test]
-    fn incremental_is_the_default_except_for_release_like_links() {
-        let incremental = |flags: &[&str]| {
-            let args: Vec<_> = flags.iter().copied().chain(["a.o"]).collect();
-            parse(&args, false).unwrap().unwrap().0.incremental
+    fn requested_layout_stands_for_the_options() {
+        let incremental = |flags: &[&str], requested: Option<bool>, allowed: bool| {
+            let args: Vec<_> = ["-o", "test.wasm"].into_iter().chain(flags.iter().copied()).chain(["a.o"]).collect();
+            super::parse_with(&args, false, requested, allowed, None).unwrap().unwrap().0.incremental
         };
-        assert!(incremental(&[]));
-        assert!(incremental(&["-O0"]));
-        assert!(incremental(&["-O1"]));
-        assert!(incremental(&["--strip-debug"]));
-        assert!(!incremental(&["-O2"]));
-        assert!(!incremental(&["--strip-all"]));
-        assert!(incremental(&["-O3", "--incremental"]));
-        assert!(incremental(&["--lto-O0"]));
-        assert!(!incremental(&["--lto-O2"]));
-        assert!(!incremental(&["--no-incremental"]));
+        for allowed in [true, false] {
+            assert!(incremental(&["-O2"], Some(true), allowed));
+            assert!(!incremental(&[], Some(false), allowed));
+            assert!(!incremental(&["--no-incremental"], Some(true), allowed));
+            assert!(incremental(&["--incremental"], Some(false), allowed));
+        }
     }
     #[test]
     fn objects_decide_when_nothing_else_does() {
         let incremental = |flags: &[&str], probe: super::DebugProbe| {
             let args: Vec<_> = ["-o", "test.wasm"].into_iter().chain(flags.iter().copied()).chain(["a.o"]).collect();
-            super::parse_with(&args, false, true, Some(probe)).unwrap().unwrap().0.incremental
+            super::parse_with(&args, false, None, true, Some(probe)).unwrap().unwrap().0.incremental
         };
         let debug: super::DebugProbe = |_| Some(true);
         let release: super::DebugProbe = |_| Some(false);

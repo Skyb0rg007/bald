@@ -451,9 +451,8 @@ impl RoutingPolicy {
     }
 }
 
-/// Bound user-controlled pool allocation before Rayon reserves per-worker state.
-/// This still permits wider pools than current supported hardware provides.
-pub const MAX_THREADS: usize = 4096;
+/// The most workers a link may ask for (see `bald_env::MAX_THREADS`).
+pub const MAX_THREADS: usize = bald_env::MAX_THREADS;
 
 #[cfg(test)]
 mod tests {
