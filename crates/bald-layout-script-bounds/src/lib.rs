@@ -21,8 +21,9 @@ pub enum Bound {
     BssStart,
     /// `_etext`: the end of the code.
     ExecEnd,
-    /// `_end`: the end of the image.
-    ImageEnd,
+    /// `_end`: the end of the image, rounded up to this alignment (GNU
+    /// ld's default script aligns it to the word size).
+    ImageEnd(u64),
     /// `__start_SEC`, or an array's start.
     Start(OutputSectionId),
     /// `__stop_SEC`, or an array's end.
@@ -43,9 +44,16 @@ impl Bound {
                 Some(section) => outsecs[section].addr,
                 None => Self::FileBackedEnd.value(outsecs),
             },
-            Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd => {
-                self.last(outsecs).map_or(0, |section| outsecs[section].addr + outsecs[section].size)
-            }
+            Self::ImageEnd(align) => self.end(outsecs).next_multiple_of(align.max(1)),
+            Self::FileBackedEnd | Self::ExecEnd => self.end(outsecs),
+        }
+    }
+
+    /// Where the last section the bound measures ends.
+    fn end(self, outsecs: &[OutputSection]) -> u64 {
+        match self.last(outsecs) {
+            Some(section) => outsecs[section].addr + outsecs[section].size,
+            None => 0,
         }
     }
 
@@ -59,7 +67,7 @@ impl Bound {
                 .min_by_key(|&(index, section)| (section.addr, index))
                 .map(|(index, _)| OutputSectionId::from_usize_unchecked(index)),
             Self::BssStart => named(outsecs, b".bss").or_else(|| Self::FileBackedEnd.section(outsecs)),
-            Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd => self.last(outsecs),
+            Self::FileBackedEnd | Self::ExecEnd | Self::ImageEnd(_) => self.last(outsecs),
         }
     }
 
@@ -72,7 +80,7 @@ impl Bound {
             .filter(|(_, section)| match self {
                 Self::FileBackedEnd => !section.is_nobits(),
                 Self::ExecEnd => section.flags & SHF_EXECINSTR != 0,
-                Self::Base(_) | Self::BssStart | Self::ImageEnd | Self::Start(_) | Self::Stop(_) => true,
+                Self::Base(_) | Self::BssStart | Self::ImageEnd(_) | Self::Start(_) | Self::Stop(_) => true,
             })
             .max_by_key(|&(index, section)| (section.addr + section.size, section.size != 0, index))
             .map(|(index, _)| OutputSectionId::from_usize_unchecked(index))
@@ -109,7 +117,7 @@ pub fn bound(name: &[u8], outsecs: &[OutputSection], base: u64) -> Option<Bound>
         b"_edata" | b"edata" => Some(Bound::FileBackedEnd),
         b"__bss_start" => Some(Bound::BssStart),
         b"_etext" | b"etext" | b"__etext" => Some(Bound::ExecEnd),
-        b"_end" | b"end" => Some(Bound::ImageEnd),
+        b"_end" | b"end" => Some(Bound::ImageEnd(1)),
         name if let Some((section, end)) = bald_elf_types::array_bound(name) => array(section, end),
         _ => {
             if let Some(section) = name.strip_prefix(b"__start_") {
@@ -167,7 +175,7 @@ pub fn for_script(
             Bound::Base(_)
             | Bound::FileBackedEnd
             | Bound::BssStart
-            | Bound::ImageEnd
+            | Bound::ImageEnd(_)
             | Bound::Start(_)
             | Bound::Stop(_) => original,
         });
@@ -177,6 +185,11 @@ pub fn for_script(
         let data1 = bald_layout_insert_contract::default_order(b".data1", 0, 0);
         rank > data1 || rank == data1 && after
     };
+    // GNU ld's default script, where it runs, aligns `_end` to the word
+    // size, as the image's own `_end` is.
+    if original == Bound::ImageEnd(1) && (script.default_precedes || script.insert().is_some()) {
+        return Some(Bound::ImageEnd(arch.word_size()));
+    }
     if original != Bound::FileBackedEnd
         || script.lld
         || !script.insert_groups().any(|(insert, _)| follows_edata(insert.section.as_bytes(), insert.after))

@@ -3,7 +3,7 @@ pub mod placement;
 pub mod orphans;
 
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::{ReplayOut, ScriptSecPlan, ScriptWrite};
 use bald_script_sections::{Command, Place, SecCommand, Sections};
 
@@ -198,6 +198,21 @@ pub fn empty_sets<'a, 'link: 'a>(
                 && name.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
         })
         .collect()
+}
+
+/// The output section GNU ld makes its special `.text`, which stays
+/// read-only whatever its inputs are: the first `.text` statement (or the
+/// one `.text` of a link with none). A second `.text` statement is an
+/// ordinary section, writable if its inputs are, as GNU ld makes it.
+pub fn special_text(outsecs: &[OutputSection]) -> Option<OutputSectionId> {
+    let texts = outsecs.iter().enumerate().filter(|(_, section)| section.name.as_ref() == b".text");
+    let first = texts.min_by_key(|&(index, section)| (section.script_index().unwrap_or(usize::MAX), index));
+    first.map(|(index, _)| OutputSectionId::from_usize_unchecked(index))
+}
+
+/// Whether `output` is [`special_text`], asking only of a `.text`.
+pub fn is_special_text(outsecs: &[OutputSection], output: OutputSectionId) -> bool {
+    outsecs[output].name.as_ref() == b".text" && special_text(outsecs) == Some(output)
 }
 
 #[cfg(test)]

@@ -350,12 +350,10 @@ pub fn prepare<'link>(
     let patched = matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64);
     let reserve = opts.incremental.0 && opts.script.is_none() && patched;
     bald_layout_unloaded::protected_room(reserve, arch, shape.got.size, &mut outsecs);
-    if !opts.lld {
-        for output in &mut outsecs {
-            if output.name.as_ref() == b".text" {
-                output.flags &= !bald_elf_types::SHF_WRITE;
-            }
-        }
+    if !opts.lld
+        && let Some(text) = bald_layout_script_flags::special_text(&outsecs)
+    {
+        outsecs[text.index()].flags &= !bald_elf_types::SHF_WRITE;
     }
     for &(suffix, section) in &resolution.start_stop_renamed {
         if let Some(&id) = by_name.get(section) {

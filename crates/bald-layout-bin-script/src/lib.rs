@@ -965,7 +965,8 @@ pub fn apply_backend_inputs(
     }
     // GNU's special .text output remains read-only after generated inputs
     // contribute their flags, just as it does after ordinary input binning.
-    if !relocatable && !lld && !sc.lld && !omagic && outsecs[plan.out_sec].name.as_ref() == b".text" {
+    let special = || bald_layout_script_flags::is_special_text(outsecs, plan.out_sec);
+    if !relocatable && !lld && !sc.lld && !omagic && special() {
         outsecs[plan.out_sec].flags &= !bald_elf_types::SHF_WRITE;
     }
 }
