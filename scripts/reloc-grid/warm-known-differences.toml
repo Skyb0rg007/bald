@@ -2,8 +2,7 @@
 # divergences between a warm relink (through bald's cache) and a cold link
 # (BALD_CACHE=0) of the same edited inputs.
 #
-# Equal means byte-identical (docs/compatibility.md, "Parse cache and
-# incremental relinking"); every ELF divergence is a bug or a harness limit.
+# Equal means byte-identical; every ELF divergence is a bug or a harness limit.
 #
 # A rule names id, class, reason and ref (and, for a bug, repro), plus any
 # of these match keys (a list matches any element, a glob is

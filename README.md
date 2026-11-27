@@ -118,7 +118,7 @@ variables:
 
 | Variable | Effect |
 |---|---|
-| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only (see [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking)). |
+| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only. |
 | `BALD_PERSONALITY` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
 | `BALD_THREADS` | Worker-pool size when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | LLVM LTO helper path, like `--lto-adapter=PATH` (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |

@@ -14,6 +14,11 @@ static PIE (`-static-pie`), shared libraries and relocatable (`-r`) objects;
 `-r` preserves COMDAT groups. Other architectures have their own sections
 below.
 
+Big-endian inputs are transcoded on input and every synthesized structure is
+written big-endian; mixed byte orders are refused naming the input. `-EB` is
+accepted for big-endian targets and `-EL` for little-endian; the opposite is
+refused.
+
 ### GNU ld and LLD behaviour
 
 ELF links follow LLD 23 unless GNU ld's behaviour is requested with
@@ -78,8 +83,8 @@ says bald does what GNU ld does, that describes the GNU personality.
   defaults to `--ld-generated-unwind-info` (PLT FDEs); LLD mode emits none,
   and `-z retpolineplt` PLTs have no CFI. A PIE or shared library refuses an
   absolute `.eh_frame` pointer to anything that moves, and a shared library a
-  PC-relative one to a preemptible symbol ("recompile with -fPIC"); GNU ld
-  writes text relocations instead. An absolute personality or LSDA pointer to
+  PC-relative one to a preemptible symbol ("recompile with -fPIC"), even
+  under `-z notext`; GNU ld writes text relocations instead. An absolute personality or LSDA pointer to
   an import gets a canonical PLT entry or copy in an executable. x86-64
   `.eh_frame` pointers may be 64, PC64, PC32, PLT32, 32, 32S, 16 or PC16; GNU
   mode also accepts GOTPCREL personalities. Field ranges are checked exactly
@@ -124,8 +129,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   `.text`, a shared library has no entry.
 - `.sframe` (SFrame v2; x86-64, AArch64, s390x) is merged as GNU ld merges it,
   with `PT_GNU_SFRAME` and PLT FDEs. `-r` merges tables in input order as GNU
-  ld does (ld.lld and script links concatenate). An edit changing an object's
-  table relinks in full.
+  ld does (ld.lld and script links concatenate).
 - SHF_LINK_ORDER sections follow the sections they point at and keep the flag;
   `-r` keeps one per target section. One is dropped with its `/DISCARD/`ed
   target or a losing COMDAT copy, as in GNU ld.
@@ -168,8 +172,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   GOTPCREL64 and GOTPLT64 (which lld and mold refuse). In shared libraries the
   target must bind locally; preemptible targets are refused, as by lld.
 - GOT32 and SIZE32/SIZE64. A size the loader binds becomes a dynamic
-  SIZE32/SIZE64 record. SIZE32 is range-checked as signed, as in lld. A
-  `--defsym` alias has size zero.
+  SIZE32/SIZE64 record. SIZE32 is range-checked as signed, as in lld.
 - GNU mode refuses `R_X86_64_8`/`16` in PIC output, even against a constant;
   LLD mode permits an in-range absolute constant.
 - GNU mode links a few references GNU ld 2.44 refuses, writing LLD's value:
@@ -194,8 +197,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   to `-z text` (except SH-4). Under `-z text` a dynamic relocation against a
   read-only section in PIC output fails naming the site and suggesting
   `-z notext`. `-z notext` sets `DT_TEXTREL`; the last of the two wins;
-  `--warn-textrel` reports one that got through. An absolute `.eh_frame`
-  pointer to anything that moves is refused even under `-z notext`. Under
+  `--warn-textrel` reports one that got through. Under
   `-z notext` a read-only pointer word naming an import stays a symbolic text
   relocation (LLD mode everywhere; GNU mode in PIC output off x86-64).
 
@@ -256,8 +258,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   that address, as GNU ld sizes it. A COPY of a library's `SHN_ABS` symbol is
   diagnosed.
 - An executable's writable pointer to a library object is a symbolic dynamic
-  relocation, not a copy; code reaching an object directly still copies it,
-  and a protected one is refused.
+  relocation, not a copy; code reaching an object directly still copies it.
 - A script-assigned symbol is exported like an object's definition; one whose
   value moves with the image is section-relative in `.dynsym`, a fixed value
   is `SHN_ABS`. `--defsym name=value` is exported as `SHN_ABS`. Assignment
@@ -269,8 +270,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   sections (GNU ld and lld refuse the link).
 - `-z relro`, `-z now` (PT_GNU_RELRO, also in static executables),
   `--build-id` (`sha1`/`tree`, `md5`, `uuid`, `fast` (8 bytes, as lld),
-  `0x...`, `sha256`), `-z defs`/`--no-undefined`, `-init`/`-fini`,
-  `-z max-page-size`.
+  `0x...`, `sha256`), `-z defs`/`--no-undefined`, `-init`/`-fini`.
 - Under `--gc-sections` a name only collected code referenced is no import,
   and an `--as-needed` library nothing live uses is not needed (lld; GNU ld
   keeps the library).
@@ -294,8 +294,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   `--error-limit=N` caps error lists.
 - Loader flags: `-z nodelete`, `nodlopen`, `interpose`, `initfirst`,
   `global`, `nodefaultlib`, `nodump`, `loadfltr`, `origin`, `stack-size=N`,
-  `nognustack`; `--audit`, `--depaudit`, `--filter`, `--auxiliary`. An
-  unrecognized `-z` keyword is reported.
+  `nognustack`; `--audit`, `--depaudit`, `--filter`, `--auxiliary`.
 - `-z execstack-if-needed` (mold): executable stack only if an input requests
   it.
 - `.note.gnu.property` merging (CET IBT/SHSTK AND-merged; x86 ISA "needed"
@@ -332,8 +331,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   `--strip-debug-gdb` keeps the sections gdb 7.4 reads;
   `--strip-debug-non-line` is refused.
 - `--compress-debug-sections` and `--compress-sections=<glob>=<zlib|zstd|none>`
-  (last matching rule wins) apply to `-r` too and under `--incremental`; a
-  section stays compressed only if smaller. Dead code's addresses in
+  (last matching rule wins) apply to `-r` too; a section stays compressed only if smaller. Dead code's addresses in
   `.debug_ranges` and DWARF 4 `.debug_loc` become 1, elsewhere 0;
   `-z dead-reloc-in-nonalloc=GLOB=VALUE` overrides.
 - `--debug-names` merges compiler-provided DWARF 5 `.debug_names` (it does not
@@ -416,8 +414,7 @@ RISC-V.
   puts `.got.plt` first).
 - Mergeable inputs a script places merge per output section and class, with
   tail merging (in LLD mode only at `-O2`). Without a script, strings are not
-  tail-merged: on a 62 MB debug C++ link that saved 0.6% of `.debug_str` and
-  nearly doubled lld's link time.
+  tail-merged.
 - ELF `-m` emulations constrain machine, class and byte order.
   `OUTPUT_FORMAT` class conversions (including x32) and `OUTPUT_FORMAT` for
   another machine are not supported. The final explicit `-EB`/`-EL` applies to
@@ -471,14 +468,6 @@ RISC-V.
   script names restarts the layout at the address; an orphan gets its own
   LOAD. PT_LOADs are in ascending address order. Two LOADs sharing a page are
   refused (GNU ld merges them into one RWX segment).
-- ld.lld's LTO options (`--thinlto-jobs`, `--thinlto-cache-dir`,
-  `--lto-partitions`, `--lto-whole-program-visibility`, `--opt-remarks-*`,
-  ...) become LLVMgold options, and bitcode with no `-plugin` loads LLVMgold
-  itself (see [LTO](#lto)). `--lto-CGO`, `--lto-newpm-passes`,
-  `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module` and
-  `--load-pass-plugin` have no plugin counterpart and are refused.
-  `--lto=full|thin` needs an LLVM 20+ gold plugin. `--lto-partitions` is
-  capped at 1024 (LLD runs out of memory beyond).
 
 ### Output content (mold options)
 
@@ -491,9 +480,7 @@ RISC-V.
 - `--no-apply-dynamic-relocs` leaves zero at RELA dynamic-relocation places;
   refused on REL targets (i386, 32-bit ARM) and SH-4. `--apply-dynamic-relocs`
   is the default except on riscv64 and sparc64, and refused on sparc64.
-- `--zero-to-bss` and `--no-apply-dynamic-relocs` disable incremental patches.
 - `--package-metadata=JSON` writes a validated `.note.package`.
-- `--retain-symbols-file` keeps only listed symbols in `.symtab`.
 
 ### Diagnostics and reports
 
@@ -544,7 +531,13 @@ RISC-V.
   wins, as in GNU ld (lld refuses `-shared -pie`).
 - `--copy-dt-needed-entries` is positional, as in GNU ld.
 - Glob patterns match bytes in the C locale (GNU ld uses `LC_CTYPE`).
-- mold spellings `--nopie`, `--no-build-id`, `--dc`, `--dp` work.
+- The GNU, gold, mold and LLVM option vocabularies work in either
+  personality, including gold's `--demangle[=STYLE]` (`none`, `auto`,
+  `gnu-v3`, `java`, `gnat`, `dlang`, `rust`). `--plugin-opt` values without
+  LTO inputs are accepted unapplied, as in mold. GNU numeric options use
+  pre-C23 `strtoul` (GNU `0b` is not promised); LLVM integer options accept
+  `0b` and `0o` but not leading spaces or `+`.
+- mold spellings `-nopie`/`--nopie`, `--no-build-id`, `--dc`, `--dp` work.
   `--warn-once`, `--warn-constructors`, `-nodefaultlibs`, `-z nocombreloc`,
   `--warn-ifunc-textrel`, `--no-mmap-output-file`,
   `--accept-unknown-input-arch`, `--disable-multiple-abs-defs`,
@@ -554,72 +547,20 @@ RISC-V.
 
 ### Process and wrapper options
 
-- **Threads.** Worker counts are chosen from input sizes and stay within a
-  cgroup CPU quota. `--threads=N` (1–4096), `--no-threads` and
-  `BALD_THREADS` override them.
-- **CPU placement.** With automatic worker counts on Linux, bald narrows its
-  own affinity: to performance cores on hybrid Intel parts (except very large
-  links), and on SMT hosts for links of 512 MiB or more to one CPU per core on
-  16 to 32 cores. Explicit thread options leave affinity alone. GCC LTO
-  compilers run on the original CPU set.
-- **`--fork`/`--no-fork`.** Forking is the default: the parent returns when
-  the output is complete. If the child dies, the parent cleans up and restores
-  the previous output.
-- **Output writes.** On Unix outputs are written as `.<name>.bald-<pid>` and
-  swapped in atomically, so the path never names a torn file, even after
-  SIGKILL; an existing executable's storage is reused when nothing has it
-  open. A link killed with its parent leaves its working file behind. Outputs
-  are not synced to disk. Windows writes outputs in place.
-- **`--quick-exit`** (default) skips exit handlers; `--no-quick-exit` runs
-  them (profilers, coverage, leak checkers).
-- **`--detach`/`--no-detach`** are accepted.
+- `--threads=N` (1–4096), `--no-threads` and `BALD_THREADS` set the worker
+  count.
+- mold's `--fork`/`--no-fork`, `--quick-exit`/`--no-quick-exit` and
+  `--detach`/`--no-detach` are accepted; forking and quick exit are the
+  default.
 - **`--reproduce=FILE`** writes a tar of every file read plus `response.txt`;
   `bald @response.txt` in the unpacked directory reproduces the link. Written
   for failed links too. ELF response files start with `--chroot .`, as in
   ld.lld 23.
 - **`--repro`** (mold) writes `<output>.repro.tar`; `--reproduce` wins.
 - **`--chroot DIR`** (mold; not chroot(2)) resolves every absolute path the
-  link opens or writes under `DIR`; relative paths stay relative. Disables
-  the incremental cache.
+  link opens or writes under `DIR`; relative paths stay relative.
 - **`-run`/`--run`** (mold) is refused; select bald through the compiler (see
   the [README](../README.md#using-it-from-a-compiler)).
-
-### Parse cache and incremental relinking
-
-- **Cache.** `<output>.bald-cache` stores parse-derived tables and relink
-  state. `BALD_CACHE=0` disables it; `BALD_CACHE=/path` moves it. Concurrent
-  links of one output are not supported.
-- **Proof.** A relink reuses the cache only when it can prove what a full link
-  would see: command line and auxiliary files by content, working directory,
-  umask, every opened input and failed library probe, the existing output and
-  the linker executable. Otherwise it links in full. Known gap: an in-place
-  edit of the output that restores its mtime within ctime granularity goes
-  unnoticed.
-- **Null links and patches.** When nothing changed, nothing is written.
-  Otherwise the output may be patched in place; a patch matches a full link in
-  behaviour, not necessarily bytes. `-r` outputs and hard-linked outputs are
-  not patched.
-- **`--incremental`** leaves room in the output so more edits can be patched.
-- **Duplicate definitions.** Where input order picks between weak definitions
-  a patch cannot prove identical, the link is full. A changed object's COMDAT
-  copy is assumed equal to the one already in the output (one-definition
-  rule).
-- **LTO.** A plugin LTO link is reused only when nothing changed and is never
-  patched. An `--incremental` link without a ThinLTO cache keeps one at
-  `<output>.bald-cache.thinlto` (pruned after a week, at most a tenth of free
-  space or 8 GiB); `--thinlto-cache-dir`/`--thinlto-cache-policy` take
-  precedence. With GCC 15+, the link instead gets GCC's `-flto-incremental`
-  cache at `<output>.bald-cache.gcc-lto` unless `COLLECT_GCC_OPTIONS` names
-  one. The reuse proof also covers the plugin, its libLLVM, the compiler
-  toolchain bald found and the relevant environment variables; a plugin newly
-  placed earlier in the compiler's search goes unnoticed. Multiple plugins,
-  `--save-temps`, `--time-trace`, `--chroot`, non-codegen plugin options and
-  custom plugins always link in full.
-- Reporting options (`--reproduce`, `--why-extract`, `--print-*`, `-y`,
-  `--trace`, `--why-live`, `--cref`, `--verbose`; Mach-O `-t`, `-why_load`)
-  always link in full.
-- A forked link writes its cache after returning; a link of the same output
-  started meanwhile waits briefly for it.
 
 ### LTO
 
@@ -675,33 +616,22 @@ needs LLVM 19+.
   `--thinlto-index-only[=FILE]` and `--thinlto-prefix-replace=old;new[;native]`
   work as in ld.lld.
 - Same-named archive members get distinct module names (`lib.a(x.o)#2`).
-- `--lto-emit-asm` writes LLD's `.lto.s` names. Off Linux/glibc it uses an
-  isolated worker that has not been performance-qualified.
+- `--lto-emit-asm` writes LLD's `.lto.s` names.
 - A link of only bitcode is ELF under an ELF `-m` emulation or as `ld.lld`.
 - Bitcode for another target than the link's is refused before compiling.
-
-**GCC compiler processes.** Bald substitutes a per-link proxy for
-`lto-wrapper` and, for executables and PIEs on Linux, adjusts the compiler
-processes (bald's own environment is unchanged):
-
-- At 16 MiB or more of IR, compilers run with
-  `GLIBC_TUNABLES=glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864`
-  (1.7-5% faster on four application links; may raise peak RSS). A
-  `GLIBC_TUNABLES` already setting either tunable is left alone
-  (`glibc.malloc.hugetlb=0` opts out).
-- On hosts with more than 48 CPUs, a link of at least 128 IR inputs and
-  128 MiB compiled with `-flto=auto` and no partitioning options gets
-  `-flto=48`, bounding memory-heavy LTRANS jobs. Explicit `-flto=N` opts out.
-- Under that limit, with `MAKE` unset, `/usr/bin/make` and `/usr/bin/taskset`
-  present and several L3 caches, the costliest partition runs on a CPU with
-  an L3 cache to itself and the rest elsewhere. Setting `MAKE` opts out.
+- ld.lld's LTO options (`--thinlto-jobs`, `--thinlto-cache-dir`,
+  `--lto-partitions`, `--lto-whole-program-visibility`, `--opt-remarks-*`,
+  ...) become LLVMgold options. `--lto-CGO`, `--lto-newpm-passes`,
+  `--lto-aa-pipeline`, the vtable checks, `--thinlto-single-module` and
+  `--load-pass-plugin` have no plugin counterpart and are refused.
+  `--lto=full|thin` needs an LLVM 20+ gold plugin. `--lto-partitions` is
+  capped at 1024 (LLD runs out of memory beyond).
 
 ### 32-bit x86
 
 `-m elf_i386` is a full ELFCLASS32 target: static and dynamic executables,
 PIE, shared libraries, PIC and absolute PLTs, `.rel.dyn`/`.rel.plt`, `-r`,
-`--emit-relocs`, `-z pack-relative-relocs` and linker scripts. Tests run
-against the host's 32-bit glibc.
+`--emit-relocs`, `-z pack-relative-relocs` and linker scripts.
 
 - TLS: LE, IE, GD, LD; executables relax GD/LD to LE and an import's GD to IE
   as GNU ld does; shared libraries keep them. TLS descriptors
@@ -773,7 +703,7 @@ through `--gc-sections`, string merging and PLT-routed calls. Refused with
   `-weak_reference_mismatches` takes only `non-weak`.
 - A dylib re-exports the dylib symbols `-reexported_symbols_list` or an export
   list names; an executable re-exports nothing, as in ld64. `-alias` accepts
-  dylib symbols. Such images relink in full.
+  dylib symbols.
 - `-warn_duplicate_libraries`, `-warn_unused_dylibs` (`-no_warn_*`).
 - `-demangle` applies to undefined and duplicate symbols.
 - Text stubs (`.tbd`) are read in TAPI versions 1 to 5; arm64 links accept
@@ -789,9 +719,7 @@ through `--gc-sections`, string merging and PLT-routed calls. Refused with
 - `--icf=all` folds function atoms (may merge functions whose addresses are
   compared); `--icf=safe` uses clang's `__llvm_addrsig` tables, as ld64.lld.
 - Deduplication of identical functions runs only at `-O1` and above or with
-  `-deduplicate`, not by default as in ld64: a folded image cannot take
-  in-place relink patches, so a default fold would send every rustc relink to
-  a full link. The cost is a somewhat larger `__text`.
+  `-deduplicate`, not by default as in ld64.
 - Weak definitions coalesce at load time as with ld64: a dylib's references to
   its own exported weak definitions are weak-bound, and `MH_BINDS_TO_WEAK` is
   set. A strong export beats a weak one regardless of link order. Not done: an
@@ -800,9 +728,9 @@ through `--gc-sections`, string merging and PLT-routed calls. Refused with
 - `-flat_namespace` binds every import by flat lookup; a stub's slot is bound
   at load time rather than lazily.
 - arm64 branches in images of 128 MiB or more go through thunks (with no
-  symbols, unlike ld64); such images always relink in full.
+  symbols, unlike ld64).
 - `-objc_stubs_small` uses 12-byte arm64 selector stubs (x86-64 warns); the
-  last of it and `-objc_stubs_fast` wins. Compact stubs relink in full.
+  last of it and `-objc_stubs_fast` wins.
 - `-dead_strip` keeps an `S_ATTR_LIVE_SUPPORT` atom only when it refers to
   something live.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).
@@ -984,7 +912,9 @@ ones, from COFF objects, import libraries and static archives.
   `--rsp-quoting` overrides. POSIX quoting keeps an escaped LF (GNU ld
   removes it). `/MACHINE`, `/LIBPATH`, `/DEFAULTLIB`, `/INCLUDE`,
   `/ALTERNATENAME`.
-- GNU ld's PE options take one dash or two; ELF links refuse them. GNU ELF
+- GNU ld's PE options take one dash or two; ELF links refuse them. GNU PE
+  links also accept `/EXPORT:` and `-EXPORT:` directives (LLVM grammar);
+  lowercase `-export` uses GNU's DEF grammar. GNU ELF
   `--out-implib` writes a symbol-only ELF import library (`--cmse-implib` for
   ARM Secure Gateway).
 - `--subsystem <name|number>[:major[.minor]]` takes GNU ld's names (`native`,
@@ -1038,7 +968,6 @@ GNU-style PE scripts accept `OUTPUT_FORMAT(pei-*)`/`OUTPUT_ARCH`, `SECTIONS`
 (selection, renaming, sorting, alignment, symbols, data), `INSERT` and full
 replacement scripts including GNU ld's default `i386pep` script. Not
 supported with scripts: `MEMORY`/`PHDRS`, separate load addresses and ICF.
-Scripted images always relink in full.
 
 GNU-style links define GNU ld's PE symbols (`__data_start__`, `__bss_end__`,
 `__IAT_start__`, `___crt_x?_start__`, `___tls_start__`,
@@ -1056,26 +985,6 @@ debug info. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP`,
 `/NATVIS` and `/PDBSTREAM:name=file` are supported. CDB symbol lookup,
 breakpoints, locals and stacks work; application-level debugger parity is
 not yet validated (see [Windows validation](../scripts/windows-perf.md)).
-
-### Incremental relinking
-
-`/INCREMENTAL` or `--incremental` enables reuse; `/INCREMENTAL:NO` keeps full
-links. `BALD_CACHE=0` disables reuse but keeps the incremental layout.
-
-- Null links also prove PDB and import-library outputs, compiler PDB
-  dependencies, the working directory and `LIB`.
-- Compatible AMD64 and ARM64 object edits patch contributions and the PDB in
-  place; a rebuilt static library patches changed members when its index is
-  unchanged. Functions and unwind data may grow within their slot.
-- When the in-place patch cannot apply, a **re-placing patch** lays changed
-  objects out again in tail reserves (moved functions leave a jump behind),
-  handling added code, new imports and type changes. Its output matches a
-  full link in behaviour, not bytes. Incremental links keep what `/OPT:REF`
-  would drop.
-- Full links are required for: changed symbol or section identities, new
-  unwind records or base relocations that cannot be placed, a library that
-  may select different members, ICF, input-path renames, external resource
-  converters, and other data an unchanged object uses moving.
 
 ### ARM64 and validation
 
@@ -1097,21 +1006,18 @@ x86-64 output runs under Wine (MinGW-w64 C and C++ programs, TLS, DLLs).
 - GCC `-flto` MinGW objects need GCC's plugin, which bald drives only for
   ELF; PE links report slim ones as unsupported IR. Fat objects link from
   machine code, or with lld-link's `/fat-lto-objects` from their bitcode.
-- PE and Mach-O links use the libLTO of the SDK `cargo build` used (PE falls
-  back to a libLTO beside tools on `PATH`). Newer bitcode takes libLTO from
-  the nearest installed LLVM at least as new, as for ELF (see [LTO](#lto)).
+- Newer bitcode takes libLTO from the nearest installed LLVM at least as new,
+  as for ELF (see [LTO](#lto)).
   `--lto-library PATH` selects one (and selects PE). A GNU-style bitcode-only
   PE link needs `-m i386pep` (or `i386pe`, `arm64pe`).
 - ThinLTO honors `--threads=N` (PE: `/opt:lldltojobs=N|all`). Caches:
   `--lto-cache-dir PATH`, `/lldltocache:PATH` and `/lldltocachepolicy:` (PE),
-  `-cache_path_lto PATH` (Mach-O). Incremental links without a cache keep one
-  at `<cache>.thinlto`. MinGW links take ld.lld's spellings
+  `-cache_path_lto PATH` (Mach-O). MinGW links take ld.lld's spellings
   (`--thinlto-cache-dir=`, `--thinlto-cache-policy=`, `--thinlto-jobs=`,
   `--lto-CGO<n>`, `-plugin-opt=O<n>`, `mcpu=`, `jobs=`, `-<llvm option>`).
 - Mixed full-LTO/ThinLTO inputs use separate pipelines; module flags need not
   match. Mach-O repeats LTO if code generation pulls more archive members.
-- Mach-O `-object_path_lto PATH`, `-mcpu CPU`, `-save-temps` (needs the
-  helper).
+- Mach-O `-object_path_lto PATH`, `-mcpu CPU`, `-save-temps`.
 - Options: `-mllvm OPTION` (`/mllvm:` on PE), `--lto-O0`..`--lto-O3`
   (`-lto-O<n>` on Mach-O; `/OPT:LLDLTO=N`, `/OPT:LLDLTOCGO=N`,
   `/OPT:LLDLTOPARTITIONS=N` on PE). ELF uses `--plugin-opt` instead.
@@ -1133,25 +1039,6 @@ x86-64 output runs under Wine (MinGW-w64 C and C++ programs, TLS, DLLs).
 - Mach-O `--lto-emit-llvm` and lld-link's `/lldemit:llvm|asm|obj` write LTO
   output instead of an image (bald writes the last task's bitcode). MinGW
   links take `--lto-emit-asm` and `--lto-emit-llvm`.
-- **LTO helper.** `cargo build` embeds a helper matching the SDK (see the
-  [README](../README.md#installing)). For another LLVM, build one with
-  `cargo run --locked -p bald-lto-build -- --llvm-config /path/to/llvm-config`
-  (or the installed `bald-lto-build`). At run time the helper is looked for
-  beside libLTO, in its `bin`, beside bald and on `PATH`, then in a release
-  catalog at `lib/bald/lto-helpers/helpers.json` (SHA-256 verified), then the
-  embedded helper; `--lto-adapter PATH` or `BALD_LTO_ADAPTER` overrides. If
-  none matches and the LLVM's development files and `clang++` are installed,
-  bald builds one once into its cache. A helper that fails to load with
-  libLTO is skipped (`--verbose` reports why); a helper with an older request
-  ABI is passed over (rebuild it with `bald-lto-build`). On PE a missing
-  helper is an error. On Mach-O without one (always for Xcode's libLTO, which
-  ships no headers) bald uses libLTO's C API as Apple's linker does; ThinLTO
-  and full-LTO inputs sharing a name then compile together as full LTO.
-- The helper runs in process. ThinLTO caches fingerprint the helper, the
-  loaded LLVM runtime, backend arguments and codegen settings.
-- Concurrent sessions sharing an LLVM runtime must use the same
-  process-global backend arguments; conflicts are errors. Entry into LLVM is
-  serialized; loaded LLVM libraries stay resident.
 
 ## AArch64 ELF
 
@@ -1196,6 +1083,9 @@ commands, as GNU ld places stubs (32-bit ARM too).
   `-z gcs-report=`, `-z gcs-report-dynamic=` follow GNU ld. Outputs get
   merged build attributes as GNU ld 2.46 writes them. Malformed PAuth
   contract records are errors.
+- **Pointer authentication** supports authenticated data, GOT and TLS
+  descriptor relocations, IFUNCs and signed relative-relocation compression;
+  see [AArch64 pointer authentication](aarch64-pauth.md).
 
 ## RISC-V ELF
 
@@ -1227,8 +1117,6 @@ and compressed forms, ADD/SUB/SET; TLS LE, IE, GD; IFUNC.
 - RELA dynamic relocation places are left zero, as GNU ld and mold do;
   `--apply-dynamic-relocs` writes link-time values.
 - Static images carry module ID 1 in a GD `tls_index` instead of `DTPMOD`.
-- Incremental patches work with relaxed code; a function grows in its slot
-  only without relaxable relocations. riscv32 is not patched.
 
 **riscv32** (`-m elf32lriscv`, `elf32lriscv_ilp32f`, `elf32lriscv_ilp32`)
 supports everything riscv64 does, with mold's RV32 differences:
@@ -1239,8 +1127,8 @@ supports everything riscv64 does, with mold's RV32 differences:
 - Inputs must agree on float ABI and RVE, may not claim RV64ILP32, and an
   arch attribute must be `rv32…`.
 - Non-PIE base 0x10000, 4 KiB pages.
-- Not done on either: GNU ld's relaxation to `c.jal`, `c.j` and `c.lui`. Only
-  size is at stake (on riscv64 sqlite bald's `.text` is still 1.6 KB smaller).
+- Not done on either: GNU ld's relaxation to `c.jal`, `c.j` and `c.lui`, which
+  only affects size.
 
 ## 32-bit ARM ELF
 
@@ -1402,8 +1290,7 @@ Big-endian ELFCLASS64 with e_flags ABI 2, used by musl. ELFv1 `.opd` objects
 and explicit ABI mismatches are rejected; `-m elf64ppc` accepts both
 big-endian ABIs. Everything follows the ppc64le rules, including their
 limitations; static, dynamic, PIE, static PIE, shared, `-r` and LLVM LTO are
-supported. Tests with a real musl sysroot need `BALD_PPC64BE_MUSL_ROOT`, which
-`scripts/build-ppc64be-musl.sh` builds.
+supported.
 
 ## ppc64 ELF (big-endian, ELFv1)
 
@@ -1414,9 +1301,7 @@ specifics following mold's `arch-ppc64v1.cc` and GNU ld.
 
 - **Function descriptors.** A function symbol's value is its `.opd`
   descriptor (function pointers, GOT slots, symbol tables, `e_entry`,
-  DT_INIT/DT_FINI); `bl` targets the code address. Bald keeps the compiler's
-  `.opd`, split per descriptor, so GC and ICF need no special cases.
-  `DT_PPC64_OPD`/`DT_PPC64_OPDSZ` are not written.
+  DT_INIT/DT_FINI); `bl` targets the code address. `DT_PPC64_OPD`/`DT_PPC64_OPDSZ` are not written.
 - **Calls and PLT.** Cross-module calls use r2-saving stubs (`ld r2,
   40(r1)`); `.plt` holds one descriptor per import. No `DT_PPC64_OPT`.
 - **IFUNC.** Addresses are `.igot` descriptor slots filled via
@@ -1445,10 +1330,6 @@ z/Architecture 64-bit (`-m elf64_s390`, or inferred): static, static-PIE,
 dynamic, PIE and non-PIE executables, shared libraries and `-r`, following
 mold's `arch-s390x.cc`.
 
-- **Byte order (all big-endian targets).** Big-endian inputs are transcoded
-  on input and every synthesized structure is written big-endian; mixed byte
-  orders are refused naming the input. `-EB` is accepted for big-endian
-  targets and `-EL` for little-endian; the opposite is refused.
 - **Relocations**: every `R_390_*` mold applies, with `GOTPLT*` (as GOT),
   `TLS_IE32/64` (not in PIC) and `TLS_LE32/64` (not in shared libraries).
   Narrow absolute fields against movable targets are refused in PIC output,
@@ -1464,7 +1345,6 @@ mold's `arch-s390x.cc`.
 - **TLS**: variant 2. Executables relax GD and LD as lld does; shared
   libraries keep them.
 - **Layout.** Non-PIE base 0x1000000; 4 KiB alignment; code padding `nopr`.
-- Changed inputs are not patched in place; relinks are null or full.
 
 ## m68k ELF (big-endian, 32-bit)
 
@@ -1554,7 +1434,7 @@ aarch64_be, armeb, big-endian RV64/RV32 and sh4eb support everything their
 little-endian sections list (IFUNC excepted on SH-4). Emulations:
 `aarch64linuxb`/`aarch64elfb`, `armelfb_linux_eabi`/`armelfb`,
 `elf64briscv`/`elf32briscv` (plus `_lp64`/`_ilp32` spellings),
-`shelf_linux`/`shelf`. `-EB` accepted, `-EL` refused.
+`shelf_linux`/`shelf`.
 
 - AArch64 and RISC-V instructions stay little-endian; only data relocations
   write big-endian. SH-4 code is big-endian.
@@ -1569,12 +1449,8 @@ little-endian sections list (IFUNC excepted on SH-4). Emulations:
 Bald links wasm32/wasm64 through `bald --wasm`, `bald -m wasm32`,
 `bald -m wasm64`, or the standalone `bald-wasm` binary: static C/C++ and Rust
 links, full LTO and ThinLTO, shared memory, per-thread TLS, relocatable
-output, shared libraries and PIE main executables.
-`scripts/package-wasm-toolchain.py` builds a relocatable installation
-including the SDK's LTO runtime. With `--incremental` or a named
-`BALD_CACHE`, unchanged relinks write nothing and same-size body edits are
-patched in place. See [the WebAssembly backend
-documentation](../crates/bald-wasm/README.md).
+output, shared libraries and PIE main executables. See [the WebAssembly
+backend documentation](../crates/bald-wasm/README.md).
 
 Bald follows wasm-ld 23; older releases are not a target. Notable behaviour:
 
@@ -1592,20 +1468,3 @@ Bald follows wasm-ld 23; older releases are not a target. Notable behaviour:
   notes](../crates/bald-wasm/PARITY.md)).
 - Exports follow wasm-ld's order: memory, early linker symbols, inputs in
   first-seen order, then optional and writer-generated symbols.
-
-### Compatibility option spellings
-
-Bald accepts the GNU, gold, mold and LLVM option vocabulary in either ELF
-personality, including mold's `-nopie`/`--nopie`, gold's `--no-threads` and
-`--demangle[=STYLE]` (`none`, `auto`, `gnu-v3`, `java`, `gnat`, `dlang`,
-`rust`). `--plugin-opt` values without LTO inputs are accepted unapplied, as
-in mold. GNU numeric options use pre-C23 `strtoul` (GNU `0b` is not
-promised); LLVM integer options accept `0b` and `0o` but not leading spaces
-or `+`.
-
-GNU PE links also accept `/EXPORT:` and `-EXPORT:` directives (LLVM grammar);
-lowercase `-export` uses GNU's DEF grammar.
-
-AArch64 ELF PAuth supports authenticated data, GOT and TLS descriptor
-relocations, IFUNCs and signed relative-relocation compression. See
-[AArch64 pointer authentication](aarch64-pauth.md).

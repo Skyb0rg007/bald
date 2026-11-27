@@ -218,8 +218,8 @@ copies per relink, the rest stays in `common/`.
   `.weak`; `bytes` flips bit 16 of the target's magic word (same size); `opt`
   adds `/nxcompat:no` (`--disable-nxcompat`).
 - Equal means byte-identical, except for a **re-placing patch** (warm path
-  `replace`, the `pe-replace` phase), whose "output matches a full link in
-  behaviour, not bytes" (docs/compatibility.md, Incremental relinking): its
+  `replace`, the `pe-replace` phase), whose output matches a full link in
+  behaviour, not bytes: its
   byte differences are classified `documented` (`DOC-pe-replace` in
   `warm-known-differences.toml`); its run result must still match.
 
