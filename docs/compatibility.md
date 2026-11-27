@@ -9,10 +9,8 @@ Linux given target objects and SDK libraries.
 
 ## ELF
 
-x86-64 links static musl/glibc executables, dynamic executables, PIE,
-static PIE (`-static-pie`), shared libraries and relocatable (`-r`) objects;
-`-r` preserves COMDAT groups. Other architectures have their own sections
-below.
+The sections below apply to every ELF target; each architecture's own section
+adds what differs on it.
 
 Big-endian inputs are transcoded on input and every synthesized structure is
 written big-endian; mixed byte orders are refused naming the input. `-EB` is
@@ -406,10 +404,6 @@ choice.
 
 ### 32-bit x86
 
-`-m elf_i386` is a full ELFCLASS32 target: static and dynamic executables,
-PIE, shared libraries, PIC and absolute PLTs, `.rel.dyn`/`.rel.plt`, `-r`,
-`--emit-relocs`, `-z pack-relative-relocs` and linker scripts.
-
 - TLS: LE, IE, GD, LD; executables relax GD/LD to LE and an import's GD to IE
   as GNU ld does; shared libraries keep them. TLS descriptors
   (`-mtls-dialect=gnu2`) are kept in shared libraries and relaxed in
@@ -445,9 +439,6 @@ KASLR.
 
 ## Mach-O
 
-- arm64 and x86-64 executables, dylibs and relocatable objects. Stubs/GOT,
-  non-lazy binds, compact unwind, ad-hoc code signatures. Universal inputs
-  select the target slice. `MH_DYLIB_STUB` libraries are accepted.
 - `-segprot` applies to any segment except `__LINKEDIT`.
 - Absolute exports carry the raw `N_ABS` value in the export trie, as Apple's
   ld does (LLD subtracts the image base, changing what dyld resolves).
@@ -497,9 +488,6 @@ KASLR.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).
 
 ## PE/COFF
-
-x86-64 and ARM64 PE32+ executables and DLLs, and 32-bit x86 (i386) PE32
-ones, from COFF objects, import libraries and static archives.
 
 ### 32-bit x86
 
@@ -771,12 +759,9 @@ x86-64 output runs under Wine (MinGW-w64 C and C++ programs, TLS, DLLs).
 
 ## AArch64 ELF
 
-Static, `-fpic` and PIE executables; dynamic linking; shared objects; TLS
-(LE, IE, GD via TLSDESC or `-mtls-dialect=trad`, LD), relaxed to LE/IE in
-executables as in GNU ld; IFUNC; range-extension veneers for calls beyond
-±128 MB in islands through `.text`, so `.text` size is unbounded. An island
-after a script's last input section goes before the section's trailing
-commands, as GNU ld places stubs (32-bit ARM too).
+Range-extension veneers go in islands through `.text`, so `.text` size is
+unbounded. An island after a script's last input section goes before the
+section's trailing commands, as GNU ld places stubs (32-bit ARM too).
 
 - **Less common relocations**, as GNU ld carries them out: `GOT_LD_PREL19`,
   `TLSIE_LD_GOTTPREL_PREL19`, `TLSIE_MOVW_GOTTPREL_G1`/`_G0_NC`, signed and
@@ -818,9 +803,7 @@ commands, as GNU ld places stubs (32-bit ARM too).
 
 ## RISC-V ELF
 
-**riscv64**: static and PIE executables (medlow, medany), dynamic linking,
-shared objects; HI20/LO12, PCREL_HI20/LO12, GOT_HI20, CALL_PLT, BRANCH/JAL
-and compressed forms, ADD/SUB/SET; TLS LE, IE, GD; IFUNC.
+**riscv64**:
 
 - In position-dependent images, GNU ld's rewrites for targets beyond
   `auipc`'s reach (`lui` for an undefined weak's 0, `jalr ra, 0(zero)` for a
@@ -861,9 +844,7 @@ supports everything riscv64 does, with mold's RV32 differences:
 
 ## 32-bit ARM ELF
 
-EABI5 little-endian (`-m armelf_linux_eabi` or `armelf`, or inferred):
-static, dynamic, PIE and non-PIE executables, shared libraries and `-r` from
-mixed ARM and Thumb-2 code.
+EABI5 little-endian only (`-m armelf_linux_eabi` or `armelf`).
 
 - **Options**: `--thumb-entry=SYM`; `--fix-v4bx`, `--fix-v4bx-interworking`;
   `--long-plt`; `--use-blx`; `--[no-]fix-arm1176` (GNU ld's default);
@@ -904,9 +885,7 @@ mixed ARM and Thumb-2 code.
 
 ## LoongArch ELF
 
-**loongarch64** (LP64D/LP64F/LP64S, `elf64loongarch`, or inferred): static,
-dynamic, PIE and static-PIE executables, shared libraries, `-r`,
-`--emit-relocs`, `--gc-sections`, `--icf`.
+**loongarch64** (LP64D/LP64F/LP64S, `-m elf64loongarch`):
 
 - **Relocations**: mold's set plus the extreme code model's
   `TLS_DESC64_PC_LO20`/`HI12`. Refused by name: pre-2.40 `R_LARCH_SOP_*`,
@@ -941,9 +920,8 @@ word width, as in mold; `R_LARCH_64` in allocated sections is refused and
 
 ## SuperH SH-4 ELF
 
-Little-endian `sh4-linux-gnu` (`-m shlelf_linux` or `shlelf`, or inferred):
-static, dynamic, PIE and non-PIE executables, shared libraries and `-r`,
-following mold's `arch-sh4.cc`.
+`sh4-linux-gnu` (`-m shlelf_linux` or `shlelf`), following mold's
+`arch-sh4.cc`.
 
 - Relocations are RELA in form only: addends live in the word and `r_addend`
   is zero, so `--no-apply-dynamic-relocs` is refused.
@@ -964,8 +942,7 @@ following mold's `arch-sh4.cc`.
 
 ## ppc64le ELF
 
-ELFv2 (`-m elf64lppc`, or inferred): static, dynamic and PIE executables,
-shared libraries and `-r`. A little-endian ELFv1 object is refused.
+ELFv2 (`-m elf64lppc`). A little-endian ELFv1 object is refused.
 
 - **PLT.** `.glink` holds the code, `.plt` the slots. `DT_PPC64_OPT` is 0
   except for the multi-TOC bit with Power10 PLT calls. Imports get no
@@ -1006,15 +983,13 @@ shared libraries and `-r`. A little-endian ELFv1 object is refused.
 Big-endian ELFCLASS64 with e_flags ABI 2, used by musl. ELFv1 `.opd` objects
 and explicit ABI mismatches are rejected; `-m elf64ppc` accepts both
 big-endian ABIs. Everything follows the ppc64le rules, including their
-limitations; static, dynamic, PIE, static PIE, shared, `-r` and LLVM LTO are
-supported.
+limitations.
 
 ## ppc64 ELF (big-endian, ELFv1)
 
-Big-endian ELFCLASS64 with e_flags ABI 1 or 0 (`-m elf64ppc`, or inferred):
-static, dynamic and PIE executables, shared libraries and `-r` from glibc C
-and C++. Shares ppc64le's relocation, TLS and thunk rules, plus ELFv1
-specifics following mold's `arch-ppc64v1.cc` and GNU ld.
+Big-endian ELFCLASS64 with e_flags ABI 1 or 0 (`-m elf64ppc`). Shares
+ppc64le's relocation, TLS and thunk rules, plus ELFv1 specifics following
+mold's `arch-ppc64v1.cc` and GNU ld.
 
 - **Function descriptors.** A function symbol's value is its `.opd`
   descriptor (function pointers, GOT slots, symbol tables, `e_entry`,
@@ -1043,9 +1018,7 @@ specifics following mold's `arch-ppc64v1.cc` and GNU ld.
 
 ## s390x ELF (big-endian)
 
-z/Architecture 64-bit (`-m elf64_s390`, or inferred): static, static-PIE,
-dynamic, PIE and non-PIE executables, shared libraries and `-r`, following
-mold's `arch-s390x.cc`.
+`-m elf64_s390`, following mold's `arch-s390x.cc`.
 
 - **Relocations**: every `R_390_*` mold applies, with `GOTPLT*` (as GOT),
   `TLS_IE32/64` (not in PIC) and `TLS_LE32/64` (not in shared libraries).
@@ -1065,9 +1038,7 @@ mold's `arch-s390x.cc`.
 
 ## m68k ELF (big-endian, 32-bit)
 
-`m68k-linux-gnu` (`-m m68kelf`, or inferred): static, dynamic, PIE and
-non-PIE executables, shared libraries and `-r`, following mold's
-`arch-m68k.cc`.
+`m68k-linux-gnu` (`-m m68kelf`), following mold's `arch-m68k.cc`.
 
 - **Relocations**: `R_68K_32/16/8`, `PC32/16/8`, `GOT32/16/8` (as GNU ld:
   against `_GLOBAL_OFFSET_TABLE_` the GOT address, else the slot),
@@ -1088,10 +1059,9 @@ non-PIE executables, shared libraries and `-r`, following mold's
 
 ## 32-bit PowerPC ELF (big-endian)
 
-`powerpc-linux-gnu` secure-PLT ABI (`-m elf32ppclinux` or `elf32ppc`, or
-inferred): static, dynamic, PIE and non-PIE executables, shared libraries and
-`-r`, following mold's `arch-ppc32.cc`. `--secure-plt` is accepted;
-`--bss-plt` is refused.
+`powerpc-linux-gnu` secure-PLT ABI only (`-m elf32ppclinux` or `elf32ppc`),
+following mold's `arch-ppc32.cc`. `--secure-plt` is accepted; `--bss-plt` is
+refused.
 
 - **Relocations**: every `R_PPC_*` mold applies plus `ADDR24`, `ADDR14*`,
   `ADDR30`, `LOCAL24PC`, `PLTREL32`, inline-PLT forms (`-mlongcall`,
@@ -1115,9 +1085,7 @@ inferred): static, dynamic, PIE and non-PIE executables, shared libraries and
 
 ## SPARC V9 ELF (sparc64, big-endian)
 
-`sparc64-linux-gnu` (`-m elf64_sparc`, or inferred): static, dynamic, PIE and
-non-PIE executables, shared libraries and `-r`, following mold's
-`arch-sparc64.cc`.
+`sparc64-linux-gnu` (`-m elf64_sparc`), following mold's `arch-sparc64.cc`.
 
 - **Relocations**: every `R_SPARC_*` mold applies, including `OLO10`,
   `GOTDATA_*`, `SIZE32`/`SIZE64` and TLS. Narrow absolute fields against
@@ -1164,9 +1132,7 @@ little-endian sections list (IFUNC excepted on SH-4). Emulations:
 ## WebAssembly
 
 Bald links wasm32/wasm64 through `bald --wasm`, `bald -m wasm32`,
-`bald -m wasm64`, or the standalone `bald-wasm` binary: static C/C++ and Rust
-links, full LTO and ThinLTO, shared memory, per-thread TLS, relocatable
-output, shared libraries and PIE main executables. See [the WebAssembly
+`bald -m wasm64`, or the standalone `bald-wasm` binary. See [the WebAssembly
 backend documentation](../crates/bald-wasm/README.md).
 
 Bald follows wasm-ld 23; older releases are not a target. Notable behaviour:
