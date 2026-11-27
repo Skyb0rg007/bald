@@ -45,6 +45,13 @@ impl Diagnostic {
         Self { kind, offset: None, message, source: Some(anyhow::Error::new(cause)) }
     }
 
+    /// A symbol-resolution diagnostic: an undefined, duplicate or conflicting
+    /// symbol in otherwise valid input.
+    #[cold]
+    pub fn resolution(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::SymbolResolution, message)
+    }
+
     pub fn at(kind: ErrorKind, offset: usize, message: impl Into<String>) -> Self {
         Self { kind, offset: Some(offset), message: message.into(), source: None }
     }

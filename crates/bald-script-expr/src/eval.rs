@@ -351,10 +351,7 @@ impl<'a> Evaluator<'a> {
                 },
                 None if env.defers(name) => self.plain(0),
                 None => {
-                    return Err(bald_error::Diagnostic::new(
-                        bald_error_core::ErrorKind::SymbolResolution,
-                        format!("undefined symbol `{name}` in a script expression"),
-                    ));
+                    return Err(Error::resolution(format!("undefined symbol `{name}` in a script expression")));
                 }
             },
             Expr::Addr(name) => {

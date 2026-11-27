@@ -1,4 +1,4 @@
-use bald_error::implementation::integer_context as int_context;
+use bald_error::{implementation::integer_context as int_context, resolution};
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use bald_symbol_pattern::bytes::BytePattern;
 mod atoms;
@@ -324,10 +324,8 @@ pub fn prepare<'link>(
         }
         if let std::collections::hash_map::Entry::Vacant(slot) = dylib_plan.import_ordinal.entry(id) {
             if !opts.undefined_dynamic {
-                return Err(bald_error::resolution(format!(
-                    "undefined symbol {}, referenced from {source}",
-                    String::from_utf8_lossy(name)
-                )));
+                let name = String::from_utf8_lossy(name);
+                return Err(resolution(format!("undefined symbol {name}, referenced from {source}")));
             }
             slot.insert(DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)));
         }
@@ -344,9 +342,7 @@ pub fn prepare<'link>(
                 || dylib_plan.import_ordinal.contains_key(&id)
                 || import_aliases.contains_key(&id)
         }) {
-            return Err(bald_error::resolution(format!(
-                "undefined symbol {name}, referenced from -exported_symbol(s_list)"
-            )));
+            return Err(resolution(format!("undefined symbol {name}, referenced from -exported_symbol(s_list)")));
         }
     }
     // Aliases have remapped object names, and native definitions/commons
