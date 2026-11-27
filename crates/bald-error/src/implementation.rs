@@ -80,6 +80,7 @@ pub fn anyhow_context(source: Error, message: &'static str) -> Error {
 pub fn anyhow_context_message(source: Error, message: String) -> Error {
     source.context(message)
 }
+
 /// Preserve a bare fallible integer conversion's typed error and source chain.
 #[cold]
 #[inline(never)]

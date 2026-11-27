@@ -10,14 +10,13 @@ mod bytes;
 pub mod implementation;
 
 use bald_error_core::{Error, ErrorKind, Result};
+use std::fmt;
 
 /// Construct an error with a byte-preserving user message.
 #[cold]
 pub fn message_bytes(kind: ErrorKind, prefix: &str, message: &[u8]) -> Error {
     bytes::message_bytes(kind, prefix, message)
 }
-
-use std::fmt;
 
 /// A structured failure produced inside a subsystem before it crosses a
 /// public operation boundary.
@@ -121,7 +120,11 @@ impl fmt::Debug for Diagnostic {
 
 impl std::error::Error for Diagnostic {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.source.as_ref().map(|source| source.as_ref())
+        // Display above represents the first error in `source`; continue at
+        // its cause so alternate formatting does not print it twice. Code
+        // searching for a typed cause looks inside with `inner`.
+        let source: &(dyn std::error::Error + 'static) = self.source.as_ref()?.as_ref();
+        source.source()
     }
 }
 
@@ -153,10 +156,16 @@ pub fn caused_by<E: std::error::Error + 'static>(error: &Error) -> bool {
     bald_error_core::peek(error).is_some_and(chain_has::<E>)
 }
 
-/// Whether `source`'s chain holds an `E`, looking inside the markers whose
+/// Whether `source`'s chain holds an `E`, looking inside the wrappers whose
 /// `source()` skips the error they wrap.
 fn chain_has<E: std::error::Error + 'static>(source: &anyhow::Error) -> bool {
-    source.chain().any(|cause| cause.is::<E>() || bald_error_core::peek(cause).is_some_and(chain_has::<E>))
+    source.chain().any(|cause| cause.is::<E>() || inner(cause).is_some_and(chain_has::<E>))
+}
+
+/// The chain inside a marker or a [`Diagnostic`], whose `source()` skips its
+/// first error.
+fn inner<'a>(cause: &'a (dyn std::error::Error + 'static)) -> Option<&'a anyhow::Error> {
+    bald_error_core::peek(cause).or_else(|| cause.downcast_ref::<Diagnostic>()?.source.as_ref())
 }
 
 /// Return the structured subsystem diagnostic retained by this boundary, when
@@ -365,6 +374,17 @@ mod tests {
             assert!(!super::caused_by::<std::io::Error>(&error), "{error:#}");
         }
         assert!(super::caused_by::<Cause>(&super::categorize(kind, Cause)));
+    }
+
+    #[test]
+    fn a_diagnostic_source_prints_once() {
+        let kind = ErrorKind::MalformedInput;
+        let error = super::categorize(kind, Diagnostic::from_cause(kind, std::io::Error::other("cause")));
+        assert_eq!(format!("{error:#}"), "cause");
+        let error = super::categorize(kind, Diagnostic::from(message(kind, "inner")).context("include"));
+        assert_eq!(format!("{error:#}"), "include: inner");
+        let wrapped = anyhow::Error::new(Diagnostic::from(message(kind, "inner"))).context("outer");
+        assert_eq!(format!("{:#}", super::categorize(kind, wrapped)), "outer: inner");
     }
 
     #[test]
