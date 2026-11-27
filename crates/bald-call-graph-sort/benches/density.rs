@@ -35,8 +35,8 @@ fn main() {
             _ => i - 1,
         };
         edges.push(Edge::new(
-            NodeId::from_usize_unchecked(from),
-            NodeId::from_usize_unchecked(i),
+            NodeId::try_from(from).unwrap(),
+            NodeId::try_from(i).unwrap(),
             match shape {
                 "zeros" => 0,
                 "self" => state,
@@ -58,12 +58,12 @@ fn main() {
     }
     assert_eq!(output.len(), touched.iter().enumerate().filter(|&(i, &t)| t && sizes[i] > 0).count());
     if matches!(shape, "self" | "huge") {
-        let mut expected: Vec<_> = (0..count).map(NodeId::from_usize_unchecked).collect();
+        let mut expected: Vec<_> = (0..count).map(|index: usize| NodeId::try_from(index).unwrap()).collect();
         let density = |i: usize| edges[i].weight as f64 / sizes[i] as f64;
         expected.sort_by(|&a, &b| density(b.index()).total_cmp(&density(a.index())).then(a.cmp(&b)));
         assert_eq!(output, expected);
     } else if shape == "chain" && count > 1 {
-        assert_eq!(output, (0..count).map(NodeId::from_usize_unchecked).collect::<Vec<_>>());
+        assert_eq!(output, (0..count).map(|index: usize| NodeId::try_from(index).unwrap()).collect::<Vec<_>>());
     }
     let fingerprint = output.iter().fold(0u64, |h, id| h.wrapping_mul(31).wrapping_add(id.index() as u64));
     let nodes = output.len();

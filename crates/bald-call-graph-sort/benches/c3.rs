@@ -7,7 +7,7 @@ fn main() {
     let case = args.get(1).map(String::as_str).unwrap_or("mixed");
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(10);
     let n = if case == "chain" { 16_384 } else { 200_000 };
-    let id = NodeId::from_usize_unchecked;
+    let id = |index: usize| NodeId::try_from(index).unwrap();
     let sizes: Vec<_> = (0..n).map(|i| if case == "chain" { 1 } else { 16 + (i * 37 % 512) as u64 }).collect();
     let edges: Vec<_> = (1..n)
         .filter(|i| case != "sparse" || i % 100 == 0)

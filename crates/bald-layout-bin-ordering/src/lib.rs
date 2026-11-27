@@ -260,13 +260,15 @@ pub fn apply_call_graph_order(
             let mut index: FxHashMap<InputSectionId, cgsort::NodeId> = FxHashMap::default();
             let mut nodes: Vec<InputSectionId> = Vec::new();
             let mut sizes: Vec<u64> = Vec::new();
+            // Two nodes per edge at most, so the bound above keeps every index in u32.
             let mut node_of =
                 |sec: InputSectionId, index: &mut FxHashMap<InputSectionId, cgsort::NodeId>| -> cgsort::NodeId {
                     *index.entry(sec).or_insert_with(|| {
+                        let id = cgsort::NodeId::new(nodes.len() as u32);
                         nodes.push(sec);
                         let (size, _) = files[sec.file().index()].section_geometry(sec.section().index());
                         sizes.push(size);
-                        cgsort::NodeId::from_usize_unchecked(nodes.len() - 1)
+                        id
                     })
                 };
             let mut graph: Vec<cgsort::Edge> = Vec::with_capacity(edges.len());

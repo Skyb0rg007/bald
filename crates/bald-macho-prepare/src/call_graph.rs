@@ -86,16 +86,16 @@ pub fn order(
                 let from = target(u32::from_le_bytes(record[..4].try_into().unwrap()))?;
                 let to = target(u32::from_le_bytes(record[4..8].try_into().unwrap()))?;
                 if let (Some(from), Some(to)) = (from, to) {
-                    let weight = u64::from_le_bytes(record[8..].try_into().unwrap());
+                    ensure!(sizes.len() <= u32::MAX as usize - 2, "Mach-O call graph has too many nodes");
                     let mut node = |atom: AtomId| {
                         *nodes[atom.object().index()][atom.section().index()].get_or_insert_with(|| {
-                            let id = NodeId::from_usize_unchecked(sizes.len());
+                            let id = NodeId::new(sizes.len() as u32);
                             sizes.push(objects[atom.object().index()].sections[atom.section().index()].size);
                             atoms.push(atom);
                             id
                         })
                     };
-                    edges.push(Edge::new(node(from), node(to), weight));
+                    edges.push(Edge::new(node(from), node(to), u64::from_le_bytes(record[8..].try_into().unwrap())));
                 }
             }
         }

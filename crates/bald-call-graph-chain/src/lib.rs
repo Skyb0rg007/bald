@@ -40,7 +40,7 @@ pub fn order_with_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> 
             if sizes[node] != size || nodes.len() > edges.len() + paths.len() {
                 return None;
             }
-            nodes.push(NodeId::from_usize_unchecked(node));
+            nodes.push(NodeId::try_from(node).ok()?);
             let (to, weight) = next[node];
             if to == u32::MAX {
                 break;
@@ -76,7 +76,7 @@ pub fn order_with_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> 
 mod tests {
     use super::*;
     fn edge(from: usize, to: usize, weight: u64) -> Edge {
-        Edge::new(NodeId::from_usize_unchecked(from), NodeId::from_usize_unchecked(to), weight)
+        Edge::new(NodeId::try_from(from).unwrap(), NodeId::try_from(to).unwrap(), weight)
     }
     #[test]
     fn permuted_monotone_chains_match_full_c3() {

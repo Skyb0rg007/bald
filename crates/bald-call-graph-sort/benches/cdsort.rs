@@ -13,7 +13,7 @@ fn main() {
         _ => 4096,
     };
     let sizes: Vec<_> = (0..n).map(|i| 16 + (i * 37 % 512) as u64).collect();
-    let id = NodeId::from_usize_unchecked;
+    let id = |index: usize| NodeId::try_from(index).unwrap();
     let mut edges = Vec::new();
     for i in 1..n {
         let (from, to) = match case {
