@@ -103,7 +103,7 @@ def field_cell(t, sym, a, place):
         fin, expected = finisher(sym)
         if sym == "wu":
             # GNU ld and LLD resolve a relative word to an undefined weak
-            # symbol to the place itself (docs/compatibility.md, AArch64)
+            # symbol to the place itself (clanker-docs/compatibility.md, AArch64)
             fin, expected = "    sub x0, x0, x19\n", 0
     elif rk == "gotpcrel":
         body.append("    add x0, x0, x19")
@@ -327,7 +327,7 @@ def assembler(src):
     return "llvm-mc" if any(r in src for r in LLVM_MC_RELOCS) else None
 
 
-# Forms LLD 23 lacks (see docs/compatibility.md, AArch64): judged against
+# Forms LLD 23 lacks (see clanker-docs/compatibility.md, AArch64): judged against
 # GNU ld alone.
 GNU_ONLY = {"gd", "le_lo12", "le_ldst8", "ie_lit", "ie_movw", "gd_adr", "gd_movw", "ld",
             "ld_adr", "ld_ldst64", "ld_movw", "ld_movw_g1", "desc_tiny", "desc_movw",
@@ -353,7 +353,7 @@ def insn_cell(name, sym, a):
     fin, expected = finisher(sym)
     if sym == "wu" and name in ("adrp_add", "adrp_nc_add", "adr"):
         # GNU ld and LLD point adrp at its own page and adr at itself for an
-        # undefined weak symbol (docs/compatibility.md, AArch64)
+        # undefined weak symbol (clanker-docs/compatibility.md, AArch64)
         page = "    and x1, x1, #~0xfff\n" if name.startswith("adrp") else ""
         code = "wu0:\n" + code
         fin, expected = "    adr x1, wu0\n" + page + "    sub x0, x0, x1\n", 0

@@ -200,20 +200,20 @@ pub fn help_for(text: String, target: Option<InputFormat>) -> String {
             "a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n\n\
              It takes GNU ld's options, listed below, and ld64's for Mach-O inputs,\n\
              lld-link's /-style ones for PE/COFF, and wasm-ld's after --wasm or run as\n\
-             wasm-ld; see docs/compatibility.md.",
+             wasm-ld; see clanker-docs/compatibility.md.",
         ),
         Some(InputFormat::Elf) => ("bald-elf", "a fast ELF linker"),
         Some(InputFormat::Macho) => (
             "bald-macho",
             "a fast Mach-O linker\n\n\
-             It takes ld64's and ld64.lld's options; docs/compatibility.md lists them.\n\
+             It takes ld64's and ld64.lld's options; clanker-docs/compatibility.md lists them.\n\
              The GNU ld options below are mostly the ELF linker's.",
         ),
         Some(InputFormat::Coff) => (
             "bald-pe",
             "a fast PE/COFF linker\n\n\
              It takes MinGW's GNU ld options, listed below, and lld-link's /-style ones;\n\
-             run as lld-link it applies lld-link's defaults (see docs/compatibility.md).",
+             run as lld-link it applies lld-link's defaults (see clanker-docs/compatibility.md).",
         ),
     };
     format!("{name} — {title}\n\nUSAGE: {name} {rest}")

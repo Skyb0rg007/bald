@@ -316,7 +316,7 @@ fn section_start_keeps_input_alignment_inside_the_section() {
 
 /// An orphan placed below the image with `--section-start` gets a LOAD of its
 /// own in GNU ld, and the rest of the image stays where it would be without it
-/// (docs/compatibility.md says the same). GNU ld 2.42/2.44 x86-64 `ld n.o -z
+/// (clanker-docs/compatibility.md says the same). GNU ld 2.42/2.44 x86-64 `ld n.o -z
 /// max-page-size=0x200000 --section-start=.foo=0x7c00` (a `.note.x` SHT_NOTE,
 /// `.text`, `.data`): `.note.x` 0x400158, `.text` 0x600000, `.data` 0x800000 —
 /// as without the option. AArch64 shows it with the default 64 KiB max page:
@@ -338,7 +338,7 @@ fn orphan_below_the_image_keeps_a_leading_note_in_place() {
 
 /// GNU ld hands BFD's ihex/srec writer one write per input section, per data
 /// statement (`BYTE`/`SHORT`/`LONG`/`QUAD`) and per fill run, and each write
-/// starts new records (docs/compatibility.md: "The records break where ld's
+/// starts new records (clanker-docs/compatibility.md: "The records break where ld's
 /// do"). GNU ld 2.42/2.44 `-T z.ld` with `.text 0x1000 : { *(.text) BYTE(1)
 /// SHORT(2) }` and `--oformat ihex`: `:01100000905F`, `:0110010001ED`,
 /// `:021002000200EA`, ...

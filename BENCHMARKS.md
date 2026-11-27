@@ -300,7 +300,7 @@ cover Wasm and RISC-V scaling.
 - LTO measurements include work the linker orchestrates.
 - "Lower latency" is `1 - Bald/Wild`; speedup is `Wild/Bald`.
 
-Rejected experiments are in [docs/performance-notes.md](docs/performance-notes.md).
+Rejected experiments are in [clanker-docs/performance-notes.md](clanker-docs/performance-notes.md).
 
 ## Large-C++ corpus
 

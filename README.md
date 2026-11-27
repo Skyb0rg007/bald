@@ -11,7 +11,7 @@ Bald is the world's most aerodynamic linker. It supports ELF, Mach-O, PE/COFF, a
 | PE/COFF | x86-64, ARM64 | Executables and DLLs |
 | WebAssembly | wasm32, wasm64 | See the [backend guide](crates/bald-wasm/README.md) |
 
-The [compatibility reference](docs/compatibility.md) describes supported
+The [compatibility reference](clanker-docs/compatibility.md) describes supported
 options and limitations. See [BENCHMARKS.md](BENCHMARKS.md) for performance.
 
 ## Installing

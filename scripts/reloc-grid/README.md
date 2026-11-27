@@ -234,7 +234,7 @@ Classes:
 
 - `bug`: a confirmed bald bug. Give the repro and file:line.
 - `backlog`: a correctness-backlog id.
-- `documented`: a docs/compatibility.md choice.
+- `documented`: a clanker-docs/compatibility.md choice.
 - `reference-bug`: GNU ld or LLD is wrong.
 - `version`: a reference version difference.
 - `equivalent`: a shape difference with the same run-time meaning.

@@ -90,7 +90,7 @@ impl LinkStorage {
         }
     }
     /// Notes whether these globals define an ifunc, whose IRELATIVE order
-    /// needs lld's insertion ranks (docs/output-order-policy.md).
+    /// needs lld's insertion ranks (clanker-docs/output-order-policy.md).
     pub fn note_ifunc_definitions(&self, globals: &[bald_elf_abi::Sym]) {
         let ifunc = |sym: &bald_elf_abi::Sym| sym.st_info & 0xf == bald_elf_types::STT_GNU_IFUNC && sym.st_shndx != 0;
         if !self.has_ifunc_definitions() && globals.iter().any(ifunc) {

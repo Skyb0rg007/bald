@@ -42,7 +42,7 @@ fn check(t: &AsmLinks, objects: &[&str], flags: &[&str], flavors: &[&str], secti
         if whole_merge && flavor == "ld.lld" && flags.contains(&"nostart-stop-gc") {
             // Intentional divergence: bald keeps a live merge section whole,
             // like GNU, in both personalities. LLD sweeps its unreferenced
-            // pieces (docs/output-order-policy.md).
+            // pieces (clanker-docs/output-order-policy.md).
             assert_eq!(expected, Some(Some(0)), "{what}: LLD collects the unreferenced merge pieces");
             t.link_to_ok(&gnu, "whole-merge-reference", &args, false);
             control = "whole-merge-reference";

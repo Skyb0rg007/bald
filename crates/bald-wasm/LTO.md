@@ -13,7 +13,7 @@ rather than reducing optimization. LLVM fatal errors terminate the
 linker; atomic publication leaves any existing output intact.
 
 Native LTO uses the same helper with different fallbacks; see
-[LLVM LTO (Mach-O and PE)](../../docs/compatibility.md#llvm-lto-mach-o-and-pe).
+[LLVM LTO (Mach-O and PE)](../../clanker-docs/compatibility.md#llvm-lto-mach-o-and-pe).
 
 ## Build-time and runtime requirements
 

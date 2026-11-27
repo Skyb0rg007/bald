@@ -230,7 +230,7 @@ def post_assemble(cell, path):
 
 
 # LLD 23 has no R_386_SIZE32 ("cannot read addend for relocation Unknown
-# (38)"; docs/compatibility.md, 32-bit x86) and no R_386_TLS_IE_32
+# (38)"; clanker-docs/compatibility.md, 32-bit x86) and no R_386_TLS_IE_32
 # (`@gottpoff`, "unknown relocation (33)"): judged against GNU ld alone.
 GNU_ONLY = {"SIZE32", "ie_gottpoff"}
 LLD_ONLY = set()

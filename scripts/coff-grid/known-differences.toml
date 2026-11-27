@@ -2,7 +2,7 @@
 #
 # Triage reads each mismatch (one bald personality disagreeing with its
 # reference in one cell) and applies the first rule that matches. A rule
-# names a class, a reason and a reference (a docs/compatibility.md section,
+# names a class, a reason and a reference (a clanker-docs/compatibility.md section,
 # a ff79dcc5d:CORRECTNESS-BACKLOG.md id or a repro script), plus any of these match
 # keys; a list matches any element, a glob is fnmatch-style and a leading
 # "!" negates (the same matcher as scripts/reloc-grid):
@@ -134,7 +134,7 @@ class = "documented"
 arch = "arm64"
 type = ["adr", "adrp"]
 sym = ["wu", "abs_sym"]
-reason = "ADR/ADRP to an absolute address out of reach (an undefined weak's 0, abs_sym) becomes a MOVZ of the address in bald (refused when the address is negative or above 0xffff), where LLD truncates the delta and reads elsewhere; a deliberate choice stated at the code, not in docs/compatibility.md"
+reason = "ADR/ADRP to an absolute address out of reach (an undefined weak's 0, abs_sym) becomes a MOVZ of the address in bald (refused when the address is negative or above 0xffff), where LLD truncates the delta and reads elsewhere; a deliberate choice stated at the code, not in clanker-docs/compatibility.md"
 ref = "bald-pe-write-reloc/src/lib.rs:665-671 (apply_absolute_arm64 doc comment), 677-697"
 
 [[rule]]
@@ -146,7 +146,7 @@ personality = ["link", "lld"]
 ref_sig = "val"
 bald_sig = "val"
 reason = "SECTION against an absolute symbol is the section count + 1 in lld-link, LLD's MinGW driver and bald; bald's count differs because it keeps .idata/.edata in sections of their own"
-ref = "docs/compatibility.md PE/COFF Options (/MAP: 'bald keeps .idata, .edata and .bss in sections of their own')"
+ref = "clanker-docs/compatibility.md PE/COFF Options (/MAP: 'bald keeps .idata, .edata and .bss in sections of their own')"
 
 [[rule]]
 id = "DOC-section-sentinel-arm64-ld"
@@ -158,4 +158,4 @@ personality = "ld"
 ref_sig = "val"
 bald_sig = "val"
 reason = "SECTION against an absolute symbol is the section count + 1 in lld-link, LLD's MinGW driver and bald; bald's count differs because it keeps .idata/.edata in sections of their own"
-ref = "docs/compatibility.md PE/COFF Options (/MAP: 'bald keeps .idata, .edata and .bss in sections of their own')"
+ref = "clanker-docs/compatibility.md PE/COFF Options (/MAP: 'bald keeps .idata, .edata and .bss in sections of their own')"
