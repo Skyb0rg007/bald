@@ -377,11 +377,12 @@ fn lld_loads_follow_declared_regions_that_overlap() {
     assert_eq!(section_table(&exe).iter().find(|s| s.0 == ".data.rel.ro").map(|s| s.1), Some(0x100000));
 }
 
-/// A backwards section order does not merge code with the RW data that
-/// directly follows it on the same page: lld gives them separate LOADs,
-/// and the code stays non-writable.
+/// A backwards section order keeps the code executable where RW data
+/// shares its page: the loader maps the page once, with the last LOAD's
+/// permissions, so every LOAD over it is one with all of theirs, as GNU
+/// ld writes it, rather than an RE LOAD an RW one maps over.
 #[test]
-fn lld_backwards_order_keeps_code_out_of_writable_loads() {
+fn lld_backwards_order_keeps_code_executable_on_a_shared_page() {
     if !x86_64_host() {
         return;
     }
@@ -399,9 +400,20 @@ fn lld_backwards_order_keeps_code_out_of_writable_loads() {
          .data 0x1000 : { *(.data) } /DISCARD/ : { *(.note*) *(.comment) } }\n",
         &["--personality=lld", "--no-fork"],
     );
-    let loads = loads(&exe);
-    assert!(loads.iter().all(|(flags, _)| !(flags.contains('W') && flags.contains('E'))), "{loads:?}");
-    assert!(loads.iter().any(|(flags, _)| flags == "RE"), "{loads:?}");
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    let on_code_page: Vec<String> = phdrs
+        .lines()
+        .filter(|line| line.trim_start().starts_with("LOAD"))
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let address = u64::from_str_radix(fields[2].trim_start_matches("0x"), 16).ok()?;
+            let size = u64::from_str_radix(fields[5].trim_start_matches("0x"), 16).ok()?;
+            (address / 0x1000 <= 2 && 2 <= (address + size.max(1) - 1) / 0x1000)
+                .then(|| fields[6..fields.len() - 1].concat())
+        })
+        .collect();
+    assert_eq!(on_code_page.len(), 1, "{phdrs}");
+    assert!(on_code_page[0].contains('E') && on_code_page[0].contains('W'), "{phdrs}");
 }
 
 /// A LOAD's `AT` moves its sections' load addresses, so the PT_TLS and

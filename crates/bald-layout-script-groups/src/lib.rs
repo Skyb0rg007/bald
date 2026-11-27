@@ -4,11 +4,10 @@ use bald_layout_merge_types::OutputSection;
 /// Backwards script order cannot allocate a second file page over bytes
 /// already mapped at that virtual page. Allocate in VMA order and union
 /// permission groups sharing a page, preserving distinct physical deltas.
-/// A group that directly follows the lower one in script order and starts
-/// past its end is laid out after it in the file either way, so it keeps
-/// its own LOAD (and its own permissions) on the shared page, as in a
-/// forward layout, unless a group out of script order maps that page too:
-/// then every LOAD over the page is one, with all of its permissions.
+/// A loader maps a page once, with the last LOAD's permissions, so groups
+/// sharing one are one LOAD with all of theirs even where that is RWE, as
+/// GNU ld writes it: separate LOADs would leave the code there unexecutable
+/// or the page writable all the same, and lld has no layout to match here.
 /// Groups whose union would span the load image a script placed for
 /// loading apart from its addresses (`AT`, `AT>`; `placed(section)`) stay
 /// apart, as in lld: one LOAD over it would give that image's bytes twice,
@@ -33,15 +32,6 @@ pub fn backwards_pages(
             })
         })
         .collect();
-    // Each group's pages: (first, last, script index).
-    let pages: Vec<(u64, u64, usize)> = ordered
-        .iter()
-        .map(|(index, group)| {
-            let low = group.iter().map(|&(_, s)| outputs[s].addr).min().unwrap();
-            let high = group.iter().map(|&(_, s)| outputs[s].addr.saturating_add(outputs[s].size)).max().unwrap();
-            (low / page, high.saturating_sub(1).max(low) / page, *index)
-        })
-        .collect();
     let span = |group: &[(usize, usize)]| {
         let loaded = group.iter().filter(|&&(_, s)| !outputs[s].is_nobits() && outputs[s].size != 0);
         loaded.fold((u64::MAX, 0), |(low, high), &(_, s)| {
@@ -53,8 +43,6 @@ pub fn backwards_pages(
     let mut members: Vec<Vec<usize>> = Vec::with_capacity(ordered.len());
     let mut merged: Vec<Vec<(usize, usize)>> = Vec::with_capacity(ordered.len());
     let mut end = 0u64;
-    // Script-order index of the group last appended to `merged`.
-    let mut last_index = usize::MAX;
     let mut coalesced = false;
     for (index, group) in ordered {
         let first = &outputs[group[0].1];
@@ -62,18 +50,7 @@ pub fn backwards_pages(
         if let Some(previous) = merged.last_mut() {
             let lead = &outputs[previous[0].1];
             let same_page = end.saturating_sub(1) / page >= first.addr / page;
-            // Laid out after the lower group in the file, it shares only
-            // that group's last page, as in a forward layout; one that
-            // starts inside the lower group's extent maps those pages again.
-            // Only while the groups mapping that page, by address, are one
-            // run of script order: no group out of order maps it too.
-            let shared = first.addr / page;
             let own = members.last().unwrap();
-            let alone = || {
-                let on = pages.iter().filter(|&&(low, high, _)| low <= shared && shared <= high);
-                on.map(|&(_, _, other)| other).collect::<Vec<_>>().windows(2).all(|w| w[0] + 1 == w[1])
-            };
-            let follows = last_index.checked_add(1) == Some(index) && first.addr >= end && alone();
             let ((low, high), (from, to)) = (span(previous), span(&group));
             let (low, high) = (low.min(from), high.max(to));
             let delta = lead.lma.get().wrapping_sub(lead.addr);
@@ -83,7 +60,6 @@ pub fn backwards_pages(
                 })
             };
             if same_page
-                && !follows
                 && lead.lma.get().wrapping_sub(lead.addr) == first.lma.get().wrapping_sub(first.addr)
                 && !covers()
             {
@@ -91,12 +67,10 @@ pub fn backwards_pages(
                 previous.extend(group);
                 coalesced = true;
                 end = end.max(group_end);
-                last_index = index;
                 continue;
             }
         }
         end = group_end;
-        last_index = index;
         members.push(vec![index]);
         merged.push(group);
     }
