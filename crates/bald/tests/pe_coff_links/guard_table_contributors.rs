@@ -2,7 +2,8 @@
 //! incremental links, load-config size warnings, per-table target
 //! eligibility and malformed `.symidx` rows, against the reference lld-link.
 
-use crate::warm_fresh_links::{Loaded, Twins};
+use crate::lld_link_fixture::Image;
+use crate::warm_fresh_links::Twins;
 
 const FEAT: &str = ".def @feat.00; .scl 3; .type 0; .endef\n.globl @feat.00\n.set @feat.00,0x4801\n";
 const ARCHES: [&str; 3] = ["x86_64", "i686", "aarch64"];
@@ -31,7 +32,7 @@ fn config(twins: &Twins, arch: &str, size: u32, field: u32, table: &str, tail: &
 
 /// The load config's size, and the value of `width` bytes at `field`.
 fn config_field(image: &str, twins: &Twins, field: u32, width: usize) -> (u32, u64) {
-    let image = Loaded::read(&twins.path(image));
+    let image = Image::load(&twins.path(image));
     let (config, size) = image.directory(10);
     (size, image.integer(config + field, width))
 }
@@ -101,7 +102,7 @@ fn guard_fids_follow_their_contributors_through_comdat_and_merge_edits() {
                 let log = twins.compare(&bald, &args, true);
                 twins.link_ok(&twins.lld_link(), &args, "ref");
                 for image in ["out", "ref"] {
-                    let loaded = Loaded::read(&twins.path(image));
+                    let loaded = Image::load(&twins.path(image));
                     let (config, size) = loaded.directory(10);
                     assert_eq!(size, 0x140);
                     let count = loaded.integer(config + table_field + width, width as usize);
@@ -113,7 +114,7 @@ fn guard_fids_follow_their_contributors_through_comdat_and_merge_edits() {
                     assert!(values.windows(2).all(|pair| pair[0] < pair[1]), "{what:?}: {values:?}");
                     assert_eq!(loaded.integer(config + flags_field, 4) & 0x500, 0x500, "{what:?}");
                     for rva in values {
-                        loaded.offset(rva, 1);
+                        loaded.backing(rva, 1);
                     }
                 }
                 if step > 0 {

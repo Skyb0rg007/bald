@@ -1,17 +1,17 @@
 //! Section symbols, empty and debug sections, layout files, machine-neutral
 //! inputs and unsigned addends in raw COFF objects, against lld-link.
 
-use crate::lld_link_fixture::DATA;
 use crate::lld_link_fixture::Fixture;
 use crate::lld_link_fixture::Image;
 use crate::lld_link_fixture::LINKERS;
 use crate::lld_link_fixture::Linker;
-use crate::lld_link_fixture::READ;
-use crate::lld_link_fixture::TEXT;
 use crate::lld_link_fixture::available;
-use crate::lld_link_fixture::section;
-use crate::lld_link_fixture::sym;
 use crate::lld_link_fixture::u32_at;
+use bald_test_support_pe::coff_object::DATA;
+use bald_test_support_pe::coff_object::READ;
+use bald_test_support_pe::coff_object::TEXT;
+use bald_test_support_pe::coff_object::section;
+use bald_test_support_pe::coff_object::sym;
 
 #[test]
 fn empty_output_sections_have_no_address() {

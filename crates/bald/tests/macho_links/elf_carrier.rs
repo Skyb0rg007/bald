@@ -5,9 +5,9 @@
 //! scripts/execute-elf-probe.py. This checks load and address semantics,
 //! not the Darwin loader ABI.
 
-use crate::dylib_link_fixture::Image;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_macho::image::segments;
+use bald_test_support_macho::lld_pairs::Image;
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
@@ -42,7 +42,7 @@ fn carrier(image: &Path, entry: &str, arch: &str) -> Vec<u8> {
     elf.extend(2u16.to_le_bytes());
     elf.extend(if arch == "arm64" { 183u16 } else { 62 }.to_le_bytes());
     elf.extend(1u32.to_le_bytes());
-    elf.extend((parsed.symbols[entry] + BASE).to_le_bytes());
+    elf.extend((parsed.value(entry) + BASE).to_le_bytes());
     elf.extend(64u64.to_le_bytes());
     elf.extend(0u64.to_le_bytes());
     elf.extend(0u32.to_le_bytes());

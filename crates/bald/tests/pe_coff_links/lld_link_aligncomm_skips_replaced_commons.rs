@@ -3,6 +3,7 @@
 //! it does not move the data after it.
 #![cfg(target_os = "linux")]
 
+use crate::lld_link_fixture::Image;
 use crate::support::assemble;
 use bald_test_support_pe::pe::{P, tools};
 use std::process::Command;
@@ -27,12 +28,8 @@ fn lld_link_aligncomm_skips_a_replaced_common() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let bytes = std::fs::read(t.path("out.exe")).unwrap();
-    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-    let half = |at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
-    let coff = word(0x3c) + 4;
-    let table = coff + 20 + half(coff + 16);
-    let data = (0..half(coff + 2)).map(|index| table + index * 40).find(|&at| &bytes[at..at + 5] == b".data").unwrap();
+    let image = Image::read(&t.path("out.exe"));
+    let data = image.sections.iter().find(|section| section.name.starts_with(b".data")).unwrap();
     // LLD 23: `x` from b.obj, `y` right after it; no 4 KiB-aligned dead copy.
-    assert_eq!(word(data + 8), 0x10, ".data VirtualSize");
+    assert_eq!(data.size, 0x10, ".data VirtualSize");
 }

@@ -2,13 +2,14 @@
 //! and cross-section merging through dead stripping, folding, renames,
 //! `-r` and retained relinks, as in ld64.lld.
 
-use crate::dylib_link_fixture::{ARCHES, DylibLinks, Image};
+use crate::dylib_link_fixture::{ARCHES, DylibLinks};
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::have_tools;
 use std::path::Path;
 
 /// The address `pointer` holds, after checking `expected` is there.
 fn string_at(image: &Image, pointer: &str, expected: &[u8]) -> u64 {
-    let address = image.u64(image.symbols[pointer]);
+    let address = image.u64(image.value(pointer));
     assert_eq!(image.bytes(address, expected.len()), expected, "{pointer}");
     address
 }
@@ -97,8 +98,8 @@ fn string_aliases_survive_renames_merges_and_edits() {
                         let image = Image::read(&t.link(arch, &objects, &flags, reference, cached));
                         let what = (arch, word, rename, partial, reference, cached);
                         for (i, text) in texts.iter().enumerate() {
-                            let full = image.u64(image.symbols[&format!("_ptr{i}")]);
-                            let inner = image.u64(image.symbols[&format!("_inner{i}")]);
+                            let full = image.u64(image.value(&format!("_ptr{i}")));
+                            let inner = image.u64(image.value(&format!("_inner{i}")));
                             assert_eq!(
                                 image.bytes(full, text.len() + 1),
                                 [text.as_bytes(), b"\0"].concat(),
@@ -106,8 +107,8 @@ fn string_aliases_survive_renames_merges_and_edits() {
                             );
                             assert_eq!(inner, full + 7, "{what:?}");
                             assert_eq!(
-                                image.symbols[&format!("_str{i}")],
-                                image.symbols[&format!("_alias{i}")],
+                                image.value(&format!("_str{i}")),
+                                image.value(&format!("_alias{i}")),
                                 "{what:?}"
                             );
                         }

@@ -3,13 +3,13 @@
 // helpers here go unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+use crate::lld_link_fixture::Image;
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld;
 use bald_test_support_pe::pe::P;
 use bald_test_support_pe::pe::bald_as_lld_link;
 use bald_test_support_pe::pe::has;
 use bald_test_support_pe::pe::pe_command;
-use bald_test_support_pe::pe::read_u32;
 use bald_test_support_pe::pe::readobj;
 use bald_test_support_pe::pe::run;
 use bald_test_support_pe::pe::tools;
@@ -294,17 +294,7 @@ pub(crate) fn x64(t: &P, name: &str, source: &str) -> PathBuf {
 
 /// The section header names, in header order.
 pub(crate) fn header_section_names(image: &Path) -> Vec<String> {
-    let file = std::fs::read(image).unwrap();
-    let coff = read_u32(&file, 0x3c) as usize + 4;
-    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
-    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
-    (0..count)
-        .map(|index| {
-            let header = coff + 20 + optional + 40 * index;
-            let raw = &file[header..header + 8];
-            String::from_utf8(raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)].to_vec()).unwrap()
-        })
-        .collect()
+    Image::read(image).sections.into_iter().map(|section| String::from_utf8(section.name).unwrap()).collect()
 }
 
 /// The image's section names in header order.

@@ -253,37 +253,20 @@ impl AsmLinks {
         assert!(warm == self.link_to_ok(linker, output, args, false), "{args:?}: retained output differs from fresh");
     }
 
-    /// Link bald `linker` incrementally into `out` with the warm cache, and
-    /// into `fresh` without one, and require the same bytes.
-    pub fn incremental_ok(&self, linker: &Path, args: &[&str]) {
-        let args = [args, &["--incremental"]].concat();
-        let warm = self.link_to_ok(linker, "out", &[&args[..], &["--stats"]].concat(), true);
-        assert!(warm == self.link_to_ok(linker, "fresh", &args, false), "{args:?}: warm output differs from fresh");
-    }
-
     /// Link bald `linker` incrementally (`/incremental` as lld-link) into
-    /// `out` with the warm cache and `--stats`, and into `fresh/out` (the same name, which a Mach-O
-    /// signature records) without one, requiring `success` of both: on
-    /// success the same bytes, on failure an earlier `out` left as it was.
-    /// The warm link's stderr.
+    /// `out` with the warm cache and `--stats`, and into `fresh/out` (the same
+    /// name, which a Mach-O signature records) without one, as
+    /// [`warm_and_fresh`] checks them. The warm link's stderr.
     pub fn incremental_pair(&self, linker: &Path, args: &[&str], success: bool) -> String {
         let args = [args, &[if Self::lld_link(linker) { "/incremental" } else { "--incremental" }]].concat();
-        let before = std::fs::read(self.path("out")).ok();
-        std::fs::create_dir_all(self.path("fresh")).unwrap();
-        let warm = self.link_to(linker, "out", &[&args[..], &["--stats"]].concat(), true);
-        let fresh = self.link_to(linker, "fresh/out", &args, false);
-        let stderr = String::from_utf8_lossy(&warm.stderr).into_owned();
-        for (output, what) in [(&warm, "warm"), (&fresh, "fresh")] {
-            let log = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(output.status.success(), success, "{what} {args:?}:\n{log}");
-        }
-        let after = std::fs::read(self.path("out")).ok();
-        if success {
-            assert!(after == std::fs::read(self.path("fresh/out")).ok(), "{args:?}: warm output differs from fresh");
-        } else if before.is_some() && after.is_some() {
-            assert!(after == before, "{args:?}: a failed warm link changed out");
-        }
-        stderr
+        let warm_args = [&args[..], &["--stats"]].concat();
+        warm_and_fresh(&self.path("out"), &self.path("fresh/out"), success, &args, |warm| {
+            if warm {
+                self.link_to(linker, "out", &warm_args, true)
+            } else {
+                self.link_to(linker, "fresh/out", &args, false)
+            }
+        })
     }
 
     /// Link `args` with `reference` into `ref`, then three times with bald
@@ -400,4 +383,32 @@ impl AsmLinks {
     pub fn needs(&self, library: &str) -> bool {
         self.readelf("-dW").contains(library)
     }
+}
+
+/// A warm link writing `out`, then a fresh one writing `fresh`, each run by
+/// `link(warm)` and succeeding exactly when `success`: on success with the
+/// same bytes, on failure leaving an earlier `out` as it was. `what` names
+/// the links in failures. The warm link's stderr.
+pub fn warm_and_fresh(
+    out: &Path,
+    fresh: &Path,
+    success: bool,
+    what: impl Debug,
+    mut link: impl FnMut(bool) -> Output,
+) -> String {
+    std::fs::create_dir_all(fresh.parent().unwrap()).unwrap();
+    let before = std::fs::read(out).ok();
+    let [warm, cold] = [true, false].map(&mut link);
+    for (output, kind) in [(&warm, "warm"), (&cold, "fresh")] {
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), success, "{kind} {what:?}:\n{log}");
+    }
+    let after = std::fs::read(out).ok();
+    if success {
+        let same = after.is_some() && after == std::fs::read(fresh).ok();
+        assert!(same, "{what:?}: warm output differs from fresh");
+    } else if before.is_some() && after.is_some() {
+        assert!(after == before, "{what:?}: a failed warm link changed out");
+    }
+    String::from_utf8_lossy(&warm.stderr).into_owned()
 }

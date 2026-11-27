@@ -3,8 +3,9 @@
 //! their language metadata, and how an activated member and a dylib
 //! provider order, in retained and fresh links as in ld64.lld.
 
-use crate::dylib_link_fixture::{ARCHES, DylibLinks, Image, binding_program, returning};
+use crate::dylib_link_fixture::{ARCHES, DylibLinks, binding_program, body, defined_address, returning};
 use bald_test_support_base::bald_executable;
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::{have_tools, ld64};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -52,15 +53,11 @@ fn language_metadata_activates_members_in_any_archive_order() {
                     let expected = active && !flags.is_empty();
                     let what = (arch, section, flags, repeated);
                     for reference in [true, false] {
-                        let symbols = Image::read(&t.link(arch, &objects, flags, reference, false)).symbols;
+                        let symbols = Image::read(&t.link(arch, &objects, flags, reference, false)).symbols();
                         assert_eq!(symbols.contains_key(symbol), expected, "{what:?} reference {reference}");
                         assert_eq!(symbols.contains_key("_dependent"), expected, "{what:?} reference {reference}");
                     }
-                    assert_eq!(
-                        Image::read(&t.warm(arch, &objects, flags)).symbols.contains_key(symbol),
-                        expected,
-                        "{what:?}"
-                    );
+                    assert_eq!(Image::read(&t.warm(arch, &objects, flags)).has(symbol), expected, "{what:?}");
                 }
             }
         }
@@ -73,10 +70,10 @@ type Provision = (bool, bool, Option<Vec<u8>>, Vec<(&'static str, Vec<String>)>)
 
 fn provision(path: &Path) -> Provision {
     let image = Image::read(path);
-    let address = image.defined_address("_provider");
-    let pointer = image.u64(image.symbols["_pointer"]);
+    let address = defined_address(&image, "_provider");
+    let pointer = image.u64(image.value("_pointer"));
     assert!(pointer == 0 || Some(pointer) == address, "{}: {pointer:#x} {address:?}", path.display());
-    (address.is_some(), pointer != 0, image.body("_provider"), binding_program(path, "_provider"))
+    (address.is_some(), pointer != 0, body(&image, "_provider"), binding_program(path, "_provider"))
 }
 
 #[test]
@@ -185,7 +182,7 @@ fn native_metadata_activates_ir_and_autolinked_libraries() {
             let images =
                 [t.reference(arch, &inputs, &flags), t.fresh(arch, &inputs, &flags), t.warm(arch, &inputs, &flags)];
             for image in images {
-                let symbols = Image::read(&image).symbols;
+                let symbols = Image::read(&image).symbols();
                 for name in ["_OBJC_CLASS_$_Mixed", "_bitcode_anchor", "_transitive"] {
                     assert!(symbols.contains_key(name), "{arch} {mode:?} {name} in {}", image.display());
                 }

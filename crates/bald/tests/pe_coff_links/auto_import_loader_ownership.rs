@@ -2,7 +2,8 @@
 //! pseudo-relocation: the DLL and ordinal owning each IAT slot, and the values
 //! a loader leaves after rebasing and binding them.
 
-use crate::warm_fresh_links::{Loaded, Twins};
+use crate::lld_link_fixture::Image;
+use crate::warm_fresh_links::Twins;
 
 /// Import libraries `alpha.lib` (exporting `first` by name) and `beta.lib`
 /// (`second` as ordinal 7), both data, for `arch`.
@@ -34,9 +35,9 @@ fn loader_bound_pointers_keep_their_dll_and_ordinal_owners() {
             let object = twins.obj("pointers", &source, "x86_64");
             let args = ["-m", "i386pep", "-e", "entry", "--disable-runtime-pseudo-reloc", &object, order[0], order[1]];
             twins.compare(&bald, &args, true);
-            let mut image = Loaded::read(&twins.path("out"));
-            let slots = image.imports();
-            let data = image.section(b".data").1;
+            let mut image = Image::load(&twins.path("out"));
+            let slots = image.slots();
+            let data = image.find(b".data").unwrap().rva;
             let owner = |symbol: &str| match symbol {
                 "first" => ("alpha.dll".to_owned(), "first".to_owned()),
                 _ => ("beta.dll".to_owned(), "#7".to_owned()),
@@ -53,7 +54,7 @@ fn loader_bound_pointers_keep_their_dll_and_ordinal_owners() {
             for (site, value) in bound {
                 image.memory[site as usize..site as usize + 8].copy_from_slice(&value.to_le_bytes());
             }
-            let found: Vec<u64> = (0..4).map(|index| image.pointer(data + 8 * index)).collect();
+            let found: Vec<u64> = (0..4).map(|index| image.pointer_at(data + 8 * index)).collect();
             assert_eq!(found, expected, "{order:?} {symbols:?}");
             twins.compare(&bald, &args, true);
             twins.obj(

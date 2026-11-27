@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::lld_link_fixture::{Image, u32_at};
 use crate::support::section_names;
 use crate::support::x64;
 use bald_test_support_base::bald_as;
@@ -125,9 +126,8 @@ fn gnu_pe_builtin_layout_follows_the_default_script() {
 
 /// The COFF header's TimeDateStamp.
 fn time_date_stamp(image: &Path) -> u32 {
-    let bytes = std::fs::read(image).unwrap();
-    let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
-    u32::from_le_bytes(bytes[pe + 8..pe + 12].try_into().unwrap())
+    let image = Image::read(image);
+    u32_at(&image.data, image.optional - 16)
 }
 
 /// LLD 23 stamps the image with `SOURCE_DATE_EPOCH` when it is set and neither

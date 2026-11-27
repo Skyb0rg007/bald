@@ -1,7 +1,9 @@
 #![cfg(target_os = "linux")]
 
+use crate::lld_link_fixture::Image;
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
 
 fn checked(command: &mut Command) {
@@ -10,19 +12,9 @@ fn checked(command: &mut Command) {
 }
 
 /// `(name, VirtualAddress, SizeOfRawData, PointerToRawData)` of each section header.
-fn section_headers(image: &[u8]) -> Vec<(String, u32, u32, u32)> {
-    let u16_at = |o: usize| u16::from_le_bytes([image[o], image[o + 1]]) as usize;
-    let u32_at = |o: usize| u32::from_le_bytes(image[o..o + 4].try_into().unwrap());
-    let pe = u32_at(0x3c) as usize;
-    let count = u16_at(pe + 6);
-    let first = pe + 24 + u16_at(pe + 20);
-    (0..count)
-        .map(|i| {
-            let o = first + 40 * i;
-            let name = String::from_utf8_lossy(&image[o..o + 8]).trim_end_matches('\0').to_owned();
-            (name, u32_at(o + 12), u32_at(o + 16), u32_at(o + 20))
-        })
-        .collect()
+fn section_headers(image: &Path) -> Vec<(String, u32, u32, u32)> {
+    let sections = Image::read(image).sections.into_iter();
+    sections.map(|s| (String::from_utf8_lossy(&s.name).into_owned(), s.rva, s.raw, s.offset)).collect()
 }
 
 /// With a section alignment below the page size, the Windows loader maps the
@@ -64,8 +56,7 @@ fn gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping() {
         "-o",
         "a.exe",
     ]));
-    let image = std::fs::read(dir.join("a.exe")).unwrap();
-    let headers = section_headers(&image);
+    let headers = section_headers(&dir.join("a.exe"));
     assert!(headers.iter().any(|(name, ..)| name == ".bss"), "{headers:?}");
     // Wine 9.0 aborts at start-up when TMPDIR is set.
     let status = Command::new("wine")
