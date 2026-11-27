@@ -1,7 +1,7 @@
 //! Response files, drivers, WASI, damaged inputs and reproduction archives.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{W, p, run_command, run_ok, tool};
+use crate::harness::{W, execute, p, run_command, run_ok, tool};
 use bald_test_support_base::bald_executable;
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
@@ -23,7 +23,7 @@ fn response_files_and_library_search() {
     )
     .unwrap();
     t.run_ok(BALD, &[&format!("@{}", p(&rsp))]);
-    assert_eq!(t.execute(&out, "e.result()"), 42);
+    assert_eq!(execute(&out, "e.result()"), 42);
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn clang_driver_links_with_bald() {
             .arg(&out)
             .env("BALD_CACHE", "0"),
     );
-    assert_eq!(t.execute(&out, "e.result()"), 42);
+    assert_eq!(execute(&out, "e.result()"), 42);
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn truncated_inputs_never_panic() {
         // Truncation exactly after linking metadata may remove only optional
         // custom sections, leaving a legitimate smaller object.
         if result.ok() {
-            assert_eq!(t.execute(&out, "e.result()"), 42, "length {length}");
+            assert_eq!(execute(&out, "e.result()"), 42, "length {length}");
         }
     }
 }
@@ -178,7 +178,7 @@ fn reproduction_archives_replay_with_either_response_quoting() {
         std::fs::write(&response, format!("--no-entry --export=result \"{}\" -o \"{}\"", p(&obj), p(&out))).unwrap();
         let quoting_flag = format!("--rsp-quoting={quoting}");
         t.run_ok(BALD, &[&quoting_flag, "--reproduce", p(&archive), &format!("@{}", p(&response))]);
-        assert_eq!(t.execute(&out, "e.result()"), 42);
+        assert_eq!(execute(&out, "e.result()"), 42);
         let extracted = t.path(&format!("{quoting}-extracted"));
         std::fs::create_dir(&extracted).unwrap();
         tool("tar", &["-xf", p(&archive), "-C", p(&extracted)]);
@@ -187,7 +187,7 @@ fn reproduction_archives_replay_with_either_response_quoting() {
         let result = run_command(BALD.command().current_dir(&root).args([&quoting_flag, "@response.txt"]));
         std::fs::rename(&saved, &obj).unwrap();
         assert!(result.ok(), "{}", result.stderr);
-        assert_eq!(t.execute(&root.join(out.file_name().unwrap()), "e.result()"), 42);
+        assert_eq!(execute(&root.join(out.file_name().unwrap()), "e.result()"), 42);
     }
     let missing = t.obj("missing", "extern int absent(void); int result(void){return absent();}", &[]);
     let archive = t.path("failure.tar");

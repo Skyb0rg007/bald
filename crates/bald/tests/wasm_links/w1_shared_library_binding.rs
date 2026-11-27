@@ -2,9 +2,9 @@
 //! weak binding, and export names and visibility through partial links,
 //! against wasm-ld.
 
-use crate::w1_support::{
-    IMPORT_DYNAMIC, MODULE_EXPORTS, MODULE_IMPORTS, W, argv, dylink_memory_info, entry_names, memory64_node_flags,
-    node_json,
+use crate::harness::{
+    IMPORT_DYNAMIC, MODULE_EXPORTS, MODULE_IMPORTS, W, argv, dylink_memory_info, entry_names, execute_with,
+    memory64_node_flags, node_json,
 };
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::{Value, json};
@@ -187,7 +187,7 @@ fn many_named_exports_survive_partial_links() {
         let expected: Value = expected.into_iter().map(|(n, v)| json!([n, v])).collect();
         for consumer in LINKERS {
             let out = t.link(&[&partial], &[], consumer);
-            let value = t.execute(
+            let value = execute_with(
                 &out,
                 "Object.entries(e).filter(([n,v])=>n.startsWith('export')).map(([n,v])=>[n,v()]).sort()",
                 "{}",
@@ -246,7 +246,7 @@ fn selected_visibility_survives_partial_links() {
                         for consumer in LINKERS {
                             let out = t.link(&inputs, &["--export-dynamic"], consumer);
                             assert_eq!(
-                                t.execute(&out, "[e.caller(), 'value' in e]", "{}"),
+                                execute_with(&out, "[e.caller(), 'value' in e]", "{}"),
                                 json!([11 + winner, exported]),
                                 "{data} {a} {b} {producer:?} {consumer:?} {stage}"
                             );

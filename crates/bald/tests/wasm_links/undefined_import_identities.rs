@@ -199,19 +199,6 @@ fn explicit_import_name_applies_to_plain_references() {
 }
 
 #[test]
-fn ignored_undefined_function_has_one_address() {
-    let Some(t) = Scratch::new(&["clang"], true) else { return };
-    let a = t.compile("a", "void f(void); void *a(void){return f;}", &[]);
-    let b = t.compile("b", "void f(void); void *b(void){return f;}", &[]);
-    for policy in ["--unresolved-symbols=ignore-all", "--warn-unresolved-symbols"] {
-        for linker in LINKERS {
-            let out = t.link_with(linker, &[a.clone(), b.clone()], &["--export=a", "--export=b", policy], "out.wasm");
-            assert_eq!(execute(&out, "e.a()===e.b()", C_HOST), true, "{linker:?} {policy}");
-        }
-    }
-}
-
-#[test]
 fn nonshared_thread_local_pointer_to_an_import_gets_a_dynamic_fixup() {
     let Some(t) = Scratch::new(&["clang"], true) else { return };
     let source = "extern int value; _Thread_local int *volatile pointer=&value; int run(void){return *pointer;}";

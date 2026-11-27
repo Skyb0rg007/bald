@@ -2,13 +2,14 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::w4_support::{LINKERS, W4, differential_linkers, execute, node, payload, read_leb, stderr};
+use crate::harness::{W, differential_linkers, execute_with, leb, node_json, payload, run_command, sleb};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::Linker;
 use serde_json::json;
 
 #[test]
 fn imported_table_with_custom_base() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "table",
         "int twice(int n) { return n*2; } int (*volatile ptr)(int)=twice; int result(void) { return ptr(21); }",
@@ -17,14 +18,14 @@ fn imported_table_with_custom_base() {
     let inputs = [a];
     for base in [0, 1, 17] {
         let table_base = format!("--table-base={base}");
-        t.compare(
+        t.compare_with(
             &inputs,
             &["--export=result", "--import-table", &table_base],
             "e.result()",
             json!(42),
             "{env:{__indirect_function_table:new WebAssembly.Table({element:'anyfunc',initial:32})}}",
         );
-        t.compare(
+        t.compare_with(
             &inputs,
             &["--export=result", "--export-table", &table_base],
             "[e.result(),e.__indirect_function_table.length]",
@@ -36,15 +37,15 @@ fn imported_table_with_custom_base() {
     let b = t.obj("no_table", "int plain(int n) { return n+1; }", &[]);
     for linker in LINKERS {
         let out = t.link(std::slice::from_ref(&b), &["--export=plain", "--import-table", "--table-base=3"], linker);
-        assert_eq!(execute(&out, "WebAssembly.Module.imports(m).length", "{}"), 0, "{linker:?}");
+        assert_eq!(execute_with(&out, "WebAssembly.Module.imports(m).length", "{}"), 0, "{linker:?}");
     }
 }
 
 #[test]
 fn memory_import_and_table_export() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj("a", "int value=42; int result(void) { return value; }", &[]);
-    t.compare(
+    t.compare_with(
         &[a],
         &["--export=result", "--import-memory", "--export-table", "--growable-table"],
         "[e.result(), e.__indirect_function_table.grow(2), e.__indirect_function_table.length]",
@@ -55,21 +56,21 @@ fn memory_import_and_table_export() {
 
 #[test]
 fn stack_first_and_conditional_exports() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "a",
         "extern char __stack_low, __stack_high; int result(void) { return &__stack_high-&__stack_low; }",
         &[],
     );
     let flags = ["--stack-first", "-z", "stack-size=32768", "--export-if-defined=result", "--export-if-defined=absent"];
-    t.compare(&[a], &flags, "[e.result(), 'absent' in e]", json!([32768, false]), "{}");
+    t.compare_with(&[a], &flags, "[e.result(), 'absent' in e]", json!([32768, false]), "{}");
 }
 
 /// As in current wasm-ld, the stack comes first unless `--no-stack-first`
 /// says otherwise, and the last of the two spellings wins.
 #[test]
 fn no_stack_first_and_option_order() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "layout",
         "extern char __stack_low, __stack_high;
@@ -88,14 +89,14 @@ fn no_stack_first_and_option_order() {
     ];
     for (stack_first, variants) in cases {
         let reference = t.link(&inputs, &[&flags[..], variants[0]].concat(), Linker::Lld);
-        let expected = execute(&reference, expression, "{}");
+        let expected = execute_with(&reference, expression, "{}");
         let [data, low, high] = [0, 1, 2].map(|i| expected[i].as_i64().unwrap());
         assert_eq!(high - low, 32768);
         assert_eq!(data >= high, stack_first);
         let mut expected_bytes = None;
         for variant in variants {
             let out = t.link(&inputs, &[&flags[..], variant].concat(), Linker::Bald);
-            assert_eq!(execute(&out, expression, "{}"), expected, "{variant:?}");
+            assert_eq!(execute_with(&out, expression, "{}"), expected, "{variant:?}");
             let bytes = std::fs::read(&out).unwrap();
             assert_eq!(expected_bytes.get_or_insert_with(|| bytes.clone()), &bytes, "{variant:?}");
         }
@@ -104,7 +105,7 @@ fn no_stack_first_and_option_order() {
 
 #[test]
 fn memory64_data_function_pointers_and_stack() {
-    let Some(t) = W4::wide(&[]) else { return };
+    let Some(t) = W::wide(&[]) else { return };
     let a = t.obj(
         "a",
         "extern long sum(long *); long value = 19, zero;
@@ -119,17 +120,17 @@ fn memory64_data_function_pointers_and_stack() {
     let inputs = [a, b];
     for extra in [&[][..], &["--strip-all", "--compress-relocations"], &["--stack-first"]] {
         let flags = [&["-mwasm64", "--export=result"], extra].concat();
-        t.compare_with(&differential_linkers(true), &inputs, &flags, "Number(e.result())", json!(42), "{}");
+        t.compare_on(&differential_linkers(true), &inputs, &flags, "Number(e.result())", json!(42), "{}");
     }
     // The standalone frontend requires the same explicit width as wasm-ld.
     let rejected = t.try_link(Linker::Bald, &inputs, &["--export=result"], &t.path("invalid.wasm"));
-    assert!(!rejected.status.success());
-    assert!(stderr(&rejected).contains("must specify -mwasm64"), "{}", stderr(&rejected));
+    assert!(!rejected.ok());
+    assert!(rejected.stderr.contains("must specify -mwasm64"), "{}", rejected.stderr);
 }
 
 #[test]
 fn memory64_pic_got_and_weak_symbols() {
-    let Some(t) = W4::wide(&[]) else { return };
+    let Some(t) = W::wide(&[]) else { return };
     let obj = t.obj(
         "pic",
         "long data = 42;
@@ -139,7 +140,7 @@ fn memory64_pic_got_and_weak_symbols() {
          long result(void) { return absent || &missing ? 0 : *address(); }",
         &["--target=wasm64", "-fPIC"],
     );
-    t.compare(
+    t.compare_with(
         &[obj],
         &["-mwasm64", "--export=result", "--export=address", "--export=data"],
         "[Number(e.result()), e.address() === e.data.value]",
@@ -150,13 +151,13 @@ fn memory64_pic_got_and_weak_symbols() {
 
 #[test]
 fn memory64_dynamic_got_preserves_high_bits() {
-    let Some(t) = W4::wide(&[]) else { return };
+    let Some(t) = W::wide(&[]) else { return };
     let obj = t.obj(
         "got64",
         "extern long external; long *address(void) { return &external; }",
         &["--target=wasm64", "-fPIC"],
     );
-    t.compare(
+    t.compare_with(
         &[obj],
         &["-mwasm64", "--unresolved-symbols=import-dynamic", "--export=address"],
         "Number(e.address())",
@@ -167,7 +168,7 @@ fn memory64_dynamic_got_preserves_high_bits() {
 
 #[test]
 fn memory64_full_thin_lto_and_archive() {
-    let Some(t) = W4::wide(&["llvm-ar"]) else { return };
+    let Some(t) = W::wide(&["llvm-ar"]) else { return };
     for mode in ["-flto", "-flto=thin"] {
         let caller = t.obj(
             "caller",
@@ -179,13 +180,13 @@ fn memory64_full_thin_lto_and_archive() {
         let archive = t.path("libhelper.a");
         let _ = std::fs::remove_file(&archive);
         let archive = t.archive("libhelper.a", &[callee]);
-        t.compare(&[caller, archive], &["-mwasm64", "--export=result"], "Number(e.result())", json!(42), "{}");
+        t.compare_with(&[caller, archive], &["-mwasm64", "--export=result"], "Number(e.result())", json!(42), "{}");
     }
 }
 
 #[test]
 fn memory64_shared_tls() {
-    let Some(t) = W4::wide(&[]) else { return };
+    let Some(t) = W::wide(&[]) else { return };
     let obj = t.obj(
         "tls64",
         "_Thread_local volatile long value = 42;
@@ -218,35 +219,35 @@ fn memory64_shared_tls() {
             extra,
         ]
         .concat();
-        t.compare(std::slice::from_ref(&obj), &flags, expression, json!([42, 42, 42, 64, true, true]), "{}");
+        t.compare_with(std::slice::from_ref(&obj), &flags, expression, json!([42, 42, 42, 64, true, true]), "{}");
     }
 }
 
 #[test]
 fn memory64_imported_memory() {
-    let Some(t) = W4::wide(&[]) else { return };
+    let Some(t) = W::wide(&[]) else { return };
     let obj = t.obj("import64", "volatile long value = 42; long result(void) { return value; }", &["--target=wasm64"]);
     // A correctly typed memory from a tiny memory64 module, without the JS
     // Memory constructor's memory64 support.
     let imports = "{env: new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([\
                    0,97,115,109,1,0,0,0,5,4,1,5,2,4,7,10,1,6,109,101,109,111,114,121,2,0]))).exports}";
     let flags = ["-mwasm64", "--import-memory", "--max-memory=262144", "--export=result"];
-    t.compare(&[obj], &flags, "Number(e.result())", json!(42), imports);
+    t.compare_with(&[obj], &flags, "Number(e.result())", json!(42), imports);
 }
 
 /// The data segments of `out` as (address, payload), each checked to be an
 /// active memory-zero segment at an i64.const address.
-fn data_segments(out: &Path) -> Vec<(i128, Vec<u8>)> {
+fn data_segments(out: &Path) -> Vec<(i64, Vec<u8>)> {
     let data = payload(out, 11);
-    let (count, mut cursor) = read_leb(&data, 0, false);
+    let (count, mut cursor) = leb(&data, 0);
     (0..count)
         .map(|_| {
-            let (flags, next) = read_leb(&data, cursor, false);
+            let (flags, next) = leb(&data, cursor);
             assert_eq!(flags, 0);
             assert_eq!(data[next], 0x42);
-            let (address, next) = read_leb(&data, next + 1, true);
+            let (address, next) = sleb(&data, next + 1);
             assert_eq!(data[next], 0x0b);
-            let (length, next) = read_leb(&data, next + 1, false);
+            let (length, next) = leb(&data, next + 1);
             cursor = next + length as usize;
             (address, data[next..cursor].to_vec())
         })
@@ -255,7 +256,7 @@ fn data_segments(out: &Path) -> Vec<(i128, Vec<u8>)> {
 
 #[test]
 fn memory64_addresses_above_four_gib() {
-    let Some(t) = W4::wide(&[]) else { return };
+    let Some(t) = W::wide(&[]) else { return };
     let obj = t.obj(
         "high",
         "long data = 42; long *ptr = &data; long *address(void) { return ptr; } long *direct(void) { return &data; }",
@@ -266,7 +267,7 @@ fn memory64_addresses_above_four_gib() {
         let out = t.link(std::slice::from_ref(&obj), &flags, linker);
         // Validate without allocating a >4-GiB linear memory on the host.
         let js = "console.log(WebAssembly.validate(require('fs').readFileSync(process.argv[1])))";
-        assert_eq!(node(js, &[&out]), true, "{linker:?}");
+        assert_eq!(node_json(&[], js, &[&out]), true, "{linker:?}");
         let segments = data_segments(&out);
         assert!(segments.iter().all(|(address, _)| *address >= 4294967552), "{linker:?}");
         let pointer = 4294967552u64.to_le_bytes();
@@ -281,7 +282,7 @@ fn memory64_addresses_above_four_gib() {
 /// must not trip the absolute-address range check.
 #[test]
 fn memory64_local_relative_above_four_gib() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.assembled(
         "locrel",
         ".section .data.x,\"\",@\n.globl x\n.p2align 3\nx:\n.int64 1\n.size x, 8\n\
@@ -306,7 +307,7 @@ fn memory64_local_relative_above_four_gib() {
 
 #[test]
 fn memory_width_mismatch_preserves_output() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let narrow = t.obj("narrow", "int narrow(void) { return 42; }", &[]);
     let wide = t.obj("wide", "int wide(void) { return 42; }", &["--target=wasm64"]);
     let output = t.path("preserved.wasm");
@@ -320,9 +321,9 @@ fn memory_width_mismatch_preserves_output() {
         vec![OsStr::new("-mwasm64"), narrow_bc.as_os_str(), wide_bc.as_os_str()],
     ];
     for args in cases {
-        let p = Linker::Bald.command().arg("--no-entry").args(&args).arg("-o").arg(&output).output().unwrap();
-        assert!(!p.status.success(), "{args:?}");
-        assert!(stderr(&p).contains("memory width mismatch"), "{args:?}: {}", stderr(&p));
+        let p = run_command(Linker::Bald.command().arg("--no-entry").args(&args).arg("-o").arg(&output));
+        assert!(!p.ok(), "{args:?}");
+        assert!(p.stderr.contains("memory width mismatch"), "{args:?}: {}", p.stderr);
         assert_eq!(std::fs::read(&output).unwrap(), b"previous output");
     }
 }

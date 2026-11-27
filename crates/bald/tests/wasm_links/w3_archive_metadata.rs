@@ -2,7 +2,7 @@
 //! stub-library dependencies, compared with wasm-ld.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{W, p, run_ok, wide_flag, widths};
+use crate::harness::{W, execute, execute_with, p, run_ok, wide_flag, widths};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 use std::path::PathBuf;
@@ -34,7 +34,7 @@ fn sym64_index(original: &[u8]) -> Vec<u8> {
 fn bitcode_archive_metadata_checked_across_index_formats() {
     let Some(t) = W::new() else { return };
     for wide in widths() {
-        let target = crate::w3_support::wide_target(wide);
+        let target = crate::harness::wide_target(wide);
         let flags = [&["--export=result"], wide_flag(wide)].concat();
         for mode in ["-flto=full", "-flto=thin"] {
             let lto = [target, &[mode]].concat();
@@ -60,7 +60,7 @@ fn bitcode_archive_metadata_checked_across_index_formats() {
                     [&["--no-entry", "--verbose"], &flags[..], &[p(&root), p(&archive), "-o", p(&fallback)]].concat();
                 let result = t.run_ok(BALD, &args);
                 assert!(!result.stderr.contains("using archive symbol index"), "{}", result.stderr);
-                assert_eq!(t.execute(&fallback, "e.result()"), 42);
+                assert_eq!(execute(&fallback, "e.result()"), 42);
             }
             for options in [&["rcS"][..], &["--format=darwin", "rcs"], &["rcsT"]] {
                 std::fs::remove_file(&archive).unwrap();
@@ -169,7 +169,7 @@ fn conditional_constructor_dispatcher_export() {
     let Some(t) = W::new() else { return };
     for wide in widths() {
         for mode in [None, Some("-flto=full"), Some("-flto=thin")] {
-            let flags = [crate::w3_support::wide_target(wide), &mode.into_iter().collect::<Vec<_>>()].concat();
+            let flags = [crate::harness::wide_target(wide), &mode.into_iter().collect::<Vec<_>>()].concat();
             let obj = t.obj(
                 "conditional_ctor",
                 "static volatile int value; __attribute__((constructor)) void init(void){value++;} \
@@ -202,13 +202,13 @@ fn stub_dependency_closure_keeps_archive_and_import_order() {
     for inputs in [[&root, &stub, &archive], [&archive, &stub, &root]] {
         for linker in LINKERS {
             let output = t.link(&inputs, &["--export-all"], linker);
-            assert_eq!(t.execute_with(&output, expression, imports), json!([42, 42, 42, true]), "{linker:?}");
+            assert_eq!(execute_with(&output, expression, imports), json!([42, 42, 42, true]), "{linker:?}");
         }
     }
     // Bald's map replacement policy is last-definition-wins.
     std::fs::write(&stub, "#STUB\nhost: unused_bad_name\nhost: glue\nhost_second: leaf,glue\n").unwrap();
     let output = t.link(&[&root, &stub, &archive], &["--export-all"], BALD);
-    assert_eq!(t.execute_with(&output, expression, imports), json!([42, 42, 42, true]));
+    assert_eq!(execute_with(&output, expression, imports), json!([42, 42, 42, true]));
 }
 
 #[test]
@@ -238,12 +238,12 @@ fn bitcode_archive_metadata_order_and_fallback() {
             for threads in [1, 4] {
                 let threads = format!("--threads={threads}");
                 let out = t.link(&[&main, &archive], &[&["--export=result", &threads], link_flags].concat(), BALD);
-                assert_eq!(t.execute(&out, "e.result()"), 42);
+                assert_eq!(execute(&out, "e.result()"), 42);
                 outputs.push(std::fs::read(&out).unwrap());
             }
             assert!(outputs[0] == outputs[1], "{wide} {mode}");
             let out = t.link(&[&main, &archive], &[&["--export=result"], link_flags].concat(), LLD);
-            assert_eq!(t.execute(&out, "e.result()"), 42);
+            assert_eq!(execute(&out, "e.result()"), 42);
             // Foreign archive members are skipped; a recognized but malformed
             // Wasm object exercises ordered native decoding. A later bitcode
             // decoding error must not overtake the earlier native-member

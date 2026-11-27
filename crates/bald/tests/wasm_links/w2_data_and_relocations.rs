@@ -1,11 +1,12 @@
 #![cfg(target_os = "linux")]
 
-use crate::w2_support::{
-    BALD, LLD, W, clang_at_least, clang_major, differential_linkers, execute, execute_with, read, section_payload,
-    tool, uleb, width,
+use crate::harness::{
+    BALD, LLD, W, clang_at_least, clang_major, differential_linkers, execute, execute_with, p, payload, read, tool,
+    uleb, width,
 };
 use bald_test_support_wasm_objects::node_runs_wasm64;
 use serde_json::json;
+use std::path::PathBuf;
 
 /// Objects as `(name, source)`, link flags, a JS expression, its imports
 /// and its value.
@@ -15,7 +16,7 @@ type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str], &'a str, &'a str, serd
 /// when linked by either linker.
 #[test]
 fn cross_object_programs_run_alike() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let cases: &[Case] = &[
         (
             &[
@@ -93,9 +94,8 @@ fn cross_object_programs_run_alike() {
         ),
     ];
     for (sources, flags, expression, imports, expected) in cases {
-        let objects: Vec<String> = sources.iter().map(|(name, source)| w.obj(name, source, &[])).collect();
-        let inputs: Vec<&str> = objects.iter().map(String::as_str).collect();
-        w.compare_with(&inputs, flags, expression, imports, expected.clone());
+        let objects: Vec<PathBuf> = sources.iter().map(|(name, source)| w.obj(name, source, &[])).collect();
+        w.compare_with(&objects, flags, expression, expected.clone(), imports);
     }
 }
 
@@ -103,7 +103,7 @@ fn cross_object_programs_run_alike() {
 /// can declare a size its segment does not hold.
 #[test]
 fn data_symbol_size_may_pass_its_segment() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj = w.assembled(
         "sized",
         ".globl first,second\n.section .data,\"\",@\nfirst:\n.int32 7\n.size first,8\nsecond:\n.size second,4\n",
@@ -114,7 +114,7 @@ fn data_symbol_size_may_pass_its_segment() {
 
 #[test]
 fn imported_memory_bss_fill() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     for wide in [false, true] {
         if wide && !node_runs_wasm64() {
             continue;
@@ -147,7 +147,7 @@ fn imported_memory_bss_fill() {
 
 #[test]
 fn repeated_indirect_type_relocations_drop_dead_signatures() {
-    let Some(w) = W::new(&["llvm-readobj"]) else { return };
+    let Some(w) = W::with(&["llvm-readobj"]) else { return };
     let mut source = String::from(
         "int inc(int x){return x+1;} \
          long long wide(long long x,long long y){return x+y+2;} \
@@ -185,7 +185,7 @@ fn repeated_indirect_type_relocations_drop_dead_signatures() {
         }
         for (compiler, linkers) in producers {
             let obj = w.obj_with(&compiler, "dense-type-owners", &source, target64);
-            let relocs = tool("llvm-readobj", &["--relocations", &obj]).stdout;
+            let relocs = tool("llvm-readobj", &["--relocations", p(&obj)]).stdout;
             assert!(relocs.matches("R_WASM_TYPE_INDEX_LEB").count() >= 544);
             let partial = w.partial(&[&obj], link64, BALD);
             for inputs in [&obj, &partial] {
@@ -193,7 +193,7 @@ fn repeated_indirect_type_relocations_drop_dead_signatures() {
                     for &linker in &linkers {
                         let out = w.link(&[inputs], &[link64, compression, &["--export=result"]].concat(), linker);
                         assert_eq!(execute(&out, "e.result()"), json!(1264), "{compiler} {wide} {linker:?}");
-                        let types = section_payload(&read(&out), 1);
+                        let types = payload(&out, 1);
                         assert_eq!(uleb(&types, 0).0, 4, "{compiler} {wide} {linker:?}");
                     }
                 }
@@ -207,7 +207,7 @@ fn repeated_indirect_type_relocations_drop_dead_signatures() {
 /// is the 64-bit distance to the target, negative here.
 #[test]
 fn local_relative_64_bit_data_relocation() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     for wide in [false, true] {
         if wide && !node_runs_wasm64() {
             continue;
@@ -222,7 +222,7 @@ fn local_relative_64_bit_data_relocation() {
         )
         .unwrap();
         let obj = w.path("locrel.o");
-        tool("clang", &[&target, "-c", &source, "-o", &obj]);
+        tool("clang", &[&target, "-c", p(&source), "-o", p(&obj)]);
         let mut data = read(&obj);
         let record = data.windows(10).position(|window| window == b"reloc.DATA").unwrap() + 10 + 2;
         assert_eq!(data[record], 23);
@@ -250,7 +250,7 @@ fn local_relative_64_bit_data_relocation() {
 
 #[test]
 fn mergeable_strings_and_suffixes() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     for wide in [false, true] {
         if wide && !node_runs_wasm64() {
             continue;
@@ -268,7 +268,6 @@ fn mergeable_strings_and_suffixes() {
             } else {
                 vec![a.clone(), b.clone(), c.clone(), d.clone()]
             };
-            let inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
             for level in 0..3 {
                 let optimize = format!("-O{level}");
                 let flags = [&exports[..], &[optimize.as_str()], link64].concat();
@@ -288,7 +287,7 @@ fn mergeable_strings_and_suffixes() {
 
 #[test]
 fn data_merging_and_zero_fill() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj =
         w.obj("segments", "int a=20,b=22; int zeros[16384]; int result(void){return a+b+zeros[0]+zeros[16383];}", &[]);
     for linker in [BALD, LLD] {
