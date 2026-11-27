@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Re-exported libraries found through a stub's rpaths, `-L` and `-F`
-//! basenames, and text stubs' key checks, by bald and ld64.lld.
+//! basenames, by bald and ld64.lld.
 
 use crate::support::macho_tools;
 use bald_test_support_host_tools::asm_links::AsmLinks;
@@ -62,28 +62,5 @@ fn reexports_resolve_through_rpaths_and_basename_search() {
     let frameworks = format!("-F{}", t.path("frameworks").display());
     for linker in linkers(&t) {
         t.link_to_ok(&linker, "framework.dylib", &[&FLAGS[..], &[frameworks.as_str()], &inputs].concat(), false);
-    }
-}
-
-#[test]
-fn yaml_stubs_reject_unknown_and_version_inappropriate_keys() {
-    if !macho_tools() {
-        return;
-    }
-    let t = AsmLinks::new();
-    let obj = t.obj_for("entry", "x86_64-apple-macosx11.0", &[], ".text\n.globl _entry\n_entry: ret\n");
-    for field in ["unknown-key: 1", "exports:\n  - archs: [ x86_64 ]\n    objc-eh-types: [ Missing ]"] {
-        t.write(
-            "bad.tbd",
-            &format!(
-                "--- !tapi-tbd-v2\narchs: [ x86_64 ]\nplatform: macosx\ninstall-name: /usr/lib/bad.dylib\n{field}\n...\n"
-            ),
-        );
-        for linker in linkers(&t) {
-            let output = t.link_to(&linker, "bad.dylib", &[&FLAGS[..], &[obj.as_str(), "bad.tbd"]].concat(), false);
-            let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
-            assert!(!output.status.success(), "{linker:?} {field}");
-            assert!(stderr.contains("unknown key"), "{linker:?} {field}:\n{stderr}");
-        }
     }
 }

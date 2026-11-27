@@ -3,6 +3,7 @@
 //! variants or PDB global records.
 
 use bald_test_support_host_tools::asm_links::AsmLinks;
+use bald_test_support_lld::Flavor;
 use bald_test_support_pe::pe::pe_command;
 use std::ffi::OsStr;
 
@@ -108,6 +109,15 @@ fn incremental_pdbs_keep_one_global_record_per_variable() {
         assert!(!t.tool("llvm-pdbutil", &["dump", "-symbols", "out.pdb"]).contains("S_GDATA32"));
         globals = t.tool("llvm-pdbutil", &["dump", "-globals", "out.pdb"]);
         assert_eq!(globals.matches("`globalvar`").count(), 1, "{globals}");
+    }
+    // A plain link by the reference and bald also keeps the record out of
+    // the module streams.
+    let plain: Vec<&str> = args.iter().copied().filter(|arg| *arg != "/incremental").collect();
+    for linker in t.lld_pair(Flavor::LldLink) {
+        t.run_ok(&linker, &plain);
+        assert!(!t.tool("llvm-pdbutil", &["dump", "-symbols", "out.pdb"]).contains("S_GDATA32"), "{linker:?}");
+        let plain_globals = t.tool("llvm-pdbutil", &["dump", "-globals", "out.pdb"]);
+        assert!(plain_globals.contains("globalvar"), "{linker:?}: {plain_globals}");
     }
     assert!(globals.contains("Pair"), "{globals}");
 }

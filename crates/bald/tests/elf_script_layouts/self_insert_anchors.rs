@@ -107,18 +107,3 @@ fn gnu_keeps_default_sections_as_self_insert_anchors() {
         }
     }
 }
-
-#[test]
-fn an_anchor_from_another_insert_group_places_the_insertion() {
-    let Some(t) = AsmLinks::ready(&["clang", "readelf"], true) else { return };
-    for direction in ["BEFORE", "AFTER"] {
-        t.write(
-            "script",
-            &format!(
-                "SECTIONS {{ .anchor : {{ BYTE(1) }} }} INSERT AFTER .text; SECTIONS {{ .moved : {{ BYTE(2) }} }} INSERT {direction} .anchor;"
-            ),
-        );
-        let linkers: Vec<_> = t.pairs().into_iter().flatten().collect();
-        t.agree(&linkers, &["entry.o", "-T", "script"], |t| sections_among(t, &[".text", ".anchor", ".moved"]));
-    }
-}

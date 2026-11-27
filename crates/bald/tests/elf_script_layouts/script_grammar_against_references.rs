@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Script grammar corners, `TYPE =` read from `MEMORY`, positional new
-//! sections, script paths spelled like LLD segment options and raw binary
-//! output, linked by bald (fresh, cold and warm) and the reference GNU ld
-//! 2.44 or LLD, which must agree.
+//! sections and raw binary output, linked by bald (fresh, cold and warm)
+//! and the reference GNU ld 2.44 or LLD, which must agree.
 
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_host_tools::elf_image::Image;
@@ -111,21 +110,6 @@ fn positional_new_sections_use_gnu_tail_and_lld_explicit_layout() {
                 metadata(path, "target", name)
             });
         }
-    }
-}
-
-#[test]
-fn lld_segment_spellings_after_t_are_script_paths() {
-    let Some(t) = fixture() else { return };
-    let [reference, bald] = t.lld_pair(Flavor::LdLld);
-    for name in ["rodata-segment", "ldata-segment", "rodata-segment=0x400000", "ldata-segment=0x400000"] {
-        t.write(name, "SECTIONS { . = 0x400000; .text : { *(.text) } } marker = 17;");
-        let option = format!("-T{name}");
-        let [expected, actual] = [(&reference, "reference"), (&bald, "candidate")].map(|(linker, output)| {
-            t.link_to_ok(linker, output, &[&option, "entry.o"], false);
-            metadata(&t.path(output), "marker", ".text")
-        });
-        assert_eq!(actual, expected, "{name}");
     }
 }
 

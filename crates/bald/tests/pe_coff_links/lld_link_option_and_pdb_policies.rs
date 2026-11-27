@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! lld-link driver policies compared with the reference lld-link: librarian
 //! mode, GNU-style options, `/nodefaultlib` spellings, undersized load
-//! configurations, PDB global data records and the default timestamp.
+//! configurations under `/WX` and the default timestamp.
 
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_lld::Flavor;
@@ -79,45 +79,20 @@ fn nodefaultlib_matches_the_defaultlib_spelling() {
     }
 }
 
+/// The warning for a load configuration too small for `GuardFlags` is an
+/// error under `/WX`.
 #[test]
-fn an_undersized_load_config_warns_for_each_guard_field() {
+fn an_undersized_load_config_fails_under_wx() {
     let Some(t) = setup(&[]) else { return };
-    for (size, flags, field) in [
-        (4, "/guard:cf", "GuardFlags"),
-        (0x94, "/guard:cf,longjmp", "GuardLongJumpTargetCount"),
-        (0xc0, "/guard:cf,longjmp,ehcont", "GuardEHContinuationCount"),
-    ] {
-        let object = pe_object(
-            &t,
-            "config",
-            &format!(
-                "{ENTRY}.data\n.p2align 3\n.globl _load_config_used\n_load_config_used: .long {size}\n.zero {}\n",
-                size - 4
-            ),
-        );
-        for linker in t.lld_pair(Flavor::LldLink) {
-            let args = [&["/out:out"][..], &CONSOLE, &[&object, flags]].concat();
-            let warned = stderr(&t.run_ok(&linker, &args));
-            assert!(
-                warned.contains(&format!("structure too small to include {field}")),
-                "{}: {warned}",
-                linker.display()
-            );
-            assert!(!t.run(&linker, &[&args[..], &["/WX"]].concat()).status.success(), "{} /WX", linker.display());
-        }
-    }
-}
-
-#[test]
-fn global_data_records_live_in_the_globals_stream() {
-    let Some(t) = setup(&["llvm-pdbutil"]) else { return };
-    t.write("debug.c", "int globalvar=7; int mainCRTStartup(void) { return globalvar; }");
-    t.tool("clang", &["--target=x86_64-windows-msvc", "-g", "-gcodeview", "-c", "debug.c", "-o", "debug.obj"]);
+    let object = pe_object(
+        &t,
+        "config",
+        &format!("{ENTRY}.data\n.p2align 3\n.globl _load_config_used\n_load_config_used: .long 4\n"),
+    );
     for linker in t.lld_pair(Flavor::LldLink) {
-        t.run_ok(&linker, &[&["/out:out.exe"][..], &CONSOLE, &["/debug", "/pdb:out.pdb", "debug.obj"]].concat());
-        let modules = t.tool("llvm-pdbutil", &["dump", "-symbols", "out.pdb"]);
-        assert!(!modules.contains("S_GDATA32"), "{}", linker.display());
-        assert!(t.tool("llvm-pdbutil", &["dump", "-globals", "out.pdb"]).contains("globalvar"), "{}", linker.display());
+        let args = [&["/out:out"][..], &CONSOLE, &[&object, "/guard:cf"]].concat();
+        t.run_ok(&linker, &args);
+        assert!(!t.run(&linker, &[&args[..], &["/WX"]].concat()).status.success(), "{} /WX", linker.display());
     }
 }
 

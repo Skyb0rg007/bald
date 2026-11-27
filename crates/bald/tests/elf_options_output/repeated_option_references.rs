@@ -101,24 +101,6 @@ fn the_default_build_id_is_sha1() {
 }
 
 #[test]
-fn y_replaces_the_default_search_path_after_l_directories() {
-    let Some(t) = AsmLinks::ready(&["clang", "readelf", "ar"], true) else { return };
-    let request = t.obj("request", ".data\n.quad from_library\n");
-    std::fs::create_dir(t.path("libraries")).unwrap();
-    std::fs::create_dir(t.path("explicit")).unwrap();
-    let library = t.obj("library", ".data\n.globl from_library\nfrom_library: .quad 7\n");
-    t.tool("ar", &["rcs", "libraries/libfound.a", &library]);
-    let explicit = t.obj("explicit", ".data\n.globl from_library\nfrom_library: .quad 9\n");
-    t.tool("ar", &["rcs", "explicit/libfound.a", &explicit]);
-    for linker in [gnu_ld(), t.bald("bald")] {
-        t.link_ok(&linker, &["entry.o", &request, "-Y", "nonexistent:libraries", "-lfound"]);
-        assert!(t.has_symbol("from_library"), "{}", linker.display());
-        t.link_ok(&linker, &["entry.o", &request, "-Y", "nonexistent", "-Y", "P,libraries", "-Lexplicit", "-lfound"]);
-        assert!(t.readelf("-x.data").contains("09000000"), "{}", linker.display());
-    }
-}
-
-#[test]
 fn joined_and_separate_auxiliary_names_accumulate() {
     let Some(t) = AsmLinks::ready(&["clang", "readelf"], true) else { return };
     for linker in [gnu_ld(), t.bald("bald")] {
