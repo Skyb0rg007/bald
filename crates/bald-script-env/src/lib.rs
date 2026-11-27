@@ -53,9 +53,7 @@ pub trait Env {
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>>;
     fn dot(&self) -> u64;
     /// The location counter as one-operand `ALIGN(n)` reads it.
-    fn align_dot(&self) -> u64 {
-        self.dot()
-    }
+    fn align_dot(&self) -> u64;
     /// Relocation base of the location counter, if one has been established.
     fn dot_section(&self) -> Option<SectionRef>;
     /// Dot's value is an early section offset in LLD partial links before placement.

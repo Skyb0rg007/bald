@@ -24,7 +24,12 @@ fn reference(arch: &str, lld: bool) -> Option<PathBuf> {
         return Some(reference_lld_path(Flavor::LdLld));
     }
     if arch == "x86_64" {
-        return Some(gnu_ld());
+        let gnu = gnu_ld();
+        if gnu.is_file() {
+            return Some(gnu);
+        }
+        eprintln!("skipping: {} missing", gnu.display());
+        return None;
     }
     let gnu = format!("{arch}-linux-gnu-ld");
     if works(&gnu, &["--version"]) {

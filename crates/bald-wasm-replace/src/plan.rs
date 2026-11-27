@@ -1,7 +1,7 @@
 //! Plan a re-placing patch: where every function and datum of the inputs
 //! it replaces goes, and the bytes to write.
-use crate::{Old, Placing, Plan, Resolver, decode};
-use bald_wasm_object::object::{Chunk, Object};
+use crate::{Old, Placing, Plan, Resolver};
+use bald_wasm_object::object::Chunk;
 use bald_wasm_replace_image::Image;
 use bald_wasm_replace_image::append::{padded, thunk};
 
@@ -53,6 +53,8 @@ pub fn plan<'a>(
             want: (vec![true; code], vec![true; data]),
         });
     }
+    bald_wasm_replace_check::bindings(state, replaced, &placings.iter().map(|p| &p.object).collect::<Vec<_>>())?;
+    let owned: HashSet<u32> = old.owned.values().copied().chain(old.locals.values().flatten().copied()).collect();
     // Data that keeps its address, to take its new bytes there.
     let mut kept: Vec<Vec<bool>> = placings.iter().map(|p| vec![false; p.segments.len()]).collect();
     // Functions keep their slots by name; global data its address.
@@ -126,7 +128,7 @@ pub fn plan<'a>(
             }
             let mut same = true;
             for r in &relocs {
-                let Some(value) = decode(&old_body[r.offset..r.offset + r.width()], r.kind) else {
+                let Some(value) = bald_wasm_replace_check::decode(&old_body[r.offset..][..r.width()], r.kind) else {
                     same = false;
                     break;
                 };
@@ -153,10 +155,17 @@ pub fn plan<'a>(
                             .and_then(|b| u32::try_from(b).ok());
                         match (placing.bodies[ci2], body) {
                             (Some(have), Some(body)) => same &= have == body,
+                            // Only a slot the replaced inputs had: another's stays theirs.
                             (None, Some(body))
-                                if image.function_types.get(body as usize).is_some_and(|&t| {
-                                    placing.object.type_info.equivalent(placing.object.functions[ci2], &image.types, t)
-                                }) && taken.insert(body) =>
+                                if owned.contains(&body)
+                                    && image.function_types.get(body as usize).is_some_and(|&t| {
+                                        placing.object.type_info.equivalent(
+                                            placing.object.functions[ci2],
+                                            &image.types,
+                                            t,
+                                        )
+                                    })
+                                    && taken.insert(body) =>
                             {
                                 placing.bodies[ci2] = Some(body)
                             }
@@ -216,6 +225,17 @@ pub fn plan<'a>(
             }
         }
     }
+    // An export or a table entry names a function by its index.
+    let (owned, locals) = (&old.owned, &old.locals);
+    let moves = placings.iter().flat_map(|p| {
+        let named = p.object.symbols.iter().filter(|s| s.kind == 0 && !s.undefined() && !s.name.is_empty());
+        named.map(move |s| {
+            let was = if s.local() { locals.get(s.name).copied().flatten() } else { owned.get(s.name).copied() };
+            let ci = (s.index as usize).checked_sub(p.object.imports.len());
+            (s.name, was, ci.and_then(|ci| p.bodies.get(ci).copied().flatten()))
+        })
+    });
+    bald_wasm_replace_check::moved(&image.exports, &image.table, image.import_count, moves)?;
     for placing in &placings {
         let object = &placing.object;
         for s in object.symbols.iter().filter(|s| !s.undefined() && !s.local() && !s.name.is_empty()) {
@@ -344,9 +364,10 @@ fn updated(
     let mut objects: Vec<Record> =
         (state.objects.iter()).filter(|o| !replaced.contains(o.name.as_str())).cloned().collect();
     for ((placing, (path, _)), customs) in placings.iter().zip(inputs).zip(customs) {
-        let (functions, data) = placed(placing);
+        let (functions, data) = bald_wasm_replace_check::placed(&placing.object, &placing.bodies, &placing.segments);
         let name = bald_input_name::stable_input_name(path).into_owned();
-        objects.push(Record { name, functions, data, customs, dead: Vec::new(), unplaced: Default::default() });
+        let (interface, uses) = bald_wasm_replace_check::link_facts(&placing.object);
+        objects.push(Record { name, functions, data, customs, interface, uses, ..Default::default() });
     }
     // A pulled input's record gains what the patch placed of it.
     for placing in &placings[inputs.len()..] {
@@ -357,12 +378,14 @@ fn updated(
                 let name = pull.name.clone();
                 let all = |n: usize| (0..n as u32).collect();
                 let unplaced = (all(placing.object.code.len()), all(placing.object.data.len()));
-                objects.push(Record { name, functions: vec![], data: vec![], customs: vec![], dead: vec![], unplaced });
+                let (interface, uses) = bald_wasm_replace_check::link_facts(&placing.object);
+                objects.push(Record { name, unplaced, interface, uses, ..Default::default() });
                 objects.len() - 1
             }
         };
         let record = &mut objects[at];
-        (record.functions, record.data) = placed(placing);
+        (record.functions, record.data) =
+            bald_wasm_replace_check::placed(&placing.object, &placing.bodies, &placing.segments);
         let now: HashSet<&str> = record.functions.iter().map(|f| f.name.as_str()).collect();
         let now_data: HashSet<&str> = record.data.iter().map(|d| d.name.as_str()).collect();
         record.dead.retain(|n| !now.contains(n.as_str()) && !now_data.contains(n.as_str()));
@@ -370,25 +393,4 @@ fn updated(
         record.unplaced.1.retain(|&c| !placing.want.1[c as usize]);
     }
     State { output: state.output, memory: state.memory, replaced: true, objects }
-}
-
-/// The functions and data of `placing` that have places.
-fn placed(placing: &Placing<'_>) -> (Vec<bald_wasm_replace_state::Function>, Vec<bald_wasm_replace_state::Data>) {
-    use bald_wasm_replace_state::{Data, Function};
-    let object: &Object<'_> = &placing.object;
-    let defined = |kind| object.symbols.iter().filter(move |s| s.kind == kind && !s.undefined() && !s.name.is_empty());
-    let functions = defined(0)
-        .filter_map(|s| {
-            let body = placing.bodies.get((s.index as usize).checked_sub(object.imports.len())?).copied().flatten()?;
-            Some(Function { name: s.name.to_owned(), local: s.local(), body })
-        })
-        .collect();
-    let data = defined(1)
-        .filter_map(|s| {
-            let base = placing.segments.get(s.index as usize).copied().flatten()?;
-            let read_only = object.data_names.get(s.index as usize).is_some_and(|n| n.starts_with(".rodata"));
-            Some(Data { name: s.name.to_owned(), local: s.local(), address: base + s.offset, size: s.size, read_only })
-        })
-        .collect();
-    (functions, data)
 }

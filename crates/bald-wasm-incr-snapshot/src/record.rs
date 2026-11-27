@@ -169,7 +169,7 @@ fn replace_symbols(
     let functions = defined(0)
         .filter_map(|s| {
             let body = body((s.index as usize).checked_sub(object.imports.len())?)?;
-            Some(Function { name: s.name.to_owned(), local: s.local(), body })
+            Some(Function { name: s.name.to_owned(), local: s.local(), weak: s.weak(), body })
         })
         .collect();
     let placed_data = defined(1)
@@ -178,7 +178,8 @@ fn replace_symbols(
                 return None;
             };
             let read_only = object.data_names.get(s.index as usize).is_some_and(|name| name.starts_with(".rodata"));
-            Some(Data { name: s.name.to_owned(), local: s.local(), address: at + s.offset, size: s.size, read_only })
+            let (address, weak) = (at + s.offset, s.weak());
+            Some(Data { name: s.name.to_owned(), local: s.local(), address, size: s.size, read_only, weak })
         })
         .collect();
     let customs = (object.custom.iter())
@@ -202,7 +203,9 @@ fn replace_symbols(
         (0..object.code.len()).filter(|&ci| body(ci).is_none()).map(|ci| ci as u32).collect(),
         (0..object.data.len()).filter(|&di| matches!(data(di), Spot::Dead)).map(|di| di as u32).collect(),
     );
-    bald_wasm_replace_state::Object { name: String::new(), functions, data: placed_data, customs, dead, unplaced }
+    let (interface, uses) = bald_wasm_replace_check::link_facts(object);
+    let data = placed_data;
+    bald_wasm_replace_state::Object { name: String::new(), functions, data, customs, dead, unplaced, interface, uses }
 }
 
 /// The snapshot of a link whose output is at `output`.
