@@ -12,8 +12,7 @@ Bald is the world's most aerodynamic linker. It supports ELF, Mach-O, PE/COFF, a
 | WebAssembly | wasm32, wasm64 | See the [backend guide](crates/bald-wasm/README.md) |
 
 The [compatibility reference](docs/compatibility.md) describes supported
-options and limitations. See [DESIGN.md](DESIGN.md) for architecture and
-[BENCHMARKS.md](BENCHMARKS.md) for performance.
+options and limitations. See [BENCHMARKS.md](BENCHMARKS.md) for performance.
 
 ## Installing
 
@@ -207,6 +206,5 @@ native formats.
 On Linux/glibc, `bald` uses mimalloc for C/C++ allocations; explicit
 `MIMALLOC_*` overrides are preserved.
 
-See [scripts/README.md](scripts/README.md) for developer tooling,
-[fuzz/corpus/README.md](fuzz/corpus/README.md) for fuzz corpora, and
-[DESIGN.md](DESIGN.md) for the crate layout.
+See [scripts/README.md](scripts/README.md) for developer tooling and
+[fuzz/corpus/README.md](fuzz/corpus/README.md) for fuzz corpora.
