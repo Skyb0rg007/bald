@@ -73,9 +73,7 @@ Library inputs (other `dylink.0` modules) require `--shared` or `--pie`.
 
 ## Relinks
 
-`--incremental` is the default unless `-O2` or above, an LTO level of 1 and
-above (`--lto-O<n>`) or `--strip-all` is given; `--no-incremental` turns it
-off. Under it, or when `BALD_CACHE` names a cache file, a link
+Under `--incremental`, or when `BALD_CACHE` names a cache file, a link
 records the files it read and the `-l` candidates it passed over in
 `<output>.bald-cache` (or the named file); `BALD_CACHE=0` turns it off. Other
 links keep no cache. When the next link has the same command line and linker
