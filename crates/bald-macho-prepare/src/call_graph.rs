@@ -82,11 +82,11 @@ pub fn order(
         }) {
             let data = object.section_bytes(section);
             ensure!(data.len().is_multiple_of(16), "{}: malformed Mach-O call-graph profile", object.name);
+            ensure!(sizes.len() + data.len() / 8 <= u32::MAX as usize, "Mach-O call graph has too many nodes");
             for record in data.as_chunks::<16>().0 {
                 let from = target(u32::from_le_bytes(record[..4].try_into().unwrap()))?;
                 let to = target(u32::from_le_bytes(record[4..8].try_into().unwrap()))?;
                 if let (Some(from), Some(to)) = (from, to) {
-                    ensure!(sizes.len() <= u32::MAX as usize - 2, "Mach-O call graph has too many nodes");
                     let mut node = |atom: AtomId| {
                         *nodes[atom.object().index()][atom.section().index()].get_or_insert_with(|| {
                             let id = NodeId::new(sizes.len() as u32);

@@ -40,7 +40,8 @@ pub fn order_with_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> 
             if sizes[node] != size || nodes.len() > edges.len() + paths.len() {
                 return None;
             }
-            nodes.push(NodeId::try_from(node).ok()?);
+            // Every node here is an edge's endpoint, so it fits a NodeId.
+            nodes.push(NodeId::new(node as u32));
             let (to, weight) = next[node];
             if to == u32::MAX {
                 break;

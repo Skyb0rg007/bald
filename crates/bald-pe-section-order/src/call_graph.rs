@@ -39,7 +39,7 @@ pub(super) fn order(
             continue;
         }
         ensure!(sizes.len() < u32::MAX as usize, "PE call graph has too many nodes");
-        nodes.insert(input, NodeId::try_from(sizes.len())?);
+        nodes.insert(input, NodeId::new(sizes.len() as u32));
         sizes.push(u64::from(section.size_of_raw_data));
         outputs.push(output);
     }
