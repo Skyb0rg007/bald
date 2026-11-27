@@ -206,3 +206,56 @@ fn archive_members_with_one_basename_keep_distinct_indexes() {
         }
     }
 }
+
+/// Modules re-wrapped by `llvm-cat -b` carry no fast summary; the schedule
+/// still lists only the selected ones, the same for LLD and bald under both
+/// personalities, across selection changes.
+#[test]
+fn opaque_thin_modules_schedule_only_selected_members() {
+    let Some(t) = links(&["clang", "llvm-ar", "llvm-cat", "llvm-bcanalyzer"]) else { return };
+    std::fs::create_dir(t.path("old")).unwrap();
+    for (name, source) in [
+        ("root", "int used(void); int result(void){return used();}"),
+        ("used", "int used(void){return 42;}"),
+        ("unused", "int unused(void){return 19;}"),
+    ] {
+        t.write("thin.c", source);
+        run(&t, Path::new("clang"), &["-flto=thin", "-O2", "-c", "thin.c", "-o", "thin.bc"]);
+        run(&t, Path::new("llvm-cat"), &["-b", "thin.bc", "-o", &format!("old/{name}.bc")]);
+    }
+    run(&t, Path::new("llvm-ar"), &["rcs", "old/libthin.a", "old/used.bc", "old/unused.bc"]);
+    let bald: &[&str] = &["--no-fork", "--threads=1", "-m", "elf_x86_64"];
+    let linkers = [(reference_lld_path(Flavor::LdLld), &[][..]), (t.bald("bald"), bald), (t.bald("ld.lld"), bald)];
+    let mut schedules = Vec::new();
+    for (linker, leading) in linkers {
+        let mut observed = Vec::new();
+        for include_unused in [false, true, false] {
+            let mut flags = vec!["-shared", "-u", "result", "--thinlto-index-only=jobs"];
+            flags.extend(["--thinlto-prefix-replace=old;indexes;native", "--thinlto-emit-imports-files"]);
+            if include_unused {
+                flags.extend(["-u", "unused"]);
+            }
+            run(&t, &linker, &[leading, &flags, &["old/root.bc", "old/libthin.a", "-o", "out"]].concat());
+            let jobs = read(&t, "jobs");
+            let jobs: Vec<&str> = jobs.lines().collect();
+            let normalized: Vec<String> = jobs.iter().map(|name| without_offsets(name)).collect();
+            let case = format!("{} unused={include_unused}: {jobs:?}", linker.display());
+            assert_eq!(jobs.len(), if include_unused { 3 } else { 2 }, "{case}");
+            let mut distinct = normalized.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(distinct.len(), jobs.len(), "{case}");
+            assert_eq!(jobs.iter().any(|name| name.contains("unused.bc")), include_unused, "{case}");
+            assert!(jobs.iter().any(|name| name.contains("root.bc")), "{case}");
+            for name in &jobs {
+                let path = name.replace("native/", "indexes/");
+                assert_summary(&t, &format!("{path}.thinlto.bc"));
+                assert!(t.path(&format!("{path}.imports")).exists(), "{case}: {path}.imports");
+            }
+            observed.push(normalized);
+        }
+        schedules.push(observed);
+    }
+    assert_eq!(schedules[0], schedules[1]);
+    assert_eq!(schedules[0], schedules[2]);
+}

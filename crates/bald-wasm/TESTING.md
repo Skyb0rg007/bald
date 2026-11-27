@@ -25,8 +25,7 @@ the test checks Bald alone. LTO tests need the helper beside the binary or
 `BALD_LTO_ADAPTER`; they skip otherwise. `BALD_WASM_ARGS` is passed to every
 invocation of the binary.
 
-Also run with a binary argument: `scripts/test-wasm-relink.py` and
-`test-wasm-link-regressions.py` (binary fixtures, Node 22+, no compiler).
+Also run `scripts/test-wasm-relink.py` with a binary argument.
 
 ## GC and typed references
 

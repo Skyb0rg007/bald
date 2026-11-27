@@ -91,11 +91,6 @@ jobs:
           uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald
           uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
           uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
-      - name: Raw object link regressions
-        run: |
-          source /tmp/bald-emsdk/emsdk_env.sh
-          export NODE="$EMSDK_NODE"
-          uv run --managed-python --script scripts/test-wasm-link-regressions.py target/ci-test/bald-wasm
       - name: Dynamic WebAssembly TLS and pthreads
         run: |
           for linker in target/ci-test/bald-wasm target/ci-test/bald; do

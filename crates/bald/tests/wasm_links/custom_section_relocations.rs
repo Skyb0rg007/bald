@@ -2,8 +2,8 @@
 //! through final and partial links.
 
 use bald_test_support_wasm_objects::{
-    LINKERS, Linker, Object, PRODUCER_SEQUENCES, Scratch, cat, custom, custom_index, execute, name, parts, read_u,
-    relocate, relocate_custom, symbols, u, write,
+    I32_RESULT, LINKERS, Linker, Object, PAD, PRODUCER_SEQUENCES, Scratch, cat, custom, custom_index, execute, name,
+    parts, read_u, relocate, relocate_custom, symbols, u, write,
 };
 use std::path::Path;
 
@@ -237,4 +237,15 @@ fn debug_relocations_to_discarded_custom_comdats_are_tombstoned() {
         assert_eq!(custom(&out, ".debug_info"), [0xff; 4], "{flags:?}");
         assert_eq!(custom(&out, "metadata"), b"A", "{flags:?}");
     }
+}
+
+/// A TYPE_INDEX relocation in a kept custom section names an output type.
+#[test]
+fn custom_section_type_relocations_keep_their_types() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let obj = t.object("custom", &Object { types: &[I32_RESULT], custom: &[("type_refs", PAD)], ..Object::default() });
+    relocate_custom(&obj, "type_refs", &[b"\x06\0\0"]);
+    let out = t.link(&[obj], &["--keep-section=type_refs"], "out.wasm");
+    let count = parts(&out).iter().find(|(kind, _)| *kind == 1).map(|(_, payload)| read_u(payload, 0).0).unwrap();
+    assert!(read_u(&custom(&out, "type_refs"), 0).0 < count);
 }

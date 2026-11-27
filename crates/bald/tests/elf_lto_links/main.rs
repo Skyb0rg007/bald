@@ -26,6 +26,7 @@ mod lto_plumbing_rewrites;
 mod lto_section_retention;
 mod lto_symbol_versioning;
 mod lto_with_scripts_fuzzing;
+mod multi_module_bitcode;
 mod non_x86_lto_fuzzing;
 mod plugins_and_library_inputs;
 mod post_plugin_rescan;

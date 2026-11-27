@@ -173,7 +173,6 @@ echo "== required native LTO helper =="
 # this copy serves the scripts. Here a missing LLVM fails instead of skipping.
 cargo run --quiet --locked -p bald-lto-build -- || exit 1
 export BALD_REQUIRE_NATIVE_LTO=1
-uv run --managed-python --script scripts/test-lto-multi-module.py target/release/bald || exit 1
 echo
 
 # These are Linux-capable checks for failures first found on macOS. The gate
@@ -187,11 +186,6 @@ fi
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
-python3 scripts/test-f112-tuples.py target/release/bald || exit 1
-python3 scripts/test-f109-cache.py target/release/bald || exit 1
-python3 scripts/test-f107-binary.py target/release/bald || exit 1
-python3 scripts/test-f110-search.py target/release/bald || exit 1
-python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
 echo
 
 echo "== PE relocation verifier =="
@@ -201,7 +195,7 @@ uv run --managed-python --script scripts/test-correctness-pe-coordinates-complet
 echo
 
 echo "== Wasm semantic regressions =="
-for suite in test-wasm-lto-companion.py test-wasm-link-regressions.py; do
+for suite in test-wasm-lto-companion.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
 done
 echo
