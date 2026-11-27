@@ -69,7 +69,8 @@ fn binary_input_names_values_and_payloads_survive_every_route() {
             t.obj("main", &main_source(&names, payload));
             for driver in &drivers {
                 let what = format!("{} {spelling:?} {payload:?}", driver.display());
-                let threads = if driver.starts_with(t.path("")) { &["--threads=1"][..] } else { &[] };
+                let bald = driver.starts_with(t.path(""));
+                let threads = if bald { &["--threads=1"][..] } else { &[] };
                 let run = |args: &[&str], cache: &str| ok(&t, driver, &[threads, args].concat(), cache);
                 run(&["-m", "elf_x86_64", "-r", "-b", "binary", spelling, "-o", "blob.o"], "0");
                 let table = t.tool("readelf", &["-sW", "blob.o"]);
@@ -86,15 +87,18 @@ fn binary_input_names_values_and_payloads_survive_every_route() {
                 t.write("input.ld", "INPUT(blob.a)");
                 for route in [&["blob.o"][..], &["blob.a"], &["input.ld"], &["-b", "binary", spelling]] {
                     let args = [&["-m", "elf_x86_64", "main.o"], route].concat();
+                    let code = Some(i32::from(payload.first().copied().unwrap_or(0)));
+                    if !bald {
+                        run(&[&args[..], &["-o", "out"]].concat(), "0");
+                        assert_eq!(t.exit_code("out"), code, "{what}");
+                        continue;
+                    }
+                    run(&[&args[..], &["-o", "fresh"]].concat(), "0");
+                    let fresh = std::fs::read(t.path("fresh")).unwrap();
                     for _ in 0..2 {
                         run(&[&args[..], &["-o", "out"]].concat(), "cache");
-                        assert_eq!(
-                            t.exit_code("out"),
-                            Some(i32::from(payload.first().copied().unwrap_or(0))),
-                            "{what}"
-                        );
-                        run(&[&args[..], &["-o", "fresh"]].concat(), "0");
-                        let same = std::fs::read(t.path("out")).unwrap() == std::fs::read(t.path("fresh")).unwrap();
+                        assert_eq!(t.exit_code("out"), code, "{what}");
+                        let same = std::fs::read(t.path("out")).unwrap() == fresh;
                         assert!(same, "{what} {route:?}: warm output differs from cold");
                     }
                 }

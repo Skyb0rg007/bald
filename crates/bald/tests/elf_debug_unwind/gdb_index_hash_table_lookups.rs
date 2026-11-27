@@ -241,17 +241,18 @@ impl Case {
 #[test]
 fn every_capacity_boundary_indexes_and_finds_each_name_like_lld() {
     let Some(mut case) = Case::new() else { return };
-    let counts = [
-        0, 1, 2, 3, 7, 15, 31, 63, 127, 255, 511, 762, 763, 764, 765, 766, 1531, 1532, 1533, 3067, 3068, 3069, 4095,
-        4096,
-    ];
-    for count in counts {
+    // `count` functions plus four other names: the slot count doubles when
+    // the names pass three quarters of it, and is at least 1024.
+    let counts =
+        [(0, 1024), (511, 1024), (763, 1024), (764, 2048), (1531, 2048), (1532, 4096), (3067, 4096), (3068, 8192)];
+    for (count, slot_count) in counts {
         case.source(count, 5);
         let mut expected = None;
         for linker in [case.lld.clone(), case.bald()] {
             let out = case.link(&linker, "out", false, 1);
-            let (symbols, _, cus) = decode(&out);
+            let (symbols, slots, cus) = decode(&out);
             assert_eq!(cus, 2, "{count} {}", linker.display());
+            assert_eq!(slots, slot_count, "{count} {}", linker.display());
             for name in case.names(count) {
                 assert!(symbols.contains_key(&name), "{count} {}: {name}", linker.display());
             }
