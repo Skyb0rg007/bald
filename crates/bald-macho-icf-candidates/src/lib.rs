@@ -202,7 +202,7 @@ fn build_reusing(
             for section in object
                 .sections
                 .iter()
-                .filter(|section| section.section_kind() == bald_macho_types::SectionKind::CompactUnwind)
+                .filter(|section| section.is_section(bald_macho_types::SectionKind::CompactUnwind))
             {
                 present = true;
                 exceptions |= section.relocs.iter().any(|r| matches!(r.r_address % 32, 16 | 24));

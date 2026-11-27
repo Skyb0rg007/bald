@@ -286,7 +286,7 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
     let mut entries: Vec<UnwindEntry> = Vec::new();
     let mut end_off = 0u32;
     for sec in &obj.sections {
-        if sec.section_kind() != bald_macho_types::SectionKind::CompactUnwind {
+        if !sec.is_section(bald_macho_types::SectionKind::CompactUnwind) {
             continue;
         }
         let cu = obj.section_bytes(sec);

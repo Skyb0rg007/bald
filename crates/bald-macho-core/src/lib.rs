@@ -526,8 +526,12 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
     // A first initialised thread-local beside zero-filled ones.
     let tlv = ("__DATA", "__thread_data", 0x11, 3);
     let thread_data = (sections.iter().any(|s| s.flags & 0xff == 0x12)).then_some(tlv);
-    let objc_info = (!sections.iter().any(|s| s.section_kind() == bald_macho_types::SectionKind::ObjcImageInfo))
-        .then_some(("__DATA", "__const_objcinfo", 0, 2));
+    let objc_info = (!sections.iter().any(|s| s.is_section(bald_macho_types::SectionKind::ObjcImageInfo))).then_some((
+        "__DATA",
+        "__const_objcinfo",
+        0,
+        2,
+    ));
     let name = |a: u8, b: u8| &NAMES[a as usize..b as usize];
     let common = COMMON.into_iter().map(|(a, b, c, d, f, l)| (name(a, b), name(c, d), f, l));
     for (segname, sectname, flags, align_pow2) in common.chain(thread_data).chain(objc_info) {
@@ -557,14 +561,13 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
 /// values, so those keep less: a quarter, at least 1 KiB; and descriptors
 /// stay whole, 24 bytes each.
 pub fn incremental_reserve(section: &OutSec) -> u64 {
-    if section.segment() == bald_macho_types::Segment::Text
-        && section.section_kind() == bald_macho_types::SectionKind::UnwindInfo
+    if section.in_segment(bald_macho_types::Segment::Text)
+        && section.is_section(bald_macho_types::SectionKind::UnwindInfo)
     {
         return (section.size / 4 + 4096).next_multiple_of(4);
     }
     // Frames past the offsets compact unwind can name would be no use.
-    if section.segment() == bald_macho_types::Segment::Text
-        && section.section_kind() == bald_macho_types::SectionKind::EhFrame
+    if section.in_segment(bald_macho_types::Segment::Text) && section.is_section(bald_macho_types::SectionKind::EhFrame)
     {
         let largest = largest_slot(section);
         let wanted = (section.size / 4).max(16 << 10).max(largest + largest / 8);
@@ -626,15 +629,15 @@ pub struct OutSec {
 }
 
 impl OutSec {
-    /// What the section's segment name says it holds.
+    /// Whether the section is in `segment`, by its segment name.
     #[inline]
-    pub fn segment(&self) -> bald_macho_types::Segment {
-        bald_macho_types::Segment::of(&self.segname)
+    pub fn in_segment(&self, segment: bald_macho_types::Segment) -> bool {
+        segment.is(&self.segname)
     }
-    /// What the section's name says it holds.
+    /// Whether the section is a `kind` one, by its name.
     #[inline]
-    pub fn section_kind(&self) -> bald_macho_types::SectionKind {
-        bald_macho_types::SectionKind::of(&self.sectname)
+    pub fn is_section(&self, kind: bald_macho_types::SectionKind) -> bool {
+        kind.is(&self.sectname)
     }
 }
 
@@ -983,6 +986,5 @@ pub fn validate_id_capacities(
 
 /// Whether the names are `__TEXT,__eh_frame`'s: DWARF unwind information.
 fn text_eh_frame(segname: &str, sectname: &str) -> bool {
-    bald_macho_types::Segment::of(segname) == bald_macho_types::Segment::Text
-        && bald_macho_types::SectionKind::of(sectname) == bald_macho_types::SectionKind::EhFrame
+    bald_macho_types::Segment::Text.is(segname) && bald_macho_types::SectionKind::EhFrame.is(sectname)
 }

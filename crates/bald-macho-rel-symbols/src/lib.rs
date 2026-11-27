@@ -49,7 +49,7 @@ impl MergedGlobals<'_> {
         let mut aliases = FxHashMap::default();
         if !objects
             .iter()
-            .any(|object| object.sections.iter().any(|section| section.segment() == bald_macho_types::Segment::Dwarf))
+            .any(|object| object.sections.iter().any(|section| section.in_segment(bald_macho_types::Segment::Dwarf)))
         {
             return aliases;
         }

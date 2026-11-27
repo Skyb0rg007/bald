@@ -40,7 +40,7 @@ pub fn fill(
                 && kind != bald_macho_types::S_SYMBOL_STUBS;
             let data = kind == bald_macho_types::S_REGULAR
                 && section.offset != 0
-                && bald_macho_types::SectionKind::of(&section.sectname) != bald_macho_types::SectionKind::EhFrame
+                && !bald_macho_types::SectionKind::EhFrame.is(&section.sectname)
                 && bald_macho_core::incremental_section(&section.segname, &section.sectname, section.flags);
             (code || data) && (section.addr..section.addr + section.size).contains(&address)
         })

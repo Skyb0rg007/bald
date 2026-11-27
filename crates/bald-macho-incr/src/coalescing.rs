@@ -31,8 +31,9 @@ pub(crate) fn check(
     for (oi, object) in mini.objects.iter().enumerate() {
         for (si, section) in object.sections.iter().enumerate() {
             if mini.placements.get(AtomId::from_indices_unchecked(oi, si)).is_none()
-                || matches!(section.segment(), bald_macho_types::Segment::Dwarf | bald_macho_types::Segment::Ld)
-                || section.section_kind() == bald_macho_types::SectionKind::EhFrame
+                || (section.in_segment(bald_macho_types::Segment::Dwarf)
+                    || section.in_segment(bald_macho_types::Segment::Ld))
+                || section.is_section(bald_macho_types::SectionKind::EhFrame)
             {
                 continue;
             }

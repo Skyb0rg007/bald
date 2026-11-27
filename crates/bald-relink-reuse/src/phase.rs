@@ -1,6 +1,7 @@
 //! The phases whose plan reuse a session counts and reports. Phases order
-//! by name, as reports list them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+//! by name, as reports list them: the variants are declared in that order,
+//! so comparing them compares integers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlanPhase {
     AddressRegions,
     AddressRuns,
@@ -43,16 +44,6 @@ impl PlanPhase {
             Self::PeIcfComponents => "pe-icf-components",
             Self::ScriptExpressions => "script-expressions",
         }
-    }
-}
-impl PartialOrd for PlanPhase {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for PlanPhase {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.name().cmp(other.name())
     }
 }
 impl std::fmt::Display for PlanPhase {

@@ -29,7 +29,7 @@ pub fn extern_eh_frame_pairs(
     syms: &mut Vec<Nlist64>,
     strtab: &mut Strtab,
 ) -> Result<()> {
-    let Some(eh) = out.iter().position(|s| s.section_kind() == bald_macho_types::SectionKind::EhFrame) else {
+    let Some(eh) = out.iter().position(|s| s.is_section(bald_macho_types::SectionKind::EhFrame)) else {
         return Ok(());
     };
     let section_based_pair = |relocs: &[RelocationInfo], i: usize| {

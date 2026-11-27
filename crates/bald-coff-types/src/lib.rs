@@ -365,7 +365,12 @@ impl SyntheticObject {
     }
 
     /// The synthetic object an input name stands for, if any.
+    #[inline]
     pub fn of(name: &str) -> Option<Self> {
+        // Every input file is asked: reject real files' names on one byte.
+        if !name.starts_with('<') {
+            return None;
+        }
         Some(match name {
             "<command line>" => Self::CommandLine,
             "<defsym>" => Self::Defsym,
@@ -386,6 +391,7 @@ impl SyntheticObject {
 
     /// The objects made from options rather than code: GNU ld neither
     /// reads directives in them nor lets them lead a link's inputs.
+    #[inline]
     pub fn from_options(name: &str) -> bool {
         matches!(Self::of(name), Some(Self::CommandLine | Self::StdcallFixup | Self::AutoImport))
     }
@@ -395,22 +401,27 @@ impl SyntheticObject {
 /// (`.pdata$x`) belongs to its base's family.
 pub mod section_family {
     /// Exception directory entries: `.pdata`, `.pdata$*` and `.pdata.*`.
+    #[inline]
     pub fn is_pdata(name: &[u8]) -> bool {
         name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
     }
     /// Thread-local data: `.tls` and `.tls$*`.
+    #[inline]
     pub fn is_tls(name: &[u8]) -> bool {
         name == b".tls" || name.starts_with(b".tls$")
     }
     /// The C runtime's initializer and terminator tables: `.CRT$X*`.
+    #[inline]
     pub fn is_crt_table(name: &[u8]) -> bool {
         name.starts_with(b".CRT$X")
     }
     /// DWARF: `.debug_*`.
+    #[inline]
     pub fn is_dwarf(name: &[u8]) -> bool {
         name.starts_with(b".debug_")
     }
     /// CodeView: `.debug$*`.
+    #[inline]
     pub fn is_codeview(name: &[u8]) -> bool {
         name.starts_with(b".debug$")
     }

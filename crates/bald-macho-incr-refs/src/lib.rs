@@ -38,10 +38,8 @@ pub fn displaced(
             if section.relocs.is_empty() || !keep(oi, si) {
                 continue;
             }
-            let metadata = matches!(
-                section.section_kind(),
-                bald_macho_types::SectionKind::EhFrame | bald_macho_types::SectionKind::CompactUnwind
-            );
+            let metadata = section.is_section(bald_macho_types::SectionKind::EhFrame)
+                || section.is_section(bald_macho_types::SectionKind::CompactUnwind);
             let bytes = object.section_bytes(section);
             for entry in paired_relocations(&section.relocs, object.cputype) {
                 let (r, addend) = (entry.reloc, entry.addend());

@@ -22,7 +22,7 @@ fn word(out: &mut Vec<u8>, value: u32) {
 
 pub(super) fn merge(objects: &[MachoObject<'_>], place: &MachoPlacements, out: &mut [OutSect]) -> Result<()> {
     for (output_index, output) in out.iter_mut().enumerate() {
-        if output.segment() != bald_macho_types::Segment::Dwarf || !output.sectname.starts_with("__apple_") {
+        if !output.in_segment(bald_macho_types::Segment::Dwarf) || !output.sectname.starts_with("__apple_") {
             continue;
         }
         let mut names: Names = BTreeMap::new();
@@ -62,7 +62,7 @@ pub(super) fn merge(objects: &[MachoObject<'_>], place: &MachoPlacements, out: &
                 let strings = object
                     .sections
                     .iter()
-                    .find(|s| s.segment() == bald_macho_types::Segment::Dwarf && s.sectname == "__debug_str")
+                    .find(|s| s.in_segment(bald_macho_types::Segment::Dwarf) && s.sectname == "__debug_str")
                     .map_or(&[][..], |s| object.section_bytes(s));
                 let info_base = base(object, oi, "__debug_info", place) + u64::from(u32_at(data_header, 0)?);
                 let string_base = base(object, oi, "__debug_str", place);

@@ -25,8 +25,7 @@ const PCREL: u8 = 0x10;
 /// holds it.
 pub fn explicit_frame_pointers(objects: &mut [MachoObject]) {
     objects.par_iter_mut().for_each(|object| {
-        let Some(index) =
-            (object.sections.iter()).position(|s| s.section_kind() == bald_macho_types::SectionKind::EhFrame)
+        let Some(index) = (object.sections.iter()).position(|s| s.is_section(bald_macho_types::SectionKind::EhFrame))
         else {
             return;
         };

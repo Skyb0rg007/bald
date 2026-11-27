@@ -56,15 +56,15 @@ pub struct MachoLoh {
     pub args: [u64; 3],
 }
 impl MachoSection {
-    /// What the section's segment name says it holds.
+    /// Whether the section is in `segment`, by its segment name.
     #[inline]
-    pub fn segment(&self) -> bald_macho_types::Segment {
-        bald_macho_types::Segment::of(&self.segname)
+    pub fn in_segment(&self, segment: bald_macho_types::Segment) -> bool {
+        segment.is(&self.segname)
     }
-    /// What the section's name says it holds.
+    /// Whether the section is a `kind` one, by its name.
     #[inline]
-    pub fn section_kind(&self) -> bald_macho_types::SectionKind {
-        bald_macho_types::SectionKind::of(&self.sectname)
+    pub fn is_section(&self, kind: bald_macho_types::SectionKind) -> bool {
+        kind.is(&self.sectname)
     }
     /// Padding needed to preserve this atom's original alignment modulus.
     /// Input exponents have already been checked to be below 32.
@@ -84,8 +84,8 @@ impl MachoSection {
     pub fn compatible_type(&self, flags: u32) -> bool {
         let kind = flags & SECTION_TYPE;
         self.sect_type() == kind
-            || (self.segment() == bald_macho_types::Segment::Text
-                && self.section_kind() == bald_macho_types::SectionKind::EhFrame
+            || (self.in_segment(bald_macho_types::Segment::Text)
+                && self.is_section(bald_macho_types::SectionKind::EhFrame)
                 && matches!(self.sect_type(), 0 | 0xb)
                 && matches!(kind, 0 | 0xb))
     }

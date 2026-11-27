@@ -315,7 +315,7 @@ fn got_target(
         return None;
     }
     let (got_field, section) = output_location(out.len(), out_secs, got_address, 8)?;
-    if section.section_kind() != bald_macho_types::SectionKind::Got {
+    if !section.is_section(bald_macho_types::SectionKind::Got) {
         return None;
     }
     let target = read_field(out, got_field, 8);

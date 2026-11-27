@@ -13,7 +13,7 @@ fn base(object: &MachoObject<'_>, oi: usize, name: &str, place: &MachoPlacements
     object
         .sections
         .iter()
-        .position(|s| s.segment() == bald_macho_types::Segment::Dwarf && s.sectname == name)
+        .position(|s| s.in_segment(bald_macho_types::Segment::Dwarf) && s.sectname == name)
         .and_then(|si| place.get(AtomId::from_indices_unchecked(oi, si)))
         .map_or(0, |p| p.offset)
 }
@@ -76,9 +76,9 @@ pub fn rebase(objects: &[MachoObject<'_>], place: &MachoPlacements, out: &mut [O
         let abbrev = object
             .sections
             .iter()
-            .find(|s| s.segment() == bald_macho_types::Segment::Dwarf && s.sectname == "__debug_abbrev");
+            .find(|s| s.in_segment(bald_macho_types::Segment::Dwarf) && s.sectname == "__debug_abbrev");
         for (si, section) in object.sections.iter().enumerate() {
-            if section.segment() != bald_macho_types::Segment::Dwarf {
+            if !section.in_segment(bald_macho_types::Segment::Dwarf) {
                 continue;
             }
             if matches!(section.sectname.as_str(), "__debug_info" | "__debug_types") {
