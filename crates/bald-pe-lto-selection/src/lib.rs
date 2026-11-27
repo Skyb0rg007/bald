@@ -18,7 +18,7 @@ pub struct Selection {
     /// Duplicate COMDATs keep their first copy under FORCE:MULTIPLE.
     pub force_multiple: bool,
     pub duplicate_weak: bool,
-    pub duplicates: Vec<String>,
+    pub duplicates: Vec<bald_pe_warning::Warning>,
     pub directives: Vec<u8>,
 }
 impl Selection {

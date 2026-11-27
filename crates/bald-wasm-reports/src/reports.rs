@@ -217,7 +217,7 @@ pub fn synthetic_garbage_collection<'a>(
     call_ctors: bool,
     stubbed: &std::collections::HashSet<&str>,
     provided: impl Fn(&str) -> bool,
-    collected_tls: &[&'a str],
+    collected_tls: &bald_wasm_options::CollectedTls,
 ) {
     if !opts.print_gc || !opts.gc || opts.relocatable() {
         return;
@@ -232,9 +232,9 @@ pub fn synthetic_garbage_collection<'a>(
     if !call_ctors {
         collected.push("__wasm_call_ctors");
     }
-    let (tls_function, tls_globals) =
-        collected_tls.split_at(usize::from(collected_tls.first() == Some(&"__wasm_init_tls")));
-    collected.extend(tls_function);
+    if collected_tls.init_tls {
+        collected.push("__wasm_init_tls");
+    }
     if !opts.pic() {
         // As in wasm-ld, a strong reference anywhere makes the symbol
         // strong, and it then has no weak stub to collect.
@@ -250,7 +250,7 @@ pub fn synthetic_garbage_collection<'a>(
             collected.push(opts.stack_pointer_name());
         }
     }
-    collected.extend(tls_globals);
+    collected.extend(collected_tls.globals.iter().map(|global| global.name()));
     if !opts.multithreaded() && !provided("__tls_base") && undefined().any(|s| s.kind == 2 && s.name == "__tls_base") {
         collected.push("__tls_base");
     }

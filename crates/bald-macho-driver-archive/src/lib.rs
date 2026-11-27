@@ -154,23 +154,24 @@ pub fn extract_archive_members_cached<'link>(
         // The key covers the whole closure input, so it is built only for a
         // session that can retain the result, and hashes its integers
         // directly rather than formatting them as JSON.
-        let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives").map(|session| {
-            let mut key = bald_relink_reuse::Key::default();
-            key.bytes(b"macho-archive-closure");
-            key.bytes(&serde_json::to_vec(&read_order).unwrap());
-            key.bytes_chunked(&names, |name| name.bytes);
-            key.hashed(&definers);
-            key.hashed(&object_ids);
-            key.hashed(&roots);
-            for summary in member_ids.iter().flatten() {
-                key.hashed(&summary.defined);
-                key.hashed(&summary.undefined);
-            }
-            (session, key.finish())
-        });
+        let session = bald_relink_reuse::Session::open_derived(cache, bald_relink_reuse::ReuseStore::MachoArchives)
+            .map(|session| {
+                let mut key = bald_relink_reuse::Key::default();
+                key.bytes(b"macho-archive-closure");
+                key.bytes(&serde_json::to_vec(&read_order).unwrap());
+                key.bytes_chunked(&names, |name| name.bytes);
+                key.hashed(&definers);
+                key.hashed(&object_ids);
+                key.hashed(&roots);
+                for summary in member_ids.iter().flatten() {
+                    key.hashed(&summary.defined);
+                    key.hashed(&summary.undefined);
+                }
+                (session, key.finish())
+            });
         type Retained = (Vec<usize>, Vec<(usize, usize)>);
         let retained = session.as_ref().and_then(|&(ref session, key)| {
-            let bytes = session.probe_plan("archive-closure", key)?;
+            let bytes = session.probe_plan(bald_relink_reuse::PlanPhase::ArchiveClosure, key)?;
             let (pulled, causes): Retained = serde_json::from_slice(&bytes).ok()?;
             let offset = if read_order.is_some() { eager } else { 0 };
             if pulled.iter().any(|&id| id >= members.len() + offset)
@@ -179,7 +180,7 @@ pub fn extract_archive_members_cached<'link>(
             {
                 return None;
             }
-            session.accept_plan("archive-closure", key, bytes);
+            session.accept_plan(bald_relink_reuse::PlanPhase::ArchiveClosure, key, bytes);
             Some((pulled, causes))
         });
         let (pulled, causes) = if let Some(retained) = retained {
@@ -378,7 +379,7 @@ fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
     has_objc_class(object)
         || object.sections.iter().any(|section| {
             matches!(section.sectname.as_str(), "__objc_classlist" | "__objc_catlist")
-                || (section.segname == "__TEXT" && section.sectname.starts_with("__swift"))
+                || (section.segment() == bald_macho_types::Segment::Text && section.sectname.starts_with("__swift"))
         })
 }
 

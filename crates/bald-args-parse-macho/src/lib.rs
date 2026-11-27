@@ -63,10 +63,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         // universal inputs.
         "-arch" => {
             let arch = next(arg)?;
-            if !matches!(arch, "arm64" | "arm64e" | "x86_64" | "x86_64h") {
+            let Some(arch) = bald_args_macho::TargetArch::parse(arch) else {
                 bail!("missing or unsupported -arch {arch}");
-            }
-            state.macho.arch = Some(arch.to_string());
+            };
+            state.macho.arch = Some(arch);
             state.macho.ld64_syntax = true;
         }
         "-platform_version" => {

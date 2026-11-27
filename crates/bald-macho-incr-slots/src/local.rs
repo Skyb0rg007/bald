@@ -75,8 +75,11 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
             let (slot, local_new) = match old.get_mut(&owner).and_then(|slots| slots.pop()) {
                 Some(slot) => (slot, false),
                 None => {
-                    let out =
-                        mini.out_secs.iter().position(|out| out.sectname == "__got").ok_or("the image has no __got")?;
+                    let out = mini
+                        .out_secs
+                        .iter()
+                        .position(|out| out.section_kind() == bald_macho_types::SectionKind::Got)
+                        .ok_or("the image has no __got")?;
                     (take(mini, out, 8)?, true)
                 }
             };

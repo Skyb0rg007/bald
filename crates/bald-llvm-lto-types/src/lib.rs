@@ -86,7 +86,7 @@ pub struct Profiles {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SaveTemps {
     pub output: PathBuf,
-    pub stages: Vec<String>,
+    pub stages: Vec<bald_lto_control::SaveTempsStage>,
 }
 
 impl Tuning {

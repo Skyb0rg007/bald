@@ -28,7 +28,7 @@ impl Plan {
         {
             return None;
         }
-        let session = Session::open_derived(cache, "elf-archives")?;
+        let session = Session::open_derived(cache, bald_relink_reuse::ReuseStore::ElfArchives)?;
         let mut key = Key::default();
         key.bytes(b"elf-archive-closure");
         key.word(args_identity(cache)?.args_hash());
@@ -61,10 +61,10 @@ impl Plan {
         Some(Self { session, key: key.finish() })
     }
     pub fn load<'link>(&self, storage: &'link LinkStorage, count: usize) -> Option<Selection<'link>> {
-        let bytes = self.session.probe_plan("archive-closure", self.key)?;
+        let bytes = self.session.probe_plan(bald_relink_reuse::PlanPhase::ArchiveClosure, self.key)?;
         let record::Decoded { live, order, load_order, load_at, script_undefined, script_provided, why } =
             storage.with_arena(|arena| record::decode(&bytes, count, |symbol| arena.copy_slice(symbol)))?;
-        self.session.accept_plan("archive-closure", self.key, bytes);
+        self.session.accept_plan(bald_relink_reuse::PlanPhase::ArchiveClosure, self.key, bytes);
         Some(Selection { live, order, load_order, load_at, script_undefined, script_provided, why })
     }
     pub fn finish(

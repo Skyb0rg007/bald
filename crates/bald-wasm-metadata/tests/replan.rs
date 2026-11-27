@@ -2,7 +2,7 @@ use bald_relink_reuse::{Key, Session};
 use bald_wasm_metadata::metadata::append;
 use bald_wasm_object::object::Object;
 use bald_wasm_options::Options;
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 fn session(path: &Path) -> Arc<Session> {
     bald_test_support_reuse_session::session(path, &path.with_extension("out"), "metadata-test")
@@ -19,7 +19,7 @@ fn objects() -> Vec<Object<'static>> {
     })
     .collect()
 }
-fn output(opts: &Options, objects: &[Object], active: &[bool], features: &BTreeMap<String, u8>) -> Vec<u8> {
+fn output(opts: &Options, objects: &[Object], active: &[bool], features: &BTreeSet<String>) -> Vec<u8> {
     let mut out = b"\0asm\x01\0\0\0".to_vec();
     append(&mut out, objects, active, features.clone(), opts);
     out
@@ -31,7 +31,7 @@ fn retained_metadata_matches_fresh_after_each_dependency_changes() {
     let path = temporary.path().join("cache");
     let cold = session(&path);
     let initial = objects();
-    let features: BTreeMap<_, _> = [("feature".into(), b'+')].into();
+    let features: BTreeSet<String> = ["feature".into()].into();
     let opts = Options { replan: Some(cold.clone()), ..Options::default() };
     let expected = output(&Options::default(), &initial, &[true, true], &features);
     assert_eq!(output(&opts, &initial, &[true, true], &features), expected);
@@ -57,10 +57,10 @@ fn retained_metadata_matches_fresh_after_each_dependency_changes() {
             7 => active.truncate(1),
             8 => objects[0].producers.clear(),
             9 => {
-                features.insert("feature".into(), b'-');
+                features.remove("feature");
             }
             10 => {
-                features.insert("other".into(), b'+');
+                features.insert("other".into());
             }
             11 => opts.strip_all = true,
             12 => {
@@ -81,7 +81,7 @@ fn old_debug_text_key_cannot_replay_a_stale_payload() {
     let path = temporary.path().join("cache");
     let cold = session(&path);
     let objects = objects();
-    let features: BTreeMap<String, u8> = [("feature".into(), b'+')].into();
+    let features: BTreeSet<String> = ["feature".into()].into();
     let mut key = Key::default();
     key.bytes(b"wasm-metadata");
     key.word(1);

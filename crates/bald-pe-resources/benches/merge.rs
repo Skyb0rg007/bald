@@ -41,14 +41,18 @@ fn main() {
         let path = PathBuf::from(capture);
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join(format!("{case}.obj")), output.as_deref().unwrap_or_default()).unwrap();
-        std::fs::write(path.join(format!("{case}.warnings")), warnings.join("\n")).unwrap();
+        std::fs::write(
+            path.join(format!("{case}.warnings")),
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"),
+        )
+        .unwrap();
     }
     let fingerprint = output
         .as_deref()
         .unwrap_or_default()
         .iter()
         .copied()
-        .chain(warnings.iter().flat_map(|s| s.bytes()))
+        .chain(warnings.iter().flat_map(|s| s.to_string().into_bytes()))
         .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let mut inputs: Vec<_> = (0..iterations).map(|_| parse()).collect();
     let start = Instant::now();

@@ -91,12 +91,16 @@ fn main() {
     if let Some(root) = std::env::var_os("BALD_RESOURCE_CAPTURE") {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(PathBuf::from(&root).join(format!("{case}.obj")), bytes).unwrap();
-        std::fs::write(PathBuf::from(&root).join(format!("{case}.warnings")), warnings.join("\n")).unwrap();
+        std::fs::write(
+            PathBuf::from(&root).join(format!("{case}.warnings")),
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"),
+        )
+        .unwrap();
     }
     let fingerprint = bytes
         .iter()
         .copied()
-        .chain(warnings.iter().flat_map(|s| s.bytes()))
+        .chain(warnings.iter().flat_map(|s| s.to_string().into_bytes()))
         .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let start = Instant::now();
     for _ in 0..iterations {

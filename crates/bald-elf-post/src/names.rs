@@ -27,7 +27,12 @@ pub(super) fn merge(
     let compression = if scheme == DebugCompress::None {
         bald_debug_compress::reuse::Cache::disabled()
     } else {
-        bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-debug-name-compression", args.linking.incremental)
+        bald_debug_compress::reuse::Cache::new(
+            cache.0,
+            cache.1,
+            bald_relink_reuse::ReuseStore::ElfDebugNameCompression,
+            args.linking.incremental,
+        )
     };
     let (body, flags, align) = compress(merged, scheme, format, &compression)?;
     let mut image = bald_output_debug_split::add_section(image, &[b".debug_names"], b".debug_names", &body)?;

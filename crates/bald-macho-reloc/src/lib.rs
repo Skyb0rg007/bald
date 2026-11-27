@@ -189,7 +189,7 @@ fn subtractor_span(
 ) -> Result<i128> {
     let objects = target_context.objects;
     let from_addr = reloc_target(target_context, oi, from)?;
-    let to_addr = if sec.sectname == "__eh_frame" {
+    let to_addr = if sec.section_kind() == bald_macho_types::SectionKind::EhFrame {
         own_reloc_target(target_context, oi, to)?
     } else {
         reloc_target(target_context, oi, to)?

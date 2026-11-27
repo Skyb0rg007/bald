@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-options = { path = "../bald-wasm-options" }
 bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
 bald-wasm-values = { path = "../bald-wasm-values" }
 anyhow.workspace = true

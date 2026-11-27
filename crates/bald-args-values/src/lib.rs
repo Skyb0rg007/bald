@@ -534,6 +534,30 @@ pub fn parse_deployment_version(v: &str) -> Result<u32> {
 }
 /// Validate an emulation and retain its complete ELF target identity.
 /// PE emulations use their frontend's machine selection instead.
+/// What an emulation name (`-m`, `LDEMULATION`, a driver's triple) selects.
+pub struct Emulation {
+    /// The ELF target, or `None` for a PE emulation.
+    pub target: Option<bald_elf_types::Arch>,
+    /// FreeBSD's OS ABI for its `_fbsd` emulations.
+    pub osabi: Option<u8>,
+    pub bare_metal: bool,
+    pub pe_machine: Option<u16>,
+}
+
+pub fn emulation(name: &str) -> Result<Emulation> {
+    Ok(Emulation {
+        target: check_emulation(name)?,
+        osabi: name.ends_with("_fbsd").then_some(9),
+        bare_metal: bald_args_spelling::program::bare_metal_emulation(name),
+        pe_machine: match name {
+            "i386pe" => Some(0x014c),
+            "i386pep" => Some(0x8664),
+            "arm64pe" => Some(0xaa64),
+            _ => None,
+        },
+    })
+}
+
 pub fn check_emulation(emu: &str) -> Result<Option<bald_elf_types::Arch>> {
     match emu {
         "i386pep" | "i386pe" | "arm64pe" => Ok(None),
@@ -877,18 +901,7 @@ pub fn set_error_limit(
 
 /// Validate LLD's selective LTO temporary-stage spelling.
 pub fn check_save_temps_stage(stage: &str) -> Result<()> {
-    if !matches!(
-        stage,
-        "prelink"
-            | "resolution"
-            | "preopt"
-            | "promote"
-            | "internalize"
-            | "import"
-            | "opt"
-            | "precodegen"
-            | "combinedindex"
-    ) {
+    if bald_lto_control::SaveTempsStage::of(stage).is_none() {
         return Err(msg(format!("unknown --save-temps value: {stage}")));
     }
     Ok(())

@@ -517,9 +517,7 @@ fn place(
         // with those laid out again too, the patch is made.
         let names = match bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation) {
             Ok(patched) => break (patched, bounds_unused),
-            Err(Refused::Reason(reason))
-                if reason == "changed GNU properties need a full link" && !parsed.properties_verified =>
-            {
+            Err(Refused::GnuProperties) if !parsed.properties_verified => {
                 bald_elf_replace_properties::verify(
                     &mut parsed,
                     &changed,
@@ -535,6 +533,7 @@ fn place(
                 continue;
             }
             Err(Refused::Reason(reason)) => return Err(reason),
+            Err(Refused::GnuProperties) => return Err(bald_elf_replace_image::GNU_PROPERTIES.into()),
             Err(Refused::Retry) => continue,
             Err(Refused::Moves(_)) if round == 3 => return Err("moved data keeps reaching more objects".into()),
             // The entry and the initializers are where the image's headers

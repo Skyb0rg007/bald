@@ -204,9 +204,10 @@ pub(crate) fn modules(dbi: &[u8]) -> Result<Vec<(String, u16)>> {
 /// or the stream-less `<dll>` before it.
 fn is_import(modules: &[(String, u16)], i: usize) -> bool {
     let (name, stream) = &modules[i];
-    name.starts_with("Import:")
+    use bald_pdb_linker::ModuleKind;
+    matches!(ModuleKind::of(name), ModuleKind::Import(_))
         || (*stream == u16::MAX
-            && modules.get(i + 1).is_some_and(|next| next.0.strip_prefix("Import:") == Some(name.as_str())))
+            && modules.get(i + 1).is_some_and(|next| ModuleKind::of(&next.0) == ModuleKind::Import(name.as_str())))
 }
 
 /// The DBI indices of the object modules: all but import thunks' and a

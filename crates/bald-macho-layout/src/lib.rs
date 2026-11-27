@@ -111,7 +111,7 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
         }
         // Explicit placement overrides automatic DATA_CONST classification.
         if !routed
-            && sec.segname != "__TEXT"
+            && sec.segment() != bald_macho_types::Segment::Text
             && bald_macho_section_renames::const_data(
                 opts.header.data_const,
                 opts.header.data_const_default,
@@ -211,7 +211,7 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
     // __TEXT begins at the image base with the header and load commands at
     // its front, so the commands are sized first to know where code starts.
     let text_out: Vec<OutputSectionId> =
-        order.iter().copied().filter(|&i| out_secs[i.index()].segname == "__TEXT").collect();
+        order.iter().copied().filter(|&i| out_secs[i.index()].segment() == bald_macho_types::Segment::Text).collect();
     // Everything that is not __TEXT, grouped into the segments it will be
     // emitted as, in address order.
     //

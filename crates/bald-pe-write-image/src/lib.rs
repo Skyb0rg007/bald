@@ -195,11 +195,11 @@ pub fn finish(
     opts: &bald_pe_write_plan::PeOptions,
     prepared: &Prepared<'_>,
     symbols: &bald_pe_image_layout::symbols::Symbols<'_>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<bald_pe_warning::Warning>,
 ) {
     let load_config = bald_pe_security::config_definition(objects, prepared.i386, symbols);
     if opts.guard_cf && load_config.is_none() {
-        warnings.push(bald_pe_write_headers::MISSING_GUARD_CONFIG_WARNING.into());
+        warnings.push(bald_pe_warning::LoadConfig::MissingGuardConfig.into());
     }
     warnings.extend(bald_pe_security::config_warning(file, (objects, symbols), opts, prepared, load_config));
     if let Some(flags) = opts.dependent_load_flags {

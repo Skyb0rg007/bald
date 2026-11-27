@@ -104,7 +104,9 @@ fn carve_unwind_records(
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices_unchecked(object_index, section_index);
-            if section.sectname != "__compact_unwind" || dropped[object_index][section_index] {
+            if section.section_kind() != bald_macho_types::SectionKind::CompactUnwind
+                || dropped[object_index][section_index]
+            {
                 continue;
             }
             let mut removed = vec![false; (section.size / CU_RECORD) as usize];
@@ -145,7 +147,7 @@ fn restore_referenced_atoms(
             if dropped[object_index][section_index] {
                 continue;
             }
-            if section.sectname == "__eh_frame" {
+            if section.section_kind() == bald_macho_types::SectionKind::EhFrame {
                 continue; // A frame describes code; it must not resurrect a losing weak definition.
             }
             let removed = carved.get(&atom);
@@ -159,7 +161,7 @@ fn restore_referenced_atoms(
                 // Debug metadata describes the coalesced definition; it must
                 // not resurrect its discarded weak body. Unsplittable inputs
                 // without a unique representative retain the conservative path.
-                if section.segname == "__DWARF"
+                if section.segment() == bald_macho_types::Segment::Dwarf
                     && debug_aliases.contains_key(&AtomId::from_indices_unchecked(object_index, target.index()))
                 {
                     continue;

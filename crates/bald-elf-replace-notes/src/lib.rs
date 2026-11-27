@@ -2,6 +2,35 @@
 use bald_elf_replace_elf::{Elf, u32_at};
 use rustc_hash::FxHashMap;
 
+/// Why an edit's metadata keeps it from being patched in.
+#[derive(Debug)]
+pub enum Refusal {
+    /// The edit's GNU properties do not merge into the image's; a full
+    /// property verification may still accept them.
+    GnuProperties,
+    Other(String),
+}
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Refusal::Other(reason)
+    }
+}
+impl From<&str> for Refusal {
+    fn from(reason: &str) -> Self {
+        Refusal::Other(reason.into())
+    }
+}
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::GnuProperties => GNU_PROPERTIES.into(),
+            Refusal::Other(reason) => reason,
+        }
+    }
+}
+/// What a [`Refusal::GnuProperties`] reports.
+pub const GNU_PROPERTIES: &str = "changed GNU properties need a full link";
+
 pub fn notes(object: &Elf<'_>) -> u64 {
     let loaded = |(i, section): (usize, &bald_elf_replace_elf::Section)| {
         (section.kind == bald_elf_types::SHT_NOTE && section.flags & bald_elf_types::SHF_ALLOC != 0)
@@ -60,7 +89,7 @@ pub fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]
 }
 
 /// Check an edit's process properties and executable-stack contract.
-pub fn check(output: &Elf<'_>, object: &Elf<'_>, had: Option<u64>, verified: bool) -> Result<(), String> {
+pub fn check(output: &Elf<'_>, object: &Elf<'_>, had: Option<u64>, verified: bool) -> Result<(), Refusal> {
     if !object.sections.iter().any(|s| s.flags & bald_elf_types::SHF_ALLOC != 0) {
         return Ok(());
     }
@@ -73,7 +102,7 @@ pub fn check(output: &Elf<'_>, object: &Elf<'_>, had: Option<u64>, verified: boo
         if !merges_into(&mine, &all, aarch64, had.is_none())
             && !(verified && !aarch64 && merges_into(&mine, &all, false, true))
         {
-            return Err("changed GNU properties need a full link".into());
+            return Err(Refusal::GnuProperties);
         }
     }
     let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
@@ -90,7 +119,7 @@ pub fn check(output: &Elf<'_>, object: &Elf<'_>, had: Option<u64>, verified: boo
 pub fn verify(output: &Elf<'_>, merged: &[(u32, Vec<u8>)]) -> Result<(), String> {
     let old = properties(output)?;
     if old.len() != merged.len() || merged.iter().any(|(kind, data)| old.get(kind).copied() != Some(data.as_slice())) {
-        return Err("changed GNU properties need a full link".into());
+        return Err(GNU_PROPERTIES.into());
     }
     Ok(())
 }

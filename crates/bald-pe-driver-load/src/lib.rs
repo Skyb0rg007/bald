@@ -15,10 +15,10 @@ use bald_pe_driver_extract::extract_coff_inputs;
 use bald_pe_driver_extract::{auto_import, stdcall};
 use bald_pe_driver_lto::lto;
 use bald_pe_driver_paths::inputs::{self, InputMode};
-use bald_pe_driver_paths::machine::{library_data_machine, library_file_machine};
+use bald_pe_driver_paths::machine::{library_data_machine, library_file_machine, library_file_mismatch};
 use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_default_library};
 use bald_pe_driver_types::LinkRequest;
-use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem, subsystem_id};
+use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
 use bald_pe_extract_types::{
     COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExportRoots, ExtractionCache,
     MemberRewrite,
@@ -226,10 +226,9 @@ pub fn load<'link>(
                         None => p,
                     };
                     if bald_input_probe::exists(input_context.cache_recorder(), &p) {
-                        if machine.is_some_and(|machine| {
-                            library_file_machine(&input_context.resolve(&p)).is_some_and(|found| found != machine)
-                        }) {
-                            warnings.push(format!("skipping incompatible {} when searching for -l{name}", p.display()));
+                        if machine.is_some() && library_file_mismatch(&input_context.resolve(&p), machine) {
+                            let warning = format!("skipping incompatible {} when searching for -l{name}", p.display());
+                            warnings.push(warning.into());
                             return None;
                         }
                         return Some(p);
@@ -472,14 +471,14 @@ pub fn load<'link>(
         } else {
             request.entry.to_owned()
         };
-        command_directives.push(format!("/include:{root}"));
+        command_directives.push(bald_coff::DirectiveOption::Include.spell_str(&root));
     }
     let mut whole_directives = Vec::new();
     if !request.gc_sections {
         for import in &whole_imports {
-            whole_directives.push([b"/include:__imp_".as_slice(), import.name.as_slice()].concat());
+            whole_directives.push(bald_coff::DirectiveOption::Include.spell([b"__imp_", &import.name[..]].concat()));
             if import.import_type == coff_archive::IMPORT_TYPE_CODE {
-                whole_directives.push([b"/include:".as_slice(), import.name.as_slice()].concat());
+                whole_directives.push(bald_coff::DirectiveOption::Include.spell(&import.name));
             }
         }
     }
@@ -488,9 +487,9 @@ pub fn load<'link>(
     }
     if !pe_args.delay_load.is_empty() {
         command_directives.push(if i386 {
-            "/include:___delayLoadHelper2@8".into()
+            bald_coff::DirectiveOption::Include.spell_str("___delayLoadHelper2@8")
         } else {
-            "/include:__delayLoadHelper2".into()
+            bald_coff::DirectiveOption::Include.spell_str("__delayLoadHelper2")
         });
     }
     let optional_start = command_directives.len();
@@ -506,11 +505,11 @@ pub fn load<'link>(
         if pe_args.lld_link || request.ld_lld {
             late_includes.push(name);
         } else {
-            whole_directives.push([b"/include:".as_slice(), name.as_slice()].concat());
+            whole_directives.push(bald_coff::DirectiveOption::Include.spell(&name));
         }
     }
     for name in require_defined {
-        command_directives.push(format!("/include:{name}"));
+        command_directives.push(bald_coff::DirectiveOption::Include.spell_str(&name));
     }
     bald_pe_command_symbols::append_alias_directives(&mut command_directives, defsym_aliases, gnu);
     let source_input_count = paths.len();
@@ -542,13 +541,13 @@ pub fn load<'link>(
                     .chain(command_directives[optional_start..].iter().map(String::as_bytes))
                     .chain(whole_directives[..imported_directives].iter().map(Vec::as_slice)),
             )?;
-            paths.insert(0, "<command line>".into());
+            paths.insert(0, bald_coff_types::SyntheticObject::CommandLine.name().into());
             datas.insert(0, input_context.storage().retain(data).as_slice());
             lazy.insert(0, false);
         }
         if !defsyms.is_empty() {
             let data = bald_pe_command_symbols::absolute_object(machine, defsyms)?;
-            paths.insert(0, "<defsym>".into());
+            paths.insert(0, bald_coff_types::SyntheticObject::Defsym.name().into());
             datas.insert(0, input_context.storage().retain(data).as_slice());
             lazy.insert(0, false);
         }
@@ -663,7 +662,7 @@ pub fn load<'link>(
             defaulted_entry = false;
             continue;
         }
-        let subsystem = settings.subsystem(pe_args.subsystem.as_deref());
+        let subsystem = settings.subsystem(pe_args.subsystem);
         let lld_link_inference = msvc_entries && subsystem.is_none();
         if !i386 && objects.iter().any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386) {
             i386 = true;
@@ -686,12 +685,13 @@ pub fn load<'link>(
             // application otherwise creates an unresolved reference to main.
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
             // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
-            let gnu = subsystem.filter(|_| gnu).and_then(subsystem_id);
-            let startup = if gnu == Some(1) {
+            use bald_args_pe::Subsystem;
+            let gnu = subsystem.filter(|_| gnu);
+            let startup = if gnu == Some(Subsystem::NATIVE) {
                 "NtProcessStartup"
-            } else if gnu == Some(7) {
+            } else if gnu == Some(Subsystem::POSIX) {
                 "__PosixProcessStartup"
-            } else if gnu == Some(9) {
+            } else if gnu == Some(Subsystem::WINDOWS_CE) {
                 "WinMainCRTStartup"
             } else if is_gui_subsystem(subsystem)
                 || (lld_link_inference && infer_subsystem(dll, mains) == Some(SUBSYSTEM_GUI))
@@ -758,7 +758,7 @@ pub fn load<'link>(
                 )?
             {
                 let bytes = directives::object(objects[0].header.machine, &directives)?;
-                paths.push("<stdcall-fixup>".into());
+                paths.push(bald_coff_types::SyntheticObject::StdcallFixup.name().into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
                 extraction_cache.reset();
                 eager_entry_definitions = None;
@@ -770,7 +770,7 @@ pub fn load<'link>(
                 let machine =
                     objects.first().map(|o| o.header.machine).or(pe_args.machine).unwrap_or(IMAGE_FILE_MACHINE_AMD64);
                 let bytes = auto_import::object(machine, &aliases)?;
-                paths.push("<auto-import>".into());
+                paths.push(bald_coff_types::SyntheticObject::AutoImport.name().into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
                 extraction_cache.reset();
                 eager_entry_definitions = None;
@@ -865,13 +865,13 @@ pub fn load<'link>(
         let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
         warnings.extend(bald_pe_driver_entry::inference_warnings(
             mains,
-            settings.subsystem(pe_args.subsystem.as_deref()).and_then(subsystem_id),
+            settings.subsystem(pe_args.subsystem).map(|subsystem| subsystem.0),
             defaulted_entry,
         ));
     }
-    let subsystem = if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+    let subsystem = if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem).is_none() {
         Some(if dll { SUBSYSTEM_GUI } else { SUBSYSTEM_CONSOLE })
-    } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+    } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem).is_none() {
         if dll {
             Some(SUBSYSTEM_GUI)
         } else {
@@ -970,7 +970,7 @@ pub fn load<'link>(
         .collect::<Result<Vec<_>>>()?;
     inputs::retain_optional_definitions(input_context, &mut objects, &imports, &roots)?;
     stdcall_fixups.append_warnings(pe_args.stdcall.fixup_warnings, pe_args.lld_link, &mut warnings);
-    bald_pe_input_policy::script(request.script_targets, request.script_arch, request.script_sections, &objects)?;
+    bald_pe_input_policy::script(&request.script_machines, request.script_sections, &objects)?;
     timer.phase("pe-parse");
     Ok((
         LoadedInputs {

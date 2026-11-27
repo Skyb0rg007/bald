@@ -6,14 +6,18 @@ use bald_input_storage::LinkStorage;
 use bald_relink_reuse::Session;
 use bald_wasm_metadata::metadata::append;
 use bald_wasm_options::Options;
-use std::{collections::BTreeMap, hint::black_box, path::Path, sync::Arc, time::Instant};
+use std::{collections::BTreeSet, hint::black_box, path::Path, sync::Arc, time::Instant};
 
 fn session(path: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
     let cache =
         open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
             .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "metadata-bench").unwrap()
+    Session::open_proven(
+        CacheHandles::new(Some(&cache)).commit().read(),
+        bald_relink_reuse::ReuseStore::Scratch("metadata-bench"),
+    )
+    .unwrap()
 }
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
@@ -29,11 +33,8 @@ fn main() {
     if shape == "keep" {
         opts.keep_sections.insert("producers".into());
     }
-    let features: BTreeMap<_, _> = if shape == "empty" {
-        BTreeMap::new()
-    } else {
-        [("mutable-globals".into(), b'+'), ("sign-ext".into(), b'+')].into()
-    };
+    let features: BTreeSet<String> =
+        if shape == "empty" { BTreeSet::new() } else { ["mutable-globals".into(), "sign-ext".into()].into() };
     let mut expected = b"\0asm\x01\0\0\0".to_vec();
     append(&mut expected, &objects, &active, features.clone(), &opts);
     let temporary = tempfile::tempdir().unwrap();

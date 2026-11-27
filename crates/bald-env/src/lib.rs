@@ -236,29 +236,29 @@ fn present(var: Var, value: Option<OsString>, expected: &'static str) -> Parsed<
     }
 }
 
-/// Which of `allowed` the value of `var` is, spelled exactly.
-fn words(var: Var, allowed: &[&'static str], expected: &'static str) -> Parsed<Option<&'static str>> {
+/// What the value of `var` stands for: one of `allowed`'s words, spelled exactly.
+fn words<T: Copy>(var: Var, allowed: &[(&str, T)], expected: &'static str) -> Parsed<Option<T>> {
     words_value(var, get(var), allowed, expected)
 }
 
-fn words_value(
+fn words_value<T: Copy>(
     var: Var,
     value: Option<OsString>,
-    allowed: &[&'static str],
+    allowed: &[(&str, T)],
     expected: &'static str,
-) -> Parsed<Option<&'static str>> {
+) -> Parsed<Option<T>> {
     let Some(value) = present(var, value, expected)? else {
         return Ok(None);
     };
-    match allowed.iter().find(|&&word| value == word) {
-        Some(&word) => Ok(Some(word)),
+    match allowed.iter().find(|&&(word, _)| value == word) {
+        Some(&(_, meaning)) => Ok(Some(meaning)),
         None => refuse(var, value, expected),
     }
 }
 
 /// An on/off switch: `0` or `1`, or unset.
 fn switch(var: Var) -> Parsed<Option<bool>> {
-    Ok(words(var, &["0", "1"], "0 or 1")?.map(|word| word == "1"))
+    words(var, &[("0", false), ("1", true)], "0 or 1")
 }
 
 /// A decimal count in `range`: ASCII digits only, without a sign, spaces or
@@ -358,10 +358,7 @@ pub enum Personality {
 /// `BALD_PERSONALITY`: `gnu` or `lld`. Read while parsing arguments, so it
 /// answers for itself rather than through [`check`].
 pub fn personality() -> Result<Option<Personality>, EnvError> {
-    Ok(words(Var::Personality, &["gnu", "lld"], "gnu or lld")?.map(|word| match word {
-        "gnu" => Personality::Gnu,
-        _ => Personality::Lld,
-    }))
+    words(Var::Personality, &[("gnu", Personality::Gnu), ("lld", Personality::Lld)], "gnu or lld")
 }
 
 /// `BALD_LTO_ADAPTER`: the LLVM LTO helper's path.
@@ -464,11 +461,8 @@ pub fn replace_spacing() -> ReplaceSpacing {
 }
 
 fn replace_spacing_value() -> Parsed<ReplaceSpacing> {
-    Ok(match words(Var::InternalReplaceSpacing, &["0", "eager"], "0 or eager")? {
-        None => ReplaceSpacing::Spaced,
-        Some("eager") => ReplaceSpacing::Eager,
-        Some(_) => ReplaceSpacing::Off,
-    })
+    let allowed = [("0", ReplaceSpacing::Off), ("eager", ReplaceSpacing::Eager)];
+    Ok(words(Var::InternalReplaceSpacing, &allowed, "0 or eager")?.unwrap_or(ReplaceSpacing::Spaced))
 }
 
 /// `BALD_INTERNAL_DEFS_TRACE=1`: report where shared-library definition maps
@@ -580,19 +574,19 @@ mod tests {
 
     #[test]
     fn words_must_be_spelled_exactly() {
-        let personality = |text| words_value(Var::Personality, os(text), &["gnu", "lld"], "gnu or lld");
-        assert_eq!(personality("gnu"), Ok(Some("gnu")));
-        assert_eq!(personality("lld"), Ok(Some("lld")));
+        let personality = |text| words_value(Var::Personality, os(text), &[("gnu", 1), ("lld", 2)], "gnu or lld");
+        assert_eq!(personality("gnu"), Ok(Some(1)));
+        assert_eq!(personality("lld"), Ok(Some(2)));
         for refused in ["", "GNU", "Lld", " gnu", "gnu ", "bfd"] {
             assert!(personality(refused).is_err(), "{refused:?}");
         }
-        let large_pages = |text| words_value(Var::LargePages, os(text), &["0", "1"], "0 or 1");
-        assert_eq!(large_pages("0"), Ok(Some("0")));
-        assert_eq!(large_pages("1"), Ok(Some("1")));
+        let large_pages = |text| words_value(Var::LargePages, os(text), &[("0", false), ("1", true)], "0 or 1");
+        assert_eq!(large_pages("0"), Ok(Some(false)));
+        assert_eq!(large_pages("1"), Ok(Some(true)));
         for refused in ["", "off", "00", "true", "2"] {
             assert!(large_pages(refused).is_err(), "{refused:?}");
         }
-        assert_eq!(words_value(Var::LargePages, None, &["0", "1"], "0 or 1"), Ok(None));
+        assert_eq!(words_value(Var::LargePages, None, &[("0", false), ("1", true)], "0 or 1"), Ok(None));
     }
 
     #[cfg(unix)]

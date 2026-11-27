@@ -29,8 +29,14 @@ impl ImageLayout {
 }
 /// Normal output order ends in DWARF. Explicit section layouts retain their order.
 pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]) -> Option<usize> {
-    let first = prepared.order.iter().position(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_"))?;
-    if !prepared.order[first..].iter().all(|id| prepared.outsecs[id.index()].name.starts_with(b".debug_")) {
+    let first = prepared
+        .order
+        .iter()
+        .position(|id| bald_coff_types::section_family::is_dwarf(&prepared.outsecs[id.index()].name))?;
+    if !prepared.order[first..]
+        .iter()
+        .all(|id| bald_coff_types::section_family::is_dwarf(&prepared.outsecs[id.index()].name))
+    {
         return None;
     }
     // An explicit /MERGE can put loaded data in a debug-named section. Keep that user-directed geometry; it is not a deferred DWARF tail.
@@ -39,7 +45,7 @@ pub fn debug_tail(prepared: &Prepared<'_>, objects: &[bald_coff::CoffObject<'_>]
             if !place.dropped
                 && !place.folded
                 && !object.is_kept_dwarf(si)
-                && prepared.outsecs[place.out.index()].name.starts_with(b".debug_")
+                && bald_coff_types::section_family::is_dwarf(&prepared.outsecs[place.out.index()].name)
             {
                 return None;
             }
@@ -327,7 +333,7 @@ pub fn append_base_relocations(
 pub fn fallback_entry(
     prepared: &Prepared<'_>,
     opts: &bald_pe_write_plan::PeOptions,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<bald_pe_warning::Warning>,
 ) -> Result<u64> {
     let Some(warn) = opts.entry_fallback else {
         bail!("undefined entry symbol `{}`", opts.entry);
@@ -339,12 +345,15 @@ pub fn fallback_entry(
     let rva = text.map_or(0, |section| section.rva);
     if warn {
         let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
-        warnings.push(format!(
-            "cannot find entry symbol {}; defaulting to {:0width$x}",
-            opts.entry,
-            opts.image_base + rva,
-            width = if i386 { 8 } else { 16 }
-        ));
+        warnings.push(
+            format!(
+                "cannot find entry symbol {}; defaulting to {:0width$x}",
+                opts.entry,
+                opts.image_base + rva,
+                width = if i386 { 8 } else { 16 }
+            )
+            .into(),
+        );
     }
     Ok(rva)
 }

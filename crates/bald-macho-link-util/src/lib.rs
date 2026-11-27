@@ -40,7 +40,7 @@ fn data_segment(
 fn fixup_section_addr(out_sections: &[OutSec], placements: &MachoPlacements, oi: usize, si: usize) -> Option<u64> {
     let pl = placements.get(AtomId::from_indices_unchecked(oi, si))?;
     let out = &out_sections[pl.out_sec.index()];
-    if out.zerofill || matches!(out.segname.as_str(), "__DWARF" | "__LLVM") {
+    if out.zerofill || matches!(out.segment(), bald_macho_types::Segment::Dwarf | bald_macho_types::Segment::Llvm) {
         return None;
     }
     Some(out.addr + pl.offset)

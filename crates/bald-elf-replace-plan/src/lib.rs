@@ -216,7 +216,7 @@ pub fn plan(
     objects: &[(&Object<'_>, &Old)],
     areas: &mut Areas,
     options: &Options,
-) -> Result<Plan, String> {
+) -> Result<Plan, bald_elf_replace_image::MetadataRefusal> {
     // Patches recognize only exact .eh_frame, unlike full links.
     for (object, old) in objects {
         if old.present.is_none() {
@@ -241,7 +241,8 @@ pub fn plan(
             return Err(format!(
                 "{} holds unwind records a patch does not read",
                 String::from_utf8_lossy(object.section_name(i))
-            ));
+            )
+            .into());
         }
     }
     let names = bald_elf_replace_copies::names_of(objects.iter().map(|(object, _)| *object));
@@ -348,7 +349,8 @@ pub fn plan(
                 return Err(format!(
                     "a removed contribution belongs to an ordered output section, {}",
                     String::from_utf8_lossy(name)
-                ));
+                )
+                .into());
             }
         }
     }
@@ -378,7 +380,7 @@ pub fn plan(
     let made: FxHashSet<&[u8]> = defines.iter().flatten().copied().collect();
     for name in pinned.keys() {
         if !made.contains(name.as_slice()) && !options.unused.contains(name) {
-            return Err(format!("a changed object no longer defines {}", String::from_utf8_lossy(name)));
+            return Err(format!("a changed object no longer defines {}", String::from_utf8_lossy(name)).into());
         }
     }
     let mut plan = Plan {

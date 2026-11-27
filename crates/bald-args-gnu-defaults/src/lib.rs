@@ -132,7 +132,8 @@ pub fn map_path(path: &Path, output: &Path) -> PathBuf {
     name.into()
 }
 
-pub fn verbose_with_bind_now(format: &str, base: u64, dirs: &[PathBuf], bind_now: bool) -> String {
+/// `--verbose`'s default script for `arch`, whose output format is `format`.
+pub fn verbose_with_bind_now(format: &str, arch: Arch, base: u64, dirs: &[PathBuf], bind_now: bool) -> String {
     let mut text = version(false);
     text.push_str("using internal linker script:\n==================================================\n");
     text.push_str(&format!("OUTPUT_FORMAT(\"{format}\")\nENTRY(_start)\n"));
@@ -140,8 +141,8 @@ pub fn verbose_with_bind_now(format: &str, base: u64, dirs: &[PathBuf], bind_now
         text.push_str(&format!("SEARCH_DIR(\"{}\");\n", dir.display()));
     }
     let mut script = include_str!("default.ld").replace("@BASE@", &format!("{base:#x}"));
-    let ppc64 = matches!(format, "elf64-powerpcle" | "elf64-powerpc");
-    if matches!(format, "elf32-littlearm" | "elf32-bigarm") {
+    let ppc64 = arch.is_ppc64();
+    if arch.is_arm() {
         // ARM's lazy PLT slots share .got with ordinary GOT entries. The
         // lazy table follows RELRO; immediate binding keeps it protected.
         // The generic script instead has a separate .got.plt output.
@@ -154,9 +155,9 @@ pub fn verbose_with_bind_now(format: &str, base: u64, dirs: &[PathBuf], bind_now
             script = script
                 .replace("*(.got .igot)", "*(.got.plt .igot.plt .got .igot)")
                 .replace("  .got.plt : { *(.got.plt .igot.plt) }", "");
-        } else if !ppc64 && !format.contains("sparc") {
-            let word = if format.starts_with("elf64") { 8 } else { 4 };
-            let reserved = if format.contains("riscv") || format.contains("loongarch") { 2 } else { 3 };
+        } else if !ppc64 && arch != Arch::Sparc64 {
+            let word = arch.word_size();
+            let reserved = if arch.is_riscv() || arch.is_loongarch() { 2 } else { 3 };
             let header = word * reserved;
             script = script.replace(
                 "DATA_SEGMENT_RELRO_END(0, .)",

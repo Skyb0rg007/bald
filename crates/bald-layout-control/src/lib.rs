@@ -50,15 +50,25 @@ pub enum OrderToken {
     /// `TEXT`, `DATA`, `RODATA`, `BSS`: the sections of that kind that no
     /// token names individually.
     Group(SectionGroup),
-    /// An output section by name, or `EHDR`/`PHDR` for the ELF and program
-    /// headers.
+    /// An output section by name.
     Section(String),
+    /// `EHDR`: the ELF header.
+    ElfHeader,
+    /// `PHDR`: the program headers.
+    ProgramHeaders,
     /// `=ADDR`: continue at this address.
     Addr(u64),
     /// `%ALIGN`: align the current address.
     Align(u64),
     /// `!SYMBOL`: define SYMBOL at the current address.
     Symbol(String),
+}
+
+impl OrderToken {
+    /// Whether the token places something: a section, a group or a header.
+    pub fn places(&self) -> bool {
+        matches!(self, Self::Section(_) | Self::Group(_) | Self::ElfHeader | Self::ProgramHeaders)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,7 +158,12 @@ impl LayoutControl {
     pub fn order_symbols(&self) -> impl Iterator<Item = &str> {
         self.section_order.iter().filter_map(|token| match token {
             OrderToken::Symbol(name) => Some(name.as_str()),
-            OrderToken::Group(_) | OrderToken::Section(_) | OrderToken::Addr(_) | OrderToken::Align(_) => None,
+            OrderToken::Group(_)
+            | OrderToken::Section(_)
+            | OrderToken::ElfHeader
+            | OrderToken::ProgramHeaders
+            | OrderToken::Addr(_)
+            | OrderToken::Align(_) => None,
         })
     }
 }
@@ -188,6 +203,10 @@ pub fn parse_section_order(arg: &str) -> Result<Vec<OrderToken>> {
         };
         let token = if let Some(group) = group {
             OrderToken::Group(group)
+        } else if tok == "EHDR" {
+            OrderToken::ElfHeader
+        } else if tok == "PHDR" {
+            OrderToken::ProgramHeaders
         } else if tok.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
             OrderToken::Section(tok.to_string())
         } else if let Some(value) = tok.strip_prefix('=').and_then(number) {
@@ -207,9 +226,9 @@ pub fn parse_section_order(arg: &str) -> Result<Vec<OrderToken>> {
     // The ELF header has to be at file offset 0, which only the first thing
     // placed can be. Mold checks this among named sections; a group placed
     // before it would move it just the same, so groups count here too.
-    let mut placed = tokens.iter().filter(|t| matches!(t, OrderToken::Section(_) | OrderToken::Group(_)));
+    let mut placed = tokens.iter().filter(|t| t.places());
     placed.next();
-    if placed.any(|t| matches!(t, OrderToken::Section(name) if name == "EHDR")) {
+    if placed.any(|t| *t == OrderToken::ElfHeader) {
         bail!("--section-order: EHDR must be the first section specifier: {arg}");
     }
     Ok(tokens)
@@ -247,8 +266,8 @@ mod tests {
             order,
             vec![
                 OrderToken::Addr(0x10000),
-                OrderToken::Section("EHDR".into()),
-                OrderToken::Section("PHDR".into()),
+                OrderToken::ElfHeader,
+                OrderToken::ProgramHeaders,
                 OrderToken::Align(4096),
                 OrderToken::Symbol("start".into()),
                 OrderToken::Group(SectionGroup::Text),

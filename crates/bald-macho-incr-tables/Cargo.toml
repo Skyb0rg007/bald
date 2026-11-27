@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-incr-data = { path = "../bald-macho-incr-data" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-incr-chain-pages = { path = "../bald-macho-incr-chain-pages" }

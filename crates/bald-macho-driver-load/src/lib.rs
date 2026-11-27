@@ -28,7 +28,7 @@ pub fn load<'link>(
         request.options.dependency_misses.lock().unwrap().clear();
     }
     let paths = resolve_input_paths(input_context, &request)?;
-    let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
+    let target = macho_target_cputype(request.options.arch, &paths);
     let target_cputype = target.0;
     let loader = request
         .options
@@ -69,7 +69,7 @@ pub fn load<'link>(
     state.hidden_archives = hidden_archives(input_context, &request)?;
     let explicit_dylibs = state.dylibs.len();
     let mut foreign_objects = Vec::new();
-    let arch = request.options.arch.as_deref();
+    let arch = request.options.arch;
     drop_foreign_objects(&mut state.objects, arch, target_cputype, &mut foreign_objects);
 
     let mut missing_autolinks =
@@ -298,7 +298,7 @@ fn dylib_first_exporters<'link>(
             inputs,
             objects: &[],
             target_cputype,
-            target_subtype: macho_target_cputype(options.arch.as_deref(), &[])
+            target_subtype: macho_target_cputype(options.arch, &[])
                 .1
                 .or_else(|| state.objects.first().map(|object| object.cpusubtype)),
             platform: options.platform_version.0,
@@ -342,7 +342,7 @@ fn dylib_first_exporters<'link>(
 /// reported undefined.
 fn drop_foreign_objects(
     objects: &mut Vec<macho_input::MachoObject<'_>>,
-    arch: Option<&str>,
+    arch: Option<bald_args_macho::TargetArch>,
     target_cputype: i32,
     dropped: &mut Vec<String>,
 ) {

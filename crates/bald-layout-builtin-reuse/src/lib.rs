@@ -156,10 +156,10 @@ fn reborrow<'b, 'opts>(input: &'b mut BuiltinLayout<'_, 'opts>) -> BuiltinLayout
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
     let key = session.map(|_| proof(&input));
     if let Some((session, key)) = session.zip(key)
-        && let Some(bytes) = session.probe_plan("layout", key)
+        && let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::Layout, key)
         && restore(&bytes, &mut input).is_some()
     {
-        session.accept_plan("layout", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::Layout, key, bytes);
         return Ok(());
     }
     // Reborrow all destinations so the successful plan can be retained.

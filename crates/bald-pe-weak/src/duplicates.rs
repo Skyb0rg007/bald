@@ -1,5 +1,6 @@
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, SymbolId};
+use bald_pe_warning::Warning;
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -7,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// (outside its MinGW mode): a name two objects give weak definitions
 /// (weak externals) with different fallbacks, and no strong definition, is
 /// a duplicate symbol, as GCC's `.weak.<name>.<other>` fallbacks make it.
-pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bool + Sync) -> Vec<String> {
+pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bool + Sync) -> Vec<Warning> {
     #[derive(PartialEq)]
     enum Target<'a> {
         External(&'a [u8]),
@@ -66,11 +67,12 @@ pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bo
             let name = object.symbol_name(symbol);
             match first.get(name) {
                 None => _ = first.insert(name, target),
-                Some(previous) if *previous != target && !strong.contains(name) => duplicates.push(format!(
-                    "duplicate symbol: {}\n>>> defined at {}",
-                    String::from_utf8_lossy(name),
-                    object.name
-                )),
+                Some(previous) if *previous != target && !strong.contains(name) => {
+                    duplicates.push(Warning::DuplicateWeak {
+                        symbol: String::from_utf8_lossy(name).into_owned(),
+                        file: object.name.to_string(),
+                    })
+                }
                 Some(_) => {}
             }
         }

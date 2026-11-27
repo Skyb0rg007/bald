@@ -26,4 +26,5 @@ name = "merge"
 harness = false
 
 [dev-dependencies]
+bald-pe-warning = { path = "../bald-pe-warning" }
 bald-test-support-pe-sections = { path = "../bald-test-support-pe-sections" }

@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-replace-refused = { path = "../bald-elf-replace-refused" }
 bald-elf-replace-quiet = { path = "../bald-elf-replace-quiet" }
 bald-input-name = { path = "../bald-input-name" }
 bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }

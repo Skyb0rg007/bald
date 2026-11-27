@@ -52,15 +52,22 @@ pub fn infer_subsystem(dll: bool, [main, wmain, win_main, w_win_main]: [bool; 4]
     }
 }
 /// Ambiguities reported once, after CRT entry and subsystem inference settle.
-pub fn inference_warnings(mains: [bool; 4], subsystem: Option<u16>, default_entry: bool) -> Vec<String> {
+pub fn inference_warnings(
+    mains: [bool; 4],
+    subsystem: Option<u16>,
+    default_entry: bool,
+) -> Vec<bald_pe_warning::Warning> {
     let [main, wmain, win_main, w_win_main] = mains;
     let mut warnings = Vec::new();
     if subsystem.is_none() && (main || wmain) && (win_main || w_win_main) {
-        warnings.push(format!(
-            "found {} and {}; defaulting to /subsystem:console",
-            if main { "main" } else { "wmain" },
-            if win_main { "WinMain" } else { "wWinMain" }
-        ));
+        warnings.push(
+            format!(
+                "found {} and {}; defaulting to /subsystem:console",
+                if main { "main" } else { "wmain" },
+                if win_main { "WinMain" } else { "wWinMain" }
+            )
+            .into(),
+        );
     }
     if default_entry {
         let pair = match subsystem.or_else(|| infer_subsystem(false, mains)) {
@@ -69,7 +76,7 @@ pub fn inference_warnings(mains: [bool; 4], subsystem: Option<u16>, default_entr
             _ => None,
         };
         if let Some((wide, narrow)) = pair {
-            warnings.push(format!("found both {wide} and {narrow}; using latter"));
+            warnings.push(format!("found both {wide} and {narrow}; using latter").into());
         }
     }
     warnings

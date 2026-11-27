@@ -1,13 +1,13 @@
 use crate::object::Object;
 use bald_wasm_binary::binary::{name, section, uint, uint_len};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn append(
     output: &mut Vec<u8>,
     objects: &[Object],
     active: &[bool],
-    features: BTreeMap<String, u8>,
+    features: BTreeSet<String>,
     opts: &crate::Options,
 ) {
     let mut p = vec![];
@@ -49,8 +49,8 @@ pub fn append(
         p.clear();
         name(&mut p, "target_features");
         uint(&mut p, features.len() as u32);
-        for (feature, prefix) in features {
-            p.push(prefix);
+        for feature in features {
+            p.push(b'+');
             name(&mut p, &feature);
         }
         section(output, 0, &p);

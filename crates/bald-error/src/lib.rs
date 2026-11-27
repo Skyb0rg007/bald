@@ -50,6 +50,14 @@ impl Diagnostic {
         Self { kind, offset: None, message: message.into(), source: None }
     }
 
+    /// A diagnostic whose message is `cause`'s, retained so callers can
+    /// recognize it with [`Error::caused_by`] rather than by its wording.
+    #[cold]
+    pub fn from_cause(kind: ErrorKind, cause: impl std::error::Error + Send + Sync + 'static) -> Self {
+        let message = cause.to_string();
+        Self { kind, offset: None, message, source: Some(anyhow::Error::new(cause)) }
+    }
+
     pub fn at(kind: ErrorKind, offset: usize, message: impl Into<String>) -> Self {
         Self { kind, offset: Some(offset), message: message.into(), source: None }
     }
@@ -197,6 +205,12 @@ impl Error {
     #[inline]
     pub fn kind(&self) -> ErrorKind {
         category_in(&self.0).expect("crate::Error must contain a category")
+    }
+
+    /// Whether a typed `E` is anywhere in this error's chain.
+    #[cold]
+    pub fn caused_by<E: std::error::Error + 'static>(&self) -> bool {
+        self.0.chain().any(|cause| cause.is::<E>())
     }
 
     /// Recover the implementation context chain.

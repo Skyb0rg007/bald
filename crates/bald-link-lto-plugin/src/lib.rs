@@ -12,6 +12,7 @@ use bald_input_scan::is_slim_lto;
 use bald_input_types::RawInput;
 use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
 use bald_lto_abi::{LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL, OnloadFailed};
+use bald_lto_control::{Control, ControlKind as Kind};
 use bald_lto_index::host::Host;
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
@@ -58,7 +59,7 @@ pub struct PluginSetup<'link> {
 /// Assembly-only links stop before the native linker even when no IR survived
 /// archive selection. This path never registers a compiler exit callback.
 pub fn finish_empty_assembly(arguments: &[String]) -> Result<()> {
-    if arguments.iter().any(|option| option == "bald-lld-emit-asm") {
+    if arguments.iter().any(|option| Control::is(option, &[Kind::EmitAsm])) {
         anyhow::ensure!(
             !bald_execution::embedded(),
             "LTO assembly output requires LinkOptions::with_isolated_linker for embedded linking"
@@ -110,7 +111,7 @@ fn load_plugin<'link>(
                 RawInput::Lto(unit) => Some(unit.data),
                 RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             });
-            let minimum = config.arguments.iter().any(|option| option.starts_with("bald-unified-lto=")).then_some(20);
+            let minimum = config.arguments.iter().any(|option| Control::is(option, &[Kind::UnifiedLto])).then_some(20);
             default_llvm_plugin(bitcode, input_context.verbose(), minimum)
         } else {
             Ok(default_plugin())
@@ -131,7 +132,7 @@ fn load_plugin<'link>(
         .file_name()
         .and_then(|file| file.to_str())
         .is_some_and(|file| file.contains("lto_plugin"));
-    let mut options: Vec<_> = config.arguments.iter().filter(|s| !s.starts_with("bald-save-temps=")).cloned().collect();
+    let mut options = Control::without(&config.arguments, &[Kind::SaveTemps]);
     let mut resolution_file = None;
     let mut gcc_wrapper = None;
     if gcc {
@@ -180,7 +181,7 @@ fn load_plugin<'link>(
         options.extend([
             "-function-sections".to_owned(),
             "-data-sections".to_owned(),
-            "bald-lld-section-policy".to_owned(),
+            Control::SectionPolicy.to_string(),
         ]);
     }
     if config.lld
@@ -204,13 +205,13 @@ fn load_plugin<'link>(
             if bald_llvm_irsymtab::bitstream::is_thin(unit.data).is_ok_and(|thin| thin))
         })
     {
-        options.push("bald-lld-emit-llvm".to_owned());
+        options.push(Control::EmitLlvm.to_string());
     }
     let output = direct_assembly_output(&mut options, raw, config.output, config.save_temps);
     let mut index = if !gcc {
         bald_lto_index::Plan::take(&plugin_path, &mut options, config.output, config.kind.plugin_type(), wrap)
     } else {
-        options.retain(|s| !s.starts_with("bald-thinlto-"));
+        options.retain(|s| !Control::is(s, &[Kind::EmitIndexFiles, Kind::NativePrefix]));
         None
     };
     let assembly_output = index.as_mut().map(|plan| plan.prepare_assembly()).transpose()?.flatten();

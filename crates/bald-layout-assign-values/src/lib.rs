@@ -296,12 +296,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 base.map_or(0, |address| address.wrapping_add(0x8000))
             }
             b"_DYNAMIC" => self.bounds(b".dynamic", false).0,
-            b"__init_array_start" => self.init_array_bounds(b".init_array").0,
-            b"__init_array_end" => self.init_array_bounds(b".init_array").1,
-            b"__fini_array_start" => self.init_array_bounds(b".fini_array").0,
-            b"__fini_array_end" => self.init_array_bounds(b".fini_array").1,
-            b"__preinit_array_start" => self.init_array_bounds(b".preinit_array").0,
-            b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
+            name if let Some((array, end)) = bald_elf_types::array_bound(name) => {
+                let (start, stop) = self.init_array_bounds(array);
+                if end { stop } else { start }
+            }
             b"__exidx_start" => self.bounds(b".ARM.exidx", false).0,
             b"__exidx_end" => self.bounds(b".ARM.exidx", false).1,
             b"__rela_iplt_start" | b"__rel_iplt_start" | b"__rela_iplt_end" | b"__rel_iplt_end"

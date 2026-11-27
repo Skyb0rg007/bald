@@ -8,7 +8,14 @@ use bald_pe_incr_state::state::name_key;
 use bald_relink_reuse::Key;
 #[inline]
 pub fn semantic(name: &str) -> bool {
-    !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
+    !matches!(
+        bald_coff_types::SyntheticObject::of(name),
+        Some(
+            bald_coff_types::SyntheticObject::AutoImport
+                | bald_coff_types::SyntheticObject::Incremental
+                | bald_coff_types::SyntheticObject::Removed
+        )
+    )
 }
 
 pub struct Namespace {
@@ -17,7 +24,7 @@ pub struct Namespace {
     pub guard: [u8; 16],
 }
 fn eligible(object: &CoffObject<'_>) -> Option<()> {
-    let command_line = object.name == "<command line>";
+    let command_line = bald_coff_types::SyntheticObject::CommandLine.is(&object.name);
     if !command_line
         && object.directives().any(|(name, value)| !name.eq_ignore_ascii_case(b"aligncomm") || value.is_none())
     {
@@ -83,11 +90,11 @@ pub fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
 fn finish(object: &CoffObject<'_>, strong: Vec<u128>, common: Vec<u128>) -> Namespace {
     let mut guard = Key::with_capacity(64 + strong.len().min(1024) * 24);
     guard.bytes(b"pe-commutative-namespace");
-    guard.word(u64::from(object.name == "<command line>"));
+    guard.word(u64::from(bald_coff_types::SyntheticObject::CommandLine.is(&object.name)));
     guard.word(strong.len() as u64);
     // The command-line directive carrier keeps a fixed position. Freeze its
     // complete bytes; a loose input imitating its name cannot change policy.
-    if object.name == "<command line>" {
+    if bald_coff_types::SyntheticObject::CommandLine.is(&object.name) {
         guard.compact_bytes(&bald_pe_write_plan::coff_content_digest(object));
     }
     for key in &strong {
@@ -156,7 +163,7 @@ pub fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
 /// effects. Ordered data, TLS, directives and call-graph layout stay outside
 /// this proof; their selection must still be recomputed.
 pub fn native_order_independent(object: &CoffObject<'_>) -> bool {
-    if object.name != "<command line>"
+    if !bald_coff_types::SyntheticObject::CommandLine.is(&object.name)
         && object.directives().any(|(name, value)| !name.eq_ignore_ascii_case(b"aligncomm") || value.is_none())
     {
         return false;

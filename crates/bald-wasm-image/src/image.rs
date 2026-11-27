@@ -116,7 +116,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         let missing: Vec<_> = ["bulk-memory", "atomics"]
             .into_iter()
             .filter(|&feature| !(opts.cooperative_threading() && feature == "atomics"))
-            .filter(|feature| !features.contains_key(*feature))
+            .filter(|feature| !features.contains(*feature))
             .map(|feature| format!("'{feature}' feature must be used in order to use thread-local storage"))
             .collect();
         ensure!(missing.is_empty(), "{}", missing.join("\n"));
@@ -171,7 +171,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         .filter(|(_, import)| import.module == "env")
         .map(|(index, import)| (import.name.to_owned(), index as u64))
         .chain(
-            synthetic_global_ids.iter().map(|(name, &id)| (name.clone(), global_imports.len() as u64 + u64::from(id))),
+            (synthetic_global_ids.iter())
+                .map(|(global, &id)| (global.name().to_owned(), global_imports.len() as u64 + u64::from(id))),
         )
         .collect();
     let (memory_base, table_base) = if opts.pic() {
@@ -467,7 +468,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         base: tls_base,
         size: tls_size,
         set: set_tls_base,
-        global: global_imports.len() as u32 + synthetic_global_ids.get(opts.tls_base_name()).copied().unwrap_or(0),
+        global: global_imports.len() as u32 + synthetic_global_ids.get(&opts.tls_base()).copied().unwrap_or(0),
         got: &tls_got,
         stores: &tls_stores,
     };

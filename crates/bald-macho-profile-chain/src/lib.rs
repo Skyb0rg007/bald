@@ -4,7 +4,12 @@ use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 
 pub fn present(objects: &[MachoObject]) -> bool {
-    objects.iter().any(|o| o.sections.iter().any(|s| s.segname == "__LLVM" && s.sectname == "__cg_profile"))
+    objects.iter().any(|o| {
+        o.sections.iter().any(|s| {
+            s.segment() == bald_macho_types::Segment::Llvm
+                && s.section_kind() == bald_macho_types::SectionKind::CgProfile
+        })
+    })
 }
 
 /// Where an atom stands in the profile's call paths.
@@ -22,7 +27,9 @@ enum Atom {
 /// Forward, non-overlapping input indices also preserve profile discovery
 /// order for head-density ties. Other inputs return before changing `visit`.
 pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap: u64) -> Option<()> {
-    let mut profiles = object.sections.iter().filter(|s| s.segname == "__LLVM" && s.sectname == "__cg_profile");
+    let mut profiles = object.sections.iter().filter(|s| {
+        s.segment() == bald_macho_types::Segment::Llvm && s.section_kind() == bald_macho_types::SectionKind::CgProfile
+    });
     let profile = profiles.next()?;
     if profiles.next().is_some() {
         return None;

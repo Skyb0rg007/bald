@@ -802,12 +802,48 @@ fn relocation_start(rtype: u32, offset: usize) -> usize {
 /// anywhere. TLS markers name the instruction they sit in.
 pub fn relocation_end(rtype: u32, offset: usize) -> Option<usize> {
     let window = relocation_start(rtype, offset).checked_add(reloc_width(rtype))?;
-    let field = match rtype_name(rtype) {
-        _ if matches!(rtype, R_PPC64_TLS | R_PPC64_TLSGD | R_PPC64_TLSLD) => 0,
-        Some(name) if name.contains("16") && rtype != R_PPC64_REL16DX_HA => 2,
+    let field = match rtype {
+        R_PPC64_TLS | R_PPC64_TLSGD | R_PPC64_TLSLD => 0,
+        _ if sixteen_bit_field(rtype) => 2,
         _ => reloc_width(rtype),
     };
     Some(window.max(offset.checked_add(field)?))
+}
+
+/// The relocations, other than `R_PPC64_REL16DX_HA`, that write a 16-bit
+/// field at their offset (as opposed to [`halfword_field`], those that
+/// write nothing else).
+pub fn sixteen_bit_field(rtype: u32) -> bool {
+    const SET: [u64; 4] = {
+        #[rustfmt::skip]
+        let rtypes = [
+            R_PPC64_ADDR16, R_PPC64_ADDR16_LO, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HA, R_PPC64_GOT16, R_PPC64_GOT16_LO,
+            R_PPC64_GOT16_HI, R_PPC64_GOT16_HA, R_PPC64_PLT16_LO, R_PPC64_PLT16_HI, R_PPC64_PLT16_HA,
+            R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST, R_PPC64_ADDR16_HIGHESTA,
+            R_PPC64_TOC16, R_PPC64_TOC16_LO, R_PPC64_TOC16_HI, R_PPC64_TOC16_HA, R_PPC64_ADDR16_DS,
+            R_PPC64_ADDR16_LO_DS, R_PPC64_GOT16_DS, R_PPC64_GOT16_LO_DS, R_PPC64_PLT16_LO_DS, R_PPC64_TOC16_DS,
+            R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HA,
+            R_PPC64_DTPREL16, R_PPC64_DTPREL16_LO, R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HA, R_PPC64_GOT_TLSGD16,
+            R_PPC64_GOT_TLSGD16_LO, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSLD16,
+            R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TPREL16_DS,
+            R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_DTPREL16_DS,
+            R_PPC64_GOT_DTPREL16_LO_DS, R_PPC64_GOT_DTPREL16_HI, R_PPC64_GOT_DTPREL16_HA, R_PPC64_TPREL16_DS,
+            R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST,
+            R_PPC64_TPREL16_HIGHESTA, R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL16_HIGHER,
+            R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA, R_PPC64_ADDR16_HIGH,
+            R_PPC64_ADDR16_HIGHA, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_DTPREL16_HIGH,
+            R_PPC64_DTPREL16_HIGHA, R_PPC64_REL16, R_PPC64_REL16_LO, R_PPC64_REL16_HI, R_PPC64_REL16_HA,
+            R_PPC64_ADDR16_HIGHER34, R_PPC64_ADDR16_HIGHERA34, R_PPC64_ADDR16_HIGHEST34, R_PPC64_ADDR16_HIGHESTA34,
+        ];
+        let mut set = [0; 4];
+        let mut i = 0;
+        while i < rtypes.len() {
+            set[rtypes[i] as usize / 64] |= 1 << (rtypes[i] % 64);
+            i += 1;
+        }
+        set
+    };
+    rtype < 256 && SET[rtype as usize / 64] & 1 << (rtype % 64) != 0
 }
 
 /// The relocations that only rewrite the 16-bit field at their offset.

@@ -40,17 +40,18 @@ fn cdecl(name: &[u8], x64: bool) -> Option<Vec<u8>> {
 
 impl Fixups {
     /// Report the discovered aliases using the driver's GNU/LLD vocabulary.
-    pub fn append_warnings(&self, enabled: bool, lld_link: bool, warnings: &mut Vec<String>) {
+    pub fn append_warnings(&self, enabled: bool, lld_link: bool, warnings: &mut Vec<bald_pe_warning::Warning>) {
         if enabled && !self.made.is_empty() {
             for (name, target) in &self.made {
                 let resolving = if lld_link { "Resolving" } else { "resolving" };
-                warnings.push(format!("{resolving} {name} by linking to {target}"));
+                warnings.push(format!("{resolving} {name} by linking to {target}").into());
             }
             if !lld_link {
                 warnings.push(
                     "use --enable-stdcall-fixup to disable these warnings, \
                  --disable-stdcall-fixup to disable these fixups"
-                        .to_owned(),
+                        .to_owned()
+                        .into(),
                 );
             }
         }
@@ -139,7 +140,7 @@ impl Fixups {
         let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
         let mut directives = Vec::new();
         let roots: Vec<&[u8]> = if self.undecorated_only {
-            objects.iter().flat_map(|object| object.directive_values(b"include")).collect()
+            objects.iter().flat_map(|object| object.directive_values(bald_coff::DirectiveOption::Include)).collect()
         } else {
             Vec::new()
         };

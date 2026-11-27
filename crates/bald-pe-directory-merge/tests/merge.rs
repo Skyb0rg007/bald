@@ -1,7 +1,7 @@
 use bald_pe_write_plan::Placement;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
-use bald_test_support_pe_prepared::merge_fixture;
+use bald_test_support_pe_prepared::{MergeShape, merge_fixture};
 
 fn native_idata_object() -> Vec<u8> {
     let mut data = vec![0; 20 + 4 * 40];
@@ -37,7 +37,7 @@ fn native_merge_preserves_traditional_directory_coordinates_and_reserved_null() 
     let source = OutputSectionId::from_usize_unchecked(0);
     let target = OutputSectionId::from_usize_unchecked(2);
     for reserved in [false, true] {
-        let mut p = fixture(0, "none");
+        let mut p = fixture(0, MergeShape::None);
         p.outsecs[0].name = b".idata".to_vec();
         p.outsecs[0].align = 32;
         p.outsecs[0].size = 120;
@@ -84,13 +84,13 @@ fn native_merge_preserves_traditional_directory_coordinates_and_reserved_null() 
     }
 }
 
-fn fixture(count: usize, shape: &str) -> Prepared<'static> {
+fn fixture(count: usize, shape: MergeShape) -> Prepared<'static> {
     Prepared { demangle: true, ..merge_fixture(count, shape) }
 }
 
 type Merged = (Vec<(usize, u64, bool)>, Vec<usize>, Vec<u64>, Vec<Option<(usize, u64)>>);
 
-fn merged(shape: &str) -> Merged {
+fn merged(shape: MergeShape) -> Merged {
     let mut p = fixture(7, shape);
     bald_pe_directory_merge::apply(&mut p, &[]).unwrap();
     (
@@ -103,7 +103,7 @@ fn merged(shape: &str) -> Merged {
 
 #[test]
 fn deferred_merges_append_sources_and_move_their_placements() {
-    let (places, order, sizes, merges) = merged("single");
+    let (places, order, sizes, merges) = merged(MergeShape::Single);
     assert_eq!(
         places,
         [(0, 0, true), (1, 1, false), (2, 2, false), (3, 3, false), (2, 64, false), (1, 1, false), (2, 2, false)]
@@ -111,7 +111,7 @@ fn deferred_merges_append_sources_and_move_their_placements() {
     assert_eq!((order, sizes), (vec![2, 3, 1], vec![64, 64, 128, 64]));
     assert_eq!(merges, [Some((2, 64)), None, None, None]);
 
-    let (places, order, sizes, merges) = merged("chain");
+    let (places, order, sizes, merges) = merged(MergeShape::Chain);
     assert_eq!(
         places,
         [
@@ -127,7 +127,7 @@ fn deferred_merges_append_sources_and_move_their_placements() {
     assert_eq!((order, sizes), (vec![3], vec![64, 128, 192, 256]));
     assert_eq!(merges, [Some((1, 64)), Some((2, 64)), Some((3, 64)), None]);
 
-    let (places, order, sizes, merges) = merged("fan");
+    let (places, order, sizes, merges) = merged(MergeShape::Fan);
     assert_eq!(
         places,
         [
@@ -146,14 +146,14 @@ fn deferred_merges_append_sources_and_move_their_placements() {
 
 #[test]
 fn missing_sources_leave_placements_and_a_self_merge_is_cyclic() {
-    let (places, order, sizes, merges) = merged("missing");
+    let (places, order, sizes, merges) = merged(MergeShape::Missing);
     assert_eq!(
         places,
         [(0, 0, true), (1, 1, false), (2, 2, false), (3, 3, false), (0, 0, false), (1, 1, false), (2, 2, false)]
     );
     assert_eq!((order, sizes), (vec![2, 0, 3, 1], vec![64; 4]));
     assert_eq!(merges, [None; 4]);
-    let mut p = fixture(32, "none");
+    let mut p = fixture(32, MergeShape::None);
     p.deferred_merges = vec![(b".pdata", b".pdata")];
     let error = bald_pe_directory_merge::apply(&mut p, &[]).unwrap_err();
     assert_eq!(error.to_string(), "cyclic PE directory merge");

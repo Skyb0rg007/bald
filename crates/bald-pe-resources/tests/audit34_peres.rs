@@ -76,7 +76,7 @@ fn link(files: &[PathBuf], objects: &[(&str, &[u8])], opts: &PeArgs) -> anyhow::
     let mut warnings = Vec::new();
     let object = build(files, &mut objects, opts, 0x8664, (false, false), CacheRecorder::default(), &mut warnings)?
         .expect("a resource object");
-    Ok((object, warnings))
+    Ok((object, warnings.iter().map(ToString::to_string).collect()))
 }
 
 /// A resource object as lld-link writes one for a lone `.res` file.

@@ -176,15 +176,17 @@ pub fn retain_reachable_reusing<'a>(
                         definitions.push((
                             name,
                             if symbol.section_number == -1 {
-                                Definition::Absolute(if oi == 0 && object.name == "<defsym>" {
-                                    options
-                                        .command_absolute_values
-                                        .get(index)
-                                        .copied()
-                                        .unwrap_or(u64::from(symbol.value))
-                                } else {
-                                    u64::from(symbol.value)
-                                })
+                                Definition::Absolute(
+                                    if oi == 0 && bald_coff_types::SyntheticObject::Defsym.is(&object.name) {
+                                        options
+                                            .command_absolute_values
+                                            .get(index)
+                                            .copied()
+                                            .unwrap_or(u64::from(symbol.value))
+                                    } else {
+                                        u64::from(symbol.value)
+                                    },
+                                )
                             } else {
                                 Definition::Common
                             },
@@ -377,7 +379,8 @@ pub fn retain_reachable_reusing<'a>(
             }
         }
         let roots: Vec<_> = live.iter().flatten().copied().collect();
-        let result = bald_incremental_graph::solve(Some(session), "pe-gc-nodes", &ids, &edges, &roots);
+        let result =
+            bald_incremental_graph::solve(Some(session), bald_relink_reuse::PlanPhase::PeGcNodes, &ids, &edges, &roots);
         for (o, row) in live.iter_mut().enumerate() {
             for (s, marked) in row.iter_mut().enumerate() {
                 *marked = result.live[starts[o] + s];

@@ -100,13 +100,13 @@ pub fn existing_thunks(
             let mut index = FxHashMap::default();
             let modules = names.iter().map(|(name, _)| name.as_str()).chain(new.dlls.iter().map(|dll| dll.1.as_str()));
             for (i, name) in modules.enumerate() {
-                if name.as_bytes().get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"Import:")) {
+                if bald_pdb_linker::ModuleKind::import_dll_ignoring_case(name).is_some() {
                     index.entry(name.to_ascii_lowercase()).or_insert(i);
                 }
             }
             by_module = Some(index);
         }
-        let mut module = Some(format!("Import:{}", thunk.dll));
+        let mut module = Some(bald_pdb_linker::import_module_name(&thunk.dll));
         let index = if let Some(by_module) = &mut by_module {
             let mut key = module.take().unwrap();
             key.make_ascii_lowercase();
@@ -126,7 +126,7 @@ pub fn existing_thunks(
         } else {
             new.dlls.push((
                 thunk.dll.clone(),
-                module.unwrap_or_else(|| format!("Import:{}", thunk.dll)),
+                module.unwrap_or_else(|| bald_pdb_linker::import_module_name(&thunk.dll)),
                 thunk.library.clone(),
                 vec![thunk.thunk.clone()],
                 thunk.characteristics,
@@ -140,7 +140,9 @@ pub fn existing_thunks(
             Some(old) => old,
             None => reader.stream(stream_index)?.context("missing import module")?,
         };
-        let dll = &names[index].0["Import:".len()..];
+        let Some(dll) = bald_pdb_linker::ModuleKind::import_dll_ignoring_case(&names[index].0) else {
+            anyhow::bail!("an import thunk's module is not an import module");
+        };
         let size = u32_at(dbi, at + 36)? as usize;
         let (stream, size) = append_thunks(&old, size, edits.machine, dll, &thunks)?;
         streams.insert(stream_index, stream);

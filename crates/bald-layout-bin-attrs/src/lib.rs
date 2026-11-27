@@ -132,8 +132,22 @@ enum BaseIsa {
     Integer(IsaVersion),
     Embedded(IsaVersion),
 }
+/// A RISC-V architecture string's base register width.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Xlen {
+    Rv32,
+    Rv64,
+}
+impl Xlen {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Rv32 => "rv32",
+            Self::Rv64 => "rv64",
+        }
+    }
+}
 struct ParsedArch {
-    xlen: String,
+    xlen: Xlen,
     base: BaseIsa,
     extensions: BTreeMap<String, IsaVersion>,
 }
@@ -153,9 +167,9 @@ fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
 fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
     let arch = std::str::from_utf8(data).context("RISC-V architecture attribute is not UTF-8")?;
     let (xlen, tail) = if let Some(tail) = arch.strip_prefix("rv32") {
-        ("rv32".to_owned(), tail)
+        (Xlen::Rv32, tail)
     } else if let Some(tail) = arch.strip_prefix("rv64") {
-        ("rv64".to_owned(), tail)
+        (Xlen::Rv64, tail)
     } else {
         return Err(msg(format!("malformed RISC-V architecture attribute {arch}")));
     };
@@ -215,7 +229,11 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     let ParsedArch { xlen, base, mut extensions } = parse_arch_string(left)?;
     let ParsedArch { xlen: right_xlen, base: right_base, extensions: right_extensions } = parse_arch_string(right)?;
     if xlen != right_xlen {
-        return Err(msg(format!("cannot merge {xlen} and {right_xlen} RISC-V architecture attributes")));
+        return Err(msg(format!(
+            "cannot merge {} and {} RISC-V architecture attributes",
+            xlen.name(),
+            right_xlen.name()
+        )));
     }
     let (base, base_version) = match (base, right_base) {
         (BaseIsa::Integer(left), BaseIsa::Integer(right)) => ("i", left.max(right)),
@@ -236,13 +254,8 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
     // GNU checks each input alone, ld.lld the final string (`lld_output_arch`).
     Ok(format_arch(xlen, base, &base_version, extensions))
 }
-fn format_arch(
-    mut output: String,
-    base: &str,
-    base_version: &IsaVersion,
-    extensions: BTreeMap<String, IsaVersion>,
-) -> Vec<u8> {
-    output.push_str(&format!("{base}{}p{}", base_version.major, base_version.minor));
+fn format_arch(xlen: Xlen, base: &str, base_version: &IsaVersion, extensions: BTreeMap<String, IsaVersion>) -> Vec<u8> {
+    let mut output = format!("{}{base}{}p{}", xlen.name(), base_version.major, base_version.minor);
     // The canonical order, as GNU ld insists on reading it back: standard
     // single letters, then `z*` by their second letter's rank, then `s*`,
     // then `x*`, each class alphabetical within itself.
@@ -264,7 +277,7 @@ fn lld_output_arch(arch: &[u8]) -> Result<Vec<u8>> {
         BaseIsa::Embedded(version) => ("e", version),
     };
     all.insert(base.to_owned(), (version.major, version.minor));
-    let bits = if xlen == "rv32" { 32 } else { 64 };
+    let bits = if xlen == Xlen::Rv32 { 32 } else { 64 };
     bald_riscv_isa_implications::apply_lld_implications(bits, &mut all);
     bald_riscv_isa_implications::check_lld_dependencies(bits, &all)
         .map_err(|error| msg(format!("{}: {error}", String::from_utf8_lossy(arch))))?;

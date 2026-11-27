@@ -1,11 +1,12 @@
 //! The warnings a full PE link printed, kept beside its relink cache
 //! (`<cache>.pe-warnings`), so that a relink that does not link in full
 //! prints them again, as the full link it stands for would.
-use bald_cache_codec::{Cursor, write_blob, write_usize};
+use bald_cache_codec::{Cursor, write_usize};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_pe_warning::{GuardField, LoadConfig, Warning};
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BPEWARNS";
+const MAGIC: &[u8; 8] = b"BPEWARN2";
 
 fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".pe-warnings")
@@ -18,11 +19,11 @@ pub fn forget(cache: &Path) {
 }
 
 /// Record a full link's warnings (none is a record too).
-pub fn save(cache: &Path, warnings: &[String]) {
+pub fn save(cache: &Path, warnings: &[Warning]) {
     let mut bytes = MAGIC.to_vec();
     write_usize(&mut bytes, warnings.len());
     for warning in warnings {
-        write_blob(&mut bytes, warning.as_bytes());
+        warning.encode(&mut bytes);
     }
     let path = path(cache);
     let saved = bald_atomic_write::replace(&path, &bytes);
@@ -33,19 +34,11 @@ pub fn save(cache: &Path, warnings: &[String]) {
 
 /// The warnings the full link recorded, if it recorded them. Anything but
 /// a regular file there (a FIFO, say) reads as no record, without waiting.
-pub fn load(cache: &Path) -> Option<Vec<String>> {
+pub fn load(cache: &Path) -> Option<Vec<Warning>> {
     let bytes = bald_input_cache_io::read_regular(&path(cache)).ok()?;
     let mut cursor = Cursor::new(bytes.strip_prefix(MAGIC)?);
-    let warnings = cursor.list(8, |c| Some(String::from_utf8_lossy(c.blob()?).into_owned()))?;
+    let warnings = cursor.list(2, Warning::decode)?;
     cursor.is_done().then_some(warnings)
-}
-
-/// lld-link's LNK4217: (file, symbol, definer).
-fn local_import(warning: &str) -> Option<(&str, &str, &str)> {
-    let rest = warning.strip_suffix(") [LNK4217]")?;
-    let (file, rest) = rest.split_once(": locally defined symbol imported: ")?;
-    let (symbol, definer) = rest.split_once(" (defined in ")?;
-    Some((file, symbol, definer))
 }
 
 /// Whether an input's bytes, an object, have an external symbol, defined
@@ -68,20 +61,20 @@ fn has_symbol(name: &str, bytes: &[u8], matches: impl Fn(&[u8]) -> bool, defined
 /// give, but for LNK4217, which holds while the object still imports the
 /// symbol and its definer still defines it.
 pub(crate) fn replay<'d>(
-    recorded: &[String],
+    recorded: &[Warning],
     changed: impl IntoIterator<Item = (String, &'d [u8])>,
     removed: impl IntoIterator<Item = String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Warning>, String> {
     replay_with_weak(recorded, changed, removed, |_, _| false)
 }
 /// The caller authenticates exact private-weak diagnostic ownership. Every
 /// other warning retains the ordinary conservative replay rules.
 pub fn replay_with_weak<'d>(
-    recorded: &[String],
+    recorded: &[Warning],
     changed: impl IntoIterator<Item = (String, &'d [u8])>,
     removed: impl IntoIterator<Item = String>,
     mut weak: impl FnMut(&str, &str) -> bool,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Warning>, String> {
     let changed: Vec<(String, &[u8])> = changed.into_iter().collect();
     let changed: Vec<(&str, &[u8])> = changed.iter().map(|(n, d)| (n.as_str(), *d)).collect();
     let removed: Vec<String> = removed.into_iter().collect();
@@ -89,7 +82,7 @@ pub fn replay_with_weak<'d>(
     let mut kept = Vec::new();
     for warning in recorded {
         let names = (changed.iter().map(|c| c.0)).chain(removed.iter().copied());
-        let mut named = names.filter(|name| !name.is_empty() && warning.contains(name));
+        let mut named = names.filter(|name| !name.is_empty() && warning.mentions(name));
         let Some(first) = named.next() else {
             kept.push(warning.clone());
             continue;
@@ -102,9 +95,10 @@ pub fn replay_with_weak<'d>(
             kept.push(warning.clone());
             continue;
         }
-        let Some((file, symbol, definer)) = local_import(warning) else {
+        let Warning::LocalImport { file, symbol, definer } = warning else {
             return Err(refused());
         };
+        let (file, symbol, definer) = (file.as_str(), symbol.as_str(), definer.as_str());
         // Named only within an archive member's name, say: a full link tells.
         let whole = |name: &str| bytes(name).is_some() || removed.contains(&name);
         if !whole(file) && !whole(definer) {
@@ -135,19 +129,13 @@ pub fn replay_with_weak<'d>(
     Ok(kept)
 }
 
-/// Exact cold weak-duplicate spelling; identity authentication is separate.
-pub fn duplicate_weak_warning(warning: &str) -> Option<(&str, &str)> {
-    let (symbol, file) = warning.strip_prefix("duplicate symbol: ")?.split_once("\n>>> defined at ")?;
-    (!symbol.is_empty() && !file.is_empty() && !symbol.contains('\n') && !file.contains('\n')).then_some((symbol, file))
+/// A weak duplicate's (symbol, file); identity authentication is separate.
+pub fn duplicate_weak_warning(warning: &Warning) -> Option<(&str, &str)> {
+    let Warning::DuplicateWeak { symbol, file } = warning else { return None };
+    (!symbol.is_empty() && !file.is_empty()).then_some((symbol, file))
 }
 
-const GUARD_SIZE_WARNINGS: [&str; 3] = [
-    "'_load_config_used' structure too small to include GuardFlags",
-    "'_load_config_used' structure too small to include GuardLongJumpTargetCount",
-    "'_load_config_used' structure too small to include GuardEHContinuationCount",
-];
-
-fn guard_size_warning(size: u32, pe32: bool, guard: [bool; 3]) -> Option<&'static str> {
+fn guard_size_warning(size: u32, pe32: bool, guard: [bool; 3]) -> Option<LoadConfig> {
     let ends = if pe32 { [0x5c, 0x78, 0xac] } else { [0x94, 0xc0, 0x118] };
     guard[0]
         .then(|| {
@@ -155,7 +143,7 @@ fn guard_size_warning(size: u32, pe32: bool, guard: [bool; 3]) -> Option<&'stati
                 .zip(guard)
                 .enumerate()
                 .find(|&(_, (end, enabled))| enabled && size < end)
-                .map(|(i, _)| GUARD_SIZE_WARNINGS[i])
+                .map(|(i, _)| LoadConfig::NoGuardField(GuardField::ALL[i]))
         })
         .flatten()
 }
@@ -164,12 +152,11 @@ fn guard_size_warning(size: u32, pe32: bool, guard: [bool; 3]) -> Option<&'stati
 /// including null links after a warning-ledger write failed. Other warnings
 /// retain their proof.
 pub fn refresh_metadata<'a>(
-    recorded: &'a [String],
+    recorded: &'a [Warning],
     configured: bool,
     guard: [bool; 3],
     output: &Path,
-) -> std::io::Result<std::borrow::Cow<'a, [String]>> {
-    use bald_pe_write_headers::{MISSING_GUARD_CONFIG_WARNING, MISSING_LOAD_CONFIG_WARNING, SMALL_LOAD_CONFIG_WARNING};
+) -> std::io::Result<std::borrow::Cow<'a, [Warning]>> {
     if !configured && !guard[0] {
         return Ok(std::borrow::Cow::Borrowed(recorded));
     }
@@ -193,18 +180,18 @@ pub fn refresh_metadata<'a>(
     let size = u32::from_le_bytes(directory[4..].try_into().unwrap());
     let mut warnings: Vec<_> = recorded
         .iter()
-        .filter(|w| {
-            !(configured && matches!(w.as_str(), MISSING_LOAD_CONFIG_WARNING | SMALL_LOAD_CONFIG_WARNING))
-                && !(guard[0]
-                    && (w.as_str() == MISSING_GUARD_CONFIG_WARNING || GUARD_SIZE_WARNINGS.contains(&w.as_str())))
+        .filter(|w| match w {
+            Warning::LoadConfig(LoadConfig::MissingLoadConfig | LoadConfig::NoDependentLoadFlags) => !configured,
+            Warning::LoadConfig(LoadConfig::MissingGuardConfig | LoadConfig::NoGuardField(_)) => !guard[0],
+            _ => true,
         })
         .cloned()
         .collect();
     if guard[0] && rva == 0 {
-        warnings.push(MISSING_GUARD_CONFIG_WARNING.into());
+        warnings.push(LoadConfig::MissingGuardConfig.into());
     }
     if rva != 0 {
-        warnings.extend(guard_size_warning(size, pe32, guard).map(str::to_owned));
+        warnings.extend(guard_size_warning(size, pe32, guard).map(Warning::from));
     }
     if configured {
         warnings.extend(bald_pe_write_headers::dependent_load_warning((rva != 0).then_some(size), pe32));
@@ -214,7 +201,7 @@ pub fn refresh_metadata<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{GUARD_SIZE_WARNINGS, guard_size_warning};
+    use super::{GuardField, LoadConfig, guard_size_warning};
 
     #[test]
     fn guard_warnings_follow_architecture_size_and_enabled_fields() {
@@ -223,7 +210,10 @@ mod tests {
             for (i, end) in ends.into_iter().enumerate() {
                 let mut enabled = [true, false, false];
                 enabled[i] = true;
-                assert_eq!(guard_size_warning(end - 1, pe32, enabled), Some(GUARD_SIZE_WARNINGS[i]));
+                assert_eq!(
+                    guard_size_warning(end - 1, pe32, enabled),
+                    Some(LoadConfig::NoGuardField(GuardField::ALL[i]))
+                );
                 assert_eq!(guard_size_warning(end, pe32, enabled), None);
             }
             assert_eq!(guard_size_warning(0, pe32, [false; 3]), None);
@@ -234,10 +224,10 @@ mod tests {
 
 #[cfg(test)]
 mod weak_replay_tests {
-    use super::{duplicate_weak_warning, replay, replay_with_weak};
+    use super::{Warning, duplicate_weak_warning, replay, replay_with_weak};
     #[test]
     fn only_exact_certified_weak_diagnostic_replays_unchanged() {
-        let warning = "duplicate symbol: hook\n>>> defined at b.obj".to_owned();
+        let warning = Warning::DuplicateWeak { symbol: "hook".into(), file: "b.obj".into() };
         let changed = || [("b.obj".to_owned(), b"changed".as_slice())];
         assert!(replay(std::slice::from_ref(&warning), changed(), []).is_err());
         assert_eq!(
@@ -246,9 +236,12 @@ mod weak_replay_tests {
             .unwrap(),
             [warning]
         );
-        let unknown = "arbitrary warning names b.obj".to_owned();
+        // The same text from anything but the weak-duplicate check is only text.
+        let text = Warning::Other("duplicate symbol: hook\n>>> defined at b.obj".into());
+        assert!(replay_with_weak(std::slice::from_ref(&text), changed(), [], |_, _| true).is_err());
+        let unknown = Warning::Other("arbitrary warning names b.obj".into());
         assert!(replay_with_weak(&[unknown], changed(), [], |_, _| true).is_err());
-        assert!(duplicate_weak_warning("duplicate symbol: hook\n>>> defined at b.obj\nextra").is_none());
-        assert!(duplicate_weak_warning("duplicate symbol: \n>>> defined at b.obj").is_none());
+        let empty = Warning::DuplicateWeak { symbol: String::new(), file: "b.obj".into() };
+        assert!(duplicate_weak_warning(&empty).is_none());
     }
 }

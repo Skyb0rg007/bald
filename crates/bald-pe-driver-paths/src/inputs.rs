@@ -125,7 +125,7 @@ pub fn expand_whole_archives<'a>(
 pub fn unique_whole_imports(
     imports: &mut Vec<coff_archive::ShortImport>,
     (allow, warn): (bool, bool),
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<bald_pe_warning::Warning>,
 ) -> Result<()> {
     let mut names = rustc_hash::FxHashSet::default();
     let mut duplicate = None;
@@ -142,7 +142,7 @@ pub fn unique_whole_imports(
         if !fresh {
             let message = format!("duplicate import symbol `{}` in {}", import.name, import.library);
             if warn {
-                warnings.push(message);
+                warnings.push(message.into());
             } else if !allow {
                 duplicate.get_or_insert(message);
             }
@@ -261,7 +261,7 @@ pub fn retain_optional_definitions<'a, 'root>(
     let directives: Vec<_> = optional
         .into_iter()
         .filter(|name| imported.contains(name.as_slice()) || native.contains(name.as_slice()))
-        .map(|name| [b"/include:".as_slice(), name.as_slice()].concat())
+        .map(|name| bald_coff::DirectiveOption::Include.spell(name))
         .collect();
     if !directives.is_empty() {
         let machine = objects
@@ -272,7 +272,7 @@ pub fn retain_optional_definitions<'a, 'root>(
         let bytes = bald_pe_driver_directives::object_bytes(machine, directives.iter().map(Vec::as_slice))?;
         let bytes = context.storage().retain(bytes).as_slice();
         // A leading command-line object remains outside PDB compilands.
-        objects.insert(0, bald_coff::CoffObject::parse("<command line>", bytes)?);
+        objects.insert(0, bald_coff::CoffObject::parse(bald_coff_types::SyntheticObject::CommandLine.name(), bytes)?);
     }
     Ok(())
 }

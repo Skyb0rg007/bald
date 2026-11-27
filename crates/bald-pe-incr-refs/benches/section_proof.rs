@@ -1,7 +1,7 @@
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR64, Reloc, SymbolId};
 use bald_pe_incr_refs::{CodeReferences, InteriorTargets, RelocationOptions};
-use bald_test_support_pe::coff_proof::{bytes, roles};
+use bald_test_support_pe::coff_proof::{ProofMode, bytes, roles};
 use std::{hint::black_box, time::Instant};
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
@@ -15,9 +15,18 @@ fn main() {
     let count: usize = fields[1].parse().unwrap();
     let mode = fields[2];
     let iterations: usize = args[2].parse().unwrap();
-    let bytes = bytes(depth, mode, IMAGE_FILE_MACHINE_AMD64);
+    // The object's shape; the bench's own relocation modes use the code shape.
+    let shape = match mode {
+        "unshared" => ProofMode::Unshared,
+        "nodup" => ProofMode::NoDup,
+        "plain" => ProofMode::Plain,
+        "unwind" => ProofMode::Unwind,
+        "cycle" => ProofMode::Cycle,
+        _ => ProofMode::Code,
+    };
+    let bytes = bytes(depth, shape, IMAGE_FILE_MACHINE_AMD64);
     let object = CoffObject::parse("proof.obj", &bytes).unwrap();
-    let roles = roles(depth, mode);
+    let roles = roles(depth, shape);
     let run = || {
         let targets = InteriorTargets::new(1);
         let options = RelocationOptions {

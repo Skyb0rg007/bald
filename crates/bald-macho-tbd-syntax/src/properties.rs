@@ -1,4 +1,5 @@
 //! Rare YAML node-property route; ordinary SDK records keep the streaming path.
+use crate::schema::Section;
 use crate::{Lexical, Quote};
 use anyhow::{Context, Result, bail, ensure};
 use bald_llvm_yaml::{NodeId, NodeKind, Stream};
@@ -24,16 +25,19 @@ impl Node {
             Self::Null | Self::Scalar(_) | Self::Sequence(_) => None,
         }
     }
-    fn validate_keys(&self, version: u32, section: &str) -> Result<()> {
+    fn validate_keys(&self, version: u32, section: Result<Section, &str>) -> Result<()> {
         if let Self::Mapping(nodes) = self {
             for pair in nodes.as_chunks::<2>().0 {
                 let key = pair[0].scalar()?;
-                super::schema::key(version, section, key)?;
-                if section.is_empty()
+                match section {
+                    Ok(section) => super::schema::key(version, section, key)?,
+                    Err(parent) => return Err(super::schema::unexpected(version, parent, key)),
+                }
+                if section == Ok(Section::Root)
                     && let Self::Sequence(entries) = pair[1].as_ref()
                 {
                     for entry in entries {
-                        entry.validate_keys(version, key)?;
+                        entry.validate_keys(version, Section::of(key).ok_or(key))?;
                     }
                 }
             }
@@ -249,7 +253,7 @@ pub fn as_json_with_policy(
             .map(|n| n.scalar()?.parse::<u32>().context("invalid tbd-version"))
             .transpose()?
             .unwrap_or(initial_version);
-        node.validate_keys(format, "")?;
+        node.validate_keys(format, Ok(Section::Root))?;
         let selected = targets(&node)?;
         let install = node.get("install-name").context("text stub has no install-name")?.scalar()?;
         let live = arch.is_none_or(|arch| {

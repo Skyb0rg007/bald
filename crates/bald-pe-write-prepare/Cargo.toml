@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-warning = { path = "../bald-pe-warning" }
 rayon.workspace = true
 bald-pe-script-plan = { path = "../bald-pe-script-plan" }
 bald-script-sections = { path = "../bald-script-sections" }

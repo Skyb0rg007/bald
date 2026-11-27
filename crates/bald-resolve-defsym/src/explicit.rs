@@ -176,7 +176,7 @@ pub fn inject<'link>(
     globals: &mut Vec<Global<'link>>,
     name_hash_keys: &NameHashKeys,
     inputs: Inputs<'_, 'link>,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<bald_args_diagnostics::ResolveError>,
     tls_candidates: &mut Vec<GlobalId>,
 ) -> Injected<'link> {
     if inputs.defsyms.is_empty()

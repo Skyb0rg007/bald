@@ -1,23 +1,20 @@
 //! Shared target-feature policy for final and relocatable links.
+use crate::object::FeaturePolicy;
 use crate::{Options, object::Object};
 use anyhow::{Result, ensure};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-pub fn collect(opts: &Options, objects: &[Object], active: &[bool]) -> Result<BTreeMap<String, u8>> {
+/// The features the output allows, all of them used (`+`).
+pub fn collect(opts: &Options, objects: &[Object], active: &[bool]) -> Result<BTreeSet<String>> {
     let live = objects.iter().enumerate().filter(|(i, _)| active[*i]).map(|(_, o)| o);
     let mut used = BTreeSet::new();
     let mut disallowed = BTreeSet::new();
     for object in live {
-        for (prefix, name) in &object.features {
-            match prefix {
-                b'+' => {
-                    used.insert(name.as_str());
-                }
-                b'-' => {
-                    disallowed.insert(name.as_str());
-                }
-                _ => unreachable!(),
-            }
+        for (policy, name) in &object.features {
+            match policy {
+                FeaturePolicy::Used => used.insert(name.as_str()),
+                FeaturePolicy::Disallowed => disallowed.insert(name.as_str()),
+            };
         }
     }
     // Inputs and options outlive the checks; only the returned map needs owners.
@@ -45,5 +42,5 @@ pub fn collect(opts: &Options, objects: &[Object], active: &[bool]) -> Result<BT
             }
         }
     }
-    Ok(allowed.into_iter().map(|n| (n.to_owned(), b'+')).collect())
+    Ok(allowed.into_iter().map(str::to_owned).collect())
 }

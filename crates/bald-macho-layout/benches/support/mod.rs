@@ -13,7 +13,11 @@ fn session(path: &Path) -> Arc<Session> {
     let cache =
         open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
             .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "macho-sort-bench").unwrap()
+    Session::open_proven(
+        CacheHandles::new(Some(&cache)).commit().read(),
+        bald_relink_reuse::ReuseStore::Scratch("macho-sort-bench"),
+    )
+    .unwrap()
 }
 fn snapshot(result: &Result<(ImageLayout, Vec<OutSec>), String>) -> Vec<u8> {
     let value = match result {

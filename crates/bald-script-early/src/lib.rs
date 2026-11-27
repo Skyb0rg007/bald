@@ -102,13 +102,12 @@ pub fn check(
                 unavailable: Cell::new(false),
             };
             if let Err(error) = env.evaluate(&assignment.expr) {
-                let diagnostic = error.to_string();
                 // Only counter assignments wait for placement. Named assignments
                 // retain early arithmetic diagnostics in both frontend dialects.
                 if !(assignment.is_dot() && env.saw_place.get())
                     && !env.unavailable.get()
                     && env.unknown_sections.get() == 0
-                    && (diagnostic.contains("division by zero") || diagnostic.contains("modulo by zero"))
+                    && error.caused_by::<bald_script_operators::DivisionByZero>()
                 {
                     return Err(error.to_string().into());
                 }

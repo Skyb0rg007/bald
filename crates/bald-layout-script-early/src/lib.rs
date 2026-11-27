@@ -91,9 +91,8 @@ pub fn defer(
     env: &bald_layout_script_state::LayoutEnv<'_>,
     error: bald_error::Error,
 ) -> bald_error::Result<(u64, bald_script_expr::eval::SymbolSection)> {
-    let message = error.to_string();
     if env.asserts.is_some()
-        && (message.contains("division by zero") || message.contains("modulo by zero"))
+        && error.caused_by::<bald_script_operators::DivisionByZero>()
         && pending(expression, env, 0)
     {
         let value = if env.assignment.is_none_or(|name| name == b".") { env.dot } else { 0 };

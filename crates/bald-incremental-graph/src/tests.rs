@@ -276,19 +276,19 @@ fn binary_snapshot_reuses_nodes_after_reopening_and_rejects_bad_payloads() {
     let ids: Vec<_> = (0..5).map(|i| identity(b"saved-graph", i)).collect();
     let mut edges = [vec![1], vec![2], vec![1], vec![4], vec![]];
     let roots = [true, false, false, true, false];
-    let open = || Session::open_proven(read, "graph-test").unwrap();
+    let open = || Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("graph-test")).unwrap();
     let session = open();
-    let cold = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    let cold = super::solve(Some(&session), bald_relink_reuse::PlanPhase::PeGcNodes, &ids, &edges, &roots);
     assert_eq!(cold.reused, 0);
     session.save_current();
     drop(session);
     let session = open();
     assert!(session.warm);
-    let warm = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    let warm = super::solve(Some(&session), bald_relink_reuse::PlanPhase::PeGcNodes, &ids, &edges, &roots);
     assert_eq!(warm.reused, ids.len());
     assert_eq!(warm.live, cold.live);
     edges[0].clear();
-    let changed = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    let changed = super::solve(Some(&session), bald_relink_reuse::PlanPhase::PeGcNodes, &ids, &edges, &roots);
     assert_eq!(changed.live, [true, false, false, true, true]);
     assert_eq!(changed.reused, 2);
     // Session entries are first-wins. Open a fresh recording generation before
@@ -302,7 +302,7 @@ fn binary_snapshot_reuses_nodes_after_reopening_and_rejects_bad_payloads() {
     session.save_current();
     drop(session);
     let session = open();
-    let bad = super::solve(Some(&session), "test", &ids, &edges, &roots);
+    let bad = super::solve(Some(&session), bald_relink_reuse::PlanPhase::PeGcNodes, &ids, &edges, &roots);
     assert_eq!(bad.reused, 0);
     assert_eq!(bad.live, changed.live);
 }

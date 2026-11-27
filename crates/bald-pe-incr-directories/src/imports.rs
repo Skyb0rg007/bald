@@ -10,12 +10,13 @@ use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use bald_pe_incr_tables::imports;
 use bald_pe_write_reloc::imports::write_import_thunk;
+use bald_relink_reason::{Cause, Decline};
 
 const DIRECTORY_IMPORT: usize = 1;
 const DIRECTORY_IAT: usize = 12;
 
 /// Room at the end of output section `name`'s reserve: (output, offset).
-fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, u64), String> {
+fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, u64), Decline> {
     let out = state
         .outputs
         .iter()
@@ -24,7 +25,8 @@ fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, 
     let o = &mut state.outputs[out];
     let at = o.cursor.next_multiple_of(align);
     if at + len > o.reserve.1 {
-        return Err(format!("the reserve of {} is full", String::from_utf8_lossy(name)));
+        let detail = format!("the reserve of {} is full", String::from_utf8_lossy(name));
+        return Err(Decline { cause: Cause::ReserveFull(name.to_vec()), ..Decline::proof(detail) });
     }
     o.cursor = at + len;
     Ok((out, at))
@@ -51,7 +53,7 @@ pub fn bind(
     bases: &mut Vec<(u64, u16)>,
     auto_requests: &mut Vec<u128>,
     append_dlls: bool,
-) -> Result<Bound, String> {
+) -> Result<Bound, Decline> {
     // (name, importable entry) for each name nothing resolves yet.
     let mut wanted: Vec<(Vec<u8>, u32)> = Vec::new();
     let pseudo = std::cell::OnceCell::new();

@@ -37,7 +37,7 @@ impl<'a> Units<'a> for ReusingUnits<'_, '_, 'a> {
             Endian::Big => 1,
         });
         let key = key.finish();
-        if let Some(bytes) = session.probe_plan("debug-cu-symbols", key)
+        if let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::DebugCuSymbols, key)
             && let Some((head, body)) = bytes.split_first_chunk::<8>()
             && body.len().is_multiple_of(9)
             && body.as_chunks::<9>().0.iter().all(|entry| span(source, entry).is_some())
@@ -48,7 +48,7 @@ impl<'a> Units<'a> for ReusingUnits<'_, '_, 'a> {
                 entry.unit_offset = offset;
                 emit(entry);
             }
-            session.accept_plan("debug-cu-symbols", key, bytes);
+            session.accept_plan(bald_relink_reuse::PlanPhase::DebugCuSymbols, key, bytes);
             return Ok(());
         }
         // A pub entry occupies at least seven source bytes. Bound the initial

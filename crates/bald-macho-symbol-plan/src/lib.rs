@@ -141,7 +141,7 @@ fn defined_symbols(
         .enumerate()
         .map(|(object_index, object)| {
             let special = object.sections.iter().any(|section| {
-                section.segname == "__LLVM"
+                section.segment() == bald_macho_types::Segment::Llvm
                     || matches!(section.sect_type(), 0x2..=0x5 | 0xe)
                     || matches!(section.sectname.as_str(), "__cfstring" | "__objc_classrefs")
             });
@@ -213,7 +213,7 @@ fn defined_symbols(
 #[inline(never)]
 fn ignored_label(object: &MachoObject<'_>, index: usize) -> bool {
     let section = &object.sections[object.sym_sect[index].index()];
-    if section.segname == "__LLVM" {
+    if section.segment() == bald_macho_types::Segment::Llvm {
         return true;
     }
     if !matches!(section.sect_type(), 0x2..=0x5 | 0xe)

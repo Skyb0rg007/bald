@@ -3,7 +3,7 @@ use bald_script_parse_directives::{
     parse_extern, parse_ld_feature, parse_no_cross_refs, parse_output_arch, parse_output_format, parse_phdrs,
     parse_target,
 };
-use bald_script_parse_expr::{AssignmentOrName, ExprParser};
+use bald_script_parse_expr::{AssignmentOrName, ExprParser, ProvideKind};
 use bald_script_parse_state::{Acc, InputTarget, Parser, Result, SectionsSeen};
 use bald_script_sections::{Command, OutputSection, SecCommand};
 use bald_script_types::ScriptInput;
@@ -190,7 +190,7 @@ impl<'a> TopParser for Parser<'a> {
                     self.eat(";");
                 }
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
-                    let a = self.provide_call(command)?;
+                    let a = self.provide_call(ProvideKind::of(command).expect("a PROVIDE keyword"))?;
                     acc.commands.push(Command::Assign(a));
                     self.assignment_end()?;
                 }
@@ -365,7 +365,7 @@ impl<'a> TopParser for Parser<'a> {
             match w {
                 "CLASS" if self.st.lld => bald_script_parse_class::parse(self)?,
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
-                    out.push(Command::Assign(self.provide_call(w)?));
+                    out.push(Command::Assign(self.provide_call(ProvideKind::of(w).expect("a PROVIDE keyword"))?));
                     self.assignment_end()?;
                 }
                 "ASSERT" => {

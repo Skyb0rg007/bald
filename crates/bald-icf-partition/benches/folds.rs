@@ -35,7 +35,7 @@ fn main() {
     )
     .unwrap();
     let read = CacheHandles::new(Some(&cache)).commit().read();
-    let open = || Session::open_proven(read, "fold-bench").unwrap();
+    let open = || Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("fold-bench")).unwrap();
     let key = [42; 16];
     let run = |session: &Session| {
         reuse(

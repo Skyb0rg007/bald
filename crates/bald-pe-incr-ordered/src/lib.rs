@@ -306,9 +306,9 @@ pub fn project(
                     end = place(&mut table_rows, at);
                     let capacity = (end - at).saturating_add((end - at).max(32)).min(out.reserve.1.saturating_sub(at));
                     if end > out.reserve.1 {
-                        // Worded so the next full link grows this reserve.
-                        return Err(Decline::new(
-                            Kind::Capacity,
+                        // The next full link grows this reserve.
+                        return Err(Decline::reserve_full(
+                            &out.name,
                             format!(
                                 "the reserve of {} is full (ordered callbacks need {:#x} bytes)",
                                 String::from_utf8_lossy(&out.name),

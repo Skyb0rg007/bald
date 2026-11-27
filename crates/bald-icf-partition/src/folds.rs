@@ -13,12 +13,12 @@ pub fn reuse<I: Copy + Eq + Hash>(
     build: impl FnOnce() -> FxHashMap<I, I>,
 ) -> FxHashMap<I, I> {
     if let Some(session) = session
-        && let Some(bytes) = session.probe_plan("icf", key)
+        && let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::Icf, key)
         && let Some(rows) = bald_cache_codec::indices::decode::<4>(&bytes)
         && rows.iter().all(|&[a, b, c, d]| valid(a, b) && valid(c, d))
     {
         let result = rows.into_iter().map(|[a, b, c, d]| (make_id(a, b), make_id(c, d))).collect();
-        session.accept_plan("icf", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::Icf, key, bytes);
         return result;
     }
     let result = build();
@@ -65,12 +65,12 @@ mod tests {
             encode(&[[0, 4, 0, 1]]),
             encode(&[[0, 0, 0, 4]]),
         ];
-        let session = Session::open_proven(read, "test-folds").unwrap();
+        let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("test-folds")).unwrap();
         for (index, bytes) in records.iter().enumerate() {
             session.record([index as u8; 16], bytes);
         }
         session.save();
-        let session = Session::open_proven(read, "test-folds").unwrap();
+        let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("test-folds")).unwrap();
         for index in 0..records.len() {
             let mut rebuilt = false;
             let result = reuse(
@@ -88,7 +88,7 @@ mod tests {
             assert_eq!(rebuilt, index != 0);
         }
         session.save();
-        let session = Session::open_proven(read, "test-folds").unwrap();
+        let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("test-folds")).unwrap();
         for index in 0..records.len() {
             assert_eq!(&*session.probe([index as u8; 16]).unwrap(), encoded.as_slice());
         }

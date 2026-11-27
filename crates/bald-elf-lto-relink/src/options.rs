@@ -36,7 +36,6 @@ const PURE_PREFIXES: &[&str] = &[
     "cache-dir=",
     "cache-policy=",
     "lto-partitions=",
-    "bald-unified-lto=",
     "-debugger-tune=",
     "-float-abi=",
     "-code-model=",
@@ -45,7 +44,10 @@ const PURE_PREFIXES: &[&str] = &[
 /// `Some(None)` for an option that only steers code generation,
 /// `Some(Some(path))` for one that also reads `path`, `None` otherwise.
 pub fn classify(option: &str) -> Option<Option<&str>> {
-    if PURE.contains(&option) || PURE_PREFIXES.iter().any(|prefix| option.starts_with(prefix)) {
+    if PURE.contains(&option)
+        || PURE_PREFIXES.iter().any(|prefix| option.starts_with(prefix))
+        || matches!(bald_lto_control::Control::parse(option), Some(bald_lto_control::Control::UnifiedLto(_)))
+    {
         return Some(None);
     }
     option.strip_prefix("sample-profile=").filter(|path| !path.is_empty()).map(Some)

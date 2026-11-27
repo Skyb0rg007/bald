@@ -24,12 +24,12 @@ pub fn prepare(
         *oi != owner
             && (0..o.sections.len()).any(|si| {
                 let n = o.section_name_at(si);
-                n == b".tls" || n.starts_with(b".tls$")
+                bald_coff_types::section_family::is_tls(n)
             })
     }) || (0..object.sections.len())
         .filter(|&si| {
             let n = object.section_name_at(si);
-            n == b".tls" || n.starts_with(b".tls$")
+            bald_coff_types::section_family::is_tls(n)
         })
         .count()
         != 1

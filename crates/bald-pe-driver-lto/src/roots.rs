@@ -82,10 +82,10 @@ impl Roots<'_> {
             }
         }
         for object in objects {
-            for value in object.directive_values(b"include") {
+            for value in object.directive_values(bald_coff::DirectiveOption::Include) {
                 roots.insert(std::str::from_utf8(value)?.to_owned());
             }
-            for value in object.directive_values(b"alternatename") {
+            for value in object.directive_values(bald_coff::DirectiveOption::AlternateName) {
                 if let Some((_, target)) = std::str::from_utf8(value)?.split_once('=') {
                     roots.insert(target.to_owned());
                 }

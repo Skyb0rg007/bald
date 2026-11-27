@@ -149,12 +149,15 @@ pub fn request(state: &State, binding: u128) -> Option<Vec<Input>> {
     }
     // This producer contains only weak aliases. The pseudo-relocation ledger
     // owns their binding updates; there is no disk-backed consumer to replay.
-    let generated =
-        state.pseudo.is_some() && users.objects.iter().any(|&oi| state.objects[oi as usize].name == "<auto-import>");
+    let generated = state.pseudo.is_some()
+        && users
+            .objects
+            .iter()
+            .any(|&oi| bald_coff_types::SyntheticObject::AutoImport.is(&state.objects[oi as usize].name));
     let inputs = users
         .objects
         .into_iter()
-        .filter(|&oi| !generated || state.objects[oi as usize].name != "<auto-import>")
+        .filter(|&oi| !generated || !bald_coff_types::SyntheticObject::AutoImport.is(&state.objects[oi as usize].name))
         .filter(|oi| !state.in_patch.contains(&(*oi as usize)))
         .map(|oi| Input::recorded(state, oi))
         .collect::<Option<Vec<_>>>()?;

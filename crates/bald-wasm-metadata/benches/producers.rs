@@ -3,7 +3,7 @@ use bald_wasm_metadata::metadata::append;
 mod metadata_fixture;
 use bald_wasm_options::Options;
 use metadata_fixture::fixture;
-use std::{collections::BTreeMap, hint::black_box, time::Instant};
+use std::{collections::BTreeSet, hint::black_box, time::Instant};
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|a| a != "--bench").collect();
@@ -16,11 +16,8 @@ fn main() {
     if shape == "keep" {
         opts.keep_sections.insert("producers".into());
     }
-    let features: BTreeMap<_, _> = if shape == "empty" {
-        BTreeMap::new()
-    } else {
-        [("mutable-globals".into(), b'+'), ("sign-ext".into(), b'+')].into()
-    };
+    let features: BTreeSet<String> =
+        if shape == "empty" { BTreeSet::new() } else { ["mutable-globals".into(), "sign-ext".into()].into() };
     let mut check = b"\0asm\x01\0\0\0".to_vec();
     append(&mut check, &objects, &active, features.clone(), &opts);
     if let Some(path) = args.get(5) {

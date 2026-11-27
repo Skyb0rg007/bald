@@ -67,7 +67,7 @@ unsafe fn legacy_major(handle: *mut c_void) -> Option<c_uint> {
 struct Selection<'a> {
     sections: Option<&'a str>,
     map: Option<bool>,
-    unified: Option<&'a str>,
+    unified: Option<bald_lto_control::LtoMode>,
 }
 
 fn backend_name(option: &str) -> &str {
@@ -79,7 +79,7 @@ impl<'a> Selection<'a> {
         let mut selection = Self::default();
         let mut options = options.iter();
         while let Some(option) = options.next() {
-            if let Some(mode) = option.strip_prefix("bald-unified-lto=") {
+            if let Some(bald_lto_control::Control::UnifiedLto(mode)) = bald_lto_control::Control::parse(option) {
                 selection.unified = Some(mode);
                 continue;
             }
@@ -125,7 +125,8 @@ impl<'a> Selection<'a> {
         while let Some(option) = options.next() {
             let name = backend_name(option);
             if self.unified.is_some()
-                && (option.starts_with("bald-unified-lto=") || matches!(option.as_str(), "unifiedlto" | "thinlto"))
+                && (matches!(bald_lto_control::Control::parse(option), Some(bald_lto_control::Control::UnifiedLto(_)))
+                    || matches!(option.as_str(), "unifiedlto" | "thinlto"))
             {
                 continue;
             }
@@ -150,7 +151,7 @@ impl<'a> Selection<'a> {
         }
         if let Some(mode) = self.unified {
             adapted.push("unifiedlto".into());
-            if mode == "thin" {
+            if mode == bald_lto_control::LtoMode::Thin {
                 adapted.push("thinlto".into());
             }
         }

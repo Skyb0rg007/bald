@@ -10,7 +10,11 @@ fn session(path: &Path) -> Arc<Session> {
     let cache =
         open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
             .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "state-map-bench").unwrap()
+    Session::open_proven(
+        CacheHandles::new(Some(&cache)).commit().read(),
+        bald_relink_reuse::ReuseStore::Scratch("state-map-bench"),
+    )
+    .unwrap()
 }
 fn key(index: usize) -> u128 {
     (index as u128) << 65

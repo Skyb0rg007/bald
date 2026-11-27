@@ -302,7 +302,15 @@ pub struct ExportRenames {
 /// for them, and object `i`'s module is the PDB's object module
 /// `i - pdb_hidden_objects(..)`.
 pub fn pdb_hidden_objects<'a>(names: impl IntoIterator<Item = &'a str>) -> usize {
-    names.into_iter().take_while(|name| matches!(*name, "<command line>" | "<defsym>")).count()
+    names
+        .into_iter()
+        .take_while(|name| {
+            matches!(
+                bald_coff_types::SyntheticObject::of(name),
+                Some(bald_coff_types::SyntheticObject::CommandLine | bald_coff_types::SyntheticObject::Defsym)
+            )
+        })
+        .count()
 }
 
 /// Whether lld-link's pdbMakeAbsolute() leaves `name` as it is: absolute in

@@ -202,7 +202,7 @@ impl<'proof> State<'proof> {
     /// The spare initializer entries (`<incremental>`'s `.CRT$XCV`), if
     /// the full link left some: (output, offset, length).
     pub fn spare_initializers(&self) -> Option<(u32, u64, u64)> {
-        let spare = self.objects.iter().find(|o| o.name == "<incremental>")?;
+        let spare = self.objects.iter().find(|o| bald_coff_types::SyntheticObject::Incremental.is(&o.name))?;
         let &(out, off, len) = spare.ranges.iter().find(|r| r.0 & FIXED_RUN != 0)?;
         Some((out & !FIXED_RUN, off, len))
     }

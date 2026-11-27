@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct Selection {
     losers: FxHashMap<usize, Vec<(usize, usize)>>,
     commons: FxHashMap<usize, Vec<usize>>,
-    pub duplicates: Vec<String>,
+    pub duplicates: Vec<bald_pe_warning::Warning>,
 }
 impl Selection {
     pub fn apply(&mut self, object: &mut CoffObject<'_>) {
@@ -104,11 +104,10 @@ impl Selection {
                             && !earlier_strong.contains(name)
                             && defined_at >= positions[native_index]
                         {
-                            self.duplicates.push(format!(
-                                "duplicate symbol: {}\n>>> defined at {}",
-                                String::from_utf8_lossy(name),
-                                object.name
-                            ));
+                            self.duplicates.push(bald_pe_warning::Warning::DuplicateWeak {
+                                symbol: String::from_utf8_lossy(name).into_owned(),
+                                file: object.name.to_string(),
+                            });
                         }
                     } else {
                         first.insert(name, target_name);

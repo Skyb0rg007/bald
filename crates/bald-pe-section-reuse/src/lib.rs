@@ -132,14 +132,14 @@ pub fn key(
     key.finish()
 }
 pub fn load_masks(session: &Session, key: [u8; 16], objects: &[CoffObject<'_>]) -> Option<Vec<Vec<bool>>> {
-    let bytes = session.probe_plan("gc", key)?;
+    let bytes = session.probe_plan(bald_relink_reuse::PlanPhase::Gc, key)?;
     let masks: Vec<Vec<bool>> = serde_json::from_slice(&bytes).ok()?;
     if masks.len() != objects.len()
         || masks.iter().zip(objects).any(|(mask, object)| mask.len() != object.sections.len())
     {
         return None;
     }
-    session.accept_plan("gc", key, bytes);
+    session.accept_plan(bald_relink_reuse::PlanPhase::Gc, key, bytes);
     Some(masks)
 }
 pub fn record_masks(session: &Session, key: [u8; 16], kept: &[Vec<bool>]) {

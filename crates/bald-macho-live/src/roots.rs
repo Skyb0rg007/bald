@@ -139,12 +139,16 @@ fn is_root(section: &MachoSection) -> bool {
     if matches!(section.sect_type(), S_MOD_INIT_FUNC_POINTERS | S_MOD_TERM_FUNC_POINTERS) {
         return true;
     }
-    if section.flags & S_ATTR_NO_DEAD_STRIP != 0 || section.segname == "__LD" {
+    if section.flags & S_ATTR_NO_DEAD_STRIP != 0 || section.segment() == bald_macho_types::Segment::Ld {
         return true;
     }
-    (section.sectname == "__objc_imageinfo" && section.segname == "__DATA")
+    (section.section_kind() == bald_macho_types::SectionKind::ObjcImageInfo && section.segname == "__DATA")
         || matches!(
-            section.sectname.as_str(),
-            "__mod_init_func" | "__mod_term_func" | "__init_offsets" | "__compact_unwind" | "__eh_frame"
+            section.section_kind(),
+            bald_macho_types::SectionKind::ModInitFunc
+                | bald_macho_types::SectionKind::ModTermFunc
+                | bald_macho_types::SectionKind::InitOffsets
+                | bald_macho_types::SectionKind::CompactUnwind
+                | bald_macho_types::SectionKind::EhFrame
         )
 }

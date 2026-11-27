@@ -479,7 +479,8 @@ fn settle(
         winners.insert(name.to_vec(), winner);
     }
     if !errors.is_empty() {
-        bail!("{}", errors.join("\n"));
+        let messages: Vec<_> = errors.into_iter().map(|error| error.message).collect();
+        bail!("{}", messages.join("\n"));
     }
     Ok(winners)
 }

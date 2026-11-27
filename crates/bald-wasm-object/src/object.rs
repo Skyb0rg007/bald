@@ -210,7 +210,7 @@ pub struct Object<'a> {
     pub constructors: Vec<(u32, usize)>,
     pub comdats: Vec<Comdat<'a>>,
     pub rejected_comdats: hashbrown::HashSet<String>,
-    pub features: Vec<(u8, String)>,
+    pub features: Vec<(FeaturePolicy, String)>,
     pub exports: Vec<(String, u32)>,
     pub custom: Vec<Custom<'a>>,
     pub producers: Vec<(String, String, String)>,
@@ -302,8 +302,9 @@ impl<'a> Object<'a> {
     }
     pub fn modern_types(&self) -> bool {
         self.type_info.modern
-            || self.features.iter().any(|(prefix, name)| {
-                *prefix != b'-' && matches!(name.as_str(), "gc" | "typed-function-references" | "function-references")
+            || self.features.iter().any(|(policy, name)| {
+                *policy == FeaturePolicy::Used
+                    && matches!(name.as_str(), "gc" | "typed-function-references" | "function-references")
             })
     }
     /// ref.func needs declarations even with only the reference-types feature,
@@ -411,4 +412,51 @@ fn type_reloc_owner(code: &[Chunk<'_>], position: usize) -> (Option<usize>, usiz
         _ => code.iter().position(|c| c.relocs.contains(&position)),
     };
     (owner, at)
+}
+
+/// What an object's `target_features` entry says of a feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeaturePolicy {
+    /// `+`: the object may use it.
+    Used,
+    /// `-`: the object must not be linked with code that uses it.
+    Disallowed,
+}
+
+impl FeaturePolicy {
+    /// The policy a `target_features` prefix byte spells.
+    pub fn from_prefix(prefix: u8) -> Option<Self> {
+        match prefix {
+            b'+' => Some(Self::Used),
+            b'-' => Some(Self::Disallowed),
+            _ => None,
+        }
+    }
+}
+
+/// A global import's module in the dynamic-linking ABI: an address the
+/// loader puts in the GOT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GotModule {
+    /// `GOT.mem`: a data address.
+    Mem,
+    /// `GOT.func`: a function's table index.
+    Func,
+}
+
+impl GotModule {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mem => "GOT.mem",
+            Self::Func => "GOT.func",
+        }
+    }
+    /// The GOT module an import names, if it names one.
+    pub fn of(module: &str) -> Option<Self> {
+        match module {
+            "GOT.mem" => Some(Self::Mem),
+            "GOT.func" => Some(Self::Func),
+            _ => None,
+        }
+    }
 }

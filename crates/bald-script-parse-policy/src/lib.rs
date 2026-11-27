@@ -66,10 +66,7 @@ pub fn section_type(name: &str, lld: bool) -> Option<u32> {
 
 /// The keywords that wrap patterns to put what they match in order.
 pub fn is_sort_keyword(word: impl AsRef<[u8]>) -> bool {
-    matches!(
-        word.as_ref(),
-        b"SORT" | b"SORT_BY_NAME" | b"SORT_BY_ALIGNMENT" | b"SORT_BY_INIT_PRIORITY" | b"SORT_NONE" | b"REVERSE"
-    )
+    bald_script_sort_kind::SortWord::parse(word).is_some()
 }
 /// The bytes `ASCIZ` writes for a string: GNU ld understands `\n`, `\r`,
 /// `\t` and octal bytes (two digits when starting with 4–7); other escapes

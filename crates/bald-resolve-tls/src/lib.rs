@@ -31,7 +31,7 @@ pub fn diagnose_tls_mismatches(
     candidates: &[GlobalId],
     (lld, plugin_definitions): (bool, &[Vec<u8>]),
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<bald_args_diagnostics::ResolveError>,
 ) {
     let mut pending: FxHashMap<u32, Mismatch> = FxHashMap::default();
     for &id in candidates {
@@ -194,11 +194,14 @@ pub fn diagnose_tls_mismatches(
         let reference = dynamic_reference
             .map_or_else(|| file_name(mismatch.reference.map(|(index, _)| index)), |dso| dso.name.as_str());
         let kind = if mismatch.reference.is_some_and(|(_, defined)| defined) { "definition" } else { "reference" };
-        errors.push(if mismatch.definition_is_tls {
-            format!("{name}: TLS definition in {definition} mismatches non-TLS {kind} in {reference}")
-        } else {
-            format!("{name}: TLS {kind} in {reference} mismatches non-TLS definition in {definition}")
-        });
+        errors.push(bald_args_diagnostics::ResolveError::new(
+            bald_args_diagnostics::ResolveErrorKind::TlsMismatch,
+            if mismatch.definition_is_tls {
+                format!("{name}: TLS definition in {definition} mismatches non-TLS {kind} in {reference}")
+            } else {
+                format!("{name}: TLS {kind} in {reference} mismatches non-TLS definition in {definition}")
+            },
+        ));
     }
 }
 

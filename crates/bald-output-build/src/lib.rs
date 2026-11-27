@@ -54,7 +54,12 @@ pub fn compress_sections<'link>(
     cache: (cache::CacheRecorder<'_>, bool, bool),
 ) -> Result<Vec<DebugBlob>> {
     let layout = CompressionLayout { relocation: layout.relocation.with_files(files), ..layout };
-    let compression = bald_debug_compress::reuse::Cache::new(cache.0.read(), cache.1, "elf-compression", cache.2);
+    let compression = bald_debug_compress::reuse::Cache::new(
+        cache.0.read(),
+        cache.1,
+        bald_debug_compress::reuse::ReuseStore::ElfCompression,
+        cache.2,
+    );
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —
     // including with `none`, which is how a build compresses everything but

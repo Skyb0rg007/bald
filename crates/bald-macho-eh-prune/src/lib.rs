@@ -24,7 +24,8 @@ pub mod implicit;
 /// personality relocation must not keep an unused runtime dependency alive.
 pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> bool + Copy + Sync) {
     objects.par_iter_mut().enumerate().for_each(|(oi, obj)| {
-        let Some(si) = obj.sections.iter().position(|s| s.sectname == "__eh_frame") else {
+        let Some(si) = obj.sections.iter().position(|s| s.section_kind() == bald_macho_types::SectionKind::EhFrame)
+        else {
             return;
         };
         let sym_live = |obj: &MachoObject, symbol_id: SymbolId| -> bool {
@@ -272,7 +273,7 @@ pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
             r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
         }
     };
-    for section in object.sections.iter().filter(|s| s.sectname == "__eh_frame") {
+    for section in object.sections.iter().filter(|s| s.section_kind() == bald_macho_types::SectionKind::EhFrame) {
         // Only CIE personality pointers matter, and few relocations are
         // GOT ones, so gather their slots once. A record that starts past
         // the last slot cannot hold one.

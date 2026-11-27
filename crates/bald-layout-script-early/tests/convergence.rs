@@ -6,7 +6,8 @@ use bald_script_symbol_types::snapshots::SectionSnapshot;
 use std::cell::{Cell, RefCell};
 
 fn arithmetic_error() -> bald_error::Error {
-    bald_error::message(bald_error::ErrorKind::MalformedInput, "division by zero in a script expression")
+    let kind = bald_error::ErrorKind::MalformedInput;
+    bald_error::categorize(kind, bald_error::Diagnostic::from_cause(kind, bald_script_operators::DivisionByZero))
 }
 
 #[test]

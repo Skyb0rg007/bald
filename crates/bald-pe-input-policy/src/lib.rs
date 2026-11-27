@@ -85,15 +85,10 @@ fn equal_file(
     }
 }
 
-pub fn script(
-    targets: &[String],
-    arch: Option<&str>,
-    _sections: Option<&Sections>,
-    objects: &[CoffObject<'_>],
-) -> Result<()> {
-    for target in targets.iter().map(String::as_str).chain(arch) {
+pub fn script(machines: &[(u16, &str)], _sections: Option<&Sections>, objects: &[CoffObject<'_>]) -> Result<()> {
+    for &(machine, target) in machines {
         ensure!(
-            target_machine(target)? == objects[0].header.machine,
+            machine == objects[0].header.machine,
             "PE linker-script target `{target}` does not match the input machine"
         );
     }

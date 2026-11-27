@@ -5,6 +5,7 @@ use bald_wasm_archive_lto::order::{extract_as_wasm_ld, replay_definitions};
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_inputs::inputs::{ArchivePool, PARSE_MIN_BYTES};
 use bald_wasm_load_order::load_order;
+use bald_wasm_object::object::GotModule;
 use bald_wasm_object::object::Object;
 use bald_wasm_options::Options;
 use bald_wasm_parse::parse;
@@ -565,7 +566,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 if !lazy_data.is_empty() {
                     for (object, _) in objects.iter().zip(&active).filter(|(_, active)| **active) {
                         for global in &object.globals {
-                            if global.module == "GOT.mem" {
+                            if GotModule::of(global.module) == Some(GotModule::Mem) {
                                 lazy_data.remove(global.name);
                             }
                         }

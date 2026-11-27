@@ -546,15 +546,11 @@ pub fn write_reproducible_timestamp(file: &mut [u8], debug_entries: &[usize]) {
     }
 }
 
-pub const MISSING_GUARD_CONFIG_WARNING: &str = "Control Flow Guard is enabled but '_load_config_used' is missing";
-
-pub const MISSING_LOAD_CONFIG_WARNING: &str = "_load_config_used not found, /dependentloadflag will have no effect";
-pub const SMALL_LOAD_CONFIG_WARNING: &str = "'_load_config_used' structure too small to include DependentLoadFlags";
-
-pub fn dependent_load_warning(size: Option<u32>, pe32: bool) -> Option<String> {
+pub fn dependent_load_warning(size: Option<u32>, pe32: bool) -> Option<bald_pe_warning::Warning> {
+    use bald_pe_warning::LoadConfig;
     match size {
-        None => Some(MISSING_LOAD_CONFIG_WARNING.into()),
-        Some(size) if size < if pe32 { 0x38 } else { 0x50 } => Some(SMALL_LOAD_CONFIG_WARNING.into()),
+        None => Some(LoadConfig::MissingLoadConfig.into()),
+        Some(size) if size < if pe32 { 0x38 } else { 0x50 } => Some(LoadConfig::NoDependentLoadFlags.into()),
         Some(_) => None,
     }
 }
@@ -567,7 +563,7 @@ pub fn write_dependent_load_flags(
     load_config: Option<usize>,
     flags: u16,
     pe32: bool,
-) -> Option<String> {
+) -> Option<bald_pe_warning::Warning> {
     let Some(at) = load_config else {
         return dependent_load_warning(None, pe32);
     };

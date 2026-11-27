@@ -64,7 +64,7 @@ impl Aliases {
             .chain(mappings.iter().filter_map(|&(_, to)| {
                 cache.names.lookup(to).filter(|id| cache.active_alias_targets.contains(id)).map(|_| to)
             }))
-            .chain(objects.iter().flat_map(|o| o.directive_values(b"include")));
+            .chain(objects.iter().flat_map(|o| o.directive_values(bald_coff::DirectiveOption::Include)));
         for name in candidates {
             if name.starts_with(b"__imp_")
                 || defined.contains(name)

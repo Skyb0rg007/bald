@@ -127,7 +127,12 @@ fn coalesced_row(
     let mut roots = initial.iter().enumerate().filter_map(|(atom, &kept)| kept.then_some(atom));
     while let Some(atom) = pending.pop().or_else(|| roots.next()) {
         let section = &object.sections[atom];
-        if section.segname == "__DWARF" || matches!(section.sectname.as_str(), "__compact_unwind" | "__eh_frame") {
+        if section.segment() == bald_macho_types::Segment::Dwarf
+            || matches!(
+                section.section_kind(),
+                bald_macho_types::SectionKind::CompactUnwind | bald_macho_types::SectionKind::EhFrame
+            )
+        {
             continue;
         }
         for paired in paired_relocations(&section.relocs, object.cputype) {
@@ -165,7 +170,7 @@ pub fn merge_objc_image_info(
     let mut collision = None;
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            if section.sectname == "__objc_imageinfo" {
+            if section.section_kind() == bald_macho_types::SectionKind::ObjcImageInfo {
                 if section.segname == "__DATA" {
                     records.push((object_index, section_index));
                 } else if Some(section.segname.as_str()) == output_segment {
@@ -287,8 +292,11 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
             // sections in parallel, for the few weak atoms they reach.
             let reached: Vec<usize> = (object.sections.par_iter())
                 .filter(|section| {
-                    section.segname != "__DWARF"
-                        && !matches!(section.sectname.as_str(), "__eh_frame" | "__compact_unwind")
+                    section.segment() != bald_macho_types::Segment::Dwarf
+                        && !matches!(
+                            section.section_kind(),
+                            bald_macho_types::SectionKind::EhFrame | bald_macho_types::SectionKind::CompactUnwind
+                        )
                 })
                 .flat_map_iter(|section| {
                     paired_relocations(&section.relocs, object.cputype).filter_map(|paired| {

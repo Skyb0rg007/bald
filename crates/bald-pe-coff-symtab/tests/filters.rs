@@ -189,9 +189,9 @@ fn build(
             retain: (flags & 64 != 0).then_some(retain.as_slice()),
         };
         let mut actual = base();
-        let mut warnings = vec!["earlier warning".to_owned()];
+        let mut warnings = vec![bald_pe_warning::Warning::from("earlier warning")];
         append(&mut actual, &inputs, &mut warnings);
-        outputs.push((actual, warnings));
+        outputs.push((actual, warnings.iter().map(ToString::to_string).collect()));
     }
     outputs
 }

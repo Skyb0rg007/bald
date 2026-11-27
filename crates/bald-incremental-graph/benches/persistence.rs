@@ -73,13 +73,18 @@ fn main() {
     let mut identity = None;
     let mut allocations = None;
     for _ in 0..iterations {
-        let session = Session::open_proven(read, "persistence-bench").unwrap();
+        let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("persistence-bench")).unwrap();
         BYTES.store(0, Relaxed);
         REQUESTS.store(0, Relaxed);
         ENABLED.store(true, Relaxed);
         let start = Instant::now();
-        let result =
-            solve(Some(black_box(&session)), "persistence", black_box(&ids), black_box(&edges), black_box(&roots));
+        let result = solve(
+            Some(black_box(&session)),
+            bald_relink_reuse::PlanPhase::PeGcNodes,
+            black_box(&ids),
+            black_box(&edges),
+            black_box(&roots),
+        );
         elapsed += start.elapsed().as_nanos();
         ENABLED.store(false, Relaxed);
         assert_eq!(result.reused, 0);

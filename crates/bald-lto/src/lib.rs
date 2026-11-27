@@ -586,7 +586,10 @@ impl<'link> LtoPlugin<'link> {
         push_val(&mut tv, LDPT_LINKER_OUTPUT, output_type);
         push_str(&mut tv, &mut plugin._strings, LDPT_OUTPUT_NAME, output_name)?;
         for opt in options.as_ref().iter().filter(|s| {
-            s.as_str() != bald_lto_section_metadata::ENABLE && !s.starts_with(bald_lto_section_metadata::ROOT)
+            !matches!(
+                bald_lto_control::Control::parse(s),
+                Some(bald_lto_control::Control::SectionPolicy | bald_lto_control::Control::UsedSection(_))
+            )
         }) {
             push_str(&mut tv, &mut plugin._strings, LDPT_OPTION, opt)?;
         }

@@ -3,8 +3,8 @@ use bald_coff as coff;
 use bald_input_file_name::of_path as native_name;
 use bald_input_load::{InputContext, mmap_input};
 use bald_pe_driver_directives as directives;
+use bald_pe_driver_types::LoadedInputs;
 use bald_pe_driver_types::{GnuBuildId, LinkRequest};
-use bald_pe_driver_types::{LoadedInputs, subsystem_id};
 use bald_pe_implib::{driver_definition_file, lld_link_import_library};
 use bald_pe_incr_files as relink_files;
 use bald_pe_resources::resources;
@@ -110,8 +110,8 @@ pub fn finish<'link>(
         module_definition.as_ref().and_then(|definition| definition.image_name(!pe_args.lld_link && !ld_lld, dll));
     let import_name = definition_name.clone().unwrap_or_else(|| output_name.clone());
     let dll_name = if pe_args.lld_link || ld_lld { output_name } else { import_name.clone() };
-    let subsystem = match settings.subsystem(pe_args.subsystem.as_deref()) {
-        Some(name) => subsystem_id(name).unwrap_or(SUBSYSTEM_CONSOLE),
+    let subsystem = match settings.subsystem(pe_args.subsystem) {
+        Some(subsystem) => subsystem.0,
         // lld-link infers it from main, wmain, WinMain or wWinMain.
         None if pe_args.lld_link => inferred_subsystem.context("subsystem must be defined")?,
         None if ld_lld && dll => bald_pe_write_plan::SUBSYSTEM_GUI,
@@ -207,7 +207,7 @@ pub fn finish<'link>(
     // The objects outlive this function (see `defer_incremental_record`), and so do their bytes.
     let resource_data = resource_data.map(|data| input_context.storage().retain(data));
     if let Some(data) = resource_data {
-        objects.push(coff::CoffObject::parse("<resources>", data)?);
+        objects.push(coff::CoffObject::parse(bald_coff_types::SyntheticObject::Resources.name(), data)?);
     }
     // Spare initializer-table entries a patch may give a new static
     // initializer: null entries, which the CRT's table walk skips.
@@ -217,7 +217,7 @@ pub fn finish<'link>(
             .any(|object| (0..object.sections.len()).any(|si| object.section_name_at(si).starts_with(b".CRT$XC"))))
     .then(|| input_context.storage().retain(spare_initializers(machine)));
     if let Some(data) = spare_data {
-        objects.push(coff::CoffObject::parse("<incremental>", data)?);
+        objects.push(coff::CoffObject::parse(bald_coff_types::SyntheticObject::Incremental.name(), data)?);
     }
     // lld-link parses ordinary PE header options before `/DEF`, then applies
     // each nonzero definition-file field independently. Thus a definition
@@ -285,7 +285,7 @@ pub fn finish<'link>(
         script_sections: bald_pe_driver_types::with_implicit_assignments(request.script_sections, implicit_assignments),
         section_starts: request.section_starts.to_vec(),
         command_absolute_values: bald_pe_command_symbols::absolute::wide_values(request.defsyms),
-        replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "pe"),
+        replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), bald_relink_reuse::ReuseStore::Pe),
         auto_import,
         ignore_local_imports: pe_args.ignore_local_imports(),
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
@@ -351,7 +351,7 @@ pub fn finish<'link>(
             .filter_map(|path| match std::fs::read(path) {
                 Ok(bytes) => Some((native_name(path).into_owned(), bytes)),
                 Err(_) => {
-                    warnings.push(format!("Cannot open input file: {}", path.display()));
+                    warnings.push(format!("Cannot open input file: {}", path.display()).into());
                     None
                 }
             })
@@ -418,7 +418,7 @@ pub fn finish<'link>(
             .filter_map(|(name, path)| match std::fs::read(path) {
                 Ok(bytes) => Some((name.clone(), bytes)),
                 Err(_) => {
-                    warnings.push(format!("Cannot open input file: {}", path.display()));
+                    warnings.push(format!("Cannot open input file: {}", path.display()).into());
                     None
                 }
             })
@@ -496,7 +496,7 @@ pub fn finish<'link>(
             .into_iter()
             .filter(|_| !pe_args.ignore_missing_order())
     {
-        warnings.push(format!("/order: missing symbol: {name} [LNK4037]"));
+        warnings.push(format!("/order: missing symbol: {name} [LNK4037]").into());
     }
     // Conventional suffixes guarantee distinct final path components even on
     // case-insensitive Windows filesystems and through aliased parent paths.
@@ -603,10 +603,12 @@ pub fn finish<'link>(
             reuse.report();
         }
     }
-    let warnings: Vec<String> = warnings
+    let warnings: Vec<bald_pe_warning::Warning> = warnings
         .into_iter()
         .chain(linked.warnings.clone())
-        .filter(|warning| !pe_args.ignore_missing_debug() || !warning.contains("[LNK4099]"))
+        .filter(|warning| {
+            !pe_args.ignore_missing_debug() || !matches!(warning, bald_pe_warning::Warning::MissingDebug { .. })
+        })
         .collect();
     for warning in &warnings {
         diagnostics.warn(format_args!("{warning}"));
@@ -622,7 +624,9 @@ pub fn finish<'link>(
     let manifest = bald_pe_driver_types::manifest_path(pe_args, name).or_else(|| {
         (pe_args.lld_link
             && !pe_args.manifest_explicit
-            && objects.iter().any(|object| object.directive_values(b"manifestdependency").next().is_some()))
+            && objects
+                .iter()
+                .any(|object| object.directive_values(bald_coff::DirectiveOption::ManifestDependency).next().is_some()))
         .then(|| bald_pe_driver_types::dependency_manifest_path(pe_args, name))
         .flatten()
     });

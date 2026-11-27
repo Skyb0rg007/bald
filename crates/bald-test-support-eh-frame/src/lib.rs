@@ -8,6 +8,39 @@ use bald_layout_script_types::{EhFrames, FragKind};
 use bald_resolve_types::Resolution;
 use std::collections::BTreeMap;
 
+/// How a fixture's FDEs are spread over its CIEs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Every FDE belongs to the first CIE.
+    First,
+    /// Every FDE belongs to the last CIE.
+    Last,
+    /// FDEs scatter over the CIEs.
+    RoundRobin,
+    /// FDEs cycle through the CIEs from the last.
+    Reverse,
+    /// Each CIE is followed by its own FDEs.
+    Grouped,
+    /// As `RoundRobin`, with CIEs that repeat one another's contents.
+    Duplicates,
+}
+
+impl Shape {
+    pub const ALL: [Self; 6] =
+        [Self::First, Self::Last, Self::RoundRobin, Self::Reverse, Self::Grouped, Self::Duplicates];
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "first" => Self::First,
+            "last" => Self::Last,
+            "roundrobin" => Self::RoundRobin,
+            "reverse" => Self::Reverse,
+            "grouped" => Self::Grouped,
+            "duplicates" => Self::Duplicates,
+            _ => return None,
+        })
+    }
+}
+
 pub struct Fixture {
     bytes: Vec<u8>,
     records: Vec<(u32, Option<u32>)>,
@@ -15,13 +48,13 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    pub fn new(cies: usize, fdes: usize, shape: &str) -> Self {
+    pub fn new(cies: usize, fdes: usize, shape: Shape) -> Self {
         assert!(cies > 0 || fdes == 0);
         let (mut frame, mut records, mut keys, mut offsets) = (Vec::new(), Vec::new(), BTreeMap::new(), Vec::new());
         let cie =
             |frame: &mut Vec<u8>, records: &mut Vec<_>, keys: &mut BTreeMap<_, _>, offsets: &mut Vec<_>, id: usize| {
                 let at = frame.len() as u32;
-                let key = if shape == "duplicates" { id % 5 } else { id } as u32;
+                let key = if shape == Shape::Duplicates { id % 5 } else { id } as u32;
                 offsets.push(at);
                 keys.insert(at, key);
                 records.push((at, None));
@@ -39,7 +72,7 @@ impl Fixture {
             frame.extend_from_slice(&[0; 16]);
             frame[at as usize + 12..at as usize + 16].copy_from_slice(&1u32.to_le_bytes());
         };
-        if shape == "grouped" {
+        if shape == Shape::Grouped {
             let mut emitted = 0;
             for id in 0..cies {
                 cie(&mut frame, &mut records, &mut keys, &mut offsets, id);
@@ -55,10 +88,10 @@ impl Fixture {
             }
             for i in 0..fdes {
                 let id = match shape {
-                    "first" => 0,
-                    "last" => cies - 1,
-                    "reverse" => cies - 1 - i % cies,
-                    _ => i * 7919 % cies,
+                    Shape::First => 0,
+                    Shape::Last => cies - 1,
+                    Shape::Reverse => cies - 1 - i % cies,
+                    Shape::RoundRobin | Shape::Duplicates | Shape::Grouped => i * 7919 % cies,
                 };
                 fde(&mut frame, &mut records, offsets[id]);
             }

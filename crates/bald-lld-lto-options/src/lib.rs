@@ -140,7 +140,7 @@ pub fn plugin_options(arg: &str, next: &mut dyn FnMut() -> Result<String>) -> Re
             anyhow::ensure!(matches!(fields.len(), 2 | 3), "{lld} expects 'old;new' or 'old;new;native' format");
             let mut options = vec![format!("{plugin}{};{}", fields[0], fields[1])];
             if fields.len() == 3 {
-                options.push(format!("bald-thinlto-native-prefix={value}"));
+                options.push(bald_lto_control::Control::NativePrefix(&value).to_string());
             }
             return Ok(Some(options));
         }
@@ -216,6 +216,21 @@ fn decimal(text: &str) -> Option<u64> {
         return None;
     }
     text.parse().ok()
+}
+
+#[cfg(test)]
+mod control_spellings {
+    use bald_lto_control::{Control, LtoMode};
+
+    /// The table spells Bald's controls as `bald-lto-control` reads them.
+    #[test]
+    fn mapped_controls_parse_as_controls() {
+        let map = |arg: &str| super::plugin_options(arg, &mut || unreachable!()).unwrap().unwrap();
+        assert_eq!(Control::parse(&map("--lto-emit-asm")[0]), Some(Control::EmitAsm));
+        assert_eq!(Control::parse(&map("--thinlto-emit-index-files")[0]), Some(Control::EmitIndexFiles));
+        assert_eq!(Control::parse(&map("--lto=thin")[0]), Some(Control::UnifiedLto(LtoMode::Thin)));
+        assert_eq!(Control::parse(&map("--lto=full")[0]), Some(Control::UnifiedLto(LtoMode::Full)));
+    }
 }
 
 #[cfg(test)]

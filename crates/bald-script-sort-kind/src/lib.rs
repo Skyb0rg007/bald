@@ -44,3 +44,44 @@ pub enum FileSort {
     ByName,
     ByNameReverse,
 }
+
+/// A sorting wrapper's keyword, as the script spells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortWord {
+    Sort,
+    SortByName,
+    SortByAlignment,
+    SortByInitPriority,
+    SortNone,
+    Reverse,
+}
+
+impl SortWord {
+    pub fn parse(word: impl AsRef<[u8]>) -> Option<Self> {
+        Some(match word.as_ref() {
+            b"SORT" => Self::Sort,
+            b"SORT_BY_NAME" => Self::SortByName,
+            b"SORT_BY_ALIGNMENT" => Self::SortByAlignment,
+            b"SORT_BY_INIT_PRIORITY" => Self::SortByInitPriority,
+            b"SORT_NONE" => Self::SortNone,
+            b"REVERSE" => Self::Reverse,
+            _ => return None,
+        })
+    }
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Sort => "SORT",
+            Self::SortByName => "SORT_BY_NAME",
+            Self::SortByAlignment => "SORT_BY_ALIGNMENT",
+            Self::SortByInitPriority => "SORT_BY_INIT_PRIORITY",
+            Self::SortNone => "SORT_NONE",
+            Self::Reverse => "REVERSE",
+        }
+    }
+}
+
+impl std::fmt::Display for SortWord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.keyword())
+    }
+}

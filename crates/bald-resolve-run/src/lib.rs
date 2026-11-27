@@ -1,5 +1,6 @@
 //! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
+use bald_args_diagnostics::{ResolveError, ResolveErrorKind};
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId};
@@ -178,7 +179,7 @@ fn diagnose_undefined<'link>(
     file_globals: &[&'link mut [GlobalId]],
     inputs: UndefinedDiagnosticInputs<'_, 'link>,
     strong_dynamic_references: &mut Vec<GlobalId>,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<bald_args_diagnostics::ResolveError>,
 ) {
     if candidates.is_empty() {
         return;
@@ -217,11 +218,11 @@ fn diagnose_undefined<'link>(
         }
         let Some(reference) = reference else {
             if let Some(&file) = referenced.get(&index) {
-                errors.push(format!(
+                errors.push(ResolveError::other(format!(
                     "undefined symbol: {}\n>>> referenced by {}",
                     diagnostics.symbol(global.name()),
                     inputs.files[file].name
-                ));
+                )));
             }
             continue;
         };
@@ -259,7 +260,7 @@ fn diagnose_undefined<'link>(
             if inputs.ld_lld && inputs.undef_action == UndefAction::ReportOnly {
                 warnings.push(text);
             } else {
-                errors.push(text);
+                errors.push(ResolveError::other(text));
             }
             continue;
         }
@@ -307,8 +308,8 @@ fn diagnose_undefined<'link>(
             }
         };
         match inputs.undef_action {
-            _ if unwaivable => errors.push(text),
-            UndefAction::Fail => errors.push(text),
+            _ if unwaivable => errors.push(ResolveError::other(text)),
+            UndefAction::Fail => errors.push(ResolveError::other(text)),
             UndefAction::Warn => warnings.push(text),
             UndefAction::ReportOnly => reports.push(text),
         }
@@ -330,7 +331,11 @@ fn diagnose_undefined<'link>(
             symbol,
             &mut last,
         );
-        [&mut *errors, &mut warnings, &mut reports][bucket].push(text);
+        match bucket {
+            0 => errors.push(ResolveError::other(text)),
+            1 => warnings.push(text),
+            _ => reports.push(text),
+        }
     }
     for text in warnings {
         diagnostics.warn(format_args!("{text}"));
@@ -710,12 +715,14 @@ pub fn resolve_finish<'link>(
         errors.sort();
         if noinhibit_exec {
             errors.retain(|error| {
-                if error.starts_with("duplicate symbol:")
-                    || error.starts_with("multiple definition of")
-                    || symbols.ld_lld && error.contains("mismatches non-TLS")
+                if error.kind == ResolveErrorKind::Duplicate
+                    || symbols.ld_lld && error.kind == ResolveErrorKind::TlsMismatch
                 {
-                    let _ =
-                        bald_elf_error_policy::report(Some(diagnostics), symbols.ld_lld, anyhow::anyhow!("{error}"));
+                    let _ = bald_elf_error_policy::report(
+                        Some(diagnostics),
+                        symbols.ld_lld,
+                        anyhow::anyhow!("{}", error.message),
+                    );
                     false
                 } else {
                     true
@@ -723,7 +730,10 @@ pub fn resolve_finish<'link>(
             });
         }
         if !errors.is_empty() {
-            bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
+            bail!(
+                "{}",
+                diagnostics.apply_error_limit(errors.into_iter().map(|error| error.message).collect()).join("\n")
+            );
         }
     }
 
@@ -830,7 +840,12 @@ pub fn diagnose_live_undefined<'link>(
             errors.sort();
         }
         // lld parts multi-line messages with a blank line.
-        bail!("{}", diagnostics.apply_error_limit(errors).join(if inputs_ld_lld { "\n\n" } else { "\n" }));
+        bail!(
+            "{}",
+            diagnostics
+                .apply_error_limit(errors.into_iter().map(|error| error.message).collect())
+                .join(if inputs_ld_lld { "\n\n" } else { "\n" })
+        );
     }
     Ok(())
 }

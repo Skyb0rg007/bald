@@ -30,7 +30,8 @@ impl Includes {
         }
         // Extraction retires satisfied optional requests after codegen. Keep
         // their definitions alive through final section GC and later codegen.
-        let directives: Vec<_> = self.selected.iter().map(|name| format!("/include:{name}")).collect();
+        let directives: Vec<_> =
+            self.selected.iter().map(|name| bald_coff::DirectiveOption::Include.spell_str(name)).collect();
         bald_pe_driver_directives::object(machine, &directives).map(Some)
     }
 }
@@ -53,7 +54,10 @@ mod tests {
         includes.activate(&[], &FxHashSet::default(), &mut visible).unwrap();
         let bytes = includes.object(0x8664).unwrap().unwrap();
         let object = bald_coff::CoffObject::parse("optional.obj", &bytes).unwrap();
-        assert_eq!(object.directive_values(b"include").collect::<Vec<_>>(), [b"plugin".as_slice()]);
+        assert_eq!(
+            object.directive_values(bald_coff::DirectiveOption::Include).collect::<Vec<_>>(),
+            [b"plugin".as_slice()]
+        );
     }
 
     #[test]
@@ -68,6 +72,9 @@ mod tests {
         includes.activate(&requests, &definitions, &mut visible).unwrap();
         let bytes = includes.object(0x8664).unwrap().unwrap();
         let object = bald_coff::CoffObject::parse("optional.obj", &bytes).unwrap();
-        assert_eq!(object.directive_values(b"include").collect::<Vec<_>>(), [requests[0].as_slice()]);
+        assert_eq!(
+            object.directive_values(bald_coff::DirectiveOption::Include).collect::<Vec<_>>(),
+            [requests[0].as_slice()]
+        );
     }
 }

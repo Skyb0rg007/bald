@@ -30,13 +30,13 @@ fn compact_fold_maps_reuse_and_bad_records_rebuild() {
     let invalid = indices::encode(&[[0usize, 0, 0, 10]; 4]).unwrap();
     let wrong_width = indices::encode(&[[0usize, 0, 0]; 4]).unwrap();
     let snapshots = [binary.clone(), truncated, impossible, invalid, wrong_width];
-    let session = Session::open_proven(read, "fold-codec-test").unwrap();
+    let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("fold-codec-test")).unwrap();
     for (i, bytes) in snapshots.iter().enumerate() {
         session.record([i as u8; 16], bytes);
     }
     session.save_current();
     drop(session);
-    let session = Session::open_proven(read, "fold-codec-test").unwrap();
+    let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("fold-codec-test")).unwrap();
     for i in 0..snapshots.len() {
         let mut rebuilt = false;
         let actual = reuse(
@@ -57,7 +57,7 @@ fn compact_fold_maps_reuse_and_bad_records_rebuild() {
     }
     session.save_current();
     drop(session);
-    let session = Session::open_proven(read, "fold-codec-test").unwrap();
+    let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("fold-codec-test")).unwrap();
     for i in 0..snapshots.len() {
         let actual = reuse(
             Some(&session),

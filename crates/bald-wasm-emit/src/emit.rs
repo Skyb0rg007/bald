@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{Reader, blob, name, section, sint, uint, uint_bytes, uint_len};
 use bald_wasm_object::object::{Object, Reloc};
+use bald_wasm_options::AbiSymbol;
 use bald_wasm_options::Options;
 use bald_wasm_segments::segments;
 use bald_wasm_strings::strings::Strings;
@@ -142,14 +143,7 @@ impl Final<'_, '_> {
     pub fn append(&self, output: &mut Vec<u8>) -> Result<()> {
         // The ABI definitions precede every input, whether their first use is
         // an input relocation or an explicitly requested export.
-        let early = [
-            Some("__wasm_call_ctors"),
-            (!self.opts.pic()).then_some(self.opts.stack_pointer_name()),
-            self.opts.multithreaded().then_some(self.opts.tls_base_name()),
-            self.opts.multithreaded().then_some("__tls_size"),
-            self.opts.multithreaded().then_some("__tls_align"),
-            self.opts.multithreaded().then_some("__wasm_init_tls"),
-        ];
+        let early = AbiSymbol::ALL.map(|abi| abi.present(self.opts).then(|| abi.name(self.opts)));
         let mut reader = Reader::new(output);
         reader.take(8)?;
         let mut sections = HashMap::new();
@@ -258,13 +252,15 @@ impl Final<'_, '_> {
         const TABLE: &str = "__indirect_function_table";
         for (i, abi) in early.iter().enumerate() {
             let Some(abi) = abi else { continue };
-            if self.abi_exports & (1 << i) == 0 && !abi_used[i] {
+            if self.abi_exports & AbiSymbol::ALL[i].bit() == 0 && !abi_used[i] {
                 continue;
             }
-            let (kind, value) = match *abi {
-                "__wasm_call_ctors" => (0, self.ctors_id.map(u64::from)),
-                "__wasm_init_tls" => (0, self.tls_id.map(u64::from)),
-                _ => (2, self.synthetic_global_indices.get(*abi).copied()),
+            let (kind, value) = match AbiSymbol::ALL[i] {
+                AbiSymbol::CallCtors => (0, self.ctors_id.map(u64::from)),
+                AbiSymbol::InitTls => (0, self.tls_id.map(u64::from)),
+                AbiSymbol::StackPointer | AbiSymbol::TlsBase | AbiSymbol::TlsSize | AbiSymbol::TlsAlign => {
+                    (2, self.synthetic_global_indices.get(*abi).copied())
+                }
             };
             let Some(value) = value else { continue };
             undefined_ids.insert((kind, *abi, value), count);
@@ -272,7 +268,7 @@ impl Final<'_, '_> {
             symtab.push(kind);
             // An explicit entry is visible, while other ABI definitions
             // retain their visibility independently of ordinary exports.
-            let visible = *abi == self.opts.stack_pointer_name() || self.opts.entry.as_deref() == Some(*abi);
+            let visible = AbiSymbol::ALL[i] == AbiSymbol::StackPointer || self.opts.entry.as_deref() == Some(*abi);
             uint(&mut symtab, if visible { 0 } else { 4 });
             uint(&mut symtab, value.try_into()?);
             name(&mut symtab, abi);

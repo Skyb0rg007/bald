@@ -65,7 +65,7 @@ pub fn proof(
     Some(Proof { key: key.finish(), symbols })
 }
 pub fn load<'a>(session: &Session, proof: &Proof, objects: &[Object<'a>]) -> Option<Definitions<'a>> {
-    let bytes = session.probe_plan("definitions", proof.key)?;
+    let bytes = session.probe_plan(bald_relink_reuse::PlanPhase::Definitions, proof.key)?;
     let (winners, comparisons): Rows = serde_json::from_slice(&bytes).ok()?;
     // A successful ordinary selection compared only colliding function names.
     // Recheck those relations against current recursive types. Unique and local
@@ -84,7 +84,7 @@ pub fn load<'a>(session: &Session, proof: &Proof, objects: &[Object<'a>]) -> Opt
             return None;
         }
     }
-    session.accept_plan("definitions", proof.key, bytes);
+    session.accept_plan(bald_relink_reuse::PlanPhase::Definitions, proof.key, bytes);
     Some(defs)
 }
 pub fn record(session: &Session, proof: &Proof, objects: &[Object<'_>], defs: &Definitions<'_>) {

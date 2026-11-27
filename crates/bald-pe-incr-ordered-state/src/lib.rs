@@ -6,9 +6,9 @@ pub const CALLBACKS: usize = 1;
 const MAGIC: &[u8; 8] = b"BPEORDRD";
 
 pub fn group(name: &[u8]) -> Option<usize> {
-    if name == b".tls" || name.starts_with(b".tls$") {
+    if bald_coff_types::section_family::is_tls(name) {
         Some(TLS)
-    } else if name.starts_with(b".CRT$X") {
+    } else if bald_coff_types::section_family::is_crt_table(name) {
         // Reflow the complete CRT table, including its begin/end sentinels.
         Some(CALLBACKS)
     } else if name.contains(&b'$') {
@@ -25,7 +25,7 @@ pub fn namespace(name: &[u8]) -> &[u8] {
 pub fn tracked_group(name: &[u8], registries: &[Vec<u8>]) -> Option<usize> {
     let id = group(name)?;
     (id == TLS
-        || name.starts_with(b".CRT$X")
+        || bald_coff_types::section_family::is_crt_table(name)
         || registries.binary_search_by(|n| n.as_slice().cmp(namespace(name))).is_ok())
     .then_some(id)
 }

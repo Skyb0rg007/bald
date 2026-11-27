@@ -11,6 +11,7 @@ default = []
 lto = []
 
 [dependencies]
+bald-lto-control = { path = "../bald-lto-control" }
 bald-lto-section-metadata = { path = "../bald-lto-section-metadata" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-error = { path = "../bald-error" }

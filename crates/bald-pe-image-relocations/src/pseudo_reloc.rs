@@ -129,7 +129,7 @@ pub fn reserve<'a>(
                     ),
                 };
                 if !opts.gnu_symbols && !prepared.i386 && bits < 64 {
-                    prepared.warnings.push(format!("runtime pseudo relocation in {} against symbol {display} is too narrow (only {bits} bits wide); this can fail at runtime depending on memory layout", object.name));
+                    prepared.warnings.push(format!("runtime pseudo relocation in {} against symbol {display} is too narrow (only {bits} bits wide); this can fail at runtime depending on memory layout", object.name).into());
                 }
                 ensure!(
                     (reloc.virtual_address as usize)

@@ -44,7 +44,7 @@ pub fn fold_reusing(
                     .eq(nodes[b].children.iter().map(|t| t.refined(classes)))
         },
         reuse,
-        "pe-icf-components",
+        bald_relink_reuse::PlanPhase::PeIcfComponents,
     );
     phase("pe-icf-refine");
     // A class can fold across alignment requirements. Emit the member with

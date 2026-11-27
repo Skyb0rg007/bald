@@ -35,7 +35,7 @@ pub fn unchanged<'a>(
     if state.revision == [0; 16] || cache.loaded()?.code_root != state.revision {
         return None;
     }
-    let session = Session::open_proven(cache, "pe")?;
+    let session = Session::open_proven(cache, bald_relink_reuse::ReuseStore::Pe)?;
     let roots = Roots::open(&session, state.binding_root)?;
     let owners = Tree::new(&session, roots.owners)?;
     let groups = Tree::new(&session, roots.groups)?;

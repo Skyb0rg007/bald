@@ -16,7 +16,7 @@ pub fn refine<D: Iterator<Item = usize>>(
     hash: impl Fn(usize, &[u32]) -> u64 + Sync,
     equal: impl Fn(usize, usize, &[u32]) -> bool + Sync,
     session: Option<&Session>,
-    phase: &'static str,
+    phase: bald_relink_reuse::PlanPhase,
 ) -> Vec<u32> {
     let Some(session) = session else {
         return crate::refine_classes(initial, dependencies, hash, equal);
@@ -58,7 +58,7 @@ pub fn refine<D: Iterator<Item = usize>>(
     for members in groups.values() {
         let mut key = Key::default();
         key.bytes(b"icf-component");
-        key.bytes(phase.as_bytes());
+        key.bytes(phase.name().as_bytes());
         key.word(members.len() as u64);
         for &i in members {
             key.word(parents[initial[i] as usize] as u64);

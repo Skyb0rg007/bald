@@ -22,14 +22,14 @@ fn retained_refinement_matches_fresh_after_edits_with_colliding_hashes() {
             classes[a] == classes[b] && classes[targets[a]] == classes[targets[b]]
         };
         let expected = crate::refine_classes(initial.clone(), |i| std::iter::once(targets[i]), |_, _| 0, equal);
-        let session = Session::open_proven(read, "test-icf").unwrap();
+        let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("test-icf")).unwrap();
         let actual = super::refine(
             initial.clone(),
             |i| std::iter::once(targets[i]),
             |_, _| 0,
             equal,
             Some(&session),
-            "components",
+            bald_relink_reuse::PlanPhase::Icf,
         );
         assert_eq!(actual, expected, "step {step}: {targets:?}");
         session.save();
@@ -66,25 +66,25 @@ fn component_positions_have_canonical_keys_and_reuse_classes() {
             |i, classes| u64::from(classes[i]),
             equal,
             Some(session),
-            "components",
+            bald_relink_reuse::PlanPhase::Icf,
         )
     };
     let mut key = Key::default();
     key.bytes(b"icf-component");
-    key.bytes(b"components");
+    key.bytes(b"icf");
     // Both components have the same canonical local graph, whose key words
     // are spelled out here independently of the implementation.
     for word in [2, 0, 0, 1, 1, 0, 0, 1, 0] {
         key.word(word);
     }
     let key = key.finish();
-    let session = Session::open_proven(read, "component-key").unwrap();
+    let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("component-key")).unwrap();
     assert_eq!(run(&session), [0, 0, 2, 2]);
     assert_eq!(&*session.recorded(key).unwrap(), b"[0,0]");
     let cold = calls.swap(0, Relaxed);
     session.save_current();
     drop(session);
-    let session = Session::open_proven(read, "component-key").unwrap();
+    let session = Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("component-key")).unwrap();
     assert_eq!(&*session.probe(key).unwrap(), b"[0,0]");
     assert_eq!(run(&session), [0, 0, 2, 2]);
     assert!(calls.load(Relaxed) < cold, "cached components must skip final equality work");

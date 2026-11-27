@@ -1,5 +1,6 @@
 //! Reframe CODE after canonical body slots change. Function indices and
 //! bindings stay fixed; only file offsets move. No input is relinked here.
+use bald_relink_reason::{Decline, Kind};
 use bald_wasm_binary::binary::uint;
 use bald_wasm_incr_snapshot::{MemberKind, Place, Snapshot};
 use std::collections::BTreeMap;
@@ -31,7 +32,7 @@ pub fn finish(
     fields: bald_wasm_incr_reframe::Fields,
     opts: &bald_wasm_options::Options,
     map: Option<&[u8]>,
-) -> Result<Reflow, String> {
+) -> Result<Reflow, Decline> {
     let old_size = file.metadata().map_err(|e| e.to_string())?.len();
     let resized = snapshot.files.iter().flat_map(|f| &f.members).any(|m| {
         let MemberKind::Linked(object) = &m.kind else {
@@ -48,7 +49,7 @@ pub fn finish(
         return Ok(Reflow { size: old_size, map: None });
     }
     if snapshot.code_offsets {
-        return Err("capability: CODE resizing needs refreshed function-offset relocations".into());
+        return Err(Decline::new(Kind::Capability, "CODE resizing needs refreshed function-offset relocations"));
     }
     let mut image = Vec::new();
     file.seek(SeekFrom::Start(0)).and_then(|_| file.read_to_end(&mut image)).map_err(|e| e.to_string())?;
@@ -82,7 +83,7 @@ pub fn finish(
                 && !(opts.emit_relocs || opts.relocatable())
                 && snapshot.customs.binary_search(&bald_input_fingerprint::probe_hash(name)).is_err()
             {
-                return Err("capability: CODE resizing needs rewritten custom-section addresses".into());
+                return Err(Decline::new(Kind::Capability, "CODE resizing needs rewritten custom-section addresses"));
             }
         } else if id == 10 && code.replace((start, at, end)).is_some() {
             return Err("duplicate CODE section".into());

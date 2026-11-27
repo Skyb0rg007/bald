@@ -528,7 +528,8 @@ fn rewrite(
                 continue;
             };
             if state.outputs.iter().any(|o| {
-                o.name.starts_with(b".debug_") && o.rva == u64::from(headers.sections[section as usize - 1].rva)
+                bald_coff_types::section_family::is_dwarf(&o.name)
+                    && o.rva == u64::from(headers.sections[section as usize - 1].rva)
             }) {
                 continue;
             }

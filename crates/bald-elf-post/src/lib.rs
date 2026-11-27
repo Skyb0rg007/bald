@@ -352,7 +352,8 @@ pub fn post_process_debug(
     build_id: Option<RetainedBuildId>,
     (cache, stats, storage): (bald_input_cache_state::CacheRead<'_>, bool, &LinkStorage),
 ) -> Result<()> {
-    let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-debug-index").map(|session| (session, stats));
+    let reuse = bald_relink_reuse::Session::open_derived(cache, bald_relink_reuse::ReuseStore::ElfDebugIndex)
+        .map(|session| (session, stats));
     let tombstones = [b".debug_ranges".as_slice(), b".debug_info", b".debug_addr", b".debug_rnglists"].map(|name| {
         args.linking
             .z_flags

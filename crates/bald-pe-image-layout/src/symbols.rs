@@ -20,7 +20,7 @@ pub struct Symbols<'a> {
     /// Referenced alternate names materialized at a native fallback definition.
     pub alias_publics: Vec<&'a [u8]>,
     /// `/FORCE` diagnostics: duplicates and unresolved roots the link kept.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
 }
 
 impl<'a> Symbols<'a> {
@@ -63,7 +63,9 @@ pub fn resolve_with_synthetics<'a>(
     // still resolves precedence and reproduces duplicate diagnostics.
     let collect_aliases = (options.coff_symbols || prepared.debug_plan.as_ref().is_some_and(|p| p.has_pdb()))
         && !prepared.directive_aliases.is_empty()
-        && objects.iter().any(|object| object.directive_values(b"alternatename").next().is_some());
+        && objects
+            .iter()
+            .any(|object| object.directive_values(bald_coff::DirectiveOption::AlternateName).next().is_some());
     let pending: Vec<_> = objects
         .par_iter()
         .enumerate()
@@ -121,7 +123,7 @@ pub fn resolve_with_synthetics<'a>(
     let mut alias_publics = Vec::new();
     let mut local_rvas = Vec::with_capacity(objects.len());
     let mut absolutes = FxHashMap::default();
-    let command = objects.first().filter(|object| object.name == "<defsym>");
+    let command = objects.first().filter(|object| bald_coff_types::SyntheticObject::Defsym.is(&object.name));
     let command_names = std::sync::OnceLock::<FxHashSet<&[u8]>>::new();
     for (object_index, (mut local, events)) in pending.into_iter().enumerate() {
         for (event_index, event) in events.into_iter().enumerate() {
@@ -169,10 +171,13 @@ pub fn resolve_with_synthetics<'a>(
                             String::from_utf8_lossy(name)
                         );
                         if warn_multiple && old != value {
-                            warnings.push(format!(
-                                "duplicate absolute symbol `{}`: keeping {old:#x}, ignoring {value:#x}",
-                                String::from_utf8_lossy(name)
-                            ));
+                            warnings.push(
+                                format!(
+                                    "duplicate absolute symbol `{}`: keeping {old:#x}, ignoring {value:#x}",
+                                    String::from_utf8_lossy(name)
+                                )
+                                .into(),
+                            );
                         }
                     }
                     absolutes.entry(name).or_insert(value);
@@ -182,12 +187,15 @@ pub fn resolve_with_synthetics<'a>(
                         && !first.is_source(object_index, symbol_index)
                     {
                         if warn_multiple {
-                            warnings.push(format!(
-                                "duplicate symbol `{}` defined in {} and {}",
-                                String::from_utf8_lossy(name),
-                                objects[first.source_object().unwrap()].name,
-                                objects[object_index].name
-                            ));
+                            warnings.push(
+                                format!(
+                                    "duplicate symbol `{}` defined in {} and {}",
+                                    String::from_utf8_lossy(name),
+                                    objects[first.source_object().unwrap()].name,
+                                    objects[object_index].name
+                                )
+                                .into(),
+                            );
                         }
                         // References, even from this object, resolve to the
                         // first definition, as in lld-link and ld.
@@ -196,12 +204,15 @@ pub fn resolve_with_synthetics<'a>(
                 }
                 Definition::Collected(name) if allow_multiple_definition => {
                     if warn_multiple && let Some(first) = definitions.get(name) {
-                        warnings.push(format!(
-                            "duplicate symbol `{}` defined in {} and {}",
-                            String::from_utf8_lossy(name),
-                            objects[first.source_object().unwrap()].name,
-                            objects[object_index].name
-                        ));
+                        warnings.push(
+                            format!(
+                                "duplicate symbol `{}` defined in {} and {}",
+                                String::from_utf8_lossy(name),
+                                objects[first.source_object().unwrap()].name,
+                                objects[object_index].name
+                            )
+                            .into(),
+                        );
                     }
                 }
                 Definition::Input(name, _, _) | Definition::Collected(name) => {
@@ -299,7 +310,7 @@ pub fn resolve_with_synthetics<'a>(
             if !options.force_unresolved {
                 bail!(message);
             }
-            symbols.warnings.push(message);
+            symbols.warnings.push(message.into());
             symbols.absolutes.insert(name, 0);
         }
     }

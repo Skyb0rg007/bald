@@ -102,13 +102,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-execute-only" => state.optimization.execute_only = false,
         "--save-temps" | "-plugin-save-temps" | "--plugin-save-temps" => {
             state.diagnostics.save_temps = true;
-            state.elf_link.plugin_opts.push("bald-save-temps=all".to_owned());
+            state.elf_link.plugin_opts.push(bald_lto_control::Control::SaveTemps("all").to_string());
         }
         s if state.common.lld && s.starts_with("--save-temps=") => {
             let stage = &s["--save-temps=".len()..];
             bald_args_values::check_save_temps_stage(stage)?;
             state.diagnostics.save_temps = true;
-            state.elf_link.plugin_opts.push(format!("bald-save-temps={stage}"));
+            state.elf_link.plugin_opts.push(bald_lto_control::Control::SaveTemps(stage).to_string());
         }
         _ => return Ok(false),
     }

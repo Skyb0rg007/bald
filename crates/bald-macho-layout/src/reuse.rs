@@ -186,11 +186,11 @@ impl Plan {
 pub fn layout(r: LayoutRequest<'_>, session: Option<&Session>) -> anyhow::Result<ImageLayout> {
     let key = session.and_then(|_| proof(&r));
     if let Some((session, key)) = session.zip(key)
-        && let Some(bytes) = session.probe_plan("layout", key)
+        && let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::Layout, key)
         && let Ok(plan) = serde_json::from_slice::<Plan>(&bytes)
         && let Some(result) = plan.apply(r.out_secs)
     {
-        session.accept_plan("layout", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::Layout, key, bytes);
         return Ok(result);
     }
     // Keep the borrowed geometry available after layout mutates it.

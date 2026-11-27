@@ -17,5 +17,5 @@ pub fn seed(session: Option<&Session>, object: &CoffObject<'_>, si: usize, build
         key.word(relocation.virtual_address as u64);
         key.word(relocation.rtype as u64);
     }
-    session.cached_word("icf-candidates", key.finish(), build)
+    session.cached_word(bald_relink_reuse::PlanPhase::IcfCandidates, key.finish(), build)
 }

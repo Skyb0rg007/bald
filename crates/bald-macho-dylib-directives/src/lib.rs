@@ -14,6 +14,27 @@ pub struct Target {
     pub min_os: u32,
 }
 
+/// What a `$ld$<action>$...` directive does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Hide,
+    Add,
+    InstallName,
+    Previous,
+}
+
+impl Action {
+    fn of(action: &str) -> Option<Self> {
+        Some(match action {
+            "hide" => Self::Hide,
+            "add" => Self::Add,
+            "install_name" => Self::InstallName,
+            "previous" => Self::Previous,
+            _ => return None,
+        })
+    }
+}
+
 /// A dotted version packed into 16 major, 8 minor and 8 patch bits.
 fn version(text: &str) -> Option<u32> {
     let mut parts = text.split('.');
@@ -59,7 +80,8 @@ pub fn apply_with_hidden(dylib: &mut MachoDylib, target: Target) -> (Vec<MachoDy
         let Ok(directive) = std::str::from_utf8(directive).map(str::to_owned) else {
             continue;
         };
-        let Some((action, rest)) = directive.split_once('$') else {
+        // Unknown actions are only dropped from the exports, as ld64 drops them.
+        let Some((action, rest)) = directive.split_once('$').and_then(|(a, rest)| Some((Action::of(a)?, rest))) else {
             continue;
         };
         let doc = document(dylib, index);
@@ -71,12 +93,12 @@ pub fn apply_with_hidden(dylib: &mut MachoDylib, target: Target) -> (Vec<MachoDy
             continue;
         }
         match action {
-            "hide" => {
+            Action::Hide => {
                 let name = if rest.starts_with("os") { for_target(rest, target) } else { Some(rest) };
                 hidden.extend(name.map(|name| name.as_bytes().to_vec()));
             }
-            "add" => added.extend(for_target(rest, target).map(|name| (index, name.into()))),
-            "install_name" => {
+            Action::Add => added.extend(for_target(rest, target).map(|name| (index, name.into()))),
+            Action::InstallName => {
                 if let Some(name) = for_target(rest, target) {
                     match doc {
                         Some(doc) => dylib.inlined[doc].install_name = name.into(),
@@ -84,8 +106,7 @@ pub fn apply_with_hidden(dylib: &mut MachoDylib, target: Target) -> (Vec<MachoDy
                     }
                 }
             }
-            "previous" => previous(dylib, doc, rest, target, &mut hidden, &mut moved),
-            _ => {}
+            Action::Previous => previous(dylib, doc, rest, target, &mut hidden, &mut moved),
         }
     }
     let add_at: Vec<usize> = added.iter().map(|(index, _)| *index).collect();
@@ -130,16 +151,16 @@ fn valid_version(text: &str) -> bool {
         && text.split('.').all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn invalid_version(action: &str, rest: &str, target: Target) -> Option<&'static str> {
+fn invalid_version(action: Action, rest: &str, target: Target) -> Option<&'static str> {
     match action {
-        "install_name" => {
+        Action::InstallName => {
             let condition = rest.split('$').next().unwrap_or("");
             (!condition.strip_prefix("os").is_some_and(valid_version)).then_some("os")
         }
-        "hide" if rest.starts_with("os") => {
+        Action::Hide if rest.starts_with("os") => {
             (!valid_version(rest[2..].split('$').next().unwrap_or(""))).then_some("hidden")
         }
-        "previous" => {
+        Action::Previous => {
             let fields: Vec<_> = rest.splitn(6, '$').collect();
             if fields.get(2).and_then(|p| p.parse::<u32>().ok()) != Some(target.platform) {
                 return None;
@@ -156,7 +177,7 @@ fn invalid_version(action: &str, rest: &str, target: Target) -> Option<&'static 
             }
             (!fields[1].is_empty() && !valid_version(fields[1])).then_some("compatibility")
         }
-        _ => None,
+        Action::Hide | Action::Add => None,
     }
 }
 

@@ -47,7 +47,10 @@ pub struct DebugAlias {
 impl MergedGlobals<'_> {
     pub fn debug_aliases(&self, objects: &[MachoObject<'_>]) -> FxHashMap<AtomId, DebugAlias> {
         let mut aliases = FxHashMap::default();
-        if !objects.iter().any(|object| object.sections.iter().any(|section| section.segname == "__DWARF")) {
+        if !objects
+            .iter()
+            .any(|object| object.sections.iter().any(|section| section.segment() == bald_macho_types::Segment::Dwarf))
+        {
             return aliases;
         }
         let mut conflicts = FxHashSet::default();

@@ -18,8 +18,8 @@ fn section_layout_preserves_bytes_and_llvm_delimiters() {
     let mut warnings = Vec::new();
     assert_eq!(bald_pe_option_files::section_layout(&path, &mut warnings).unwrap(), expected);
     assert_eq!(warnings.len(), 2);
-    assert!(warnings[0].contains("duplicate section '.foo'"));
-    assert!(warnings[1].contains("duplicate section '.bar"));
+    assert!(warnings[0].to_string().contains("duplicate section '.foo'"));
+    assert!(warnings[1].to_string().contains("duplicate section '.bar"));
     // Rereading the same file after an edit must select the new identities.
     std::fs::write(&path, b".foo\n.bar\n").unwrap();
     warnings.clear();

@@ -22,8 +22,7 @@ fn request<'a>(
     LinkRequest {
         section_starts: &[],
         script_sections: None,
-        script_targets: &[],
-        script_arch: None,
+        script_machines: Vec::new(),
         ignore_ir_undefined: false,
         stats: false,
         retry_archive_selection: false,

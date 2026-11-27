@@ -125,7 +125,7 @@ fn main() {
     };
     let mut tokens = Vec::new();
     if !matches!(shape, "flat" | "tbss" | "unallocated") {
-        tokens.extend([OrderToken::Section("EHDR".into()), OrderToken::Section("PHDR".into())]);
+        tokens.extend([OrderToken::ElfHeader, OrderToken::ProgramHeaders]);
     }
     for group in [SectionGroup::Text, SectionGroup::Rodata, SectionGroup::Data, SectionGroup::Bss] {
         tokens.extend([OrderToken::Group(group), OrderToken::Align(16), OrderToken::Symbol(format!("end_{group:?}"))]);

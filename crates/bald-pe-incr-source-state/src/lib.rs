@@ -31,7 +31,7 @@ impl Pending {
         if let Some(pending) = slot {
             return Some(pending.session.clone());
         }
-        let session = Session::open_proven(cache, "pe")?;
+        let session = Session::open_proven(cache, bald_relink_reuse::ReuseStore::Pe)?;
         *slot = Some(Self::new(session.clone(), Vec::new()));
         Some(session)
     }

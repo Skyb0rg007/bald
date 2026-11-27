@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-warning = { path = "../bald-pe-warning" }
 bald-pe-guard-proof = { path = "../bald-pe-guard-proof" }
 bald-pe-incr-synthetic = { path = "../bald-pe-incr-synthetic" }
 bald-coff = { path = "../bald-coff" }

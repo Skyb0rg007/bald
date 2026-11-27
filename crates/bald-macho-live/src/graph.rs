@@ -157,11 +157,11 @@ pub fn add_dependencies(
 ) {
     let object = &objects[source.object().index()];
     let section = &object.sections[source.section().index()];
-    match section.sectname.as_str() {
+    match section.section_kind() {
         // The table remains available for emission, but only live FDEs
         // reach its personality and LSDA references (see unwind edges).
-        "__eh_frame" => {}
-        "__compact_unwind" => {
+        bald_macho_types::SectionKind::EhFrame => {}
+        bald_macho_types::SectionKind::CompactUnwind => {
             add_compact_unwind_dependencies(object, source.object(), definitions, object_names, section, dependencies)
         }
         _ => add_section_dependencies(object, source.object(), definitions, object_names, section, dependencies),

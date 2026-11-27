@@ -13,7 +13,7 @@ pub struct Reuse {
 }
 impl Reuse {
     pub fn open(cache: bald_input_cache_state::CacheRead<'_>, files: &[FileRef<'_>]) -> Option<Self> {
-        let session = Session::open_derived(cache, "elf")?;
+        let session = Session::open_derived(cache, bald_relink_reuse::ReuseStore::Elf)?;
         let _ = files;
         Some(Self { session })
     }

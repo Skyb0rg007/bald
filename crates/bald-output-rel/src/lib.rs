@@ -674,7 +674,8 @@ pub fn write<'link>(
     arch: Arch,
     e_flags: u32,
 ) -> Result<()> {
-    let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
+    let reuse =
+        bald_relink_reuse::Session::open_derived(output.cache.read(), bald_relink_reuse::ReuseStore::ElfPartial);
     let (stats, output_machine, osabi) = (output.stats, output.output_machine, output.osabi);
     let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
     let alignment_padding = output.alignment_padding;

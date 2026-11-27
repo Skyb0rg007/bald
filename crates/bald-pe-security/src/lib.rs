@@ -4,6 +4,7 @@ use bald_coff_types::{IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, SymbolId};
 use bald_pe_comdat::{Comdat, comdat_info};
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_incr_synthetic::{COUNT_NAMES, FLAGS_NAME, FLAGS_OWNED, Guard, Policies, TABLE_NAMES, mangle};
+use bald_pe_warning::{GuardField, LoadConfig, Warning};
 use bald_pe_write_plan::{Def, NO_RVA, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
@@ -52,7 +53,7 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
         .enumerate()
         .map(|(oi, object)| {
             let mut entries: [Vec<Target>; 5] = std::array::from_fn(|_| Vec::new());
-            let mut warnings = Vec::new();
+            let mut warnings: Vec<Warning> = Vec::new();
             let features = object
                 .symbols
                 .iter()
@@ -68,17 +69,21 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                     if object.section_name_at(si) == b".sxdata" {
                         let data = object.section_data(section);
                         if !data.len().is_multiple_of(4) {
-                            warnings
-                                .push(format!("{}: ignoring invalid symbol table index section .sxdata", object.name));
+                            warnings.push(
+                                format!("{}: ignoring invalid symbol table index section .sxdata", object.name).into(),
+                            );
                             continue;
                         }
                         for bytes in data.as_chunks::<4>().0 {
                             let index = u32::from_le_bytes(*bytes);
                             let Some(symbol) = object.symbols.get(index as usize) else {
-                                warnings.push(format!(
-                                    "{}: ignoring invalid symbol table index {index} in section .sxdata",
-                                    object.name
-                                ));
+                                warnings.push(
+                                    format!(
+                                        "{}: ignoring invalid symbol table index {index} in section .sxdata",
+                                        object.name
+                                    )
+                                    .into(),
+                                );
                                 continue;
                             };
                             if symbol.storage_class == 0 {
@@ -117,21 +122,27 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                     }
                     let data = object.section_data(section);
                     if !data.len().is_multiple_of(4) {
-                        warnings.push(format!(
-                            "{}: ignoring invalid symbol table index section {}",
-                            object.name,
-                            String::from_utf8_lossy(object.section_name_at(si))
-                        ));
+                        warnings.push(
+                            format!(
+                                "{}: ignoring invalid symbol table index section {}",
+                                object.name,
+                                String::from_utf8_lossy(object.section_name_at(si))
+                            )
+                            .into(),
+                        );
                         continue;
                     }
                     for bytes in data.as_chunks::<4>().0 {
                         let index = u32::from_le_bytes(*bytes);
                         let Some(symbol) = object.symbols.get(index as usize) else {
-                            warnings.push(format!(
-                                "{}: ignoring invalid symbol table index {index} in section {}",
-                                object.name,
-                                String::from_utf8_lossy(object.section_name_at(si))
-                            ));
+                            warnings.push(
+                                format!(
+                                    "{}: ignoring invalid symbol table index {index} in section {}",
+                                    object.name,
+                                    String::from_utf8_lossy(object.section_name_at(si))
+                                )
+                                .into(),
+                            );
                             continue;
                         };
                         if symbol.storage_class == 0 {
@@ -609,7 +620,7 @@ pub fn config_warning(
     opts: &PeOptions,
     prepared: &Prepared<'_>,
     config: Option<&Def>,
-) -> Vec<String> {
+) -> Vec<Warning> {
     let Some(def) = config.filter(|_| !opts.gnu_ld) else { return Vec::new() };
     let mut warnings = Vec::new();
     let expected = if prepared.i386 { 4 } else { 8 };
@@ -619,14 +630,17 @@ pub fn config_warning(
         Some(bald_coff_types::align_of_characteristics(object.sections.get(section)?.characteristics))
     });
     if let Some(align) = chunk_align.filter(|&align| align < expected) {
-        warnings.push(format!(
-            "'_load_config_used' is misaligned (expected alignment to be {expected} bytes, got {align} instead)"
-        ));
+        warnings.push(
+            format!(
+                "'_load_config_used' is misaligned (expected alignment to be {expected} bytes, got {align} instead)"
+            )
+            .into(),
+        );
     } else if def.rva % expected != 0 {
-        warnings.push(format!(
-            "'_load_config_used' is misaligned (RVA is 0x{:X} not aligned to {expected} bytes)",
-            def.rva
-        ));
+        warnings.push(
+            format!("'_load_config_used' is misaligned (RVA is 0x{:X} not aligned to {expected} bytes)", def.rva)
+                .into(),
+        );
     }
     if !opts.guard_cf {
         return warnings;
@@ -659,10 +673,10 @@ pub fn config_warning(
         [0x80, 0x88, 0x90, 0xa0, 0xa8, 0xb0, 0xb8, 0x108, 0x110]
     };
     type Check<'s> = (&'s str, usize, usize, &'s str, bool);
-    let groups: [(bool, &str, u64, Vec<Check<'_>>); 3] = [
+    let groups: [(bool, GuardField, u64, Vec<Check<'_>>); 3] = [
         (
             true,
-            "GuardFlags",
+            GuardField::Flags,
             flags_end,
             vec![
                 ("GuardCFFunctionTable", offsets[0], word, "__guard_fids_table", true),
@@ -683,7 +697,7 @@ pub fn config_warning(
         ),
         (
             opts.guard_longjmp,
-            "GuardLongJumpTargetCount",
+            GuardField::LongJumpTargetCount,
             longjmp_end,
             vec![
                 ("GuardLongJumpTargetTable", offsets[5], word, "__guard_longjmp_table", true),
@@ -692,7 +706,7 @@ pub fn config_warning(
         ),
         (
             opts.guard_longjmp && opts.guard_ehcont,
-            "GuardEHContinuationCount",
+            GuardField::EhContinuationCount,
             ehcont_end,
             vec![
                 ("GuardEHContinuationTable", offsets[7], word, "__guard_eh_cont_table", true),
@@ -705,13 +719,13 @@ pub fn config_warning(
             break;
         }
         if size < end {
-            warnings.push(format!("'_load_config_used' structure too small to include {needed}"));
+            warnings.push(LoadConfig::NoGuardField(needed).into());
             break;
         }
         for (field, offset, width, symbol, is_table) in checks {
             let wrong = if is_table { table(offset, symbol) } else { absolute(offset, width, symbol) };
             if wrong == Some(true) {
-                warnings.push(format!("{field} not set correctly in '_load_config_used'"));
+                warnings.push(format!("{field} not set correctly in '_load_config_used'").into());
             }
         }
     }

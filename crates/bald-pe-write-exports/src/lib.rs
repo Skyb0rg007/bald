@@ -27,7 +27,7 @@ pub struct ExportPlan {
     pub requests: Vec<AssignedExport>,
     pub edata: Option<export::Edata>,
     /// Conflicting duplicate export specifications that were ignored.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
     /// lld-link: each (name, target) of a request for another target that
     /// merging ignored. lld-link takes every export's target as a reference
     /// before it merges them, so this target must resolve too.
@@ -79,7 +79,7 @@ pub fn collect(
     }
     if !i386 && !opts.stdcall.msvc {
         // Extraction already chose the fixup target; retain it for the import library.
-        for object in objects.iter().filter(|object| object.name == "<stdcall-fixup>") {
+        for object in objects.iter().filter(|object| bald_coff_types::SyntheticObject::StdcallFixup.is(&object.name)) {
             for (from, target) in bald_coff::alternate_names(std::slice::from_ref(object))? {
                 if kill_at(target) == Some(from) {
                     for request in &mut requests {
@@ -107,7 +107,7 @@ pub fn plan(
     // An input `.edata` is the export table, as lld-link and GNU ld take it;
     // lld-link warns when it overrides explicit exports.
     if input_edata && opts.stdcall.msvc && !requests.is_empty() {
-        warnings.push("literal .edata sections override exports".to_owned());
+        warnings.push("literal .edata sections override exports".to_owned().into());
     }
     let directives = requests.len().saturating_sub(opts.requests.len());
     let mut replace_directives = rustc_hash::FxHashSet::default();
@@ -194,7 +194,7 @@ pub fn plan(
 fn merge_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<bald_pe_warning::Warning>,
     dropped: &mut Vec<(BString, BString)>,
 ) -> Result<FxHashMap<BString, ExportRequest>> {
     let mut seen_directives = rustc_hash::FxHashSet::default();
@@ -234,13 +234,16 @@ fn merge_requests(
             *previous_directive = false;
             continue;
         }
-        warnings.push(format!(
-            "export `{}` specified multiple times; using the first specification \
+        warnings.push(
+            format!(
+                "export `{}` specified multiple times; using the first specification \
              (`{}`) and ignoring `{}`",
-            request.table_name(),
-            spec(previous),
-            spec(&request),
-        ));
+                request.table_name(),
+                spec(previous),
+                spec(&request),
+            )
+            .into(),
+        );
     }
     Ok(merged.into_iter().map(|(name, (request, _))| (name, request)).collect())
 }
@@ -256,7 +259,7 @@ fn merge_requests(
 fn merge_gnu_requests(
     requests: Vec<ExportRequest>,
     directives: usize,
-    mut warnings: Option<&mut Vec<String>>,
+    mut warnings: Option<&mut Vec<bald_pe_warning::Warning>>,
 ) -> Result<FxHashMap<BString, ExportRequest>> {
     let mut requests = requests;
     // Put command-line/.def requests before directives, preserving each source
@@ -289,7 +292,7 @@ fn merge_gnu_requests(
             {
                 bail!("duplicate EXPORT with ordinals: {} ({a} vs {b})", first.name);
             }
-            warnings.push(format!("duplicate EXPORT: {}", first.name));
+            warnings.push(format!("duplicate EXPORT: {}", first.name).into());
         }
         first.ordinal = request.ordinal.or(first.ordinal);
         first.noname |= request.noname;

@@ -44,10 +44,9 @@ fn allocate(state: &mut State, count: usize) -> Result<Table, Decline> {
     let at = out.cursor.checked_add(3).map(|n| n & !3).ok_or("guard reserve offset overflows")?;
     let available = out.reserve.1.saturating_sub(at) & !3;
     if len > available {
-        // Worded as `place` words it, so the next full link grows the
-        // reserve (`bald_pe_incr_files::grow_reserve`).
-        return Err(Decline::new(
-            Kind::Capacity,
+        // The next full link grows the reserve (`bald_pe_incr_files::grow_reserve`).
+        return Err(Decline::reserve_full(
+            &out.name,
             format!(
                 "the reserve of {} is full (a guard table needs {len:#x} bytes)",
                 String::from_utf8_lossy(&out.name)

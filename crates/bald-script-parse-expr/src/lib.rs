@@ -6,12 +6,47 @@ use bald_script_operators::{BinOp, ConstantKind};
 use bald_script_parse_policy::{is_sort_keyword, section_flag, unescape};
 use bald_script_parse_state::{Parser, Result, expression_char};
 use bald_script_sections::{DataCommand, Fill, InputSpec, InputSpecId, SecCommand};
+use bald_script_sort_kind::SortWord;
 use bald_script_sort_kind::{FileSort, SortKind};
 pub const MAX_EXPR_DEPTH: u32 = 256;
 pub enum AssignmentOrName {
     Assign(Assign),
     Name(Name),
 }
+/// Which of `PROVIDE`, `PROVIDE_HIDDEN` and `HIDDEN` wraps an assignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProvideKind {
+    Provide,
+    ProvideHidden,
+    Hidden,
+}
+
+impl ProvideKind {
+    /// The kind a script keyword names.
+    pub fn of(keyword: &str) -> Option<Self> {
+        Some(match keyword {
+            "PROVIDE" => Self::Provide,
+            "PROVIDE_HIDDEN" => Self::ProvideHidden,
+            "HIDDEN" => Self::Hidden,
+            _ => return None,
+        })
+    }
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Provide => "PROVIDE",
+            Self::ProvideHidden => "PROVIDE_HIDDEN",
+            Self::Hidden => "HIDDEN",
+        }
+    }
+    /// Whether the symbol is defined only if something refers to it.
+    pub const fn provide(self) -> bool {
+        !matches!(self, Self::Hidden)
+    }
+    pub const fn hidden(self) -> bool {
+        !matches!(self, Self::Provide)
+    }
+}
+
 pub trait ExprParser {
     fn lld_assignment(&mut self) -> Result<Option<Assign>>;
     fn section_body_command(&mut self) -> Result<SecCommand>;
@@ -26,10 +61,10 @@ pub trait ExprParser {
     fn assignment_end(&mut self) -> Result<()>;
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>>;
     fn assignment_or_name(&mut self, name: Name, provide: bool, hidden: bool) -> Result<AssignmentOrName>;
-    fn provide_call(&mut self, kind: &str) -> Result<Assign> {
+    fn provide_call(&mut self, kind: ProvideKind) -> Result<Assign> {
         self.provide_call_for(kind, false)
     }
-    fn provide_call_for(&mut self, kind: &str, wild: bool) -> Result<Assign>;
+    fn provide_call_for(&mut self, kind: ProvideKind, wild: bool) -> Result<Assign>;
     fn fill_value(&mut self) -> Result<Fill> {
         self.fill_value_for(false)
     }
@@ -68,7 +103,7 @@ impl<'a> ExprParser for Parser<'a> {
                 return Ok(SecCommand::Input(spec));
             }
             "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" if self.src[self.pos - 1] != b'"' => {
-                let a = self.provide_call_for(w, true)?;
+                let a = self.provide_call_for(ProvideKind::of(w).expect("a PROVIDE keyword"), true)?;
                 self.expect(";")?;
                 return Ok(SecCommand::Assign(a));
             }
@@ -310,7 +345,8 @@ impl<'a> ExprParser for Parser<'a> {
                     return Err("filename sorting wrappers are not supported by LLD".into());
                 }
                 // SORT_BY_NAME(file)(sections): the files are put in order, and the section order applies within each one.
-                let (chain, names) = bald_script_parse_selectors::sort_group(self, w.to_owned(), true)?;
+                let keyword = SortWord::parse(w).expect("a sort keyword");
+                let (chain, names) = bald_script_parse_selectors::sort_group(self, keyword, true)?;
                 let [bald_script_parse_selectors::SortPattern { name: pattern, exclude, .. }] = names.as_slice() else {
                     return Err(
                         format!("{} around a file name takes exactly one pattern {}", chain[0], self.here()).into()
@@ -376,7 +412,8 @@ impl<'a> ExprParser for Parser<'a> {
                     }
                     bald_script_parse_selectors::record_group(&mut spec, &mut plain_start, self.st.lld);
                     exclusions.clear();
-                    let (chain, names) = bald_script_parse_selectors::sort_group(self, w.clone(), false)?;
+                    let keyword = SortWord::parse(keyword).expect("a sort keyword");
+                    let (chain, names) = bald_script_parse_selectors::sort_group(self, keyword, false)?;
                     if !self.st.lld && names.len() != 1 {
                         return Err("GNU section sorting requires exactly one pattern".into());
                     }
@@ -396,7 +433,7 @@ impl<'a> ExprParser for Parser<'a> {
                                 bald_symbol_pattern::Pattern::parse_section_bytes(&name, self.st.lld)?,
                                 exclusions,
                             );
-                            *spec.pattern_sorts.last_mut().unwrap() = (kind, chain[0] == "SORT_NONE");
+                            *spec.pattern_sorts.last_mut().unwrap() = (kind, chain[0] == SortWord::SortNone);
                         }
                     }
                     bald_script_parse_selectors::record_group(&mut spec, &mut plain_start, self.st.lld);
@@ -545,7 +582,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.st.overlay_selection.user(&assignment);
         Ok(AssignmentOrName::Assign(assignment))
     }
-    fn provide_call_for(&mut self, kind: &str, wild: bool) -> Result<Assign> {
+    fn provide_call_for(&mut self, kind: ProvideKind, wild: bool) -> Result<Assign> {
         self.expect("(")?;
         let name = if wild {
             self.wild_slice()?.into()
@@ -556,14 +593,14 @@ impl<'a> ExprParser for Parser<'a> {
         };
         self.skip_ws();
         if !self.src[self.pos..].starts_with(b"=") || self.src[self.pos..].starts_with(b"==") {
-            return Err(format!("{kind} requires `=`").into());
+            return Err(format!("{} requires `=`", kind.keyword()).into());
         }
         if wild && !self.st.lld && self.src.get(self.pos + 1).is_some_and(|b| !b.is_ascii_whitespace()) {
             return Err("PROVIDE `=` must be separated from its expression".into());
         }
         let a = self
-            .assign_rest(name, kind != "HIDDEN", kind != "PROVIDE")?
-            .ok_or_else(|| format!("{kind} needs an assignment {}", self.here()))?;
+            .assign_rest(name, kind.provide(), kind.hidden())?
+            .ok_or_else(|| format!("{} needs an assignment {}", kind.keyword(), self.here()))?;
         self.expect(")")?;
         Ok(a)
     }

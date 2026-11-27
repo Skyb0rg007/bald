@@ -64,7 +64,7 @@ pub struct Inputs<'a> {
 
 /// Symbol records being written, with their string table.
 struct Table<'a> {
-    warnings: Vec<String>,
+    warnings: Vec<bald_pe_warning::Warning>,
     records: Vec<u8>,
     strings: Vec<u8>,
     count: u32,
@@ -83,10 +83,10 @@ impl Table<'_> {
     // The caller has already applied the retain-symbols filter.
     fn push_kept(&mut self, name: &[u8], value: u64, section: i16, kind: u16, class: u8) {
         if value > u64::from(u32::MAX) {
-            self.warnings.push(format!(
-                "stripping non-representable symbol '{}' (value {value:#x})",
-                String::from_utf8_lossy(name)
-            ));
+            self.warnings.push(
+                format!("stripping non-representable symbol '{}' (value {value:#x})", String::from_utf8_lossy(name))
+                    .into(),
+            );
             return;
         }
         let mut record = [0u8; 18];
@@ -117,7 +117,7 @@ fn section_at(inputs: &Inputs<'_>, rva: u64) -> Option<(u64, i16)> {
 
 /// Append the symbol and string tables to `file` and point the COFF header
 /// and long section names at them. Nothing when there is neither.
-pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String>) {
+pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<bald_pe_warning::Warning>) {
     let mut table = Table {
         warnings: Vec::new(),
         records: Vec::new(),
@@ -147,10 +147,13 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     for &k in &long_names {
         let name = &inputs.outsecs[inputs.order[k].index()].name;
         if inputs.warn_long_names {
-            warnings.push(format!(
-                "section name {} is longer than 8 characters and will use a non-standard string table",
-                String::from_utf8_lossy(name)
-            ));
+            warnings.push(
+                format!(
+                    "section name {} is longer than 8 characters and will use a non-standard string table",
+                    String::from_utf8_lossy(name)
+                )
+                .into(),
+            );
         }
         let field = long_section_name(table.strings.len());
         let at = headers + k * 40;
@@ -317,7 +320,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
                 let placement = inputs.placements[oi][symbol.section_number as usize - 1];
                 let out = &inputs.outsecs[placement.out.index()];
                 let number = inputs.section_numbers[placement.out.index()];
-                if number == 0 || out.name.starts_with(b".debug_") {
+                if number == 0 || bald_coff_types::section_family::is_dwarf(&out.name) {
                     continue;
                 }
                 let class = if class == IMAGE_SYM_CLASS_LABEL { IMAGE_SYM_CLASS_STATIC } else { class };
@@ -538,7 +541,7 @@ fn lld_inputs<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, aliases: &mut F
                     let placement = inputs.placements[oi][symbol.section_number as usize - 1];
                     let out = &inputs.outsecs[placement.out.index()];
                     let number = inputs.section_numbers[placement.out.index()];
-                    if rva != u64::MAX && number != 0 && !out.name.starts_with(b".debug_") {
+                    if rva != u64::MAX && number != 0 && !bald_coff_types::section_family::is_dwarf(&out.name) {
                         table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
                     }
                 }

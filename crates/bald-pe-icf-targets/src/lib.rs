@@ -88,7 +88,7 @@ pub fn resolve<'a>(
     // A command absolute replaces native bindings, and repeated values keep
     // their last definition. The COFF carrier's low word is never its identity.
     let mut overrides_inputs = false;
-    if let Some(command) = objects.first().filter(|object| object.name == "<defsym>") {
+    if let Some(command) = objects.first().filter(|object| bald_coff_types::SyntheticObject::Defsym.is(&object.name)) {
         for (index, symbol) in command.symbols.iter().enumerate() {
             let name = command.symbol_name(symbol);
             let value = command_absolute_values.get(index).copied().unwrap_or(u64::from(symbol.value));

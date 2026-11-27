@@ -32,6 +32,17 @@ pub struct OutSect {
     pub relocs: Vec<RelocationInfo>,
 }
 
+impl OutSect {
+    #[inline]
+    pub fn segment(&self) -> bald_macho_types::Segment {
+        bald_macho_types::Segment::of(&self.segname)
+    }
+    #[inline]
+    pub fn section_kind(&self) -> bald_macho_types::SectionKind {
+        bald_macho_types::SectionKind::of(&self.sectname)
+    }
+}
+
 /// Interning for the output string table.
 pub struct Strtab {
     bytes: Vec<u8>,
@@ -163,7 +174,7 @@ pub fn append_debug_map(
 ) -> Result<()> {
     let mut oso_paths = bald_macho_debug::OsoPathResolver::default();
     for (oi, obj) in objects.iter().enumerate() {
-        if !obj.sections.iter().any(|s| s.segname == "__DWARF") {
+        if !obj.sections.iter().any(|s| s.segment() == bald_macho_types::Segment::Dwarf) {
             continue;
         }
         // Where the compile unit says it came from; the object's own path is

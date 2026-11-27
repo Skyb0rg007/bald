@@ -116,7 +116,11 @@ pub fn thinlto_cache(
         && !options.iter().any(|option| {
             option.starts_with("cache-dir=")
                 || option.starts_with("thinlto-index-only")
-                || matches!(option.as_str(), "emit-llvm" | "emit-asm" | "bald-lld-emit-asm" | "bald-lld-emit-llvm")
+                || matches!(option.as_str(), "emit-llvm" | "emit-asm")
+                || matches!(
+                    bald_lto_control::Control::parse(option),
+                    Some(bald_lto_control::Control::EmitAsm | bald_lto_control::Control::EmitLlvm)
+                )
         });
     let Some(name) = bald_lto_cache_dir::beside(wants, cache.cache_path()).and_then(|d| d.to_str().map(str::to_owned))
     else {

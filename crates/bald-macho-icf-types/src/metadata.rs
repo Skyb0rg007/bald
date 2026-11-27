@@ -109,7 +109,7 @@ impl MetadataRange {
         if self.end - self.start != 20
             || self.order == 2
             || section.flags != 0
-            || section.segname != "__TEXT"
+            || section.segment() != bald_macho_types::Segment::Text
             || section.sectname != "__gcc_except_tab"
         {
             return None;

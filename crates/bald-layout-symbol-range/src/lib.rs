@@ -293,12 +293,7 @@ pub fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSe
 
 /// Section identity carried by the standard array bounds.
 fn array_section(name: &[u8]) -> Option<&'static [u8]> {
-    match name {
-        b"__init_array_start" | b"__init_array_end" => Some(b".init_array"),
-        b"__fini_array_start" | b"__fini_array_end" => Some(b".fini_array"),
-        b"__preinit_array_start" | b"__preinit_array_end" => Some(b".preinit_array"),
-        _ => None,
-    }
+    bald_elf_types::array_bound(name).map(|(array, _)| array)
 }
 
 /// Header-relative anchors use the first allocated output section even in a gap.

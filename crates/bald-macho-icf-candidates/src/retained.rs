@@ -52,5 +52,5 @@ pub fn seed(
             }
         }
     }
-    session.cached_word("icf-candidates", key.finish(), build)
+    session.cached_word(bald_relink_reuse::PlanPhase::IcfCandidates, key.finish(), build)
 }

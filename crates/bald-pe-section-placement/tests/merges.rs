@@ -146,7 +146,7 @@ fn missing_sources_conflicts_and_cycles() {
         [(0, 0, true), (1, 1, false), (2, 2, false), (3, 3, false), (4, 0, false), (0, 1, false), (1, 2, false)]
     );
     let conflict = place(b" /merge:a=target /merge:a=c").unwrap();
-    assert_eq!(conflict.warnings, ["a=c: already merged into target"]);
+    assert_eq!(conflict.warnings, [bald_pe_warning::Warning::from("a=c: already merged into target")]);
     assert_eq!(layout(&conflict).0, [0, 64, 64, 64, 64, 64, 64, 64, 128, 64]);
     let error = place(b" /merge:a=b /merge:b=a").err().unwrap();
     assert_eq!(format!("{error:#}"), "cyclic /MERGE directives");
@@ -242,7 +242,7 @@ fn lld_defaults_precede_native_object_directives() {
     .unwrap();
     assert!(plan.deferred_merges.contains(&(b".idata".as_slice(), b"CONST".as_slice())));
     assert_eq!(plan.warnings.len(), 2);
-    assert!(plan.warnings.iter().all(|warning| warning.ends_with("already merged into .rdata")));
+    assert!(plan.warnings.iter().all(|warning| warning.to_string().ends_with("already merged into .rdata")));
 }
 
 #[test]

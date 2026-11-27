@@ -34,17 +34,15 @@ fn parse_scales(text: &str) -> Vec<(Vec<u8>, u32)> {
         .collect()
 }
 
-pub fn grow_reserve(context: &InputContext<'_>, reason: &str) {
-    let Some(name) = reason.split("the reserve of ").nth(1).and_then(|rest| rest.split(' ').next()) else {
-        return;
-    };
+/// Double the reserve the next full link leaves in output section `name`.
+pub fn grow_reserve(context: &InputContext<'_>, name: &[u8]) {
     let Some(path) = reserve_path(context.cache_read()) else {
         return;
     };
     let mut scales = reserve_scales(context);
-    match scales.iter_mut().find(|(n, _)| n == name.as_bytes()) {
+    match scales.iter_mut().find(|(n, _)| n == name) {
         Some((_, scale)) => *scale = scale.saturating_mul(2).min(16),
-        None => scales.push((name.as_bytes().to_vec(), 2)),
+        None => scales.push((name.to_vec(), 2)),
     }
     let text: String = scales.iter().map(|(n, s)| format!("{} {s}\n", String::from_utf8_lossy(n))).collect();
     let _ = save_bytes(&path, text.as_bytes());

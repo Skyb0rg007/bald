@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 use bald_error::implementation::io_context as io_lit;
 use bald_error::implementation::{io_context_message, literal, message};
+use bald_lto_control::Control;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -205,16 +206,18 @@ pub fn direct_output<'a>(
     save_temps: bool,
     full_lto: impl FnOnce() -> bool,
 ) -> std::borrow::Cow<'a, std::path::Path> {
-    if options.iter().any(|option| option == "bald-lld-emit-asm")
+    if options.iter().any(|option| Control::is(option, &[bald_lto_control::ControlKind::EmitAsm]))
         && !save_temps
         && !options.iter().any(|option| {
             option.starts_with("thinlto-index-only")
-                || option == "bald-thinlto-emit-index-files"
+                || Control::is(option, &[bald_lto_control::ControlKind::EmitIndexFiles])
                 || option.strip_prefix("lto-partitions=").is_some_and(|count| count != "1")
         })
         && full_lto()
     {
-        options.retain(|option| option != "bald-lld-emit-asm" && !option.starts_with("obj-path="));
+        options.retain(|option| {
+            !Control::is(option, &[bald_lto_control::ControlKind::EmitAsm]) && !option.starts_with("obj-path=")
+        });
         options.push("emit-asm".to_owned());
         let mut assembly = output.as_os_str().to_owned();
         assembly.push(".lto.s");

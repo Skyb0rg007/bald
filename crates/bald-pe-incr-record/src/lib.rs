@@ -337,7 +337,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         dependent_load_flags: inputs.options.dependent_load_flags,
         fail_if_mismatch: Some({
             let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = (inputs.objects.iter())
-                .flat_map(|object| object.directive_values(b"failifmismatch"))
+                .flat_map(|object| object.directive_values(bald_coff::DirectiveOption::FailIfMismatch))
                 .filter_map(|argument| {
                     let equal = argument.iter().position(|&byte| byte == b'=')?;
                     Some((argument[..equal].to_vec(), argument[equal + 1..].to_vec()))
@@ -351,7 +351,8 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         exports_all: inputs.options.export_all_symbols
             || (inputs.options.auto_export_all
                 && inputs.options.exports.is_empty()
-                && (inputs.objects.iter()).all(|o| o.directive_values(b"export").next().is_none())),
+                && (inputs.objects.iter())
+                    .all(|o| o.directive_values(bald_coff::DirectiveOption::Export).next().is_none())),
         names,
         roots: roots.roots,
         added: roots.added.into_iter().map(bald_pe_incr_names::dynamic::Binding::direct).collect(),
@@ -553,7 +554,9 @@ fn chain_bits<'o>(object: &'o CoffObject<'_>, names: &FxHashSet<&[u8]>) -> impl 
 /// the other objects that refer to them (`State::exporters`).
 fn exporters(inputs: &Inputs<'_, '_>, refs: &[(u64, u32)]) -> Vec<bald_pe_incr_state::state::Exporter> {
     (inputs.objects.iter().enumerate())
-        .filter(|(_, object)| object.name.ends_with(')') && object.directive_values(b"export").next().is_some())
+        .filter(|(_, object)| {
+            object.name.ends_with(')') && object.directive_values(bald_coff::DirectiveOption::Export).next().is_some()
+        })
         .map(|(oi, object)| {
             let names: Vec<&[u8]> = (object.symbols.iter())
                 .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
@@ -660,7 +663,7 @@ fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
 /// their records have no place an object keeps, and freeing one by its old
 /// offset would wipe other objects' records.
 fn exception_records(name: &[u8]) -> bool {
-    name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
+    bald_coff_types::section_family::is_pdata(name)
 }
 
 fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> ObjectDetail {

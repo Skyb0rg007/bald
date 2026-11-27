@@ -90,9 +90,9 @@ pub fn link(
     // Every retained transform and planner proves its current inputs. Reports,
     // LTO and an externally replaced image must still run, but none invalidates
     // these independent derived results.
-    planned_opts.replan = bald_relink_reuse::Session::open_proven(cache.commit().read(), "wasm");
+    planned_opts.replan = bald_relink_reuse::ReuseStore::Wasm.open_proven(cache.commit().read());
     planned_opts.archive_order_reuse =
-        bald_relink_reuse::Session::open_proven(cache.commit().read(), "wasm-archive-order");
+        bald_relink_reuse::ReuseStore::WasmArchiveOrder.open_proven(cache.commit().read());
     let opts = &planned_opts;
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
@@ -418,7 +418,7 @@ fn link_impl<'a>(
         &active,
         want_ctors || !constructors.is_empty(),
         &(weak_functions.iter()).map(|stub| objects[stub.symbol.0].symbols[stub.symbol.1].name).collect(),
-        |name| synthetic_global_ids.contains_key(name) || defs.contains_key(name),
+        |name| bald_wasm_imports::imports::defines(&synthetic_global_ids, name) || defs.contains_key(name),
         &collected_tls,
     );
     let bald_wasm_memory_types::Memory {

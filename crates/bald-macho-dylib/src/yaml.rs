@@ -50,7 +50,7 @@ struct Document {
     reexport_start: usize,
     /// Which spelling the objc-class lists use: see `objc_name`.
     tbd_version: u32,
-    schema_section: &'static str,
+    schema_section: bald_macho_tbd_syntax::schema::Section,
     section: Section,
     entry: Entry,
 }
@@ -71,7 +71,7 @@ impl Document {
             tls_start: lists.thread_local_exports.len(),
             reexport_start: lists.reexported.len(),
             tbd_version,
-            schema_section: "",
+            schema_section: bald_macho_tbd_syntax::schema::Section::Root,
             section: Section::Other,
             entry: Entry { live: true, clients_live: true, clients_start: 0, clients_policy: false },
         };
@@ -185,8 +185,13 @@ pub(crate) fn parse_records<const EXPORTS: bool>(
                 app_extension_unsafe = tbd_list(flags).any(|flag| flag == "not_app_extension_safe");
             }
             if let Some((key, _)) = trimmed.split_once(':') {
-                bald_macho_tbd_syntax::schema::key(document.tbd_version, "", key)?;
-                document.schema_section = bald_macho_tbd_syntax::schema::section(key);
+                bald_macho_tbd_syntax::schema::key(
+                    document.tbd_version,
+                    bald_macho_tbd_syntax::schema::Section::Root,
+                    key,
+                )?;
+                document.schema_section = bald_macho_tbd_syntax::schema::Section::of(key)
+                    .unwrap_or(bald_macho_tbd_syntax::schema::Section::Root);
             }
             document.start_entry(&lists);
             document.section = match trimmed {

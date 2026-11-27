@@ -51,13 +51,18 @@ fn merged_snapshot(workers: usize) -> Vec<String> {
                         })
                         .collect(),
                     globals,
-                    errors: vec![format!("shard-{shard}")],
+                    errors: vec![ResolveError::other(format!("shard-{shard}"))],
                     saw_common: shard == 0,
                 }
             })
             .collect();
         let merged = merge_mid(
-            ResolveMid { name_hash_keys: keys, shard_out, file_globals, errors: vec!["initial".to_string()] },
+            ResolveMid {
+                name_hash_keys: keys,
+                shard_out,
+                file_globals,
+                errors: vec![ResolveError::other("initial".to_string())],
+            },
             8,
         )
         .unwrap();
@@ -74,7 +79,7 @@ fn merged_snapshot(workers: usize) -> Vec<String> {
         assert_eq!(merged.undefined.len(), 32);
         assert!(merged.undefined.iter().all(|global| merged.globals[global.index()].rank == RANK_UNDEF));
         assert_eq!(merged.tls_candidates.len(), names.len());
-        let mut snapshot = merged.errors;
+        let mut snapshot: Vec<String> = merged.errors.into_iter().map(|error| error.message).collect();
         for (shard, map) in merged.shards.iter().enumerate() {
             let mut indices: Vec<_> = map.iter().map(|entry| entry.global_index()).collect();
             indices.sort_unstable();

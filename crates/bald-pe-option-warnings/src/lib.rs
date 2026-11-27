@@ -1,14 +1,14 @@
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
 /// Diagnostics lld-link emits even when the output otherwise links.
-pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: &mut Vec<String>) {
+pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: &mut Vec<bald_pe_warning::Warning>) {
     if !pe.lld_link && !ld_lld {
         return;
     }
     if let Some(map) = &pe.map
         && pe.map == pe.lld_map
     {
-        warnings.push(format!("/lldmap and /map have the same output file '{}'", map.display()));
+        warnings.push(format!("/lldmap and /map have the same output file '{}'", map.display()).into());
     }
     if pe.pdb.is_some()
         && let Some(path) = &pe.pdb_alt_path
@@ -22,7 +22,9 @@ pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: 
             let name = &rest[..end];
             // lld-link compares the variable names case-insensitively.
             if !name.eq_ignore_ascii_case("_PDB") && !name.eq_ignore_ascii_case("_EXT") {
-                warnings.push(format!("only %_PDB% and %_EXT% supported in /pdbaltpath:, keeping %{name}% as literal"));
+                warnings.push(
+                    format!("only %_PDB% and %_EXT% supported in /pdbaltpath:, keeping %{name}% as literal").into(),
+                );
             }
             rest = &rest[end + 1..];
         }
@@ -46,7 +48,7 @@ pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: 
                 .iter()
                 .any(|symbol| object.symbol_name(symbol) == name && (symbol.section_number != 0 || symbol.value != 0))
         }) {
-            warnings.push(format!("/aligncomm symbol {} not found", String::from_utf8_lossy(name)));
+            warnings.push(format!("/aligncomm symbol {} not found", String::from_utf8_lossy(name)).into());
         }
     }
 }

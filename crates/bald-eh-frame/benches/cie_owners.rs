@@ -11,7 +11,8 @@ fn main() {
     let cies: usize = parts[1].parse().unwrap();
     let fdes: usize = parts[2].parse().unwrap();
     let iterations: usize = args.get(2).map(|v| v.parse().unwrap()).unwrap_or(10);
-    let fixture = Fixture::new(cies, fdes, parts[3]);
+    let fixture =
+        Fixture::new(cies, fdes, bald_test_support_eh_frame::Shape::parse(parts[3]).expect("a fixture shape"));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
         fixture.with_inputs(|diagnostics, files, resolution, placements| {

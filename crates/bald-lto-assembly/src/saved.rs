@@ -1,5 +1,6 @@
 //! Select ELF LLD side outputs after LLVMgold's generated objects are consumed.
 use anyhow::{Context, Result};
+use bald_lto_control::SaveTempsStage;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,13 @@ pub fn select<'a>(
     inputs: impl Iterator<Item = &'a str>,
     objects: &[PathBuf],
 ) -> Result<()> {
-    let selected: Vec<_> = arguments.iter().filter_map(|arg| arg.strip_prefix("bald-save-temps=")).collect();
+    let selected: Vec<_> = arguments
+        .iter()
+        .filter_map(|arg| match bald_lto_control::Control::parse(arg) {
+            Some(bald_lto_control::Control::SaveTemps(stage)) => Some(stage),
+            _ => None,
+        })
+        .collect();
     let all = selected.is_empty() || selected.contains(&"all");
     // Gold appends a task number *after* .o. LLD publishes these under its own
     // names before input integration, so these duplicate files are now unused.
@@ -47,7 +54,7 @@ pub fn select<'a>(
             let name = entry.file_name();
             let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix(&base)) else { continue };
             if let Some(stage) = stage(suffix)
-                && !selected.contains(&stage)
+                && !selected.contains(&stage.name())
             {
                 remove(&entry.path())?;
             }
@@ -56,12 +63,12 @@ pub fn select<'a>(
     Ok(())
 }
 
-fn stage(suffix: &str) -> Option<&'static str> {
+fn stage(suffix: &str) -> Option<SaveTempsStage> {
     if suffix == "resolution.txt" {
-        return Some("resolution");
+        return Some(SaveTempsStage::Resolution);
     }
     if suffix == "index.bc" || suffix == "index.dot" {
-        return Some("combinedindex");
+        return Some(SaveTempsStage::CombinedIndex);
     }
     if suffix == "lto.o"
         || suffix.strip_prefix("lto.").is_some_and(|part| {
@@ -69,11 +76,12 @@ fn stage(suffix: &str) -> Option<&'static str> {
                 .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
         })
     {
-        return Some("prelink");
+        return Some(SaveTempsStage::Prelink);
     }
-    ["preopt", "promote", "internalize", "import", "opt", "precodegen"]
+    use SaveTempsStage::{Import, Internalize, Opt, Precodegen, Preopt, Promote};
+    [Preopt, Promote, Internalize, Import, Opt, Precodegen]
         .into_iter()
-        .find(|stage| suffix.strip_suffix(".bc").is_some_and(|name| name.ends_with(&format!(".{stage}"))))
+        .find(|stage| suffix.strip_suffix(".bc").is_some_and(|name| name.ends_with(&format!(".{}", stage.name()))))
 }
 
 fn remove(path: &Path) -> Result<()> {

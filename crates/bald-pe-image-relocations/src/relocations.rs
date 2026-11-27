@@ -250,8 +250,10 @@ fn apply_section(
             let out = placements[job.section].out;
             bald_pe_gnu_reach::bind_unresolved(&mut target, (prepared.outsecs[out.index()].rva, out))
         };
-        deferred |=
-            stage_debug && target.out.is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
+        deferred |= stage_debug
+            && target
+                .out
+                .is_some_and(|out| bald_coff_types::section_family::is_dwarf(&prepared.outsecs[out.index()].name));
         if let Some(proof) = &mut proof {
             let code = target
                 .out
@@ -307,7 +309,9 @@ fn apply_section(
                     bald_coff_types::IMAGE_REL_ARM64_ADDR32 | bald_coff_types::IMAGE_REL_ARM64_ADDR64
                 ) | (bald_coff_types::IMAGE_FILE_MACHINE_I386, bald_coff_types::IMAGE_REL_I386_DIR32)
             )
-            && target.out.is_some_and(|out| prepared.outsecs[out.index()].name.starts_with(b".debug_"));
+            && target
+                .out
+                .is_some_and(|out| bald_coff_types::section_family::is_dwarf(&prepared.outsecs[out.index()].name));
         let (target_rva, target_absolute) =
             if debug_target { (target_section_offset.unwrap_or(0), true) } else { (target_rva, target_absolute) };
         if opts.gnu

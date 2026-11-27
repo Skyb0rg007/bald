@@ -59,9 +59,9 @@ pub fn warn_common(
                 || dynamic.is_some()
                 || weak_definitions.contains(&run[0])
             {
-                messages.push(format!("common of `{name}' overridden by definition"));
+                messages.push((format!("common of `{name}' overridden by definition"), None));
             } else if run.len() > 1 {
-                messages.push(format!("multiple common of `{name}'"));
+                messages.push((format!("multiple common of `{name}'"), None));
             }
         }
     }
@@ -105,12 +105,15 @@ pub fn warn_common(
                     let common_alignment = symbol.st_value;
                     let common_size = symbol.st_size;
                     if alignment < common_alignment {
-                        messages.push(format!("alignment {alignment} of normal symbol `{name}' in {owner} is smaller than {} used by the common definition in {}", common_alignment, object.name));
+                        messages.push((format!("alignment {alignment} of normal symbol `{name}' in {owner} is smaller than {} used by the common definition in {}", common_alignment, object.name), Some(Discrepancy::Alignment)));
                     }
                     if size != 0 && size != common_size {
-                        messages.push(format!(
-                            "size of symbol `{name}' changed from {} in {} to {size} in {owner}",
-                            common_size, object.name
+                        messages.push((
+                            format!(
+                                "size of symbol `{name}' changed from {} in {} to {size} in {owner}",
+                                common_size, object.name
+                            ),
+                            Some(Discrepancy::Size),
                         ));
                     }
                 }
@@ -119,15 +122,30 @@ pub fn warn_common(
     }
     messages.sort_unstable();
     messages.dedup();
-    for message in messages {
+    // Each warning, and the discrepancy it reports, if any.
+    for (message, discrepancy) in messages {
         diagnostics.warn(format_args!("{message}"));
         // GNU ld 2.44 follows each size or alignment warning with a note.
-        let kind = ["alignment", "size"].into_iter().find(|kind| {
-            message.starts_with(kind) && (message.contains("is smaller than") || message.contains("changed from"))
-        });
-        if let Some(kind) = kind {
+        if let Some(discrepancy) = discrepancy {
+            let kind = discrepancy.name();
             diagnostics
                 .warn(format_args!("NOTE: {kind} discrepancies can cause real problems.  Investigation is advised."));
+        }
+    }
+}
+
+/// A common symbol's disagreement with the definition that overrides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Discrepancy {
+    Alignment,
+    Size,
+}
+
+impl Discrepancy {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Alignment => "alignment",
+            Self::Size => "size",
         }
     }
 }

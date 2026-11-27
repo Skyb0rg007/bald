@@ -28,7 +28,7 @@ pub struct Image<'ctx, 'a> {
     pub dynamic_got: BTreeMap<(usize, usize), u32>,
     pub element_ids: hashbrown::HashMap<(usize, usize), u32>,
     pub exports: BTreeMap<String, (usize, usize)>,
-    pub features: BTreeMap<String, u8>,
+    pub features: BTreeSet<String>,
     pub function_ids: RaggedTable<Option<u32>>,
     pub functions: Vec<(usize, usize)>,
     pub global_imports: Vec<Import<'a>>,
@@ -53,8 +53,8 @@ pub struct Image<'ctx, 'a> {
     pub stack_top: u64,
     pub strings: bald_wasm_strings::strings::Strings,
     pub symbols: Vec<(usize, usize)>,
-    pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
-    pub synthetic_globals: Vec<(String, bool)>,
+    pub synthetic_global_ids: hashbrown::HashMap<bald_wasm_options::SyntheticGlobal, u32>,
+    pub synthetic_globals: Vec<(bald_wasm_options::SyntheticGlobal, bool)>,
     pub synthetic_object: usize,
     pub table64: bool,
     pub tag_imports: Vec<(Import<'a>, u32)>,
@@ -87,7 +87,7 @@ pub struct Layout<'a> {
     pub ctors_id: Option<u32>,
     pub wrappers: Vec<(u32, Vec<u8>)>,
     pub wrapper_ids: HashMap<Ref, u32>,
-    pub synthetic_wrapper_ids: HashMap<&'static str, u32>,
+    pub synthetic_wrapper_ids: HashMap<bald_wasm_options::SyntheticFunction, u32>,
     pub init_memory_id: Option<u32>,
     pub data_relocs_id: Option<u32>,
     pub global_relocs_id: Option<u32>,
@@ -144,7 +144,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let emit_ctors = want_ctors || !constructors.is_empty() || (!opts.gc && !opts.relocatable());
     let initialize_imported_bss = opts.import_memory.is_some()
         && !opts.emit_relocs
-        && features.contains_key("bulk-memory")
+        && features.contains("bulk-memory")
         && (!commons.is_empty()
             || data.iter().any(|&(oi, di)| {
                 let d = &objects[oi].data[di];
@@ -274,13 +274,13 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let synthetic_tls = command && tls_id.is_some() && runtime_exports.contains("__wasm_init_tls");
     let synthetic_data = command && emit_data_relocs;
     let mut synthetic_wrapper_ids = HashMap::new();
-    for (name, target, ty, params) in [
-        ("__wasm_init_tls", tls_id.filter(|_| synthetic_tls), tls_type, 1),
-        ("__wasm_apply_data_relocs", synthetic_data.then_some(data_relocs_id), void_type, 0),
+    for (function, target, ty, params) in [
+        (bald_wasm_options::SyntheticFunction::InitTls, tls_id.filter(|_| synthetic_tls), tls_type, 1),
+        (bald_wasm_options::SyntheticFunction::ApplyDataRelocs, synthetic_data.then_some(data_relocs_id), void_type, 0),
     ] {
         if let Some(target) = target {
             let body = wrapper_body(emitted_ctors, params, target, dtor()?);
-            synthetic_wrapper_ids.insert(name, wrapper_start + wrappers.len() as u32);
+            synthetic_wrapper_ids.insert(function, wrapper_start + wrappers.len() as u32);
             wrappers.push((ty, body));
         }
     }

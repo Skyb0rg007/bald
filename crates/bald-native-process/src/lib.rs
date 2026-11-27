@@ -85,15 +85,7 @@ fn run(
         std::process::exit(0);
     }
 
-    let wasm_program_name =
-        bald_args_spelling::program::flavor(arguments.program()) == Some(bald_args_spelling::program::Flavor::Wasm);
-    if wasm_program_name
-        || argv.first() == Some(&"--wasm")
-        || argv.iter().any(|arg| matches!(*arg, "-mwasm32" | "-mwasm64"))
-        || argv
-            .windows(2)
-            .any(|pair| (pair == ["-m", "wasm32"] || pair == ["-m", "wasm64"]) || pair == ["-flavor", "wasm"])
-    {
+    if bald_args_spelling::program::is_wasm_invocation(&argv, arguments.program()) {
         bald_memory_advice::process_heap::advise();
         bald_bumpalloc::prefer_huge_pages();
         let wasm = wasm.ok_or_else(|| {

@@ -40,7 +40,7 @@ fn final_target_filter_retains_object_constraints_and_bytes() {
     let file = dir.join("order");
     std::fs::write(&file, b"x86_64:lib.a(member.o):_local\xff\narm64:a.o:_wrong\n").unwrap();
     let state = parse(&["-order_file", file.to_str().unwrap(), "-arch", "x86_64"]).unwrap();
-    let names = state.order_for_arch("x86_64").unwrap();
+    let names = state.order_for_arch(bald_args_macho::TargetArch::X86_64).unwrap();
     assert_eq!(names[0].as_bytes(), b"lib.a(member.o):_local\xff");
     std::fs::remove_dir_all(dir).unwrap();
 }
