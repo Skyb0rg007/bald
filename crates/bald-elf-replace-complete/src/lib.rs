@@ -493,7 +493,8 @@ fn previously_named(shelf: &bald_elf_replace_inputs::Shelf<'_, '_, '_>, key: &st
     }
     let hash = bald_input_name::name_bytes_hash(name);
     let confirm = bald_input_name::name_confirm(shelf.keys, name);
-    shelf.loaded.index.get(key.as_bytes()).is_some_and(|entry| {
+    // `key` is the stable form, a codegen unit's session dropped.
+    bald_elf_replace_old::recorded(shelf.loaded, key).is_some_and(|entry| {
         entry.meta.iter().any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
     })
 }

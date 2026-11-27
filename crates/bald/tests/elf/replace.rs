@@ -5399,3 +5399,49 @@ fn a_changed_objects_stack_marker_of_another_type_is_not_patched_in() {
     assert_eq!(stack("fresh").as_deref(), Some("RWE"));
     assert_eq!(stack("out"), stack("fresh"), "{log}");
 }
+
+/// An edit that drops a unit's last reference to a name an `--as-needed`
+/// library alone provides drops that import and the library, as a full
+/// link does, also where the unit's name carries rustc's session, which the
+/// patch's records leave out.
+#[test]
+fn a_session_named_unit_that_stops_using_a_library_drops_it() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    for (name, body) in [("dA", "int dA_f(int x) { return x + 100; }\n"), ("dB", "int dB_f(int x) { return x + 1; }\n")]
+    {
+        std::fs::write(t.path(&format!("{name}.c")), body).unwrap();
+        let out = Command::new("cc")
+            .args(["-fPIC", "-shared", "-o"])
+            .arg(t.path(&format!("lib{name}.so")))
+            .arg(t.path(&format!("{name}.c")))
+            .output()
+            .unwrap();
+        assert_success(&out);
+    }
+    let main = "#include <stdio.h>\nint u(int);\nint main(void) { printf(\"%d\\n\", u(1)); return 0; }\n";
+    fn link(t: &TestDir, inputs: &[std::path::PathBuf], image: &str) -> String {
+        let mut command = driver(&t, "cc");
+        command.args(["-pie", "-Wl,--as-needed", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        command.arg(t.path(image)).args(inputs).arg(format!("-L{}", t.path("").display())).args(["-ldA", "-ldB"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+    let both = "int dA_f(int), dB_f(int);\nint u(int x) { return dA_f(x) + dB_f(x) + 10; }\n";
+    let inputs = rcgu_build(&mut t, "aaaaaaa", &[("m", main), ("u", both)]);
+    assert_eq!(route(&link(&t, &inputs, "out")), "full");
+    let one = "int dA_f(int);\nint u(int x) { return dA_f(x) + 20; }\n";
+    let inputs = rcgu_build(&mut t, "bbbbbbb", &[("m", main), ("u", one)]);
+    let log = link(&t, &inputs, "out");
+    link(&t, &inputs, "fresh");
+    let needed = |image: &str| {
+        let dynamic = bald_test_support_base::elf_tools::readelf_stdout(&["-dW"], &t.path(image));
+        dynamic.lines().filter(|l| l.contains("NEEDED")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(needed("out"), needed("fresh"), "{log}");
+    assert!(!needed("out").iter().any(|l| l.contains("libdB.so")), "{log}");
+}

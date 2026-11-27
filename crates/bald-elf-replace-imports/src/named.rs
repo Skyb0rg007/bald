@@ -18,7 +18,7 @@ pub(crate) fn named_before<'k>(
     for key in keys {
         if let Some(record) = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
             stated.extend(record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).map(Vec::as_slice));
-        } else if let Some(entry) = shelf.loaded.index.get(key.as_bytes()) {
+        } else if let Some(entry) = bald_elf_replace_old::recorded(shelf.loaded, key) {
             entry.meta.iter().for_each(|meta| cached.entry((meta.len, meta.h)).or_default().push(meta.c));
         }
     }
