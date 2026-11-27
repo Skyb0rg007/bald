@@ -1,5 +1,6 @@
 //! Complete C3 clustering; graph construction and validation are untimed.
-use bald_call_graph_sort::{Edge, NodeId, sort};
+use bald_call_graph_sort::c3::sort;
+use bald_call_graph_sort::{Edge, NodeId};
 use std::{hint::black_box, time::Instant};
 
 fn main() {

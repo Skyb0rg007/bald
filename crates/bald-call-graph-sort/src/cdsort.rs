@@ -121,6 +121,10 @@ struct CdSort {
 
 /// Order weighted-call nodes as lld: ignore zero weights, keep self-only
 /// nodes cold, and break ties by first encounter in `edges`.
+///
+/// # Panics
+///
+/// If an edge names a node outside `sizes`.
 pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
     let mut local = vec![usize::MAX; sizes.len()];
     let mut global: Vec<NodeId> = Vec::new();
@@ -485,7 +489,7 @@ mod tests {
         let edges =
             graph(&[(7, 7, 1000), (3, 6, 100), (1, 2, 5), (2, 1, 7), (4, 5, 1000), (5, 0, 900), (0, 3, 10), (6, 6, 3)]);
         assert_eq!(indices(sort(&sizes, &edges)), [4, 5, 0, 3, 6, 2, 1, 7]);
-        assert_eq!(indices(crate::sort(&sizes, &edges)), [7, 4, 5, 0, 1, 2, 3, 6]);
+        assert_eq!(indices(crate::c3::sort(&sizes, &edges)), [7, 4, 5, 0, 1, 2, 3, 6]);
     }
 
     #[test]

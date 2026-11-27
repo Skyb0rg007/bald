@@ -97,7 +97,7 @@ pub(super) fn order(
     let mut edges: Vec<_> = weights.into_iter().map(|((from, to), weight)| Edge::new(from, to, weight)).collect();
     edges.sort_unstable_by_key(|e| (e.from, e.to));
     let mut ranks = vec![usize::MAX; sizes.len()];
-    let sorted = bald_call_graph_sort::sort(&sizes, &edges);
+    let sorted = bald_call_graph_sort::c3::sort(&sizes, &edges);
     for (rank, node) in sorted.iter().enumerate() {
         ranks[node.index()] = rank;
     }

@@ -279,7 +279,7 @@ pub fn apply_call_graph_order(
             }
             let node_order = match profile_sort {
                 CallGraphProfileSort::Cdsort => cgsort::cdsort::sort(&sizes, &graph),
-                CallGraphProfileSort::None | CallGraphProfileSort::Hfsort => cgsort::sort(&sizes, &graph),
+                CallGraphProfileSort::None | CallGraphProfileSort::Hfsort => cgsort::c3::sort(&sizes, &graph),
             };
             let graph_order: Vec<InputSectionId> = node_order.into_iter().map(|node| nodes[node.index()]).collect();
             if let Some(path) = print_order {

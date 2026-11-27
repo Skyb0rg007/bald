@@ -113,7 +113,7 @@ pub fn order(
             });
             combined[at].weight = combined[at].weight.saturating_add(edge.weight);
         }
-        bald_call_graph_sort::sort_with_size(&sizes, &combined, max_cluster_size)
+        bald_call_graph_sort::c3::sort_with_max_cluster_size(&sizes, &combined, max_cluster_size)
     });
     let mut ranked = vec![false; if order.len() == visit.len() - prefix { 0 } else { sizes.len() }];
     let fallback = if ranked.is_empty() {

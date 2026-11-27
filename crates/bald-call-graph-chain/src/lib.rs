@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 #[cfg(test)]
-use bald_call_graph_sort::MAX_CLUSTER_SIZE;
+use bald_call_graph_sort::c3::DEFAULT_MAX_CLUSTER_SIZE;
 use bald_call_graph_sort::{Edge, NodeId};
 
 #[cfg(test)]
@@ -11,7 +11,7 @@ use bald_call_graph_sort::{Edge, NodeId};
 /// saturate. Independent paths then use C3's final density/head-index order.
 /// All other graph shapes use the general clustering implementation.
 fn order(sizes: &[u64], edges: &[Edge]) -> Option<Vec<NodeId>> {
-    order_with_size(sizes, edges, MAX_CLUSTER_SIZE)
+    order_with_size(sizes, edges, DEFAULT_MAX_CLUSTER_SIZE)
 }
 /// Use the same target-specific cluster cap as the general C3 fallback.
 pub fn order_with_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> Option<Vec<NodeId>> {
@@ -97,7 +97,7 @@ mod tests {
                 edges.reverse();
                 let sizes = vec![16; length + 2]; // Unprofiled nodes stay absent.
                 let fast = order(&sizes, &edges).expect("accepted monotone path");
-                assert_eq!(fast, bald_call_graph_sort::sort(&sizes, &edges));
+                assert_eq!(fast, bald_call_graph_sort::c3::sort(&sizes, &edges));
                 assert_eq!(fast.iter().map(|node| node.index()).collect::<Vec<_>>(), nodes);
             }
         }
@@ -125,7 +125,7 @@ mod tests {
                 edges.reverse();
                 assert_eq!(
                     order(&sizes, &edges).expect("accepted path forest"),
-                    bald_call_graph_sort::sort(&sizes, &edges)
+                    bald_call_graph_sort::c3::sort(&sizes, &edges)
                 );
             }
         }
@@ -145,7 +145,7 @@ mod tests {
         }
         assert!(order(&[16, 32], &[edge(0, 1, 1)]).is_none());
         assert!(order(&[0, 0], &[edge(0, 1, 1)]).is_none());
-        assert!(order(&[MAX_CLUSTER_SIZE; 2], &[edge(0, 1, 1)]).is_none());
+        assert!(order(&[DEFAULT_MAX_CLUSTER_SIZE; 2], &[edge(0, 1, 1)]).is_none());
         assert!(
             order_with_size(&[12; 2000], &(0..1999).map(|i| edge(i, i + 1, i as u64 + 10)).collect::<Vec<_>>(), 16384)
                 .is_none()
