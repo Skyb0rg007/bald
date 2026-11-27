@@ -126,10 +126,13 @@ fn collect_initial_demands<'link>(
                     Some(StrongReference::Forced) => {
                         let map = forced_files
                             .get_or_insert_with(|| bald_dso_selection_policy::forced::files(files, resolution));
-                        let Some(&file) = map.get(global.name()) else {
-                            continue;
-                        };
-                        order.file_positions.get(file).copied().unwrap_or(0)
+                        match map.get(global.name()) {
+                            Some(&file) => order.file_positions.get(file).copied().unwrap_or(0),
+                            // `-u` needs no library, but makes the objects'
+                            // weak references strong: GNU ld reports theirs
+                            // once every input has had its turn to define it.
+                            None => usize::MAX,
+                        }
                     }
                     Some(StrongReference::Expression) | None => {
                         let demand = state.unresolved.entry(global.name()).or_default();
@@ -141,6 +144,9 @@ fn collect_initial_demands<'link>(
                 let flags = import_flags[&global_index];
                 let diagnostic =
                     flags.direct() || flags.got() || flags.tls() || flags.plt_call() || flags.abs_ref() || flags.size();
+                if position == usize::MAX && !diagnostic {
+                    continue;
+                }
                 schedule.events.push((position, RegularEvent::Demand(global.name(), diagnostic)));
             } else if lld || bald_dso_selection_policy::regular_demand(global, files, resolution) {
                 state.unresolved.entry(global.name()).or_default().regular = true;
