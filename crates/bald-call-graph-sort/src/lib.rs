@@ -16,8 +16,7 @@ pub mod cdsort;
 use std::num::NonZeroU64;
 
 /// One call, with its measured count.
-#[derive(Clone, Copy)]
-#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Edge {
     pub from: NodeId,
     pub to: NodeId,
@@ -33,15 +32,20 @@ impl Edge {
 
 const _: [(); 16] = [(); std::mem::size_of::<Edge>()];
 
-/// Index in the compact graph passed to the clustering algorithm.
+/// A node: an index into the `sizes` slice passed to a sort.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(u32);
 
 impl NodeId {
-    /// Construct after the graph's node count has been validated.
     #[inline]
-    pub const fn from_usize_unchecked(value: usize) -> Self {
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    /// For indices the graph's node count already bounds.
+    #[inline]
+    pub(crate) const fn from_usize_unchecked(value: usize) -> Self {
         debug_assert!(value <= u32::MAX as usize);
         Self(value as u32)
     }
@@ -49,6 +53,22 @@ impl NodeId {
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
+    }
+}
+
+impl TryFrom<usize> for NodeId {
+    type Error = std::num::TryFromIntError;
+
+    #[inline]
+    fn try_from(index: usize) -> Result<Self, Self::Error> {
+        u32::try_from(index).map(Self)
+    }
+}
+
+impl From<NodeId> for u32 {
+    #[inline]
+    fn from(node: NodeId) -> Self {
+        node.0
     }
 }
 

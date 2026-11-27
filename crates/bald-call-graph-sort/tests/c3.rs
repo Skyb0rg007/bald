@@ -1,7 +1,7 @@
 use bald_call_graph_sort::{Edge, MAX_CLUSTER_SIZE, NodeId, sort, sort_with_size};
 
 fn node(value: usize) -> NodeId {
-    NodeId::from_usize_unchecked(value)
+    NodeId::try_from(value).unwrap()
 }
 
 fn ids(values: &[usize]) -> Vec<NodeId> {

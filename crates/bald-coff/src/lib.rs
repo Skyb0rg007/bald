@@ -40,7 +40,9 @@ pub struct CoffObject<'a> {
     raw_directives: RawSectionsCache<'a>,
     relocations: Vec<RelocationTable<'a>>,
 }
-use bald_coff_directives::{RawSectionsCache, SourceDirective as Directive};
+use bald_coff_directives::SourceDirective as Directive;
+use raw_sections::RawSectionsCache;
+mod raw_sections;
 #[derive(Clone, Copy)]
 struct SectionName {
     start: usize,

@@ -1,7 +1,7 @@
 use bald_call_graph_sort::{Edge, NodeId, cdsort};
 
 fn edge(from: usize, to: usize, weight: u64) -> Edge {
-    Edge::new(NodeId::from_usize_unchecked(from), NodeId::from_usize_unchecked(to), weight)
+    Edge::new(NodeId::try_from(from).unwrap(), NodeId::try_from(to).unwrap(), weight)
 }
 
 fn indices(order: Vec<NodeId>) -> Vec<usize> {
