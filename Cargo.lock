@@ -19355,7 +19355,7 @@ dependencies = [
 name = "bald-wasm-sections"
 version = "1.0.0"
 dependencies = [
- "anyhow",
+ "bald-binary-read",
  "bald-wasm-binary",
  "wasmparser",
 ]

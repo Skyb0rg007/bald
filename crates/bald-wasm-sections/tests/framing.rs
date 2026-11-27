@@ -24,7 +24,7 @@ fn compare(bytes: &[u8]) {
                 let s = s?;
                 Ok((s.id(), s.data().to_vec(), s.offset()))
             })
-            .collect::<anyhow::Result<Vec<_>>>()
+            .collect::<bald_wasm_sections::Result<Vec<_>>>()
     });
     assert_eq!(actual.is_ok(), expected.is_ok(), "{bytes:?}: {actual:?} vs {expected:?}");
     if let (Ok(a), Ok(b)) = (actual, expected) {
@@ -141,4 +141,40 @@ fn opaque_bodies_do_not_invoke_program_validation() {
         2
     );
     assert_eq!(Parser::new(0).parse_all(&bytes).filter(|p| matches!(p, Ok(Payload::CodeSectionEntry(_)))).count(), 2);
+}
+#[test]
+fn each_failure_reports_its_kind_and_offset() {
+    use bald_wasm_sections::{Error, ErrorKind};
+    fn first_error(bytes: &[u8]) -> Error {
+        match Sections::new(bytes) {
+            Err(error) => error,
+            Ok(mut sections) => sections.find_map(Result::err).expect("an error"),
+        }
+    }
+    let module = |sections: &[(u8, &[u8])]| {
+        let mut bytes = HEADER.to_vec();
+        for (id, data) in sections {
+            section(&mut bytes, *id, data);
+        }
+        bytes
+    };
+    let cases: [(Vec<u8>, ErrorKind, usize); 10] = [
+        (b"\0asm".to_vec(), ErrorKind::Truncated, 0),
+        (b"\0asm\x02\0\0\0".to_vec(), ErrorKind::NotAModule, 0),
+        ([HEADER, &[1, 5, 0]].concat(), ErrorKind::Truncated, 8),
+        ([HEADER, &[1, 0xff, 0xff, 0xff, 0xff, 0x7f]].concat(), ErrorKind::MalformedInteger, 8),
+        ([HEADER, &[0x80, 0]].concat(), ErrorKind::MalformedSectionId, 8),
+        (module(&[(0, &[1, 0xff])]), ErrorKind::MalformedName, 8),
+        (module(&[(1, &[0]), (1, &[0])]), ErrorKind::OutOfOrderSection, 11),
+        (module(&[(12, &[0, 0])]), ErrorKind::TrailingBytes, 8),
+        (module(&[(3, &[1, 0]), (10, &[0])]), ErrorKind::FunctionCountMismatch, 12),
+        (module(&[(3, &[1, 0])]), ErrorKind::FunctionCountMismatch, 12),
+    ];
+    for (bytes, kind, offset) in cases {
+        let error = first_error(&bytes);
+        assert_eq!((error.kind(), error.offset()), (kind, offset), "{bytes:?}: {error}");
+    }
+    let error = first_error(&module(&[(12, &[1]), (11, &[0])]));
+    assert_eq!((error.kind(), error.offset()), (ErrorKind::DataCountMismatch, 11));
+    assert_eq!(error.to_string(), "at offset 0xb: data count mismatch");
 }
