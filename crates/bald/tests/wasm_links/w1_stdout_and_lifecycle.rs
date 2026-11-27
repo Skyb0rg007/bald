@@ -306,7 +306,8 @@ fn repeated_partial_links_keep_the_legacy_table_abi() {
 #[test]
 fn pic_relative_relocations_with_dynamic_got() {
     let Some(t) = W::new() else { return };
-    for wide in [false, true] {
+    // LLD 23's wasm64 side module imports a table64, which Node runs from 24.
+    for wide in [false, true].into_iter().filter(|&wide| !wide || bald_test_support_wasm_objects::node_runs_wasm64()) {
         let pointer = if wide { "i64" } else { "i32" };
         let mut source = String::from(".functype target () -> (i32)\n.globl target\ntarget:\n");
         source.push_str(".functype target () -> (i32)\ni32.const 42\nend_function\n");
