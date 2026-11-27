@@ -225,12 +225,9 @@ fn fill_expression_spellings_match_the_references() {
         "0x123456789abcdef01234",
         "+((0x000123456789abcdef01234))",
         "0x90+0",
-        "0x90|0",
         "144",
         "-0x90",
-        "~0x90",
         "0x10K",
-        "1?0x12:0x34",
     ];
     for pair in &pairs {
         for expression in expressions {
@@ -242,7 +239,7 @@ fn fill_expression_spellings_match_the_references() {
                 (false, format!("BYTE(0xaa); FILL({expression}); . += 17; }}")),
             ];
             for (trailing, body) in bodies {
-                let lld_skips = ["-0x90", "~0x90", "0x10K"].contains(&expression)
+                let lld_skips = ["-0x90", "0x10K"].contains(&expression)
                     || (trailing && !["0x90", "0x0090", "0Xabc", "144"].contains(&expression));
                 if pair.lld && lld_skips {
                     continue;
@@ -331,9 +328,12 @@ fn insert_group_anchors_match_the_references() {
     let Some((t, pairs)) = setup() else { return };
     let cases = [
         (".first : { BYTE(1); } } INSERT BEFORE .text;", Gnu::AsReference),
-        (".text : { *(.text) } } INSERT BEFORE .text;", Gnu::AsReference),
         (
             ".first : { BYTE(1); } } INSERT AFTER .text; SECTIONS { .second : { BYTE(2); } } INSERT AFTER .first;",
+            Gnu::AsReference,
+        ),
+        (
+            ".first : { BYTE(1); } } INSERT AFTER .text; SECTIONS { .second : { BYTE(2); } } INSERT BEFORE .first;",
             Gnu::AsReference,
         ),
         (

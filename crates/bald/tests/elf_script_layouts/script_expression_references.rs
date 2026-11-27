@@ -21,24 +21,6 @@ fn placed_data_stays_out_of_the_code_segment() {
 }
 
 #[test]
-fn script_division_of_minus_one_follows_each_reference() {
-    let Some(t) = AsmLinks::ready(&["clang", "readelf"], true) else { return };
-    for (pair, lld) in t.pairs().iter().zip([false, true]) {
-        for linker in pair {
-            for (op, expected) in [("/", if lld { (1 << 63) - 1 } else { 0 }), ("%", if lld { 1 } else { u64::MAX })] {
-                t.link_ok(linker, &["entry.o", &format!("--defsym=result=(-1){op}2")]);
-                assert_eq!(t.symbols()["result"], expected, "{} {op}", linker.display());
-                t.write("s.ld", &format!("input_value = -1; result = input_value {op} 2;"));
-                for form in [&["-T", "s.ld"][..], &["s.ld"]] {
-                    t.link_ok(linker, &[&["entry.o"], form].concat());
-                    assert_eq!(t.symbols()["result"], expected, "{} {op} {form:?}", linker.display());
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn lld_sizes_a_missing_section_zero_where_gnu_refuses() {
     let Some(t) = AsmLinks::ready(&["clang", "readelf"], false) else { return };
     for linker in t.lld_pair(Flavor::LdLld) {

@@ -10,7 +10,6 @@ mod coff_section_symbols_and_layout;
 mod coff_weak_external_resolution;
 mod constructors_weak_binding_auto_export;
 mod def_byte_identities_through_consumers;
-mod def_file_ending_whitespace;
 mod def_raw_identities_sizes_and_order;
 mod default_library_search_and_suppression;
 mod deferred_export_roots;

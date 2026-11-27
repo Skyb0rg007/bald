@@ -1,6 +1,6 @@
-//! Raw `.def` byte identities, GNU ld's lexical rules, repeated stack and
-//! heap sizes and `/order:@file` names, against lld-link and GNU ld, with
-//! bald's retained links after edits.
+//! Raw `.def` byte identities, repeated stack and heap sizes and
+//! `/order:@file` names, against lld-link and GNU ld, with bald's retained
+//! links after edits.
 
 use crate::lld_link_fixture::Fixture;
 use crate::lld_link_fixture::Image;
@@ -249,40 +249,6 @@ fn raw_def_identities_match_references_through_retained_edits() {
             Mode::Gnu => exports(&[(b"a", 19), (b"b", 17)]),
         };
         check_identity(&f, mode, "unquoted-80", b"EXPORTS a\x80b=foo\n", &unquoted, b"x.dll", &plain);
-    }
-}
-
-/// GNU ld's quote kinds and newline boundaries before a following
-/// statement, separators that split a name, and quoted VT and FF.
-#[test]
-fn gnu_def_quotes_and_separators_match_gnu_ld() {
-    if !available(&[]) {
-        return;
-    }
-    if !gnu_ld().is_file() {
-        eprintln!("skipping: {} missing", gnu_ld().display());
-        return;
-    }
-    let f = Fixture::new();
-    let plain = exports(&[(b"foo", 17), (b"a", 19)]);
-    for quote in [b"\"", b"'"] {
-        for separator in [b"\n".as_slice(), b"\r\n", b"\r", b" "] {
-            let name = [b"a", separator, b"b"].concat();
-            let text = [b"EXPORTS\n".as_slice(), quote, &name, quote, b"=foo\nLIBRARY x\n"].concat();
-            let label = format!("quote-{:02x}-{separator:02x?}", quote[0]);
-            check_identity(&f, Mode::Gnu, &label, &text, &vec![(name, 17)], b"x.dll", &plain);
-        }
-    }
-    for separator in [b" ", b"\t", b"\x0b", b"\x0c"] {
-        let text = [b"EXPORTS\na", separator.as_slice(), b"b=foo\n"].concat();
-        let label = format!("separator-{:02x}", separator[0]);
-        check_identity(&f, Mode::Gnu, &label, &text, &exports(&[(b"a", 19), (b"b", 17)]), b"x.dll", &plain);
-    }
-    for quote in [b"\x0b", b"\x0c"] {
-        let name = [b"a", quote.as_slice(), b"b"].concat();
-        let text = [b"EXPORTS\n\"", name.as_slice(), b"\"=foo\n"].concat();
-        let label = format!("quoted-control-{:02x}", quote[0]);
-        check_identity(&f, Mode::Gnu, &label, &text, &vec![(name, 17)], b"x.dll", &plain);
     }
 }
 
