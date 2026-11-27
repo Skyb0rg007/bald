@@ -2834,6 +2834,7 @@ dependencies = [
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
  "bald-elf-replace-unwind",
+ "bald-elf-replace-valid",
  "bald-elf-types",
  "bald-input-name",
  "bald-rayon",
@@ -3566,6 +3567,20 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
  "bald-elf-replace-state",
+]
+
+[[package]]
+name = "bald-elf-replace-valid"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-image",
+ "bald-elf-section-contracts",
+ "bald-elf-types",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-section-class",
 ]
 
 [[package]]
