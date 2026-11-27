@@ -705,7 +705,8 @@ pub fn relr_words(
             deletions: &layout.relocations.deletions,
         },
     )?;
-    Ok(bald_elf_relr::encode_relr_words(&mut addrs, word))
+    let size = if word == 4 { bald_elf_relr::WordSize::Four } else { bald_elf_relr::WordSize::Eight };
+    Ok(bald_elf_relr::encode(&mut addrs, size))
 }
 // Select the deletion-aware loop once per link. Ordinary RELR tables can
 // contain millions of sites and must not probe the empty map at each one.

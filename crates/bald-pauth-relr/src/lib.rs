@@ -139,7 +139,7 @@ pub fn plan<'link>(
         Ok(())
     })?;
     let packed = addresses.len() as u64;
-    Ok(Some(Plan { words: bald_elf_relr::encode_auth_relr(&mut addresses), packed }))
+    Ok(Some(Plan { words: bald_elf_relr::encode_auth(&mut addresses), packed }))
 }
 
 fn write_word(output: &mut [u8], at: u64, value: u64, big: bool) -> Result<()> {

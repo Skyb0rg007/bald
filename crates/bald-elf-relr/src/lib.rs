@@ -1,23 +1,54 @@
+//! Encode ELF RELR relative-relocation tables: each entry is an address, or
+//! a bitmap of the words after the previous address that also need one.
+
 #[cfg(test)]
 fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
-    encode_relr_words(addrs, 8)
+    encode(addrs, WordSize::Eight)
 }
 
-/// Encode with `word`-byte RELR entries: an ELFCLASS32 image's entries are
-/// four bytes, so each bitmap covers 31 words rather than 63. The returned
-/// values fit in `word` bytes.
-pub fn encode_relr_words(addrs: &mut [u64], word: u64) -> Vec<u64> {
+/// The size of a RELR entry, and of the words it relocates: four bytes in an
+/// ELFCLASS32 image, eight in an ELFCLASS64 one.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum WordSize {
+    Four,
+    Eight,
+}
+
+impl WordSize {
+    #[inline]
+    pub const fn bytes(self) -> u64 {
+        match self {
+            Self::Four => 4,
+            Self::Eight => 8,
+        }
+    }
+}
+
+/// The RELR entries relocating every address in `addrs`, which is sorted in
+/// place. With four-byte entries each bitmap covers 31 words rather than
+/// 63, and every returned value fits in four bytes.
+///
+/// # Panics
+///
+/// If an address is odd: RELR entries tell addresses from bitmaps by their
+/// low bit.
+pub fn encode(addrs: &mut [u64], word: WordSize) -> Vec<u64> {
+    // Specialized per size, so slot arithmetic is a shift, not a division.
     match word {
-        4 => encode(addrs, 4),
-        8 => encode(addrs, 8),
-        _ => encode(addrs, word),
+        WordSize::Four => encode_words(addrs, 4),
+        WordSize::Eight => encode_words(addrs, 8),
     }
 }
 
 /// Encode AArch64 authenticated RELR sites, which need only be even-addressed.
 /// Bitmap entries still advance in eight-byte units. Different alignment
 /// residues therefore start separate runs instead of sharing a bitmap.
-pub fn encode_auth_relr(addrs: &mut [u64]) -> Vec<u64> {
+/// `addrs` is sorted in place.
+///
+/// # Panics
+///
+/// If an address is odd.
+pub fn encode_auth(addrs: &mut [u64]) -> Vec<u64> {
     addrs.sort_unstable();
     let mut out = Vec::new();
     let mut index = 0;
@@ -56,17 +87,15 @@ pub fn encode_auth_relr(addrs: &mut [u64]) -> Vec<u64> {
     out
 }
 
-// Specialize the two ELF word sizes so bitmap slot calculation uses a shift
-// rather than integer division for each address. Retain the general fallback.
 #[inline(always)]
-fn encode(addrs: &mut [u64], word: u64) -> Vec<u64> {
+fn encode_words(addrs: &mut [u64], word: u64) -> Vec<u64> {
     let bits = word * 8 - 1;
     addrs.sort_unstable();
     let mut out: Vec<u64> = Vec::new();
     let mut i = 0usize;
     while i < addrs.len() {
         let base = addrs[i];
-        debug_assert_eq!(base & 1, 0, "RELR address {base:#x} is odd");
+        assert_eq!(base & 1, 0, "RELR address {base:#x} is odd");
         out.push(base);
         i += 1;
         // A repeated base would sit below the bitmap's first slot; every
@@ -150,11 +179,15 @@ fn decode_relr(words: &[u64]) -> Vec<u64> {
 mod tests {
     use super::*;
 
+    fn size(word: u64) -> WordSize {
+        if word == 4 { WordSize::Four } else { WordSize::Eight }
+    }
+
     #[test]
     fn even_addresses_with_distinct_word_residues_roundtrip() {
         let mut addresses = [0x1000, 0x1002, 0x100a, 0x1012, 0x1014, 0x1100];
         for word in [4, 8] {
-            let encoded = encode_relr_words(&mut addresses, word);
+            let encoded = encode(&mut addresses, size(word));
             let mut decoded = if word == 4 { super::decode_relr32(&encoded) } else { decode_relr(&encoded) };
             decoded.sort_unstable();
             assert_eq!(decoded, addresses);
@@ -178,7 +211,7 @@ mod tests {
         v.extend([0x9000, 0x9004, 0x20000]);
         let mut sorted = v.clone();
         sorted.sort_unstable();
-        let words = encode_relr_words(&mut v, 4);
+        let words = encode(&mut v, size(4));
         assert_eq!(decode_relr32(&words), sorted);
         // 100 dense slots: a base plus four 31-slot bitmaps.
         assert_eq!(words.iter().filter(|w| **w & 1 == 1).count(), 4 + 1);
@@ -232,7 +265,7 @@ mod tests {
     fn duplicate_addresses_encode_once() {
         roundtrip(vec![0x4000, 0x4000, 0x4008, 0x4008, 0x9000, 0x9000, 0x9000]);
         let mut v = vec![0x4000, 0x4000, 0x4004, 0x9000, 0x9000];
-        let words = encode_relr_words(&mut v, 4);
+        let words = encode(&mut v, size(4));
         assert_eq!(decode_relr32(&words), [0x4000, 0x4004, 0x9000]);
     }
 
