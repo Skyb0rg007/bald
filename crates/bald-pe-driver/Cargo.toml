@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-pe-driver-entry = { path = "../bald-pe-driver-entry" }
 bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
 bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }

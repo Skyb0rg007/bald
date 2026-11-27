@@ -816,9 +816,11 @@ fn resolve_target<'link>(
 /// is zero. An absolute pointer is `absptr` bytes: the target's word.
 pub fn decode_pc_begin_in(bytes: &[u8], enc: u8, field_addr: u64, absptr: usize, big: bool) -> Result<(u64, bool)> {
     if enc == DW_EH_PE_OMIT {
-        return Err(
-            bald_error::message(bald_error::ErrorKind::MalformedInput, "eh_frame: FDE with omitted pc_begin").into()
-        );
+        return Err(bald_error::message(
+            bald_error_core::ErrorKind::MalformedInput,
+            "eh_frame: FDE with omitted pc_begin",
+        )
+        .into());
     }
     let truncated = "eh_frame: truncated pc_begin";
     let u32_at = |bytes: &[u8]| {

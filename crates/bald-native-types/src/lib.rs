@@ -1,11 +1,11 @@
 use bald_elf_estimate::{InputEstimate, PrimedSizes};
-use bald_error::ErrorKind;
+use bald_error_core::ErrorKind;
 use bald_input_format::InputFormat;
 use bald_pool_policy::AutomaticRoute;
 
 /// A failed link: the error to report and the status to exit with.
 pub struct CliFailure {
-    error: bald_error::Error,
+    error: bald_error_core::Error,
     exit_code: i32,
     color: bool,
     /// A line printed after the error, once.
@@ -13,7 +13,7 @@ pub struct CliFailure {
 }
 
 impl CliFailure {
-    pub fn new(error: bald_error::Error) -> Self {
+    pub fn new(error: bald_error_core::Error) -> Self {
         Self { error, exit_code: 1, color: false, note: None }
     }
 
@@ -25,11 +25,11 @@ impl CliFailure {
         Self { exit_code, ..self }
     }
 
-    pub fn into_error(self) -> bald_error::Error {
+    pub fn into_error(self) -> bald_error_core::Error {
         self.error
     }
 
-    pub fn error(&self) -> &bald_error::Error {
+    pub fn error(&self) -> &bald_error_core::Error {
         &self.error
     }
 
@@ -63,8 +63,8 @@ impl CliFailure {
     }
 }
 
-impl From<bald_error::Error> for CliFailure {
-    fn from(error: bald_error::Error) -> Self {
+impl From<bald_error_core::Error> for CliFailure {
+    fn from(error: bald_error_core::Error) -> Self {
         Self::new(error)
     }
 }
@@ -132,10 +132,10 @@ pub struct Completion {
 /// read-only input ranges to discard with the arenas at exit.
 pub type QuickExit = (bald_input_storage::LinkStorage, usize, Vec<(usize, usize)>);
 
-fn report_error(name: &str, color: bool, error: &bald_error::Error) {
+fn report_error(name: &str, color: bool, error: &bald_error_core::Error) {
     use std::io::Write;
     let kind = bald_error::kind(error);
-    let bytes = error.display_bytes().unwrap_or_else(|| format!("{error:#}").into_bytes());
+    let bytes = bald_error::display_bytes(error).unwrap_or_else(|| format!("{error:#}").into_bytes());
     // An empty message: the diagnostics already reported the failure.
     if bytes.is_empty() {
         return;
@@ -185,7 +185,7 @@ pub struct LinkRequest<'arg, 'link, 'call> {
 
 /// A callable format frontend; the invocation runtime owns shared setup.
 pub trait NativeBackend: Sync {
-    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()>;
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error_core::Result<()>;
 }
 
 /// `--help` names the executable, says which formats it links and whose

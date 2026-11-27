@@ -157,7 +157,7 @@ fn linker_bounds(
 fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
     match failures.first() {
         Some(msg) => Err(bald_error::message_bytes(
-            bald_error::ErrorKind::InvalidInvocation,
+            bald_error_core::ErrorKind::InvalidInvocation,
             "linker script assertion failed: ",
             msg,
         )

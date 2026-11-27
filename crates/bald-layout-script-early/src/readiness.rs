@@ -124,7 +124,7 @@ fn input_reference(facts: &[Defined], assignment: AssignId) -> Option<bool> {
         .map(|fact| fact.value || fact.boundary != usize::MAX)
 }
 
-pub(super) fn check(inputs: &PassInputs<'_>, outputs: &[OutputSection]) -> bald_error::Result<()> {
+pub(super) fn check(inputs: &PassInputs<'_>, outputs: &[OutputSection]) -> bald_error_core::Result<()> {
     let script = inputs.layout.sections;
     // First-pass-only, full-script GNU check. Default scripts and insertion,
     // class, overlay, and MEMORY ordering have additional visits not modeled.
@@ -223,7 +223,7 @@ fn prove<'a>(
     outputs: &[OutputSection],
     facts: &'a [Defined],
     providers: &FxHashSet<&[u8]>,
-) -> bald_error::Result<()> {
+) -> bald_error_core::Result<()> {
     let script = inputs.layout.sections;
     let mut state = State::default();
     for (name, symbol) in inputs.layout.object_symbols {
@@ -274,7 +274,7 @@ fn prove<'a>(
                         let ready = state.expression(address);
                         if allocating && !ready && has_provider(address, providers) {
                             return Err(bald_error::message(
-                                bald_error::ErrorKind::InvalidInvocation,
+                                bald_error_core::ErrorKind::InvalidInvocation,
                                 format!(
                                     "non constant or forward reference address expression for section {}",
                                     output.name
@@ -299,7 +299,7 @@ fn prove<'a>(
                                 .any(|&(_, section)| outputs[section.index()].size != 0);
                         if allocating && live && !ready && has_provider(load, providers) {
                             return Err(bald_error::message(
-                                bald_error::ErrorKind::InvalidInvocation,
+                                bald_error_core::ErrorKind::InvalidInvocation,
                                 "nonconstant expression for load base",
                             ));
                         }

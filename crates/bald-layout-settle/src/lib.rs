@@ -119,7 +119,7 @@ pub fn settle<'link>(
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
                 return Err(bald_error::message_bytes(
-                    bald_error::ErrorKind::InvalidInvocation,
+                    bald_error_core::ErrorKind::InvalidInvocation,
                     "linker script assertion failed: ",
                     message,
                 )

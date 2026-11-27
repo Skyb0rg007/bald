@@ -5,7 +5,8 @@ use bstr::{BStr, BString, ByteSlice};
 pub mod delay;
 pub mod order;
 
-use bald_error::{Diagnostic, ErrorKind};
+use bald_error::Diagnostic;
+use bald_error_core::ErrorKind;
 
 type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
 
@@ -211,11 +212,11 @@ fn plan_at(
 /// Plan the `.idata` layout: import directory, then per-DLL ILTs, then all
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
-pub fn plan(needed: &[Needed], entry: u64) -> bald_error::Result<Idata> {
+pub fn plan(needed: &[Needed], entry: u64) -> bald_error_core::Result<Idata> {
     plan_inner(needed, entry, false).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
-pub fn plan_gnu(needed: &[Needed], entry: u64) -> bald_error::Result<Idata> {
+pub fn plan_gnu(needed: &[Needed], entry: u64) -> bald_error_core::Result<Idata> {
     plan_inner(needed, entry, true).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
@@ -257,7 +258,7 @@ pub fn plan_mixed(
     iat_off: u64,
     body_off: u64,
     entry: u64,
-) -> bald_error::Result<Idata> {
+) -> bald_error_core::Result<Idata> {
     plan_mixed_inner(needed, dir_off, iat_off, body_off, entry)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
@@ -274,7 +275,7 @@ fn plan_mixed_inner(
     plan_at(&groups, dir_off, dir_size, body_off, iat_off, entry)
 }
 
-pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
+pub fn write(idata: &Idata, rva: u64) -> bald_error_core::Result<Vec<u8>> {
     write_inner(idata, rva).map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 
@@ -413,7 +414,7 @@ fn apply_validated_write(buf: &mut [u8], write: ValidatedWrite<'_>) {
 /// Overlay a planned import table onto an existing output section. This is
 /// used for a mixed table, where traditional COFF contributions already
 /// occupy the surrounding bytes.
-pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> bald_error::Result<()> {
+pub fn write_into(idata: &Idata, rva: u64, buf: &mut [u8]) -> bald_error_core::Result<()> {
     write_into_inner(idata, rva, buf)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }

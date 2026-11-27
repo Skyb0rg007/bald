@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-coff-directive-option = { path = "../bald-coff-directive-option" }
 bald-pe-warning = { path = "../bald-pe-warning" }
-bald-error = { path = "../bald-error" }
 bald-input-load = { path = "../bald-input-load" }
 bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
 bald-input-file-name = { path = "../bald-input-file-name" }

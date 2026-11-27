@@ -467,7 +467,7 @@ fn missing_library(input_context: &InputContext<'_>, name: &str) -> anyhow::Erro
     } else {
         format!("cannot find -l{name}: No such file or directory")
     };
-    bald_error::message(bald_error::ErrorKind::Environment, text).into()
+    bald_error::message(bald_error_core::ErrorKind::Environment, text).into()
 }
 
 /// The target `-l` libraries must suit: the first directly named ELF

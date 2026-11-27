@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-macho-sign-reuse = { path = "../bald-macho-sign-reuse" }
 bald-input-copy-hash = { path = "../bald-input-copy-hash" }
 bald-name-table = { path = "../bald-name-table" }

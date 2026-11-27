@@ -333,7 +333,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
         bald_output_code_fill::write_code_fill(output, copy.inputs.files, fill, true);
     }
     if let Some(error) = copy_error.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()) {
-        return Err(bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).into_anyhow());
+        return Err(bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, error).into_anyhow());
     }
     Ok(())
 }

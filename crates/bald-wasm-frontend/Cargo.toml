@@ -11,6 +11,7 @@ rust-version.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-wasm-replace-relink = { path = "../bald-wasm-replace-relink" }
 bald-wasm-room = { path = "../bald-wasm-room" }
 bald-execution = { path = "../bald-execution" }

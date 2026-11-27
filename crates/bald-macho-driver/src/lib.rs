@@ -2,7 +2,8 @@ use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
 use bald_args_macho::TargetArch;
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_plan::ForeignVerdict;
 use bald_input_load::InputContext;
@@ -93,7 +94,7 @@ pub fn link(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     request: LinkRequest<'_, '_>,
     timer: &mut Timer,
-) -> bald_error::Result<()> {
+) -> bald_error_core::Result<()> {
     if input_context.cache_recorder().is_enabled() {
         diagnostics.retain_warnings();
     }

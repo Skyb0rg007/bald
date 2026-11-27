@@ -248,7 +248,7 @@ fn lld_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<String> {
 /// locals or lines. Omit this converter-only provenance, as an in-process
 /// resource conversion would, without touching debug data from input objects.
 fn strip_converter_debug(bytes: &mut Vec<u8>) -> Result<()> {
-    let parsed = CoffObject::parse("<converted resources>", bytes).map_err(bald_error::Error::into_anyhow)?;
+    let parsed = CoffObject::parse("<converted resources>", bytes).map_err(bald_error_core::Error::into_anyhow)?;
     let Some((index, section)) =
         parsed.sections.iter().enumerate().find(|(i, _)| parsed.section_name_at(*i) == b".debug$S")
     else {

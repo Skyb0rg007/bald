@@ -27,7 +27,7 @@ pub struct NoCrossRefs {
 }
 
 /// Callback used to load a file named by an `INCLUDE` command.
-pub type IncludeLoader<'a> = dyn Fn(&std::path::Path) -> bald_error::Result<Vec<u8>> + 'a;
+pub type IncludeLoader<'a> = dyn Fn(&std::path::Path) -> bald_error_core::Result<Vec<u8>> + 'a;
 
 /// One parsed OUTPUT_FORMAT, retaining all alternatives and exact name bytes.
 #[derive(Debug, Clone)]
@@ -49,11 +49,11 @@ impl OutputFormat {
             0
         }]
     }
-    pub fn selected_text(&self, big: Option<bool>) -> bald_error::Result<&str> {
+    pub fn selected_text(&self, big: Option<bool>) -> bald_error_core::Result<&str> {
         let bytes = self.selected(big).as_bytes();
         std::str::from_utf8(bytes).map_err(|_| {
             bald_error::categorize(
-                bald_error::ErrorKind::InvalidInvocation,
+                bald_error_core::ErrorKind::InvalidInvocation,
                 bald_error::invalid_invocation(format!("unknown output format `{}`", bytes.escape_ascii())),
             )
         })

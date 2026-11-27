@@ -62,7 +62,7 @@ pub fn prepare<'a>(
             // external definitions, as lld-link indexes lazy objects.
             let name = bald_input_name::stable_input_name(&bald_input_file_name::of_path(&paths[i])).into_owned();
             let object = if coff::is_coff(d) {
-                Arc::new(coff::CoffObject::parse(name, d).map_err(bald_error::Error::into_anyhow)?)
+                Arc::new(coff::CoffObject::parse(name, d).map_err(bald_error_core::Error::into_anyhow)?)
             } else {
                 lto.parse(name, d)?
             };
@@ -174,7 +174,7 @@ pub fn prepare<'a>(
                     .with_archive_name_len(cache.archive_origins.get(&paths[i]).copied().unwrap_or(0));
                 Arc::new(object)
             })
-            .map_err(bald_error::Error::into_anyhow)
+            .map_err(bald_error_core::Error::into_anyhow)
     }))?;
     if let Some(aliases) = lto.wrapped_aliases() {
         for (&slot, object) in object_slots.iter().zip(&mut objects) {

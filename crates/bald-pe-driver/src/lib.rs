@@ -1,5 +1,6 @@
 use anyhow::Result;
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_input_load::InputContext;
 use bald_pe_driver_types::LinkRequest;
 /// Link `request`'s COFF inputs into a PE image. On success the side outputs
@@ -9,7 +10,7 @@ pub fn link<'link>(
     cache_commit: bald_input_cache_state::CacheCommit<'link>,
     request: LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
-) -> bald_error::Result<()> {
+) -> bald_error_core::Result<()> {
     let side_outputs =
         if input_context.cache_read().is_enabled() { request.cache_side_outputs() } else { request.side_outputs() };
     let maps: Vec<_> = request.map_files().into_iter().map(std::path::Path::to_path_buf).collect();

@@ -1,5 +1,6 @@
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
-use bald_error::{Diagnostic, ErrorKind};
+use bald_error::Diagnostic;
+use bald_error_core::ErrorKind;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
@@ -162,7 +163,7 @@ fn encoded_directory(directory: [u64; 2], name: &str) -> DiagnosticResult<[u32; 
     ])
 }
 
-pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> bald_error::Result<()> {
+pub fn write_headers(file: &mut [u8], inputs: &HeaderInputs<'_>) -> bald_error_core::Result<()> {
     write_headers_inner(file, inputs)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }

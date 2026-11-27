@@ -1,11 +1,15 @@
-//! Stable error categories for Bald's public operation boundaries.
+//! Building and inspecting Bald's categorized errors.
 //!
-//! Implementation crates may continue to use `anyhow` for inexpensive context
-//! chains. Operations exposed across a subsystem boundary attach one of these
+//! The error type itself, [`Error`] with its [`ErrorKind`], lives in the small
+//! `bald-error-core` crate that Bald's linker crates expose. Implementation
+//! crates may continue to use `anyhow` for inexpensive context chains.
+//! Operations exposed across a subsystem boundary attach one of these
 //! categories so callers do not have to classify human-readable messages.
 
 mod bytes;
 pub mod implementation;
+
+use bald_error_core::{Error, ErrorKind, Result};
 
 /// Construct an error with a byte-preserving user message.
 #[cold]
@@ -14,22 +18,6 @@ pub fn message_bytes(kind: ErrorKind, prefix: &str, message: &[u8]) -> Error {
 }
 
 use std::fmt;
-
-/// A machine-readable failure category.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum ErrorKind {
-    /// The command line or another user-supplied operation request is invalid.
-    InvalidInvocation,
-    /// An input file is malformed or inconsistent with the requested link.
-    MalformedInput,
-    /// The input or request is valid, but Bald does not implement the feature.
-    UnsupportedFeature,
-    /// The host environment prevented the operation, including filesystem I/O.
-    Environment,
-    /// Bald detected a violated internal invariant.
-    InternalInvariant,
-}
 
 /// A structured failure produced inside a subsystem before it crosses a
 /// public operation boundary.
@@ -51,7 +39,7 @@ impl Diagnostic {
     }
 
     /// A diagnostic whose message is `cause`'s, retained so callers can
-    /// recognize it with [`Error::caused_by`] rather than by its wording.
+    /// recognize it with [`caused_by`] rather than by its wording.
     #[cold]
     pub fn from_cause(kind: ErrorKind, cause: impl std::error::Error + Send + Sync + 'static) -> Self {
         let message = cause.to_string();
@@ -137,91 +125,11 @@ impl std::error::Error for Diagnostic {
     }
 }
 
-impl ErrorKind {
-    /// Stable spelling suitable for diagnostics, logs, and programmatic use.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::InvalidInvocation => "invalid-invocation",
-            Self::MalformedInput => "malformed-input",
-            Self::UnsupportedFeature => "unsupported-feature",
-            Self::Environment => "environment",
-            Self::InternalInvariant => "internal-invariant",
-        }
-    }
-}
-
-impl fmt::Display for ErrorKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.code())
-    }
-}
-
-/// The typed marker stored inside an ordinary `anyhow` context chain.
-///
-/// Keeping this private makes its vtable a single crate-local object instead
-/// of instantiating `anyhow::ErrorImpl<Error>` in every subsystem that returns
-/// a categorized failure.
-struct Categorized {
-    kind: ErrorKind,
-    source: anyhow::Error,
-}
-
-impl fmt::Display for Categorized {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if formatter.alternate() {
-            write!(formatter, "{:#}", self.source)
-        } else {
-            fmt::Display::fmt(&self.source, formatter)
-        }
-    }
-}
-
-impl fmt::Debug for Categorized {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.source, formatter)
-    }
-}
-
-impl std::error::Error for Categorized {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        // Display above represents the first error in `source`; continue at
-        // its cause so alternate formatting retains the rest of the chain
-        // without printing that first message twice.
-        let source: &(dyn std::error::Error + 'static) = self.source.as_ref();
-        source.source()
-    }
-}
-
-/// A failure that is guaranteed to carry a stable [`ErrorKind`].
-///
-/// The inner `anyhow` chain remains available for inexpensive implementation
-/// context. The field is private so an uncategorized chain cannot cross a
-/// typed operation boundary. The transparent representation keeps this the
-/// same size and ABI shape as `anyhow::Error`.
-#[repr(transparent)]
-pub struct Error(anyhow::Error);
-
-impl Error {
-    #[inline]
-    pub fn kind(&self) -> ErrorKind {
-        category_in(&self.0).expect("crate::Error must contain a category")
-    }
-
-    /// Whether a typed `E` is anywhere in this error's chain.
-    #[cold]
-    pub fn caused_by<E: std::error::Error + 'static>(&self) -> bool {
-        chain_has::<E>(&self.0)
-    }
-
-    /// Recover the implementation context chain.
-    ///
-    /// This is intended for code that must add more `anyhow` context before
-    /// crossing another typed boundary. That boundary preserves this error's
-    /// category.
-    #[inline]
-    pub fn into_anyhow(self) -> anyhow::Error {
-        self.0
-    }
+/// Exact CLI text for byte diagnostics, preserving ordinary context text;
+/// `None` for errors without a byte message, which format as usual.
+#[cold]
+pub fn display_bytes(error: &Error) -> Option<Vec<u8>> {
+    bytes::display_bytes(error)
 }
 
 impl From<Error> for Diagnostic {
@@ -232,58 +140,36 @@ impl From<Error> for Diagnostic {
     }
 }
 
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if formatter.alternate() {
-            // A newly categorized chain has a private marker at its root.
-            // Format the marker's source directly so `anyhow` sees the real
-            // context chain rather than treating the marker's Display as a
-            // self-contained single message. Match only an outermost marker:
-            // `anyhow::Error::downcast_ref` also sees through context added
-            // after `into_anyhow`, and taking this path then drops it.
-            let outermost: &(dyn std::error::Error + 'static) = self.0.as_ref();
-            if let Some(error) = outermost.downcast_ref::<Categorized>() {
-                write!(formatter, "{:#}", error.source)
-            } else {
-                write!(formatter, "{:#}", self.0)
-            }
-        } else {
-            fmt::Display::fmt(&self.0, formatter)
-        }
-    }
-}
-
-impl fmt::Debug for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.0, formatter)
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        // Display represents the first error in the inner chain. Expose its
-        // cause—not the first error itself—when an implementation temporarily
-        // wraps this boundary error in more `anyhow` context.
-        let source: &(dyn std::error::Error + 'static) = self.0.as_ref();
-        source.source()
-    }
-}
-
-/// An operation result whose error is guaranteed to carry a stable category.
-pub type Result<T> = std::result::Result<T, Error>;
-
 /// Return the stable category attached to a boundary error.
 #[inline]
 pub fn kind(error: &Error) -> ErrorKind {
     error.kind()
 }
 
+/// Whether a typed `E` is anywhere in `error`'s chain.
+#[cold]
+pub fn caused_by<E: std::error::Error + 'static>(error: &Error) -> bool {
+    let error: &(dyn std::error::Error + 'static) = error;
+    bald_error_core::peek(error).is_some_and(chain_has::<E>)
+}
+
+/// Whether `source`'s chain holds an `E`, looking inside the markers whose
+/// `source()` skips the error they wrap.
+fn chain_has<E: std::error::Error + 'static>(source: &anyhow::Error) -> bool {
+    source.chain().any(|cause| cause.is::<E>() || bald_error_core::peek(cause).is_some_and(chain_has::<E>))
+}
+
 /// Return the structured subsystem diagnostic retained by this boundary, when
 /// the producer supplied one.
-#[inline]
 #[cfg(test)]
 fn diagnostic(error: &Error) -> Option<&Diagnostic> {
-    error.0.chain().find_map(|cause| cause.downcast_ref::<Diagnostic>())
+    fn find(source: &anyhow::Error) -> Option<&Diagnostic> {
+        source.chain().find_map(|cause| {
+            cause.downcast_ref::<Diagnostic>().or_else(|| bald_error_core::peek(cause).and_then(find))
+        })
+    }
+    let error: &(dyn std::error::Error + 'static) = error;
+    bald_error_core::peek(error).and_then(find)
 }
 
 /// Categorize an existing context chain.
@@ -298,41 +184,21 @@ pub fn categorize(default_kind: ErrorKind, source: impl Into<anyhow::Error>) -> 
 
 #[cold]
 fn categorize_anyhow(default_kind: ErrorKind, source: anyhow::Error) -> Error {
-    if category_in(&source).is_some() {
-        return Error(source);
-    }
-    let kind = if source.chain().any(|cause| cause.downcast_ref::<std::io::Error>().is_some()) {
-        ErrorKind::Environment
-    } else {
-        default_kind
-    };
-    mark_anyhow(kind, source)
+    let kind = category_in(&source).unwrap_or_else(|| {
+        if source.chain().any(|cause| cause.downcast_ref::<std::io::Error>().is_some()) {
+            ErrorKind::Environment
+        } else {
+            default_kind
+        }
+    });
+    bald_error_core::mark(kind, source)
 }
 
-fn mark_anyhow(kind: ErrorKind, source: anyhow::Error) -> Error {
-    if category_in(&source).is_some() {
-        return Error(source);
-    }
-    Error(anyhow::Error::new(Categorized { kind, source }))
-}
-
-/// Whether `source`'s chain holds an `E`, looking inside the markers whose
-/// `source()` skips the error they wrap (see `Categorized` and `Error`).
-fn chain_has<E: std::error::Error + 'static>(source: &anyhow::Error) -> bool {
-    source.chain().any(|cause| {
-        cause.is::<E>()
-            || cause.downcast_ref::<Categorized>().is_some_and(|error| chain_has::<E>(&error.source))
-            || cause.downcast_ref::<Error>().is_some_and(|error| chain_has::<E>(&error.0))
-    })
-}
-
+/// The first category in `source`'s chain: a boundary marker or a
+/// [`Diagnostic`]'s own kind.
 fn category_in(source: &anyhow::Error) -> Option<ErrorKind> {
     source.chain().find_map(|cause| {
-        cause
-            .downcast_ref::<Categorized>()
-            .map(|error| error.kind)
-            .or_else(|| cause.downcast_ref::<Diagnostic>().map(Diagnostic::kind))
-            .or_else(|| cause.downcast_ref::<Error>().map(Error::kind))
+        bald_error_core::marker_kind(cause).or_else(|| cause.downcast_ref::<Diagnostic>().map(Diagnostic::kind))
     })
 }
 
@@ -411,7 +277,9 @@ where
     where
         C: fmt::Display + Send + Sync + 'static,
     {
-        self.map_err(|error| mark_anyhow(ErrorKind::InternalInvariant, error.into().context(context)).into_anyhow())
+        self.map_err(|error| {
+            bald_error_core::mark(ErrorKind::InternalInvariant, error.into().context(context)).into_anyhow()
+        })
     }
 
     #[inline]
@@ -420,7 +288,9 @@ where
         C: fmt::Display + Send + Sync + 'static,
         F: FnOnce() -> C,
     {
-        self.map_err(|error| mark_anyhow(ErrorKind::InternalInvariant, error.into().context(context())).into_anyhow())
+        self.map_err(|error| {
+            bald_error_core::mark(ErrorKind::InternalInvariant, error.into().context(context())).into_anyhow()
+        })
     }
 }
 
@@ -491,10 +361,10 @@ mod tests {
         let nested = Err::<(), _>(direct.into_anyhow()).context("again").with_kind(kind).unwrap_err();
         let typed = Err::<(), _>(super::categorize(kind, Cause)).context("typed").with_kind(kind).unwrap_err();
         for error in [boundary, diagnostic, nested, typed] {
-            assert!(error.caused_by::<Cause>(), "{error:#}");
-            assert!(!error.caused_by::<std::io::Error>(), "{error:#}");
+            assert!(super::caused_by::<Cause>(&error), "{error:#}");
+            assert!(!super::caused_by::<std::io::Error>(&error), "{error:#}");
         }
-        assert!(super::categorize(kind, Cause).caused_by::<Cause>());
+        assert!(super::caused_by::<Cause>(&super::categorize(kind, Cause)));
     }
 
     #[test]

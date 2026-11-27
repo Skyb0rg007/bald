@@ -13,7 +13,8 @@ use bald_elf_memory::{
 };
 use bald_elf_prepare::prepare_link_expanded;
 use bald_elf_relink::{cached as cached_elf_relink, complete as complete_fast_relink};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_fast_relink_cache::recent_fast_relink;
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
@@ -57,7 +58,7 @@ pub fn link<'arg: 'link, 'link>(
     timer: &mut Timer,
     execution: LinkExecution<'_>,
     cache_commit: input_cache::CacheCommit<'link>,
-) -> bald_error::Result<()> {
+) -> bald_error_core::Result<()> {
     let args = &configuration.view();
     input_context.set_racy_hash_limit(bald_performance_policy::fast_relink::PRODUCTION.max_rehash_bytes());
     if !args.elf.output_kind.is_relocatable() && args.common.icf == bald_args_common::IcfArg::None {

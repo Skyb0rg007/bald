@@ -12,12 +12,12 @@ default = ["lto"]
 lto = ["bald-lto/lto"]
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-lto = { path = "../bald-lto", default-features = false }
 bald-link-isolate = { path = "../bald-link-isolate" }
 bald-link-api = { path = "../bald-link-api" }
 bald-elf-frontend = { path = "../bald-elf-frontend" }
 bald-native-types = { path = "../bald-native-types" }
-bald-error = { path = "../bald-error" }
 
 [dev-dependencies]
 tempfile.workspace = true

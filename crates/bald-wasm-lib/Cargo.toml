@@ -12,6 +12,7 @@ default = ["lto"]
 lto = ["bald-lto-built/lto"]
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-lto-built = { path = "../bald-lto-built", default-features = false }
 bald-link-isolate = { path = "../bald-link-isolate" }
 bald-wasm-frontend = { path = "../bald-wasm-frontend" }

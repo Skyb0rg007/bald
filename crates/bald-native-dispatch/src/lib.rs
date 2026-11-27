@@ -9,7 +9,7 @@ pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFail
 struct Universal;
 
 impl NativeBackend for Universal {
-    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()> {
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error_core::Result<()> {
         match request.input_format {
             InputFormat::Elf => bald_elf_frontend::Backend.link(request),
             InputFormat::Macho => bald_macho_frontend::Backend.link(request),

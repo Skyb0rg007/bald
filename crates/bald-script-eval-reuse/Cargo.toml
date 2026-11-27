@@ -6,11 +6,11 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-script-name = { path = "../bald-script-name" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-bald-error = { path = "../bald-error" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-env = { path = "../bald-script-env" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

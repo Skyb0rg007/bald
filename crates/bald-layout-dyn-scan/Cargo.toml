@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-layout-gnu-got-exports = { path = "../bald-layout-gnu-got-exports" }

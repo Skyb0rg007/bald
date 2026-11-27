@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-macho-reexport-memo = { path = "../bald-macho-reexport-memo" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-types = { path = "../bald-macho-types" }
@@ -14,7 +15,6 @@ bald-archive-extract = { path = "../bald-archive-extract" }
 bald-archive-providers = { path = "../bald-archive-providers" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-macho = { path = "../bald-args-macho" }
-bald-error = { path = "../bald-error" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-name-table = { path = "../bald-name-table" }

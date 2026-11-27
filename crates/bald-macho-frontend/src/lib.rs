@@ -1,4 +1,4 @@
-use bald_error::ErrorKind;
+use bald_error_core::ErrorKind;
 use bald_input_format::InputFormat;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeBackend};
 use bald_pool as pool;
@@ -10,7 +10,7 @@ pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFail
 pub struct Backend;
 
 impl NativeBackend for Backend {
-    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()> {
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error_core::Result<()> {
         let LinkRequest {
             input_context, diagnostics, output_transaction, args, timer, execution, cache_commit, ..
         } = request;
@@ -77,7 +77,7 @@ impl NativeBackend for Backend {
 
 // Mach-O's driver and retained-state contract still use UTF-8 option names.
 #[inline]
-fn string_roots(names: &[bald_script_name::Name]) -> bald_error::Result<Vec<String>> {
+fn string_roots(names: &[bald_script_name::Name]) -> bald_error_core::Result<Vec<String>> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
@@ -85,7 +85,7 @@ fn string_roots(names: &[bald_script_name::Name]) -> bald_error::Result<Vec<Stri
 }
 #[cold]
 #[inline(never)]
-fn convert_roots(names: &[bald_script_name::Name]) -> bald_error::Result<Vec<String>> {
+fn convert_roots(names: &[bald_script_name::Name]) -> bald_error_core::Result<Vec<String>> {
     names
         .iter()
         .map(|name| {

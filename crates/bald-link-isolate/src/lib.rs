@@ -1,4 +1,5 @@
-use bald_error::{ErrorKind, Result, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::{ErrorKind, Result};
 use bald_link_api::LinkOptions;
 use std::io::Write;
 use std::process::{Command, Stdio};

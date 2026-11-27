@@ -185,7 +185,7 @@ fn eval_in_section(
     env: &dyn Env,
     section: Option<&SectionRef>,
     session: Option<&Session>,
-) -> bald_error::Result<(u64, SymbolSection)> {
+) -> bald_error_core::Result<(u64, SymbolSection)> {
     let Some(session) = session else {
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
@@ -267,7 +267,7 @@ pub fn eval_assignment(
     section: Option<&SectionRef>,
     reuse: Option<&bald_relink_reuse::Session>,
     dot: bool,
-) -> bald_error::Result<(u64, SymbolSection)> {
+) -> bald_error_core::Result<(u64, SymbolSection)> {
     if dot && !env.lld() {
         bald_script_expr::eval::eval_dot(e, env, section)
     } else {

@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-merge-eligibility = { path = "../bald-merge-eligibility" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

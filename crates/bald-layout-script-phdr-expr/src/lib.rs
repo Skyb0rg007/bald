@@ -13,7 +13,7 @@ pub fn evaluate(
     elf_header_size: u64,
     source: Option<&Sections>,
     warnings: Option<&RefCell<Vec<String>>>,
-) -> bald_error::Result<u64> {
+) -> bald_error_core::Result<u64> {
     evaluate_for(expression, layout, flags, elf_header_size, false, source, warnings)
 }
 
@@ -24,7 +24,7 @@ pub fn evaluate_partial_flags(
     elf_header_size: u64,
     source: Option<&Sections>,
     warnings: Option<&RefCell<Vec<String>>>,
-) -> bald_error::Result<u64> {
+) -> bald_error_core::Result<u64> {
     evaluate_for(expression, layout, true, elf_header_size, true, source, warnings)
 }
 
@@ -36,7 +36,7 @@ fn evaluate_for(
     partial: bool,
     source: Option<&Sections>,
     warnings: Option<&RefCell<Vec<String>>>,
-) -> bald_error::Result<u64> {
+) -> bald_error_core::Result<u64> {
     let phase = Phase {
         layout,
         partial,
@@ -56,13 +56,13 @@ fn evaluate_for(
     }
     if layout.lld() && phase.dot_used.get() {
         return Err(bald_error::message(
-            bald_error::ErrorKind::MalformedInput,
+            bald_error_core::ErrorKind::MalformedInput,
             "location counter is unavailable in PHDRS expressions",
         ));
     }
     if partial && !layout.lld() && phase.unresolved.get() {
         return Err(bald_error::message(
-            bald_error::ErrorKind::InvalidInvocation,
+            bald_error_core::ErrorKind::InvalidInvocation,
             "nonconstant expression for phdr flags",
         ));
     }
@@ -77,7 +77,7 @@ fn evaluate_for(
 
 // ALIGN(n) uses the phase's zero cursor implicitly. Keep explicit Dot nodes so
 // the existing lazy evaluator still diagnoses only executed forbidden reads.
-fn eval_phase(expression: &Expr, phase: &Phase<'_>) -> bald_error::Result<u64> {
+fn eval_phase(expression: &Expr, phase: &Phase<'_>) -> bald_error_core::Result<u64> {
     if let Expr::Num(value) = expression {
         return Ok(*value);
     }
@@ -141,7 +141,7 @@ struct Phase<'a> {
     warned_regions: RefCell<Vec<Vec<u8>>>,
     source: Option<&'a Sections>,
     region_depth: Cell<usize>,
-    region_error: RefCell<Option<bald_error::Error>>,
+    region_error: RefCell<Option<bald_error_core::Error>>,
 }
 impl Phase<'_> {
     fn early_region(&self, name: &[u8], length: bool) -> Option<u64> {
@@ -152,7 +152,7 @@ impl Phase<'_> {
         let depth = self.region_depth.get();
         if depth >= 256 {
             *self.region_error.borrow_mut() = Some(bald_error::message(
-                bald_error::ErrorKind::MalformedInput,
+                bald_error_core::ErrorKind::MalformedInput,
                 "PHDRS region dependency exceeds 256 levels",
             ));
             return None;
@@ -380,7 +380,7 @@ mod tests {
             4096
         }
     }
-    fn value(text: &str, lld: bool, flags: bool) -> bald_error::Result<u64> {
+    fn value(text: &str, lld: bool, flags: bool) -> bald_error_core::Result<u64> {
         evaluate(&bald_script_parse::parse_expression_for(text, lld).unwrap(), &Inputs(lld), flags, 64, None, None)
     }
     #[test]

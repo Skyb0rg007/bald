@@ -111,9 +111,13 @@ impl<L: Iterator, P: Iterator<Item = L::Item>> Iterator for DefinedNames<L, P> {
 
 impl<'link> ArchiveMember<'link> {
     pub fn scan(name: String, data: &'link [u8]) -> Result<Self> {
-        match bald_macho_input::archive::scan_archive_symbols(&name, data).map_err(bald_error::Error::into_anyhow)? {
+        match bald_macho_input::archive::scan_archive_symbols(&name, data)
+            .map_err(bald_error_core::Error::into_anyhow)?
+        {
             Some(symbols) => Ok(Self::Lazy { name, data, symbols }),
-            None => Ok(Self::Parsed(macho_input::parse_bytes(name, data).map_err(bald_error::Error::into_anyhow)?)),
+            None => {
+                Ok(Self::Parsed(macho_input::parse_bytes(name, data).map_err(bald_error_core::Error::into_anyhow)?))
+            }
         }
     }
 
@@ -166,7 +170,7 @@ impl<'link> ArchiveMember<'link> {
     pub fn materialize(self) -> Result<macho_input::MachoObject<'link>> {
         match self {
             Self::Lazy { name, data, .. } => {
-                macho_input::parse_bytes(name, data).map_err(bald_error::Error::into_anyhow)
+                macho_input::parse_bytes(name, data).map_err(bald_error_core::Error::into_anyhow)
             }
             Self::Parsed(object) => Ok(object),
         }

@@ -481,7 +481,7 @@ pub fn partial_warnings(
     }
     if args.common.fatal_warnings && diagnostics.fatal_warnings() > 0 {
         // The warnings were the report: GNU ld and lld add no summary.
-        return Err(bald_error::message(bald_error::ErrorKind::MalformedInput, String::new()).into());
+        return Err(bald_error::message(bald_error_core::ErrorKind::MalformedInput, String::new()).into());
     }
     Ok(())
 }

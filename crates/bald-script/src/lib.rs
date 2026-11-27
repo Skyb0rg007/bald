@@ -12,19 +12,23 @@
 use bald_script_types::{IncludeLoader, Script};
 
 /// Parse a script that includes no other file.
-pub fn parse(text: &str) -> bald_error::Result<Script> {
+pub fn parse(text: &str) -> bald_error_core::Result<Script> {
     parse_with(text, None)
 }
 
 /// Parse a script, resolving `INCLUDE "file"` through `load`.
-fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
+fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error_core::Result<Script> {
     bald_script_parse::parse_with(text, load)
 }
 
 #[cfg(test)]
 /// Parse a `-T` script, which writes the linker's version for
 /// `LINKER_VERSION` when `--enable-linker-version` came before it.
-fn parse_linking(text: &str, load: Option<&IncludeLoader<'_>>, linker_version: bool) -> bald_error::Result<Script> {
+fn parse_linking(
+    text: &str,
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+) -> bald_error_core::Result<Script> {
     bald_script_parse::parse_linking(text, load, linker_version)
 }
 
@@ -33,7 +37,7 @@ pub fn parse_linking_for(
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
     lld: bool,
-) -> bald_error::Result<Script> {
+) -> bald_error_core::Result<Script> {
     bald_script_parse::parse_linking_for(text, load, linker_version, lld)
 }
 
@@ -42,15 +46,15 @@ pub fn parse_linking_bytes_for(
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
     lld: bool,
-) -> bald_error::Result<Script> {
+) -> bald_error_core::Result<Script> {
     bald_script_parse::parse_linking_bytes_for(text, load, linker_version, lld)
 }
 
-pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
+pub fn parse_expression_for(text: &str, lld: bool) -> bald_error_core::Result<bald_script_expr::Expr> {
     bald_script_parse::parse_expression_for(text, lld)
 }
 
-pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr> {
+pub fn parse_expression(text: &str) -> bald_error_core::Result<bald_script_expr::Expr> {
     bald_script_parse::parse_expression(text)
 }
 

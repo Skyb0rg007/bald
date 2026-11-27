@@ -7,6 +7,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-script-replay = { path = "../bald-layout-script-replay" }

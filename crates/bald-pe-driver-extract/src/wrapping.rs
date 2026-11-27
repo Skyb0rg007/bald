@@ -71,7 +71,7 @@ impl<'a> Stage<'a> {
             }
             let replacement = if let Some(data) = (self.rewrite)(object.data) {
                 let mut parsed =
-                    CoffObject::parse(object.name.clone(), data).map_err(bald_error::Error::into_anyhow)?;
+                    CoffObject::parse(object.name.clone(), data).map_err(bald_error_core::Error::into_anyhow)?;
                 parsed.origin = object.origin;
                 parsed.hotpatch_padding = object.hotpatch_padding;
                 parsed.selected_comdats = object.selected_comdats.clone();

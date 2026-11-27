@@ -5,7 +5,7 @@ use bald_script_env::Env;
 use bald_script_expr::{AssignId, Expr};
 use std::cell::RefCell;
 
-fn eval(expression: &Expr, environment: LayoutEnv<'_>) -> bald_error::Result<u64> {
+fn eval(expression: &Expr, environment: LayoutEnv<'_>) -> bald_error_core::Result<u64> {
     let facts = RefCell::new(Vec::new());
     let id = AssignId::from_u32(0);
     expression.any(&|node| {

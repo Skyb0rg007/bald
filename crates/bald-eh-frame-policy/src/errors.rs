@@ -27,7 +27,7 @@ pub fn absolute_in_pic(arch: Arch, obj: &ObjectFile<'_>, rtype: u32, si: usize) 
 pub fn range_error(arch: Arch, obj: &ObjectFile<'_>, rela: &Rela, si: usize) -> anyhow::Error {
     let target = format!("`{}`", obj.sym_display_name(si));
     bald_error::message(
-        bald_error::ErrorKind::MalformedInput,
+        bald_error_core::ErrorKind::MalformedInput,
         format!(
             "{}:(.eh_frame+{:#x}): {} against {target} is out of range: the unwind \
              table cannot reach it from where the layout put it",

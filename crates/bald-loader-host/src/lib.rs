@@ -94,7 +94,7 @@ fn snapshot(arguments: &Arguments) -> Result<std::fs::File> {
 /// # Safety
 /// A descriptor named by the private replay option must be unowned by Rust;
 /// this function takes ownership of the descriptor inherited through exec.
-pub unsafe fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
+pub unsafe fn replay(arguments: Arguments) -> bald_error_core::Result<Arguments> {
     let fd = {
         let mut tokens = arguments.iter();
         let fd = tokens.next().and_then(|arg| arg.strip_prefix(REPLAY_OPTION));
@@ -117,7 +117,7 @@ pub unsafe fn replay(arguments: Arguments) -> bald_error::Result<Arguments> {
         Ok(Arguments::from_expanded(arguments.program().map(ToOwned::to_owned), data)?)
     };
     use bald_error::ResultExt as _;
-    restore().with_kind(bald_error::ErrorKind::InvalidInvocation)
+    restore().with_kind(bald_error_core::ErrorKind::InvalidInvocation)
 }
 
 fn companion_path() -> Result<std::path::PathBuf> {

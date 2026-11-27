@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-macho-reexport-memo = { path = "../bald-macho-reexport-memo" }
 bald-macho-dylib-search = { path = "../bald-macho-dylib-search" }
 bald-macho-dylib-retain = { path = "../bald-macho-dylib-retain" }
@@ -27,7 +28,6 @@ bald-macho-load-types = { path = "../bald-macho-load-types" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-input-load = { path = "../bald-input-load" }
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
 hashbrown.workspace = true
 rayon.workspace = true
 bald-name-table = { path = "../bald-name-table" }

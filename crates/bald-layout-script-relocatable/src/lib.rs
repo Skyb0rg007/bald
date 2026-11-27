@@ -184,7 +184,7 @@ pub fn assign_reusing(
                 && let Some(message) = pass.assertion_failures.first()
             {
                 return Err(bald_error::message_bytes(
-                    bald_error::ErrorKind::InvalidInvocation,
+                    bald_error_core::ErrorKind::InvalidInvocation,
                     "linker script assertion failed: ",
                     message,
                 )

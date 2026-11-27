@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use std::path::Path;
 mod reexports;
 mod tbd_v5;
@@ -54,7 +55,7 @@ pub fn parse_dylib_bytes(
     whole: &[u8],
     cputype: i32,
     subtype: Option<i32>,
-) -> bald_error::Result<MachoDylib> {
+) -> bald_error_core::Result<MachoDylib> {
     parse_dylib_bytes_impl(name, whole, cputype, subtype, false).with_kind(ErrorKind::MalformedInput)
 }
 /// `parse_dylib_bytes` for the executable a `-bundle_loader` binds to.
@@ -63,7 +64,7 @@ pub fn parse_loader_bytes(
     whole: &[u8],
     cputype: i32,
     subtype: Option<i32>,
-) -> bald_error::Result<MachoDylib> {
+) -> bald_error_core::Result<MachoDylib> {
     parse_dylib_bytes_impl(name, whole, cputype, subtype, true).with_kind(ErrorKind::MalformedInput)
 }
 /// Binary LC_RPATH or target-filtered v5 stub paths, unexpanded. Only a re-export that is not found otherwise
@@ -248,7 +249,7 @@ pub fn parse_tbd_bytes(
     data: &[u8],
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
-) -> bald_error::Result<MachoDylib> {
+) -> bald_error_core::Result<MachoDylib> {
     parse_tbd_bytes_impl::<true>(path, data, arch, keep, false).with_kind(ErrorKind::MalformedInput)
 }
 fn parse_tbd_bytes_impl<const EXPORTS: bool>(
@@ -267,7 +268,7 @@ pub fn parse_tbd_implicit(
     data: &[u8],
     arch: Option<&str>,
     metadata: bool,
-) -> bald_error::Result<MachoDylib> {
+) -> bald_error_core::Result<MachoDylib> {
     if metadata {
         parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, true)
     } else {
@@ -275,7 +276,7 @@ pub fn parse_tbd_implicit(
     }
     .with_kind(ErrorKind::MalformedInput)
 }
-pub fn parse_tbd_metadata_bytes(path: &Path, data: &[u8], arch: Option<&str>) -> bald_error::Result<MachoDylib> {
+pub fn parse_tbd_metadata_bytes(path: &Path, data: &[u8], arch: Option<&str>) -> bald_error_core::Result<MachoDylib> {
     parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, false).with_kind(ErrorKind::MalformedInput)
 }
 #[doc(hidden)]
@@ -283,7 +284,7 @@ pub fn parse_tbd_text<const EXPORTS: bool>(
     text: &str,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
-) -> bald_error::Result<MachoDylib> {
+) -> bald_error_core::Result<MachoDylib> {
     parse_tbd_text_impl::<EXPORTS>(text, arch, keep, false).with_kind(ErrorKind::MalformedInput)
 }
 fn parse_tbd_text_impl<const EXPORTS: bool>(

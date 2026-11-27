@@ -85,7 +85,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             return Ok(Some(input.empty));
         }
         let object =
-            coff::CoffObject::parse(input.name.clone(), input.summary).map_err(bald_error::Error::into_anyhow)?;
+            coff::CoffObject::parse(input.name.clone(), input.summary).map_err(bald_error_core::Error::into_anyhow)?;
         let symbols: Vec<_> = object
             .symbols
             .iter()
@@ -350,7 +350,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     }
                     Arc::new(object)
                 })
-                .map_err(bald_error::Error::into_anyhow);
+                .map_err(bald_error_core::Error::into_anyhow);
         }
         let key = (bytes.as_ptr() as usize, bytes.len());
         if !self.inputs.contains_key(&key) {
@@ -407,7 +407,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 }
                 Arc::new(object)
             })
-            .map_err(bald_error::Error::into_anyhow)
+            .map_err(bald_error_core::Error::into_anyhow)
     }
     /// Code generation may introduce runtime calls. The caller reruns normal
     /// extraction with this object, discovering any newly needed libraries or

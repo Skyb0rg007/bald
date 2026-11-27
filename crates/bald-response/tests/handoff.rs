@@ -5,12 +5,15 @@ fn raw_first_argument_is_seen_before_expansion() {
     let expected = std::env::args_os().nth(1);
     let error = Arguments::load_with_raw_first(|first| {
         assert_eq!(first, expected.as_deref().and_then(|arg| arg.to_str()));
-        Err(bald_error::categorize(bald_error::ErrorKind::Environment, anyhow::anyhow!("intercepted raw invocation"))
-            .into_anyhow())
+        Err(bald_error::categorize(
+            bald_error_core::ErrorKind::Environment,
+            anyhow::anyhow!("intercepted raw invocation"),
+        )
+        .into_anyhow())
     })
     .err()
     .unwrap();
-    assert_eq!(error.kind(), bald_error::ErrorKind::Environment);
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::Environment);
     assert!(error.to_string().contains("intercepted raw invocation"));
 }
 

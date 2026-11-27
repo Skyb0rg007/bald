@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-type Link = fn(&[&str], &LinkOptions) -> bald_error::Result<()>;
+type Link = fn(&[&str], &LinkOptions) -> bald_error_core::Result<()>;
 
 fn compiler() -> PathBuf {
     let homebrew = Path::new("/opt/homebrew/opt/llvm/bin/clang");
@@ -48,7 +48,7 @@ fn arguments(input: &Path, format: &str, output: &Path) -> Vec<String> {
     args
 }
 
-fn run(link: Link, args: &[String], options: &LinkOptions) -> bald_error::Result<()> {
+fn run(link: Link, args: &[String], options: &LinkOptions) -> bald_error_core::Result<()> {
     link(&args.iter().map(String::as_str).collect::<Vec<_>>(), options)
 }
 
@@ -123,7 +123,7 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     *args.last_mut().unwrap() = bitcode.display().to_string();
     args.splice(0..0, ["-plugin".to_owned(), root.join("missing-plugin.so").display().to_string()]);
     let error = run(bald_elf_lib::link, &args, &LinkOptions::default()).unwrap_err();
-    assert_eq!(error.kind(), bald_error::ErrorKind::UnsupportedFeature);
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     assert!(format!("{error:#}").contains("with_isolated_linker"));
     let error = run(bald_lib::link, &args, &options).unwrap_err();
     assert!(format!("{error:#}").contains("isolated linker"));
@@ -242,7 +242,7 @@ fn llvm_lto_sessions_are_repeatable_and_reject_process_owned_option_parsing() {
             let mut invalid = args.clone();
             invalid.splice(0..0, ["-mllvm".to_owned(), "-bald-invalid-backend-option".to_owned()]);
             let error = run(link, &invalid, &LinkOptions::default()).unwrap_err();
-            assert_eq!(error.kind(), bald_error::ErrorKind::UnsupportedFeature, "{error:#}");
+            assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature, "{error:#}");
             assert!(format!("{error:#}").contains("with_isolated_linker"));
             run(link, &args, &LinkOptions::default()).unwrap();
         }
@@ -292,7 +292,7 @@ int onload(struct transfer *vector) {
     let mut args = arguments(&bitcode, "elf", &root.join("plugin-output"));
     args.splice(0..0, ["-plugin".to_owned(), plugin.display().to_string()]);
     let error = run(bald_elf_lib::link, &args, &LinkOptions::default()).unwrap_err();
-    assert_eq!(error.kind(), bald_error::ErrorKind::UnsupportedFeature);
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     let isolated = LinkOptions::default().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
     let error = run(bald_lib::link, &args, &isolated).unwrap_err();
     assert!(format!("{error:#}").contains("embedded-test fatal plugin"), "{error:#}");

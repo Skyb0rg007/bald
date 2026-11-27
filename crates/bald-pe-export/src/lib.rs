@@ -2,7 +2,8 @@
 //! from `/EXPORT:` directives in the objects' `.drectve` sections (what
 //! `__declspec(dllexport)` produces).
 
-use bald_error::{Diagnostic, ErrorKind};
+use bald_error::Diagnostic;
+use bald_error_core::ErrorKind;
 use bstr::{BString, ByteSlice};
 use std::sync::Arc;
 
@@ -73,14 +74,18 @@ pub struct Edata {
 /// Plan `.edata`: a possibly sparse export-address table covering the lowest
 /// through highest ordinal, followed by the lexically sorted name tables and
 /// their strings.
-pub fn plan(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error::Result<Edata> {
+pub fn plan(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error_core::Result<Edata> {
     plan_with(exports, dll_name, false)
 }
 
 /// [`plan`], letting the name table list a name more than once when
 /// `duplicate_names`, as GNU ld lists a `.def` file's `name == other`
 /// beside an export of `other`.
-pub fn plan_with(exports: &[Entry], dll_name: impl AsRef<[u8]>, duplicate_names: bool) -> bald_error::Result<Edata> {
+pub fn plan_with(
+    exports: &[Entry],
+    dll_name: impl AsRef<[u8]>,
+    duplicate_names: bool,
+) -> bald_error_core::Result<Edata> {
     let dll_name = dll_name.as_ref();
     validate_strings(exports, dll_name)
         .and_then(|()| plan_inner(exports, dll_name, duplicate_names, false))
@@ -88,7 +93,7 @@ pub fn plan_with(exports: &[Entry], dll_name: impl AsRef<[u8]>, duplicate_names:
 }
 
 /// LLD places the DLL name immediately after IMAGE_EXPORT_DIRECTORY.
-pub fn plan_lld(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error::Result<Edata> {
+pub fn plan_lld(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error_core::Result<Edata> {
     let dll_name = dll_name.as_ref();
     validate_strings(exports, dll_name)
         .and_then(|()| plan_inner(exports, dll_name, false, true))
@@ -180,7 +185,7 @@ fn plan_inner(exports: &[Entry], dll_name: &[u8], duplicate_names: bool, dll_fir
 
 /// Serialize `.edata` at image RVA `rva`; `rva_of` gives each export's
 /// target's RVA.
-pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<BString, u64>) -> bald_error::Result<Vec<u8>> {
+pub fn write(ed: &Edata, rva: u64, rva_of: &FxHashMap<BString, u64>) -> bald_error_core::Result<Vec<u8>> {
     write_inner(ed, rva, rva_of).map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }
 

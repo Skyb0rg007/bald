@@ -10,6 +10,7 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-env = { path = "../bald-env" }
 bald-response-bytes = { path = "../bald-response-bytes" }
 bald-native-argv = { path = "../bald-native-argv" }

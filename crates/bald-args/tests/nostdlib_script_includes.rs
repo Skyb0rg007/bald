@@ -4,7 +4,7 @@ use bald_args_diagnostics::Diagnostics;
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 
-fn parse<'a>(words: &[&'a str]) -> bald_error::Result<ParseOutcome<'a>> {
+fn parse<'a>(words: &[&'a str]) -> bald_error_core::Result<ParseOutcome<'a>> {
     parse_with_diagnostics_and_program(&Diagnostics::default(), words.iter().copied(), Some(OsStr::new("ld")))
 }
 

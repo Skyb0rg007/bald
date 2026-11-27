@@ -61,7 +61,7 @@ fn written(ok: bool) -> anyhow::Result<()> {
 pub fn commit(
     c: &Commit<'_, '_, '_, '_, '_>,
     timer: &mut bald_timing::Timer,
-) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
+) -> Result<bald_error_core::Result<()>, bald_pe_incremental::incremental::Miss> {
     use bald_input_cache_format::CacheHeader;
     use bald_input_cache_io::{stat_file, write_all_at};
     const CACHE: &str = "the relink cache is unreadable";
@@ -223,5 +223,5 @@ pub fn commit(
         warnings.iter().for_each(|w| request.diagnostics.warn(format_args!("{w}")));
         Ok(())
     })();
-    Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+    Ok(result.map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e)))
 }

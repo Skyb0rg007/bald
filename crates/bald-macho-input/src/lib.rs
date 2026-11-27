@@ -2,8 +2,9 @@
 //! section; we flatten that into one section list.
 
 use anyhow::{Context, Result, bail};
+use bald_error::ResultExt as _;
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error_core::ErrorKind;
 
 use bald_macho_ids::{InputSectionId, SymbolId};
 use bald_macho_read::{array_bounds, command_iter, is_macho, read_at, validate_string_table};
@@ -367,7 +368,7 @@ impl<'link> MachoObject<'link> {
 // No `parse(path)`: mapping policy and ownership of the bytes belong to the
 // driver; this crate only turns bytes into a MachoObject.
 
-pub fn parse_bytes(name: String, data: &[u8]) -> bald_error::Result<MachoObject<'_>> {
+pub fn parse_bytes(name: String, data: &[u8]) -> bald_error_core::Result<MachoObject<'_>> {
     parse_bytes_impl(name, data).with_kind(ErrorKind::MalformedInput)
 }
 

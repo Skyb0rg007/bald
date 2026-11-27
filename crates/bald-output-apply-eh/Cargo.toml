@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-plt-unwind = { path = "../bald-plt-unwind" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-output-eh-reloc = { path = "../bald-output-eh-reloc" }

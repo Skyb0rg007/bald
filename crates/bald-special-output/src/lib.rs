@@ -243,7 +243,7 @@ impl OutputFile {
     pub fn error(input: &str) -> anyhow::Error {
         let message = format!("input file '{input}' is the same as output file");
         bald_error::categorize(
-            bald_error::ErrorKind::InvalidInvocation,
+            bald_error_core::ErrorKind::InvalidInvocation,
             anyhow::Error::new(InputIsOutput).context(message),
         )
         .into_anyhow()

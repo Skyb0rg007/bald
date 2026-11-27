@@ -1,7 +1,8 @@
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::{Arch, SHF_ALLOC};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_got_reach::extend_far_targets;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;
@@ -71,7 +72,7 @@ pub fn compute<'link>(
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
-) -> bald_error::Result<Layout<'link>> {
+) -> bald_error_core::Result<Layout<'link>> {
     let branch_to_branch = inputs.options.target.branch_to_branch && !inputs.options.image.relocatable;
     let (files, relax) = (inputs.files, inputs.options.target.relax);
     let script = inputs.options.script.sections;

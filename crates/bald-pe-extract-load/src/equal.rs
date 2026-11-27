@@ -26,7 +26,7 @@ pub(super) fn reuse<'a>(
         if last.as_ref().is_none_or(|(slot, _)| *slot != first) {
             if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry((first, u64::MAX)) {
                 entry.insert(Arc::new(
-                    CoffObject::parse(name(first), datas[first]).map_err(bald_error::Error::into_anyhow)?,
+                    CoffObject::parse(name(first), datas[first]).map_err(bald_error_core::Error::into_anyhow)?,
                 ));
             }
             last = Some((first, cache.get(&(first, u64::MAX)).unwrap().clone()));

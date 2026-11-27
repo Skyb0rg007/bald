@@ -4,7 +4,7 @@ use bald_layout_script_state::LayoutEnv;
 use bald_script_env::{Env, SectionRef, SymbolOrigin};
 use bald_script_expr::Expr;
 
-pub(super) fn eval(expr: &Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> {
+pub(super) fn eval(expr: &Expr, env: &LayoutEnv<'_>) -> bald_error_core::Result<u64> {
     bald_script_expr::eval::eval_data(expr, &Partial(env))
 }
 struct Partial<'a>(&'a dyn Env);

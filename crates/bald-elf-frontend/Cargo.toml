@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-args-script = { path = "../bald-args-script" }
 bald-native-runtime = { path = "../bald-native-runtime" }
 bald-native-types = { path = "../bald-native-types" }

@@ -38,7 +38,7 @@ pub fn load<'link>(
             let data = bald_input_load::mmap_input(input_context, path)
                 .with_context(|| format!("cannot read -bundle_loader {}", path.display()))?;
             bald_macho_dylib::parse_loader_bytes(&path.display().to_string(), data, target.0, target.1)
-                .map_err(bald_error::Error::into_anyhow)
+                .map_err(bald_error_core::Error::into_anyhow)
         })
         .transpose()?;
     let (loader_exports, loader_weak_exports) =
@@ -219,7 +219,7 @@ pub fn load<'link>(
     if request.options.arch_errors_fatal
         && let Some(error) = foreign_objects.first()
     {
-        let kind = bald_error::ErrorKind::MalformedInput;
+        let kind = bald_error_core::ErrorKind::MalformedInput;
         return Err(bald_error::message(kind, error.clone()).into_anyhow());
     }
     if request.trace {
@@ -496,7 +496,7 @@ fn load_resolved_input<'link>(
     // (unless -arch_errors_fatal); its definitions are then missing.
     let skip = |message: String| -> Result<LoadedInput<'link>> {
         if arch_errors_fatal {
-            return Err(bald_error::message(bald_error::ErrorKind::MalformedInput, message).into_anyhow());
+            return Err(bald_error::message(bald_error_core::ErrorKind::MalformedInput, message).into_anyhow());
         }
         diagnostics.warn(format_args!("{message}"));
         Ok(LoadedInput::Archive(Vec::new()))
@@ -539,7 +539,7 @@ fn load_resolved_input<'link>(
 
     Ok(LoadedInput::Object(
         macho_input::parse_bytes(bald_input_file_name::of_path(path).into_owned(), data)
-            .map_err(bald_error::Error::into_anyhow)?,
+            .map_err(bald_error_core::Error::into_anyhow)?,
     ))
 }
 

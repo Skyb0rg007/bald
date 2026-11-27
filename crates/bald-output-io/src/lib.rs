@@ -793,7 +793,7 @@ fn open_staged(
     let existing = std::fs::symlink_metadata(path).ok();
     if existing.as_ref().is_some_and(std::fs::Metadata::is_dir) {
         let text = format!("cannot open output file {}: Is a directory", path.display());
-        return Err(bald_error::message(bald_error::ErrorKind::Environment, text).into_anyhow());
+        return Err(bald_error::message(bald_error_core::ErrorKind::Environment, text).into_anyhow());
     }
     let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
     if let Some(metadata) = &existing

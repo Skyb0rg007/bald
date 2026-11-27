@@ -348,6 +348,6 @@ pub fn cursor_tbss(section: &OutputSection, lld: bool) -> bool {
     is_tbss(section) && (lld || section.inputs.any())
 }
 
-pub fn eval_data_at(expr: &bald_script_expr::Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> {
+pub fn eval_data_at(expr: &bald_script_expr::Expr, env: &LayoutEnv<'_>) -> bald_error_core::Result<u64> {
     if env.relocatable && env.sc.lld { partial::eval(expr, env) } else { bald_script_expr::eval::eval_data(expr, env) }
 }

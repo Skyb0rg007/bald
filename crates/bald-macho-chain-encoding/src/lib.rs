@@ -4,12 +4,12 @@ pub type DiagnosticResult<T> = std::result::Result<T, bald_error::Diagnostic>;
 
 #[cold]
 pub fn invariant(message: impl Into<String>) -> bald_error::Diagnostic {
-    bald_error::Diagnostic::new(bald_error::ErrorKind::InternalInvariant, message)
+    bald_error::Diagnostic::new(bald_error_core::ErrorKind::InternalInvariant, message)
 }
 
 #[cold]
 pub fn unsupported(message: impl Into<String>) -> bald_error::Diagnostic {
-    bald_error::Diagnostic::new(bald_error::ErrorKind::UnsupportedFeature, message)
+    bald_error::Diagnostic::new(bald_error_core::ErrorKind::UnsupportedFeature, message)
 }
 
 /// Rebase/bind targets are runtime offsets from the image base, not vmaddrs.

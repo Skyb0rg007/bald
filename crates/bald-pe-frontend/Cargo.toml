@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 anyhow.workspace = true
 bald-pe-input-policy = { path = "../bald-pe-input-policy" }
 bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }

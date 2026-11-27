@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_input_expansion_group::RawGroup;
 use bald_input_expansion_group::opening::GroupEnds;
 use bald_input_expansion_group::path::{FilePath, retain_file_path, searched_library};
@@ -22,7 +23,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
     preceding: &mut [RawInput<'link>],
-) -> bald_error::Result<Vec<RawInput<'link>>> {
+) -> bald_error_core::Result<Vec<RawInput<'link>>> {
     let base = bald_input_rank::rank_after(preceding);
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, Some(base), &[])
         .map(|expanded| bald_input_dedup::without_preceding_dsos(expanded.units, preceding, input_context.lld()))
@@ -33,7 +34,7 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> bald_error::Result<ExpandedInputs<'link>> {
+) -> bald_error_core::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, None, &[])
         .with_kind(ErrorKind::MalformedInput)
 }
@@ -42,7 +43,7 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     inputs: &[Input<'arg>],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> bald_error::Result<ExpandedInputs<'link>> {
+) -> bald_error_core::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, None, &[])
         .with_kind(ErrorKind::MalformedInput)
 }
@@ -53,7 +54,7 @@ pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     static_mode: bool,
     known_lengths: bool,
     events: &[bald_script_types::OutputFormatEvent],
-) -> bald_error::Result<ExpandedInputs<'link>> {
+) -> bald_error_core::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, known_lengths, None, events)
         .with_kind(ErrorKind::MalformedInput)
 }
@@ -421,7 +422,7 @@ fn expand_input_script<'link>(
     };
     let parsed_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
     let included = std::cell::RefCell::new(std::collections::BTreeMap::new());
-    let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
+    let load = |name: &Path| -> bald_error_core::Result<Vec<u8>> {
         let found = std::iter::once(name.to_path_buf())
             .chain(context.libraries.all_dirs(context.input).map(|dir| dir.join(name)))
             .chain(parsed_dirs.borrow().iter().map(|dir| dir.join(name)))

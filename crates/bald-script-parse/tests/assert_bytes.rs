@@ -21,7 +21,7 @@ fn assert_messages_are_bytes_in_every_context_and_truth_value() {
             assert_eq!(message.as_bytes(), b"raw\xff\x80\xc3");
             let result = eval(&assignment.expr, &ConstEnv { lld, max_page_size: 0, common_page_size: 0 });
             if condition == 0 {
-                assert_eq!(result.unwrap_err().display_bytes().unwrap(), b"raw\xff\x80\xc3");
+                assert_eq!(bald_error::display_bytes(&result.unwrap_err()).unwrap(), b"raw\xff\x80\xc3");
             } else {
                 assert!(result.is_ok());
             }

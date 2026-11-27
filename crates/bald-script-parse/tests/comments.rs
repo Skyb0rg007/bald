@@ -41,7 +41,7 @@ fn recursive_includes_are_bounded_before_exhausting_the_stack() {
     let load = |_: &std::path::Path| {
         calls.set(calls.get() + 1);
         if calls.get() > 128 {
-            return Err(bald_error::message(bald_error::ErrorKind::MalformedInput, "test loader limit"));
+            return Err(bald_error::message(bald_error_core::ErrorKind::MalformedInput, "test loader limit"));
         }
         Ok(b"INCLUDE cycle.ld".to_vec())
     };

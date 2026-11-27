@@ -107,7 +107,7 @@ pub fn check(
                 if !(assignment.is_dot() && env.saw_place.get())
                     && !env.unavailable.get()
                     && env.unknown_sections.get() == 0
-                    && error.caused_by::<bald_script_operators::DivisionByZero>()
+                    && bald_error::caused_by::<bald_script_operators::DivisionByZero>(&error)
                 {
                     return Err(error.to_string().into());
                 }
@@ -132,7 +132,7 @@ struct Early<'a> {
     unavailable: Cell<bool>,
 }
 impl Early<'_> {
-    fn evaluate(&self, expr: &Expr) -> bald_error::Result<u64> {
+    fn evaluate(&self, expr: &Expr) -> bald_error_core::Result<u64> {
         let body = self.assignments[self.cursor.get()].1;
         eval_in_section(expr, self, body.then_some(&SectionRef::Undefined)).map(|value| value.0)
     }

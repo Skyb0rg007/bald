@@ -1,6 +1,6 @@
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
-use bald_error::ErrorKind;
+use bald_error_core::ErrorKind;
 use bald_native_types::CliFailure;
 use bald_output_io::OutputTransaction;
 use bald_subprocess as subprocess;
@@ -20,7 +20,7 @@ pub fn complete_link(
     done_fd: Option<i32>,
     redirect: Option<&bald_special_output::Redirect>,
     elf: bool,
-) -> bald_error::Result<()> {
+) -> bald_error_core::Result<()> {
     use bald_error::ResultExt as _;
 
     bald_input_cache_state::validate_recording(cache_commit).with_kind(ErrorKind::InternalInvariant)?;

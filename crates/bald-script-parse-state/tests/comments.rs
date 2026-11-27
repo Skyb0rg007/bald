@@ -1,4 +1,5 @@
-use bald_error::{Diagnostic, ErrorKind};
+use bald_error::Diagnostic;
+use bald_error_core::ErrorKind;
 use bald_script_parse_state::{Parser, State};
 
 /// Skip from `pos`, twice, returning the stopping offset and the lexer

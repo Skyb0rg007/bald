@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_response_bytes::{nul_len, response_whitespace, windows_response_whitespace};
 
 /// Enough nesting for generated build-system response trees while keeping a
@@ -80,7 +81,7 @@ enum Quoting {
 
 impl Arguments {
     /// Restore a process handoff's expanded tokens without reading response files.
-    pub fn from_expanded(program: Option<std::ffi::OsString>, data: Vec<u8>) -> bald_error::Result<Self> {
+    pub fn from_expanded(program: Option<std::ffi::OsString>, data: Vec<u8>) -> bald_error_core::Result<Self> {
         (|| {
             if !data.is_empty() && data.last() != Some(&0) {
                 bail!("truncated expanded argument stream");
@@ -94,13 +95,13 @@ impl Arguments {
 
     /// Read the process command line and recursively expand GNU `@file`
     /// arguments. All I/O and syntax failures are returned to the caller.
-    pub fn load() -> bald_error::Result<Self> {
+    pub fn load() -> bald_error_core::Result<Self> {
         Self::load_inner(None::<fn(Option<&str>) -> Result<()>>).with_kind(ErrorKind::InvalidInvocation)
     }
 
     /// Inspect the raw first argument before response expansion, reusing the
     /// same command-line buffer the linker will parse and hash.
-    pub fn load_with_raw_first(before: impl FnOnce(Option<&str>) -> Result<()>) -> bald_error::Result<Self> {
+    pub fn load_with_raw_first(before: impl FnOnce(Option<&str>) -> Result<()>) -> bald_error_core::Result<Self> {
         Self::load_inner(Some(before)).with_kind(ErrorKind::InvalidInvocation)
     }
     fn load_inner(before: Option<impl FnOnce(Option<&str>) -> Result<()>>) -> Result<Self> {
@@ -168,7 +169,7 @@ impl Arguments {
 
     /// Expand MinGW's forwarded arguments as lld-link does, without rereading argv or LINK.
     #[cold]
-    pub fn from_lld_link_options(options: &[impl AsRef<str>]) -> bald_error::Result<Self> {
+    pub fn from_lld_link_options(options: &[impl AsRef<str>]) -> bald_error_core::Result<Self> {
         (|| -> Result<Self> {
             let mut arguments = Self { quoting: Quoting::Windows, ..Self::default() };
             let spans = arguments.push_joined(options);

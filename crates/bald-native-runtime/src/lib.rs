@@ -2,7 +2,7 @@ use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_elf_types::Arch as ElfArch;
-use bald_error::ErrorKind;
+use bald_error_core::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{Detection, InputFormat, detect_with_remap};
 use bald_native_types::{CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend};
@@ -847,12 +847,12 @@ fn invalid_environment(error: bald_env::EnvError) -> CliFailure {
 fn dispatch<'arg: 'link, 'link>(
     backend: &impl NativeBackend,
     request: LinkRequest<'arg, 'link, '_>,
-) -> bald_error::Result<()> {
+) -> bald_error_core::Result<()> {
     validate_format_options(request.args, request.input_format)?;
     backend.link(request)
 }
 
-fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error::Result<()> {
+fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error_core::Result<()> {
     if input_format == InputFormat::Coff && args.elf.optimization.emulation.is_some() {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,

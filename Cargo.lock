@@ -43,7 +43,7 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-env",
- "bald-error",
+ "bald-error-core",
  "bald-input-cache-format",
  "bald-input-cache-notes",
  "bald-input-fingerprint",
@@ -285,6 +285,7 @@ dependencies = [
  "bald-elf-types",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-input-script",
  "bald-layout-control",
  "bald-llvm-glob",
@@ -694,6 +695,7 @@ dependencies = [
  "bald-args-values",
  "bald-chroot",
  "bald-error",
+ "bald-error-core",
  "bald-input-script",
  "bald-layout-control",
  "bald-script",
@@ -1233,6 +1235,7 @@ dependencies = [
  "bald-coff-directives",
  "bald-coff-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-origin",
  "memchr",
 ]
@@ -1419,6 +1422,7 @@ dependencies = [
  "bald-args-types",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-input-file-name",
  "bald-output-io",
  "bald-reproduce",
@@ -1560,6 +1564,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
@@ -1627,6 +1632,7 @@ dependencies = [
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "bald-layout-placement",
  "bald-resolve-types",
@@ -1937,6 +1943,7 @@ dependencies = [
  "bald-elf-map",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-dyn-common",
@@ -1980,6 +1987,7 @@ dependencies = [
  "bald-elf-relink",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-fast-relink-cache",
  "bald-fast-relink-probe",
  "bald-input-arena-seed",
@@ -2015,7 +2023,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
- "bald-error",
+ "bald-error-core",
  "bald-input",
  "bald-input-cache-state",
  "bald-input-elf32",
@@ -2258,6 +2266,7 @@ dependencies = [
  "bald-driver-reports",
  "bald-elf-driver",
  "bald-error",
+ "bald-error-core",
  "bald-input-format",
  "bald-native-runtime",
  "bald-native-types",
@@ -2294,7 +2303,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
- "bald-error",
+ "bald-error-core",
  "bald-input-cache-state",
  "bald-input-types",
  "bald-layout",
@@ -2455,7 +2464,7 @@ name = "bald-elf-lib"
 version = "1.0.0"
 dependencies = [
  "bald-elf-frontend",
- "bald-error",
+ "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
  "bald-lto",
@@ -2740,6 +2749,7 @@ dependencies = [
  "bald-elf-reports",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-load",
  "bald-input-materialize",
  "bald-input-script",
@@ -3667,7 +3677,7 @@ name = "bald-elf-replan"
 version = "1.0.0"
 dependencies = [
  "bald-elf-reuse",
- "bald-error",
+ "bald-error-core",
  "bald-output",
  "bald-output-unmap",
 ]
@@ -3861,6 +3871,14 @@ dependencies = [
 
 [[package]]
 name = "bald-error"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-error-core",
+]
+
+[[package]]
+name = "bald-error-core"
 version = "1.0.0"
 dependencies = [
  "anyhow",
@@ -4212,6 +4230,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "rustc-hash",
 ]
@@ -4412,6 +4431,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-script",
  "bald-error",
+ "bald-error-core",
  "bald-input-dedup",
  "bald-input-expansion-group",
  "bald-input-expansion-units",
@@ -4862,6 +4882,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-storage",
  "bald-input-types",
  "bald-section-class",
@@ -4884,6 +4905,7 @@ dependencies = [
  "bald-args-common",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-storage",
@@ -5180,7 +5202,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
- "bald-error",
+ "bald-error-core",
  "bald-memory-advice",
  "bald-script",
  "bald-script-expr",
@@ -5381,6 +5403,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-gnu-properties",
  "bald-got-reach",
  "bald-got-types",
@@ -6026,6 +6049,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-cache-state",
  "bald-input-cache-store",
  "bald-input-parse",
@@ -6691,6 +6715,7 @@ dependencies = [
  "bald-elf-reserved-symbols",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-got-types",
  "bald-input-origin",
  "bald-input-storage",
@@ -7154,6 +7179,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-error-core",
  "bald-layout-merge-types",
  "bald-layout-script-early",
  "bald-layout-script-empty",
@@ -7210,6 +7236,7 @@ dependencies = [
  "bald-address-domains",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-layout-merge-types",
  "bald-layout-script-empty",
  "bald-layout-script-state",
@@ -7377,6 +7404,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-empty",
@@ -7406,6 +7434,7 @@ dependencies = [
  "bald-arm-exidx",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "bald-layout-bin-script",
  "bald-layout-builtin-reuse",
@@ -7466,6 +7495,7 @@ name = "bald-layout-script-phdr-expr"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-script-env",
  "bald-script-env-methods",
  "bald-script-expr",
@@ -7515,6 +7545,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "bald-layout-bin-script",
  "bald-layout-bin-types",
@@ -7749,6 +7780,7 @@ dependencies = [
  "bald-eh-frame-policy",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "bald-join",
  "bald-layout-bin-script",
@@ -7936,7 +7968,7 @@ name = "bald-lib"
 version = "1.0.0"
 dependencies = [
  "bald-args-spelling",
- "bald-error",
+ "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
  "bald-lto",
@@ -7955,6 +7987,7 @@ name = "bald-link-isolate"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-link-api",
 ]
 
@@ -8107,6 +8140,7 @@ dependencies = [
  "bald-driver-reports",
  "bald-elf-replace-spaced",
  "bald-error",
+ "bald-error-core",
  "bald-input-cache-state",
  "bald-input-cache-store",
  "bald-native-types",
@@ -8323,6 +8357,7 @@ dependencies = [
  "bald-dynamic-library",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-response",
  "libc",
  "tempfile",
@@ -8666,6 +8701,7 @@ name = "bald-macho-chain-encoding"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-macho-ids",
 ]
 
@@ -8789,6 +8825,7 @@ dependencies = [
  "bald-args-macho",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
@@ -8865,7 +8902,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-cache-codec",
- "bald-error",
+ "bald-error-core",
  "bald-input-cache-io",
  "bald-input-load",
  "bald-input-name",
@@ -8918,6 +8955,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-macho",
  "bald-error",
+ "bald-error-core",
  "bald-input-copy-hash",
  "bald-input-file-name",
  "bald-input-load",
@@ -8947,7 +8985,7 @@ dependencies = [
  "anyhow",
  "bald-archive-providers",
  "bald-args-macho",
- "bald-error",
+ "bald-error-core",
  "bald-input-load",
  "bald-input-probe",
  "bald-llvm-irsymtab",
@@ -9002,6 +9040,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-error-core",
  "bald-macho-export-trie",
  "bald-macho-fat",
  "bald-macho-read",
@@ -9220,6 +9259,7 @@ name = "bald-macho-frontend"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-input-format",
  "bald-macho-driver",
  "bald-native-runtime",
@@ -9711,6 +9751,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "bald-error-core",
  "bald-input-copy-hash",
  "bald-macho-dylib",
  "bald-macho-fat",
@@ -9753,7 +9794,7 @@ dependencies = [
 name = "bald-macho-lib"
 version = "1.0.0"
 dependencies = [
- "bald-error",
+ "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
  "bald-lto-built",
@@ -9902,7 +9943,7 @@ dependencies = [
  "bald-archive-providers",
  "bald-args-common",
  "bald-args-macho",
- "bald-error",
+ "bald-error-core",
  "bald-llvm-lto",
  "bald-macho-core",
  "bald-macho-input",
@@ -10332,7 +10373,7 @@ version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
  "bald-cache-codec",
- "bald-error",
+ "bald-error-core",
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-load",
@@ -10557,7 +10598,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-spelling",
  "bald-elf-frontend",
- "bald-error",
+ "bald-error-core",
  "bald-input-format",
  "bald-macho-frontend",
  "bald-native-runtime",
@@ -10576,6 +10617,7 @@ dependencies = [
  "bald-dynamic-library",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-gcc-lto-route",
  "bald-lto-index",
  "bald-memory-advice",
@@ -10607,6 +10649,7 @@ dependencies = [
  "bald-elf-types",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-execution",
  "bald-fast-relink-probe",
  "bald-input-arena-seed",
@@ -10650,6 +10693,7 @@ dependencies = [
  "bald-elf-estimate",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-format",
@@ -10677,6 +10721,7 @@ dependencies = [
  "bald-elf-reuse",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-execution",
  "bald-input-cache-io",
  "bald-input-cache-state",
@@ -10869,6 +10914,7 @@ dependencies = [
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-got-types",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -11333,6 +11379,7 @@ dependencies = [
  "bald-elf-reuse",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-folded-sections",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -11788,6 +11835,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-error-core",
  "bald-output-clone",
  "bald-output-stage",
  "bald-output-windows-map",
@@ -12285,6 +12333,7 @@ dependencies = [
  "bald-elf-sparc64",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-layout-merge-types",
  "bald-layout-records",
  "bald-layout-script-types",
@@ -12830,6 +12879,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-error-core",
  "bald-execution",
  "bald-input-cache-notes",
  "bald-input-cache-state",
@@ -12894,7 +12944,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-directive-option",
  "bald-coff-types",
- "bald-error",
+ "bald-error-core",
  "bald-input-file-name",
  "bald-input-load",
  "bald-pe-command-symbols",
@@ -13008,6 +13058,7 @@ dependencies = [
  "bald-coff-types",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-input-load",
  "bald-input-probe",
  "bald-llvm-lto",
@@ -13040,6 +13091,7 @@ dependencies = [
  "bald-coff-directive-option",
  "bald-coff-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-load",
@@ -13069,6 +13121,7 @@ dependencies = [
  "bald-cache-generation",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-fast-relink",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
@@ -13111,6 +13164,7 @@ dependencies = [
  "anyhow",
  "bald-cache-metadata-types",
  "bald-error",
+ "bald-error-core",
  "bald-fast-relink-commit",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -13161,6 +13215,7 @@ name = "bald-pe-export"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bstr",
  "rustc-hash",
 ]
@@ -13187,7 +13242,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
- "bald-error",
+ "bald-error-core",
  "bald-input-file-name",
  "bald-input-name",
  "bald-input-storage",
@@ -13260,6 +13315,7 @@ dependencies = [
  "bald-args-elf",
  "bald-elf-estimate",
  "bald-error",
+ "bald-error-core",
  "bald-input-format",
  "bald-native-runtime",
  "bald-native-types",
@@ -13526,6 +13582,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-arithmetic",
  "bald-error",
+ "bald-error-core",
  "bstr",
  "rustc-hash",
 ]
@@ -14489,7 +14546,7 @@ dependencies = [
 name = "bald-pe-lib"
 version = "1.0.0"
 dependencies = [
- "bald-error",
+ "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
  "bald-lto-built",
@@ -14760,7 +14817,7 @@ dependencies = [
  "bald-bumpalloc",
  "bald-coff",
  "bald-coff-directive-option",
- "bald-error",
+ "bald-error-core",
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-pe-resource-values",
@@ -15093,6 +15150,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff-types",
  "bald-error",
+ "bald-error-core",
  "bald-pe-warning",
  "bald-pe-write-plan",
  "bald-pe-write-types",
@@ -16811,6 +16869,7 @@ dependencies = [
  "bald-args-spelling",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-native-argv",
  "bald-response-bytes",
  "libc",
@@ -16866,7 +16925,7 @@ dependencies = [
 name = "bald-script"
 version = "1.0.0"
 dependencies = [
- "bald-error",
+ "bald-error-core",
  "bald-input-origin",
  "bald-script-env",
  "bald-script-expr",
@@ -16951,6 +17010,7 @@ name = "bald-script-early"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-script-env",
  "bald-script-expr",
  "bald-script-operators",
@@ -16990,7 +17050,7 @@ dependencies = [
 name = "bald-script-eval-reuse"
 version = "1.0.0"
 dependencies = [
- "bald-error",
+ "bald-error-core",
  "bald-relink-reuse",
  "bald-script-env",
  "bald-script-env-methods",
@@ -17007,6 +17067,7 @@ name = "bald-script-expr"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-id",
  "bald-script-env",
  "bald-script-name",
@@ -17042,7 +17103,7 @@ dependencies = [
 name = "bald-script-fold"
 version = "1.0.0"
 dependencies = [
- "bald-error",
+ "bald-error-core",
  "bald-script-expr",
  "bald-script-operators",
 ]
@@ -17129,6 +17190,7 @@ version = "1.0.0"
 dependencies = [
  "bald-arithmetic",
  "bald-error",
+ "bald-error-core",
  "bald-script-relro-types",
 ]
 
@@ -17156,6 +17218,7 @@ name = "bald-script-parse"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-input-origin",
  "bald-script-append",
  "bald-script-early",
@@ -17256,6 +17319,7 @@ name = "bald-script-parse-state"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-script-assignments",
  "bald-script-decls",
  "bald-script-inserts",
@@ -17276,6 +17340,7 @@ name = "bald-script-parse-top"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-script-clause-policy",
  "bald-script-decls",
  "bald-script-expr",
@@ -17430,6 +17495,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-env",
@@ -17444,6 +17510,7 @@ name = "bald-script-types"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-script-clause-policy",
  "bald-script-decls",
  "bald-script-name",
@@ -17508,6 +17575,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-error-core",
  "bald-output-stage",
  "tempfile",
 ]
@@ -18083,6 +18151,7 @@ dependencies = [
  "bald-byte-search",
  "bald-demangle",
  "bald-error",
+ "bald-error-core",
  "bald-symbol-pattern",
  "bald-version-collating",
  "bald-version-script-lex",
@@ -18423,6 +18492,7 @@ dependencies = [
  "bald-cache-path-policy",
  "bald-env",
  "bald-error",
+ "bald-error-core",
  "bald-execution",
  "bald-fast-relink-cache",
  "bald-fast-relink-commit",
@@ -18840,6 +18910,7 @@ name = "bald-wasm-lib"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-error-core",
  "bald-execution",
  "bald-link-api",
  "bald-link-isolate",

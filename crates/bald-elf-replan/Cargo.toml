@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-elf-reuse = { path = "../bald-elf-reuse" }
 bald-output = { path = "../bald-output" }
 bald-output-unmap = { path = "../bald-output-unmap" }
-bald-error = { path = "../bald-error" }
 
 [lints]
 workspace = true

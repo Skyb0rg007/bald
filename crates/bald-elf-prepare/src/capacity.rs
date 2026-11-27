@@ -35,15 +35,15 @@ fn validate_elf_id_counts(input_sections: u64, script_commands: u64, emit_relocs
 #[cfg(test)]
 mod capacity_tests {
     use super::validate_elf_id_counts;
-    fn category(error: anyhow::Error) -> bald_error::ErrorKind {
-        bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).kind()
+    fn category(error: anyhow::Error) -> bald_error_core::ErrorKind {
+        bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, error).kind()
     }
     #[test]
     fn aggregate_id_limits_are_fallible() {
         assert!(validate_elf_id_counts(1_000, 100, true).is_ok());
         assert_eq!(
             category(validate_elf_id_counts(u64::from(u32::MAX) + 1, 0, false).unwrap_err()),
-            bald_error::ErrorKind::UnsupportedFeature
+            bald_error_core::ErrorKind::UnsupportedFeature
         );
         assert!(validate_elf_id_counts(u64::from(u32::MAX) / 2, 0, true).is_err());
         assert!(

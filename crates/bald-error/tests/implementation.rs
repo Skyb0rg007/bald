@@ -40,8 +40,8 @@ fn attaching_context_keeps_the_original_root_error_and_boundary_category() {
     }
     let error = implementation::literal("unknown schema").context("while reading PAuth metadata");
     assert_eq!(
-        bald_error::categorize(bald_error::ErrorKind::Environment, error).kind(),
-        bald_error::ErrorKind::Environment
+        bald_error::categorize(bald_error_core::ErrorKind::Environment, error).kind(),
+        bald_error_core::ErrorKind::Environment
     );
 }
 
@@ -85,15 +85,18 @@ fn shared_io_context_preserves_os_error_and_formatted_chain() {
 #[test]
 fn shared_boundary_context_preserves_category_and_typed_source() {
     let message = "failed to parse linker script script.ld".to_owned();
-    let make_source = || bald_error::message(bald_error::ErrorKind::InvalidInvocation, "unexpected token");
+    let make_source = || bald_error::message(bald_error_core::ErrorKind::InvalidInvocation, "unexpected token");
     let expected = Err::<(), _>(make_source()).context(message.clone()).unwrap_err();
     let actual = implementation::boundary_context_message(make_source(), message.clone());
     same_display_and_chain(&actual, &expected);
-    assert_eq!(actual.downcast_ref::<bald_error::Error>().unwrap().kind(), bald_error::ErrorKind::InvalidInvocation);
+    assert_eq!(
+        actual.downcast_ref::<bald_error_core::Error>().unwrap().kind(),
+        bald_error_core::ErrorKind::InvalidInvocation
+    );
     assert_eq!(actual.downcast_ref::<String>(), Some(&message));
     assert_eq!(
-        bald_error::categorize(bald_error::ErrorKind::Environment, actual).kind(),
-        bald_error::ErrorKind::InvalidInvocation
+        bald_error::categorize(bald_error_core::ErrorKind::Environment, actual).kind(),
+        bald_error_core::ErrorKind::InvalidInvocation
     );
 }
 

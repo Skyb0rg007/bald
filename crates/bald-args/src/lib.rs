@@ -9,18 +9,19 @@ use bald_args_spelling::{names_ld_lld, names_lld_link_or_ld64};
 use bald_args_state::{CommonState, InputState, ParseState, PrintRequest};
 use bald_args_types::Args;
 use bald_args_values::{expand_sysroot_path, print_text};
+use bald_error::ResultExt as _;
 use bald_error::implementation::anyhow_context as context_error_literal;
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error_core::ErrorKind;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
-pub fn parse<'arg, I: Iterator<Item = &'arg str>>(argv: I) -> bald_error::Result<ParseOutcome<'arg>> {
+pub fn parse<'arg, I: Iterator<Item = &'arg str>>(argv: I) -> bald_error_core::Result<ParseOutcome<'arg>> {
     parse_with_diagnostics(&Diagnostics::default(), argv)
 }
 pub fn parse_with_diagnostics<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
-) -> bald_error::Result<ParseOutcome<'arg>> {
+) -> bald_error_core::Result<ParseOutcome<'arg>> {
     let program = std::env::args_os().next();
     parse_with_diagnostics_and_program(diagnostics, argv, program.as_deref())
 }
@@ -29,7 +30,7 @@ pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
     program: Option<&std::ffi::OsStr>,
-) -> bald_error::Result<ParseOutcome<'arg>> {
+) -> bald_error_core::Result<ParseOutcome<'arg>> {
     parse_with_diagnostics_inner(diagnostics, argv, program, Default::default()).with_kind(ErrorKind::InvalidInvocation)
 }
 
@@ -41,7 +42,7 @@ pub fn parse_link<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
     incremental: bald_args_incremental::Hints,
-) -> bald_error::Result<ParseOutcome<'arg>> {
+) -> bald_error_core::Result<ParseOutcome<'arg>> {
     let process = program.is_none().then(|| std::env::args_os().next()).flatten();
     let program = program.or(process.as_deref());
     parse_with_diagnostics_inner(diagnostics, argv, program, incremental).with_kind(ErrorKind::InvalidInvocation)

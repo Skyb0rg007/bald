@@ -1,7 +1,7 @@
 use bald_script_parse::{parse_linking_bytes_for, parse_linking_for};
 use bald_script_sections::{Command, SecCommand};
 
-fn parse(source: &str, lld: bool) -> bald_error::Result<bald_script_types::Script> {
+fn parse(source: &str, lld: bool) -> bald_error_core::Result<bald_script_types::Script> {
     parse_linking_for(source, None, false, lld)
 }
 

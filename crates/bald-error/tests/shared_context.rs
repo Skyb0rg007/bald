@@ -129,8 +129,8 @@ fn typed_sources_context_payloads_and_display_match() {
 #[test]
 fn structured_categories_survive_anyhow_context() {
     let error = anyhow_context_message(bald_error::unsupported("inner"), String::from("outer"));
-    let categorized = bald_error::categorize(bald_error::ErrorKind::MalformedInput, error);
-    assert_eq!(bald_error::kind(&categorized), bald_error::ErrorKind::UnsupportedFeature);
+    let categorized = bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, error);
+    assert_eq!(bald_error::kind(&categorized), bald_error_core::ErrorKind::UnsupportedFeature);
 }
 fn counted(make: impl FnOnce() -> Error) -> (Error, Counts) {
     COUNTS.with(|c| c.set(Counts::default()));

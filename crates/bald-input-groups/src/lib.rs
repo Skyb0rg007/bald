@@ -11,7 +11,7 @@ use bald_section_class::SectionClass;
 /// first word, as lld does.
 #[inline]
 pub fn check(name: &str, index: usize, (entsize, size): (u64, u64), flags: Option<u32>) -> anyhow::Result<()> {
-    let error = |text: String| Err(bald_error::message(bald_error::ErrorKind::MalformedInput, text).into());
+    let error = |text: String| Err(bald_error::message(bald_error_core::ErrorKind::MalformedInput, text).into());
     if entsize != 4 {
         return error(format!("{name}: section [index {index}] has invalid sh_entsize: expected 4, but got {entsize}"));
     }

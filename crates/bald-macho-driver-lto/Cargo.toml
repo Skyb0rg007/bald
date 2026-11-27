@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-lto-cache-dir = { path = "../bald-lto-cache-dir" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-archive-providers = { path = "../bald-archive-providers" }
-bald-error = { path = "../bald-error" }
 bald-input-load = { path = "../bald-input-load" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }

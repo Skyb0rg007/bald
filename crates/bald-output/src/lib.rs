@@ -1,7 +1,8 @@
 use anyhow::Result;
 use bald_args_elf::BuildId;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_input_cache_io::output_digest::{OutputDigests, needed};
 use bald_input_cache_state as cache;
 use bald_input_storage::LinkStorage;
@@ -599,7 +600,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
 pub fn write_reusing(
     request: WriteRequest<'_, '_>,
     reuse: Option<&bald_elf_reuse::Reuse>,
-) -> bald_error::Result<Option<bald_output_unmap::PendingUnmap>> {
+) -> bald_error_core::Result<Option<bald_output_unmap::PendingUnmap>> {
     write_inner(request, reuse).with_kind(ErrorKind::InternalInvariant)
 }
 

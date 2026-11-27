@@ -224,7 +224,7 @@ impl<'a> TopParser for Parser<'a> {
     ) -> Result<()> {
         let Some(load) = self.load else {
             return Err(bald_error::Diagnostic::at(
-                bald_error::ErrorKind::UnsupportedFeature,
+                bald_error_core::ErrorKind::UnsupportedFeature,
                 self.pos,
                 format!("INCLUDE {} is not supported here", path.display()),
             ));

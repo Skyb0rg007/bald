@@ -83,7 +83,7 @@ pub fn observes(script: &bald_script_sections::Sections, id: AssignId, expressio
 }
 
 #[expect(clippy::wildcard_enum_match_arm)]
-pub fn source<'a>(expr: &'a Expr, env: &dyn Env) -> bald_error::Result<Option<&'a Name>> {
+pub fn source<'a>(expr: &'a Expr, env: &dyn Env) -> bald_error_core::Result<Option<&'a Name>> {
     Ok(match expr {
         Expr::Sym(name) => Some(name),
         Expr::Absolute(inner) | Expr::Align(Some(inner), _) => source(inner, env)?,

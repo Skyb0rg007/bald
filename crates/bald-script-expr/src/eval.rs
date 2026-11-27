@@ -33,8 +33,8 @@ pub enum SymbolSection {
     Input(SectionRef),
 }
 type Error = bald_error::Diagnostic;
-fn malformed(diagnostic: Error) -> bald_error::Error {
-    bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
+fn malformed(diagnostic: Error) -> bald_error_core::Error {
+    bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, diagnostic)
 }
 struct Evaluator<'a> {
     env: &'a dyn Env,
@@ -531,9 +531,12 @@ impl<'a> Evaluator<'a> {
             Expr::Assert(cond, msg) => {
                 let v = self.eval(cond)?;
                 if v.value == 0 && env.note_assert(msg) {
-                    return Err(
-                        bald_error::message_bytes(bald_error::ErrorKind::MalformedInput, "", msg.as_bytes()).into()
-                    );
+                    return Err(bald_error::message_bytes(
+                        bald_error_core::ErrorKind::MalformedInput,
+                        "",
+                        msg.as_bytes(),
+                    )
+                    .into());
                 }
                 if self.lld { self.number(env.dot()) } else { v }
             }
@@ -574,14 +577,14 @@ fn evaluate_with(
     };
     Ok((value, symbol_section))
 }
-pub fn eval_in(e: &Expr, env: &dyn Env, section: Option<&str>) -> bald_error::Result<(u64, SymbolSection)> {
+pub fn eval_in(e: &Expr, env: &dyn Env, section: Option<&str>) -> bald_error_core::Result<(u64, SymbolSection)> {
     eval_in_section(e, env, section.map(|name| env.section_identity(name.as_bytes())).as_ref())
 }
 pub fn eval_in_section(
     e: &Expr,
     env: &dyn Env,
     section: Option<&SectionRef>,
-) -> bald_error::Result<(u64, SymbolSection)> {
+) -> bald_error_core::Result<(u64, SymbolSection)> {
     evaluate(e, env, section).map_err(malformed)
 }
 /// GNU LOADADDR makes its AT result absolute in the caller's scope;
@@ -592,7 +595,7 @@ pub fn eval_load_query(
     scope: Option<&SectionRef>,
     known: Option<Conditions<'_>>,
     truth: bool,
-) -> bald_error::Result<u64> {
+) -> bald_error_core::Result<u64> {
     let mut evaluator = Evaluator::new(env, scope);
     evaluator.conditions = known;
     if truth {
@@ -606,12 +609,16 @@ pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
     let v = evaluator.eval(e)?;
     Ok(evaluator.absolute(&v))
 }
-pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
+pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error_core::Result<u64> {
     let mut evaluator = Evaluator::new(env, None);
     evaluator.data = true;
     let v = evaluator.eval(e).map_err(malformed)?;
     Ok(evaluator.absolute(&v))
 }
-pub fn eval_dot(e: &Expr, env: &dyn Env, section: Option<&SectionRef>) -> bald_error::Result<(u64, SymbolSection)> {
+pub fn eval_dot(
+    e: &Expr,
+    env: &dyn Env,
+    section: Option<&SectionRef>,
+) -> bald_error_core::Result<(u64, SymbolSection)> {
     evaluate_with(e, env, section, true).map_err(malformed)
 }

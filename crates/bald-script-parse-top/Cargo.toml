@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-parse-class = { path = "../bald-script-parse-class" }
 bald-script-name-lex = { path = "../bald-script-name-lex" }

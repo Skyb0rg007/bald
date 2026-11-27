@@ -3,17 +3,21 @@ use bald_script_parse_state::{Acc, Parser, State};
 use bald_script_parse_top::TopParser;
 use bald_script_types::{IncludeLoader, Script};
 
-pub fn parse(text: &str) -> bald_error::Result<Script> {
+pub fn parse(text: &str) -> bald_error_core::Result<Script> {
     parse_with(text, None)
 }
 
-pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
+pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error_core::Result<Script> {
     parse_linking(text, load, false)
 }
 
 /// Parse a script with the link's options so far: `linker_version` says
 /// whether `--enable-linker-version` came before it.
-pub fn parse_linking(text: &str, load: Option<&IncludeLoader<'_>>, linker_version: bool) -> bald_error::Result<Script> {
+pub fn parse_linking(
+    text: &str,
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+) -> bald_error_core::Result<Script> {
     parse_linking_for(text, load, linker_version, false)
 }
 
@@ -22,7 +26,7 @@ pub fn parse_linking_for(
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
     lld: bool,
-) -> bald_error::Result<Script> {
+) -> bald_error_core::Result<Script> {
     parse_linking_bytes_for(text.as_bytes(), load, linker_version, lld)
 }
 
@@ -31,7 +35,7 @@ pub fn parse_linking_bytes_for(
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
     lld: bool,
-) -> bald_error::Result<Script> {
+) -> bald_error_core::Result<Script> {
     parse_linking_bytes_with_pages(text, load, linker_version, lld, (None, None), 0x1000)
 }
 
@@ -42,7 +46,7 @@ pub fn parse_linking_bytes_with_pages(
     lld: bool,
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
-) -> bald_error::Result<Script> {
+) -> bald_error_core::Result<Script> {
     parse_linking_bytes_with_memory(text, load, linker_version, lld, pages, default_max_page_size, None)
 }
 
@@ -54,7 +58,7 @@ fn parse_linking_bytes_with_memory(
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
     memory: Option<&bald_script_types::memory::Memory>,
-) -> bald_error::Result<Script> {
+) -> bald_error_core::Result<Script> {
     parse_linking_bytes_with_context(
         text,
         load,
@@ -96,18 +100,18 @@ pub fn parse_linking_bytes_with_context(
     pages: (Option<u64>, Option<u64>),
     default_max_page_size: u64,
     context: Context<'_>,
-) -> bald_error::Result<Script> {
+) -> bald_error_core::Result<Script> {
     parse_with_inner(text, load, linker_version, lld, pages, default_max_page_size, context)
-        .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
+        .map_err(|diagnostic| bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, diagnostic))
 }
 
 /// One expression with nothing after it: the value of a `--defsym
 /// name=expr`, which ld reads as the assignment `name = expr;`.
-pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr> {
+pub fn parse_expression(text: &str) -> bald_error_core::Result<bald_script_expr::Expr> {
     parse_expression_for(text, false)
 }
 
-pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
+pub fn parse_expression_for(text: &str, lld: bool) -> bald_error_core::Result<bald_script_expr::Expr> {
     let mut state = State { lld, ..State::default() };
     let mut parser =
         Parser { src: text.as_bytes(), pos: 0, st: &mut state, load: None, include_eof: false, output_address: false };
@@ -118,7 +122,7 @@ pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_sc
         },
         false => Err(format!("unexpected text {}", parser.here()).into()),
     });
-    expr.map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::InvalidInvocation, diagnostic))
+    expr.map_err(|diagnostic| bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, diagnostic))
 }
 
 fn parse_with_inner(
@@ -194,7 +198,7 @@ fn parse_with_inner(
 #[cfg(test)]
 mod tests {
     use super::parse_with;
-    use bald_error::ErrorKind;
+    use bald_error_core::ErrorKind;
 
     #[test]
     fn include_loader_category_survives_parser_context() {

@@ -1,4 +1,4 @@
-use bald_error::ErrorKind;
+use bald_error_core::ErrorKind;
 use bald_input_format::InputFormat;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeBackend};
 
@@ -10,7 +10,7 @@ pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFail
 pub struct Backend;
 
 impl NativeBackend for Backend {
-    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error::Result<()> {
+    fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error_core::Result<()> {
         let LinkRequest {
             input_context, diagnostics, output_transaction, args, timer, execution, cache_commit, ..
         } = request;

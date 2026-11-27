@@ -1,5 +1,6 @@
 //! GNU/LLD version scripts and symbol matching, including demangled C++ names.
-use bald_error::{ErrorKind, message};
+use bald_error::message;
+use bald_error_core::ErrorKind;
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
 use bald_version_wildcards::Wildcards;
@@ -26,21 +27,21 @@ impl DynamicList {
         self.explicit_input
     }
     /// Parse `{ name; ... };` blocks, without version tags, parents or scopes.
-    pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
+    pub fn parse_file(text: &str) -> bald_error_core::Result<Vec<Pattern>> {
         Self::parse_file_for(text, false)
     }
-    pub fn parse_file_for(text: &str, lld: bool) -> bald_error::Result<Vec<Pattern>> {
+    pub fn parse_file_for(text: &str, lld: bool) -> bald_error_core::Result<Vec<Pattern>> {
         let script = VersionScript::parse_inner(text.as_bytes(), true, lld)
             .map_err(|error| message(error.kind(), error.message()))?;
         Ok(script.nodes.into_iter().flat_map(|node| node.globals).collect())
     }
-    pub fn add_file(&mut self, text: &str) -> bald_error::Result<()> {
+    pub fn add_file(&mut self, text: &str) -> bald_error_core::Result<()> {
         self.add_file_for(text, false)
     }
-    pub fn add_file_for(&mut self, text: &str, lld: bool) -> bald_error::Result<()> {
+    pub fn add_file_for(&mut self, text: &str, lld: bool) -> bald_error_core::Result<()> {
         self.add_bytes_for(text.as_bytes(), lld)
     }
-    pub fn add_bytes_for(&mut self, text: &[u8], lld: bool) -> bald_error::Result<()> {
+    pub fn add_bytes_for(&mut self, text: &[u8], lld: bool) -> bald_error_core::Result<()> {
         let script =
             VersionScript::parse_inner(text, true, lld).map_err(|error| message(error.kind(), error.message()))?;
         self.lld = lld;
@@ -59,7 +60,7 @@ impl DynamicList {
     pub fn add_str(&mut self, pattern: &str) {
         self.add(Pattern::parse(pattern));
     }
-    pub fn add_str_for(&mut self, pattern: &str, lld: bool) -> bald_error::Result<()> {
+    pub fn add_str_for(&mut self, pattern: &str, lld: bool) -> bald_error_core::Result<()> {
         self.add(if lld {
             Pattern::parse_lld(pattern).map_err(|error| message(ErrorKind::MalformedInput, error))?
         } else if bald_version_collating::needed(pattern) {
@@ -175,14 +176,14 @@ impl ExportNodes {
     }
 }
 impl VersionScript {
-    pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
+    pub fn parse(text: &str) -> bald_error_core::Result<VersionScript> {
         Self::parse_with(text, false)
     }
     /// Parse for GNU ld or ld.lld's more permissive scope rules.
-    pub fn parse_with(text: &str, lld: bool) -> bald_error::Result<VersionScript> {
+    pub fn parse_with(text: &str, lld: bool) -> bald_error_core::Result<VersionScript> {
         Self::parse_bytes_with(text.as_bytes(), lld)
     }
-    pub fn parse_bytes_with(text: &[u8], lld: bool) -> bald_error::Result<VersionScript> {
+    pub fn parse_bytes_with(text: &[u8], lld: bool) -> bald_error_core::Result<VersionScript> {
         Self::parse_tokenized(
             text,
             tokenize_bytes_for(text, lld).map_err(|detail| message(ErrorKind::MalformedInput, detail))?,
@@ -190,7 +191,7 @@ impl VersionScript {
         )
     }
     /// Reuse tokens checked before an implicit script expands its INPUTs.
-    pub fn parse_tokenized(text: &[u8], tokens: Vec<Tok>, lld: bool) -> bald_error::Result<VersionScript> {
+    pub fn parse_tokenized(text: &[u8], tokens: Vec<Tok>, lld: bool) -> bald_error_core::Result<VersionScript> {
         Self::parse_tokens(text, tokens, false, lld)
             .map(|script| VersionScript { lld, ..script })
             .and_then(|script| {
@@ -200,10 +201,10 @@ impl VersionScript {
             .map_err(|error| message(error.kind(), error.message()))
     }
     /// Check grammar before merging; validate node policy after combining.
-    pub fn check_syntax(text: &str) -> bald_error::Result<()> {
+    pub fn check_syntax(text: &str) -> bald_error_core::Result<()> {
         Self::check_syntax_bytes(text.as_bytes())
     }
-    pub fn check_syntax_bytes(text: &[u8]) -> bald_error::Result<()> {
+    pub fn check_syntax_bytes(text: &[u8]) -> bald_error_core::Result<()> {
         Self::parse_inner(text, false, false)
             .or_else(|_| Self::parse_inner(text, false, true))
             .map(drop)
@@ -345,15 +346,15 @@ impl VersionScript {
         }
     }
     /// Append an input script's VERSION nodes, including dependencies on earlier nodes.
-    pub fn append_text(&mut self, text: &str) -> bald_error::Result<()> {
+    pub fn append_text(&mut self, text: &str) -> bald_error_core::Result<()> {
         self.append_bytes(text.as_bytes())
     }
-    pub fn append_bytes(&mut self, text: &[u8]) -> bald_error::Result<()> {
+    pub fn append_bytes(&mut self, text: &[u8]) -> bald_error_core::Result<()> {
         let tokens = tokenize_bytes_for(text, self.lld).map_err(|detail| message(ErrorKind::MalformedInput, detail))?;
         self.append_tokenized(text, tokens)
     }
     /// Append already checked implicit VERSION tokens, preserving merge order.
-    pub fn append_tokenized(&mut self, text: &[u8], tokens: Vec<Tok>) -> bald_error::Result<()> {
+    pub fn append_tokenized(&mut self, text: &[u8], tokens: Vec<Tok>) -> bald_error_core::Result<()> {
         let extra = Self::parse_tokens(text, tokens, false, self.lld)
             .map_err(|error| message(error.kind(), error.message()))?;
         extra.validate_anonymous().map_err(|error| message(error.kind(), error.message()))?;
@@ -366,7 +367,7 @@ impl VersionScript {
         self.validate().map_err(|error| message(error.kind(), error.message()))
     }
     /// Section export entries are patterns, independent of script lexer syntax.
-    pub fn append_export_patterns(&mut self, version: &[u8], names: Vec<Vec<u8>>) -> bald_error::Result<()> {
+    pub fn append_export_patterns(&mut self, version: &[u8], names: Vec<Vec<u8>>) -> bald_error_core::Result<()> {
         let mut tokens = vec![Tok::Word(version.into()), Tok::LBrace];
         if !names.is_empty() {
             tokens.extend([Tok::Word(b"global".as_slice().into()), Tok::Colon]);

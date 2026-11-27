@@ -4,7 +4,7 @@ use bald_script_expr::{ConstEnv, Expr, eval};
 use bald_script_operators::BinOp;
 
 #[expect(clippy::wildcard_enum_match_arm)]
-pub fn fold_constants_for(e: Expr, lld: bool) -> bald_error::Result<Expr> {
+pub fn fold_constants_for(e: Expr, lld: bool) -> bald_error_core::Result<Expr> {
     let fold = |e: Box<Expr>| fold_constants_for(*e, lld).map(Box::new);
     let e = match e {
         Expr::Neg(a) => Expr::Neg(fold(a)?),
@@ -43,7 +43,7 @@ pub fn fold_constants_for(e: Expr, lld: bool) -> bald_error::Result<Expr> {
 
 /// A chain folds the way the nested operators it stands for would: its
 /// leading run of numbers becomes one, and the rest stays as written.
-fn fold_chain(first: Expr, rest: Vec<(BinOp, Expr)>, lld: bool) -> bald_error::Result<Expr> {
+fn fold_chain(first: Expr, rest: Vec<(BinOp, Expr)>, lld: bool) -> bald_error_core::Result<Expr> {
     let mut first = fold_constants_for(first, lld)?;
     let mut tail = Vec::with_capacity(rest.len());
     for (op, b) in rest {

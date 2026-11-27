@@ -132,7 +132,7 @@ pub fn parse_with_memory_and_dirs(
             ..Default::default()
         },
     )
-    .map_err(bald_error::Error::into_anyhow)?;
+    .map_err(bald_error_core::Error::into_anyhow)?;
     if !lld && script.has_invalid_characters {
         return Ok(None);
     }

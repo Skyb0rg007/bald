@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-input-name = { path = "../bald-input-name" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-reloc = { path = "../bald-reloc" }

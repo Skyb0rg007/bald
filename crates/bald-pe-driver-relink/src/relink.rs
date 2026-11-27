@@ -18,7 +18,7 @@ pub fn try_relink(
     stats: bool,
     timer: &mut bald_timing::Timer,
     retry_selection: &mut bool,
-) -> Option<bald_error::Result<()>> {
+) -> Option<bald_error_core::Result<()>> {
     attempt(context, cache, request, stats, timer, None, retry_selection)
 }
 /// Retry after extraction, without repeating layout or full image emission.
@@ -28,7 +28,7 @@ pub fn try_selected(
     request: &LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
     selected: bald_pe_incr_selection::Selected,
-) -> Option<bald_error::Result<()>> {
+) -> Option<bald_error_core::Result<()>> {
     attempt(context, cache, request, request.stats, timer, Some(selected), &mut false)
 }
 /// Prove all PE side outputs before allowing the shared cache to reuse an image.
@@ -40,7 +40,7 @@ fn attempt(
     timer: &mut bald_timing::Timer,
     selected: Option<bald_pe_incr_selection::Selected>,
     retry_selection: &mut bool,
-) -> Option<bald_error::Result<()>> {
+) -> Option<bald_error_core::Result<()>> {
     if !context.cache_read().is_enabled() {
         return None;
     }
@@ -199,7 +199,7 @@ fn attempt(
             Err(error) => result = Some(Err(error.into())),
         }
     }
-    result.map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+    result.map(|r| r.map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e)))
 }
 
 /// Patch the output in place, or say why the link must run in full.
@@ -211,7 +211,7 @@ fn patch(
     stats: bool,
     warned: &[bald_pe_warning::Warning],
     selected: Option<bald_pe_incr_selection::Selected>,
-) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
+) -> Result<bald_error_core::Result<()>, bald_pe_incremental::incremental::Miss> {
     use bald_input_cache_io::read_stable_patch_candidate;
     use bald_input_cache_notes::{DecodedCacheNotes, note_stamp_field_offset};
     use bald_input_fingerprint::probe_hash;
@@ -633,7 +633,7 @@ fn replace(
     preloaded: Option<Vec<u8>>,
     timer: &mut bald_timing::Timer,
     selected: Option<bald_pe_incr_selection::Selected>,
-) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
+) -> Result<bald_error_core::Result<()>, bald_pe_incremental::incremental::Miss> {
     if !bald_env::pe_replace() {
         return Err("re-placing is off (BALD_INTERNAL_TEST_PE_REPLACE=0)".into());
     }

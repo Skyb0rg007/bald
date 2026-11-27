@@ -1,5 +1,6 @@
 //! Exact diagnostic payloads, used only while reporting a failed operation.
 use crate::{Error, ErrorKind, categorize_anyhow};
+use bald_error_core::peek;
 use std::fmt;
 
 #[derive(Debug)]
@@ -24,10 +25,8 @@ fn raw_in(source: &anyhow::Error) -> Option<&RawMessage> {
     source.chain().find_map(|cause| {
         if let Some(raw) = cause.downcast_ref::<RawMessage>() {
             Some(raw)
-        } else if let Some(error) = cause.downcast_ref::<crate::Categorized>() {
-            raw_in(&error.source)
-        } else if let Some(error) = cause.downcast_ref::<Error>() {
-            raw_in(&error.0)
+        } else if let Some(inner) = peek(cause) {
+            raw_in(inner)
         } else if let Some(diagnostic) = cause.downcast_ref::<crate::Diagnostic>() {
             diagnostic.source.as_ref().and_then(raw_in)
         } else {
@@ -39,10 +38,8 @@ fn raw_in(source: &anyhow::Error) -> Option<&RawMessage> {
 fn render(error: &(dyn std::error::Error + 'static), bytes: &mut Vec<u8>) {
     if let Some(raw) = error.downcast_ref::<RawMessage>() {
         bytes.extend_from_slice(&raw.0);
-    } else if let Some(error) = error.downcast_ref::<crate::Categorized>() {
-        render(error.source.as_ref(), bytes);
-    } else if let Some(error) = error.downcast_ref::<Error>() {
-        render(error.0.as_ref(), bytes);
+    } else if let Some(inner) = peek(error) {
+        render(inner.as_ref(), bytes);
     } else if let Some(diagnostic) = error.downcast_ref::<crate::Diagnostic>() {
         if let Some(source) = &diagnostic.source {
             render(source.as_ref(), bytes);
@@ -58,14 +55,13 @@ fn render(error: &(dyn std::error::Error + 'static), bytes: &mut Vec<u8>) {
     }
 }
 
-impl Error {
-    /// Exact CLI text for byte diagnostics, preserving ordinary context text.
-    /// Other errors keep the existing formatting path without allocating.
-    #[cold]
-    pub fn display_bytes(&self) -> Option<Vec<u8>> {
-        raw_in(&self.0)?;
-        let mut bytes = Vec::new();
-        render(self.0.as_ref(), &mut bytes);
-        Some(bytes)
-    }
+/// Exact CLI text for byte diagnostics, preserving ordinary context text.
+/// Other errors keep the existing formatting path without allocating.
+pub fn display_bytes(error: &Error) -> Option<Vec<u8>> {
+    let error: &(dyn std::error::Error + 'static) = error;
+    let inner = peek(error)?;
+    raw_in(inner)?;
+    let mut bytes = Vec::new();
+    render(inner.as_ref(), &mut bytes);
+    Some(bytes)
 }

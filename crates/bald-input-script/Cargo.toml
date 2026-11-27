@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-script-linker-made = { path = "../bald-script-linker-made" }
 bald-script-parse = { path = "../bald-script-parse" }
 bald-version-script-lex = { path = "../bald-version-script-lex" }
@@ -15,7 +16,6 @@ bald-script-name = { path = "../bald-script-name" }
 bald-script-text = { path = "../bald-script-text" }
 bald-memory-advice = { path = "../bald-memory-advice" }
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-types = { path = "../bald-script-types" }

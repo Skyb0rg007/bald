@@ -70,7 +70,7 @@ impl bald_script_early::Inputs for Inputs<'_> {
         }
     }
 }
-fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
+fn check(inputs: &PassInputs<'_>) -> bald_error_core::Result<()> {
     if !inputs.layout.sections.check_assignment_arithmetic {
         return Ok(());
     }
@@ -80,7 +80,7 @@ fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
         &|assignment| !inputs.unused_provide(assignment),
         Some(&Inputs(inputs)),
     )
-    .map_err(|error| bald_error::message(bald_error::ErrorKind::MalformedInput, error.to_string()))
+    .map_err(|error| bald_error::message(bald_error_core::ErrorKind::MalformedInput, error.to_string()))
 }
 
 /// A zero from a forward placement is not its final arithmetic value. The
@@ -89,10 +89,10 @@ fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
 pub fn defer(
     expression: &bald_script_expr::Expr,
     env: &bald_layout_script_state::LayoutEnv<'_>,
-    error: bald_error::Error,
-) -> bald_error::Result<(u64, bald_script_expr::eval::SymbolSection)> {
+    error: bald_error_core::Error,
+) -> bald_error_core::Result<(u64, bald_script_expr::eval::SymbolSection)> {
     if env.asserts.is_some()
-        && error.caused_by::<bald_script_operators::DivisionByZero>()
+        && bald_error::caused_by::<bald_script_operators::DivisionByZero>(&error)
         && pending(expression, env, 0)
     {
         let value = if env.assignment.is_none_or(|name| name == b".") { env.dot } else { 0 };
@@ -163,7 +163,7 @@ pub fn check_pass(
     inputs: &PassInputs<'_>,
     outputs: &[bald_layout_merge_types::OutputSection],
     arch: bald_elf_types::Arch,
-) -> bald_error::Result<()> {
+) -> bald_error_core::Result<()> {
     check(inputs)?;
     if arch == bald_elf_types::Arch::X86_64 {
         readiness::check(inputs, outputs)?;

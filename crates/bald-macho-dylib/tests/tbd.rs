@@ -1,6 +1,6 @@
 use bald_macho_dylib::parse_tbd_text;
 
-fn parse(text: &str) -> bald_error::Result<bald_macho_dylib::MachoDylib> {
+fn parse(text: &str) -> bald_error_core::Result<bald_macho_dylib::MachoDylib> {
     parse_tbd_text::<true>(text, Some("arm64"), &|_| true)
 }
 

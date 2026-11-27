@@ -5,8 +5,8 @@ use bald_script_expr::Expr;
 use bald_script_symbol_types::snapshots::SectionSnapshot;
 use std::cell::{Cell, RefCell};
 
-fn arithmetic_error() -> bald_error::Error {
-    let kind = bald_error::ErrorKind::MalformedInput;
+fn arithmetic_error() -> bald_error_core::Error {
+    let kind = bald_error_core::ErrorKind::MalformedInput;
     bald_error::categorize(kind, bald_error::Diagnostic::from_cause(kind, bald_script_operators::DivisionByZero))
 }
 
@@ -53,7 +53,7 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
     let input = Expr::Sym("input".into());
     assert_eq!(bald_layout_script_early::defer(&input, &env, arithmetic_error()).unwrap().0, 0);
     assert!(bald_layout_script_early::defer(&Expr::Num(0), &env, arithmetic_error()).is_err());
-    let unrelated = bald_error::message(bald_error::ErrorKind::MalformedInput, "missing output section");
+    let unrelated = bald_error::message(bald_error_core::ErrorKind::MalformedInput, "missing output section");
     assert!(bald_layout_script_early::defer(&input, &env, unrelated).is_err());
     env.assignment = Some(b".");
     assert_eq!(bald_layout_script_early::defer(&input, &env, arithmetic_error()).unwrap().0, env.dot);

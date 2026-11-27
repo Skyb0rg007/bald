@@ -1,7 +1,8 @@
 //! GNU PE implicit INPUT/GROUP scripts. Binary inputs keep the normal loader.
 use crate::inputs::InputMode;
 use anyhow::{Context, Result, bail, ensure};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_input_load::{InputContext, mmap_input};
 use std::path::{Path, PathBuf};
 
@@ -107,7 +108,7 @@ impl<'a> Expansion<'_, 'a> {
             path.display()
         );
         let parent = path.parent().unwrap_or(Path::new(""));
-        let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
+        let load = |name: &Path| -> bald_error_core::Result<Vec<u8>> {
             let found = self.find(name, parent).with_kind(ErrorKind::Environment)?;
             mmap_input(self.context, &found).map(|bytes| bytes.to_vec()).with_kind(ErrorKind::Environment)
         };

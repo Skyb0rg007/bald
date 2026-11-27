@@ -11,8 +11,9 @@ use anyhow::Result;
 use bald_args_common::{Input, InputKind};
 use bald_args_defsym_order::append_assignments;
 use bald_args_values::fnv1a;
+use bald_error::ResultExt as _;
 use bald_error::implementation::{boundary_context_message, io_context_message, message};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error_core::ErrorKind;
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, Sections};
 use std::path::{Path, PathBuf};
@@ -171,7 +172,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let included_files =
         std::cell::RefCell::new(std::collections::BTreeMap::<std::ffi::OsString, std::sync::Arc<Path>>::new());
     let include_hash = std::cell::Cell::new(*state.aux_hash);
-    let load = |name: &Path| -> bald_error::Result<Vec<u8>> {
+    let load = |name: &Path| -> bald_error_core::Result<Vec<u8>> {
         if let Some(text) = replay.borrow_mut().next() {
             return Ok(text);
         }
@@ -660,7 +661,7 @@ pub fn apply_implicit_scripts(
                 std::mem::replace(&mut assign.expr, Expr::Num(0)),
                 elf.linking.ld_lld,
             )
-            .map_err(bald_error::Error::into_anyhow)?;
+            .map_err(bald_error_core::Error::into_anyhow)?;
             match folded {
                 Expr::Num(value) if !assign.provide && !assign.hidden => {
                     bald_args_defsym_order::implicit_constant(assign, value, &mut elf.dynamic.defsyms, &mut assigns);

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 const MAX: usize = 16 << 20;
 
-fn raw(path: &Path, data: &[u8], arch: Option<&str>, metadata: bool) -> bald_error::Result<MachoDylib> {
+fn raw(path: &Path, data: &[u8], arch: Option<&str>, metadata: bool) -> bald_error_core::Result<MachoDylib> {
     if metadata {
         bald_macho_dylib::parse_tbd_metadata_bytes(path, data, arch)
     } else {
@@ -43,7 +43,7 @@ pub fn parse(
     data: &[u8],
     arch: Option<&str>,
     metadata: bool,
-) -> bald_error::Result<MachoDylib> {
+) -> bald_error_core::Result<MachoDylib> {
     let cache = context.cache_read().cache_path();
     let identity = if cache.is_some() && (64 << 10..=4 << 20).contains(&data.len()) {
         bald_input_cache_format::exe_identity()

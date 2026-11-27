@@ -1,7 +1,7 @@
 use bald_macho_dylib::{MachoDylib, parse_tbd_bytes, parse_tbd_metadata_bytes};
 
 const BASE: &str = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /usr/lib/libTest.dylib\ncurrent-version: 2.3.4\ncompatibility-version: 1.2.3\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _foo ]\n    weak-symbols: [ _weak ]\n";
-fn check(text: &str, metadata: bool) -> bald_error::Result<MachoDylib> {
+fn check(text: &str, metadata: bool) -> bald_error_core::Result<MachoDylib> {
     if metadata {
         parse_tbd_metadata_bytes(std::path::Path::new("test.tbd"), text.as_bytes(), Some("arm64-macos"))
     } else {

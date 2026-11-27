@@ -137,7 +137,7 @@ fn missing_option_values_preserve_flag_diagnostics_across_targets() {
             Err(error) => error,
         };
         assert_eq!(error.to_string(), format!("{flag} requires an argument"));
-        assert_eq!(bald_error::kind(&error), bald_error::ErrorKind::InvalidInvocation);
+        assert_eq!(bald_error::kind(&error), bald_error_core::ErrorKind::InvalidInvocation);
     }
     for args in [
         vec!["a.o", "-platform_version"],
@@ -158,7 +158,7 @@ fn parse_errors_have_a_stable_category() {
         Ok(_) => panic!("unknown option was accepted"),
         Err(error) => error,
     };
-    assert_eq!(bald_error::kind(&error), bald_error::ErrorKind::InvalidInvocation);
+    assert_eq!(bald_error::kind(&error), bald_error_core::ErrorKind::InvalidInvocation);
     assert_eq!(bald_error::kind(&error).code(), "invalid-invocation");
 }
 

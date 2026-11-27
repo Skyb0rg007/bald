@@ -26,6 +26,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-memory-advice = { path = "../bald-memory-advice" }
 
 [dev-dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-test-support-verdict = { path = "../bald-test-support-verdict" }
 anyhow.workspace = true
 bald-output-stage = { path = "../bald-output-stage" }
@@ -42,7 +43,6 @@ bald-pdb-msf = { path = "../bald-pdb-msf" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-error = { path = "../bald-error" }
 bald-wasm-lib = { path = "../bald-wasm-lib", default-features = false }
 bald-link-api = { path = "../bald-link-api" }
 bald-pe-lib = { path = "../bald-pe-lib", default-features = false }

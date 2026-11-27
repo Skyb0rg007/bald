@@ -12,6 +12,7 @@ default = ["lto"]
 lto = ["bald-wasm-lib/lto", "bald-lto/lto"]
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-lto = { path = "../bald-lto", default-features = false }
 bald-wasm-lib = { path = "../bald-wasm-lib", default-features = false }
@@ -20,7 +21,6 @@ bald-link-api = { path = "../bald-link-api" }
 bald-native-dispatch = { path = "../bald-native-dispatch" }
 bald-native-types = { path = "../bald-native-types" }
 bald-response = { path = "../bald-response" }
-bald-error = { path = "../bald-error" }
 
 [lints]
 workspace = true

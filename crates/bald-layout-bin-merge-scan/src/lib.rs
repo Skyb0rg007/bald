@@ -846,8 +846,8 @@ mod capacity_tests {
         assert!(validate_merge_id_capacity(u32::MAX as usize).is_ok());
         let error = validate_merge_id_capacity(u32::MAX as usize + 1).unwrap_err();
         assert_eq!(
-            bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).kind(),
-            bald_error::ErrorKind::UnsupportedFeature
+            bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, error).kind(),
+            bald_error_core::ErrorKind::UnsupportedFeature
         );
     }
 }

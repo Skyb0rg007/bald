@@ -14,6 +14,7 @@ bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-response = { path = "../bald-response" }
 bald-env = { path = "../bald-env" }
 bald-error = { path = "../bald-error" }
+bald-error-core = { path = "../bald-error-core" }
 tempfile.workspace = true
 anyhow.workspace = true
 libc.workspace = true

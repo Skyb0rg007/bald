@@ -8,8 +8,9 @@ use bald_coff_types::{
     IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable, RelocationTableError, SYMBOL_SIZE,
     SectionHeader, Symbol, SymbolId, SymbolRecord,
 };
+use bald_error::ResultExt as _;
 use bald_error::implementation::integer_context as int_context;
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error_core::ErrorKind;
 use std::collections::HashMap;
 #[derive(Clone)]
 pub struct CoffObject<'a> {
@@ -47,7 +48,7 @@ struct SectionName {
 }
 use bald_coff_types::sections::long_name_offset;
 impl<'a> CoffObject<'a> {
-    pub fn parse(name: impl Into<String>, data: &'a [u8]) -> bald_error::Result<CoffObject<'a>> {
+    pub fn parse(name: impl Into<String>, data: &'a [u8]) -> bald_error_core::Result<CoffObject<'a>> {
         Self::parse_impl(name.into(), data).with_kind(ErrorKind::MalformedInput)
     }
     fn parse_impl(name: String, data: &'a [u8]) -> Result<CoffObject<'a>> {

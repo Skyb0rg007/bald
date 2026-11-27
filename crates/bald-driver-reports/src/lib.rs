@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result as AnyResult};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
-use bald_error::ErrorKind;
+use bald_error_core::ErrorKind;
 use bald_output_io::OutputTransaction;
 
 pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
@@ -15,7 +15,7 @@ pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
 }
 
 /// GNU ld's ELF emulations know no PE option: one is an unknown flag.
-pub fn pe_only_options_error(args: &Args<'_>) -> bald_error::Error {
+pub fn pe_only_options_error(args: &Args<'_>) -> bald_error_core::Error {
     if let Some(flag) = &args.pe.gnu_pe_option {
         return bald_error::message(ErrorKind::InvalidInvocation, format!("unknown flag: {flag} (a PE/COFF option)"));
     }

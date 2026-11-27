@@ -265,7 +265,7 @@ pub fn run_lto<'link>(
             if let Some(path) = path {
                 state.lto_objects.push((path, generated));
             }
-            let mut object = macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?;
+            let mut object = macho_input::parse_bytes(name, generated).map_err(bald_error_core::Error::into_anyhow)?;
             object.lto_generated = true;
             for index in 0..object.symbols.len() {
                 let symbol = &object.symbols[index];

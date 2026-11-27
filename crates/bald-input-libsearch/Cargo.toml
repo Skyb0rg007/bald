@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-error-core = { path = "../bald-error-core" }
 bald-error = { path = "../bald-error" }
 bald-script-parse = { path = "../bald-script-parse" }
 bald-elf-types = { path = "../bald-elf-types" }

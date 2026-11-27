@@ -1,4 +1,4 @@
-use bald_error::ErrorKind;
+use bald_error_core::ErrorKind;
 use bald_native_types::{CliFailure, Completion, Invocation};
 
 /// Diagnose forced-static builds before loading libraries with dynamic TLS.

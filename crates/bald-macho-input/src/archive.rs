@@ -1,7 +1,8 @@
 //! Symbol-only archive analysis. Selected members still use the full parser.
 
 use anyhow::{Result, bail};
-use bald_error::{ErrorKind, ResultExt as _};
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_macho_read::{array_bounds, command_iter, is_macho, read_at, validate_string_table};
 use bald_macho_types::{LC_LINKER_OPTION, LC_SYMTAB, MH_OBJECT, MachHeader64, Nlist64, SymtabCommand};
 
@@ -13,7 +14,10 @@ pub struct ArchiveSymbols<'data> {
 /// Borrow external names without allocating sections, relocations or local
 /// symbols. Autolink commands need the ordinary parser before extraction;
 /// unusual symbol-table layouts use it too, keeping their existing semantics.
-pub fn scan_archive_symbols<'data>(name: &str, data: &'data [u8]) -> bald_error::Result<Option<ArchiveSymbols<'data>>> {
+pub fn scan_archive_symbols<'data>(
+    name: &str,
+    data: &'data [u8],
+) -> bald_error_core::Result<Option<ArchiveSymbols<'data>>> {
     scan(name, data).with_kind(ErrorKind::MalformedInput)
 }
 
