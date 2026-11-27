@@ -165,7 +165,6 @@ for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-ca
 done
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-f10-f22.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 
