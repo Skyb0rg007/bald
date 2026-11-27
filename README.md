@@ -146,17 +146,18 @@ break. Every crate follows [Semantic Versioning](https://semver.org/) from
 ([release commands](scripts/README.md#publishing-a-crate)).
 
 `bald-lib`, `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib` and `bald-wasm-lib`
-expose the same synchronous `link` API. Host controls come from
-`bald-link-api`; errors are `bald_error::Error`, with a stable `kind()`.
+expose the same synchronous `link` API and re-export what it names: host
+controls are `LinkOptions` (from `bald-link-api`) and errors are `Error` (from
+`bald-error`), with a stable `kind()`.
 
 ```rust,no_run
-use bald_link_api::LinkOptions;
+use bald_elf_lib::LinkOptions;
 use std::num::NonZeroUsize;
 
 let options = LinkOptions::default()
     .with_max_threads(NonZeroUsize::new(4).unwrap());
 bald_elf_lib::link(&["input.o", "-o", "program"], &options)?;
-# Ok::<(), bald_error::Error>(())
+# Ok::<(), bald_elf_lib::Error>(())
 ```
 
 - Arguments exclude the executable name and must have response files expanded.
