@@ -258,7 +258,13 @@ pub fn complete<'a>(
                 None if held.selected => from_cache(loaded, image, state, &held.key, Some(&object), held.data)?,
                 None => Old::default(),
             };
-            changed.push(Changed { key, hash: bald_input_fingerprint::probe_hash(held.data), object, old });
+            changed.push(Changed {
+                key,
+                rekey: None,
+                hash: bald_input_fingerprint::probe_hash(held.data),
+                object,
+                old,
+            });
         }
     }
 }

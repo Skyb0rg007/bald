@@ -88,7 +88,7 @@ pub(crate) fn adopt<'a>(
     let object = Object::parse_in(data, copies)?;
     let old = whole(&object)?;
     let hash = bald_input_fingerprint::probe_hash(data);
-    changed.push(Changed { key, hash, object, old });
+    changed.push(Changed { key, rekey: None, hash, object, old });
     if changed.len() > MOST_OBJECTS {
         return Err(format!("an edit that lays more than {MOST_OBJECTS} objects out again needs a full link"));
     }

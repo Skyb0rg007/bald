@@ -20,6 +20,9 @@ pub type Found<'a> = (Vec<Input<'a>>, Vec<(String, u64)>);
 pub struct Input<'a> {
     /// Its key in the state: the cache key, codegen unit sessions dropped.
     pub key: String,
+    /// For an input another path now has (a renamed input), the key the
+    /// cache knows it by from this link on.
+    pub rekey: Option<String>,
     pub hash: u64,
     pub data: &'a [u8],
     pub old: Old,
@@ -467,7 +470,7 @@ fn removed(
     }
     let input = |(key, old): (String, Old)| {
         let old = changed(old, image, loaded, &key)?;
-        Ok(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old })
+        Ok(Input { key, rekey: None, hash: 0, data: bald_elf_replace_object::empty(), old })
     };
     gone.into_iter().map(input).collect()
 }
@@ -680,7 +683,7 @@ pub fn changed_objects<'a>(
             None => from_cache(loaded, image, state, path, None, bald_elf_replace_object::empty())?,
         };
         let old = changed(old, image, loaded, &key)?;
-        found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old });
+        found.push(Input { key, rekey: None, hash: 0, data: bald_elf_replace_object::empty(), old });
     }
     // Where each loose object was, and its hash: for all of them at once.
     // An edit to a C++ template rebuilds an object for every instantiation.
@@ -692,7 +695,8 @@ pub fn changed_objects<'a>(
             None if added.contains(&input.cache_path) => Ok(Old::default()),
             None => from_cache(loaded, image, state, &input.cache_path, None, bytes),
         };
-        Some(old.map(|old| Input { key, hash: bald_input_fingerprint::probe_hash(bytes), data: bytes, old }))
+        let rekey = Some(stable(&input.path)).filter(|now| *now != key);
+        Some(old.map(|old| Input { key, rekey, hash: bald_input_fingerprint::probe_hash(bytes), data: bytes, old }))
     };
     let placed: Vec<_> = changes.files.par_iter().map(placed).collect();
     for (input, placed) in changes.files.iter().zip(placed) {
@@ -803,7 +807,7 @@ pub fn changed_objects<'a>(
                 }
                 Origin::Recorded(key) => from_cache(loaded, image, state, &key, None, member)?,
             };
-            placed.push(Input { key, hash: digest, data: member, old });
+            placed.push(Input { key, rekey: None, hash: digest, data: member, old });
         }
     }
     placed.extend(found);

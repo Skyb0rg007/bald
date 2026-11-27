@@ -5423,7 +5423,7 @@ fn a_session_named_unit_that_stops_using_a_library_drops_it() {
     }
     let main = "#include <stdio.h>\nint u(int);\nint main(void) { printf(\"%d\\n\", u(1)); return 0; }\n";
     fn link(t: &TestDir, inputs: &[std::path::PathBuf], image: &str) -> String {
-        let mut command = driver(&t, "cc");
+        let mut command = driver(t, "cc");
         command.args(["-pie", "-Wl,--as-needed", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
         command.arg(t.path(image)).args(inputs).arg(format!("-L{}", t.path("").display())).args(["-ldA", "-ldB"]);
         let cache = if image == "out" { t.path("cache") } else { "0".into() };
@@ -5445,3 +5445,43 @@ fn a_session_named_unit_that_stops_using_a_library_drops_it() {
     assert_eq!(needed("out"), needed("fresh"), "{log}");
     assert!(!needed("out").iter().any(|l| l.contains("libdB.so")), "{log}");
 }
+
+/// An input that comes from another directory from one link to the next is
+/// one input renamed: what the cache records of it goes by its new name, or
+/// a later link back to the old path would re-place it over a record of
+/// code no longer there.
+#[test]
+fn an_input_that_moves_between_directories_relinks_as_a_fresh_link_would() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::create_dir_all(t.path("a")).unwrap();
+    std::fs::create_dir_all(t.path("b")).unwrap();
+    let compile = |source: &str, path: &str| {
+        std::fs::write(t.path("src.c"), source).unwrap();
+        let out = Command::new("cc").args(["-c", "-o"]).arg(t.path(path)).arg(t.path("src.c")).output().unwrap();
+        assert_success(&out);
+    };
+    compile("#include <stdio.h>\nint f(int);\nint main(void) { printf(\"%d\\n\", f(2)); return 0; }\n", "main.o");
+    let f = |dir: &str, body: &str| compile(&format!("int f(int x) {{ {body} return x; }}\n"), &format!("{dir}/f.o"));
+    let link = |dir: &str, image: &str| {
+        let mut command = driver(&t, "cc");
+        command.args(["-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+        command.arg(t.path("main.o")).arg(t.path(&format!("{dir}/f.o")));
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        let run = Command::new(t.path(image)).output().unwrap();
+        (String::from_utf8_lossy(&run.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    f("a", "");
+    link("a", "out");
+    f("b", "x = x * 2 + 1;");
+    link("b", "out");
+    f("a", "x = x * 2 + 1; x = x * 3;");
+    link("a", "out");
+    let (output, log) = link("b", "out");
+    assert_eq!(output, link("b", "fresh").0, "{log}");
+}
+

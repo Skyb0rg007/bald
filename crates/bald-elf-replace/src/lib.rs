@@ -10,6 +10,9 @@ use bald_elf_replace_plan::{Areas, Cursor, Old};
 use bald_elf_replace_state::{Area, State};
 pub struct Changed<'a> {
     pub key: String,
+    /// The key the cache knows a renamed input by from this link on, which
+    /// its record takes.
+    pub rekey: Option<String>,
     pub hash: u64,
     pub object: Object<'a>,
     pub old: Old,
@@ -333,8 +336,18 @@ pub fn patch(
     use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
     let records = (changed.par_iter().zip(debug).enumerate())
         .map(|(k, (changed, debug))| apply::record(changed, &plan, k, debug, machine.stub_size()));
-    let records: Vec<_> = records.collect();
-    let placed: rustc_hash::FxHashSet<&str> = changed.iter().map(|changed| changed.key.as_str()).collect();
+    let mut records: Vec<_> = records.collect();
+    // A renamed input's record is found by its new name from now on; one
+    // left under either name would describe what is no longer there.
+    for (record, changed) in records.iter_mut().zip(changed) {
+        if let Some(now) = &changed.rekey {
+            record.key.clone_from(now);
+        }
+    }
+    let placed: rustc_hash::FxHashSet<&str> = changed
+        .iter()
+        .flat_map(|changed| std::iter::once(changed.key.as_str()).chain(changed.rekey.as_deref()))
+        .collect();
     state.objects.retain(|object| !placed.contains(object.key.as_str()));
     state.objects.extend(records);
     let length = state.end().max(data.len() as u64);

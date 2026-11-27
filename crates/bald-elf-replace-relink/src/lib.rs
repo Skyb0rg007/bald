@@ -342,7 +342,7 @@ fn place(
     for input in inputs {
         let object = Object::parse_in(input.data, &shelf.copies)?;
         bald_elf_replace_imports::visibility(loaded, &input.key, &object, keys, &mut visibility);
-        changed.push(Changed { key: input.key, hash: input.hash, object, old: input.old });
+        changed.push(Changed { key: input.key, rekey: input.rekey, hash: input.hash, object, old: input.old });
     }
     let provided = shelf.others.script_names()?;
     for c in &changed {

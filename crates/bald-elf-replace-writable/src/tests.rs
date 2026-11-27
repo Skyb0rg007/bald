@@ -34,8 +34,13 @@ fn object(provider: bool) -> Changed<'static> {
         Symbol { name: 6, info: STB_GLOBAL << 4, shndx: if provider { 4 } else { 0 }, ..Default::default() },
         Symbol { name: 13, info: STB_LOCAL << 4, shndx: if provider { 5 } else { 0 }, ..Default::default() },
     ]);
-    let mut changed =
-        Changed { key: if provider { "provider" } else { "changed" }.into(), hash: 0, object, old: Default::default() };
+    let mut changed = Changed {
+        key: if provider { "provider" } else { "changed" }.into(),
+        rekey: None,
+        hash: 0,
+        object,
+        old: Default::default(),
+    };
     if provider {
         changed.old.present = Some(FxHashMap::default());
     } else {

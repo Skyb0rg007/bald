@@ -61,6 +61,7 @@ pub fn preflight<'s>(
         .map(|input| {
             Ok(Changed {
                 key: stable(&input.cache_path),
+                rekey: None,
                 hash: 0,
                 object: Object::parse(input.data)?,
                 old: Default::default(),
