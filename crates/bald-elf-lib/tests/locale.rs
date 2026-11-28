@@ -48,7 +48,7 @@ fn embedded_calls_match_bytes_in_every_environment_locale() {
         unsafe {
             std::env::set_var("LC_ALL", locale);
         }
-        bald_elf_lib::link(&args, &options).unwrap();
+        bald_elf_lib::link(args, &options).unwrap();
         let symbols = Command::new("llvm-nm").args(["--dynamic", "--defined-only"]).arg(&output).output().unwrap();
         assert!(symbols.status.success());
         assert!(!String::from_utf8_lossy(&symbols.stdout).contains("fé"), "{locale}");
