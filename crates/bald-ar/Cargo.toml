@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 bald-binary-read.workspace = true
-memchr = { workspace = true, default-features = false }
+memchr.workspace = true
 
 [lints]
 workspace = true
