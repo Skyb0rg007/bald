@@ -19,9 +19,7 @@ pub enum Format {
 /// The byte order of a section's lengths and ids: its target's.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Endian {
-    /// Least significant byte first.
     Little,
-    /// Most significant byte first.
     Big,
 }
 
@@ -35,8 +33,7 @@ impl Format {
     }
 }
 
-/// One CIE or FDE: its bytes, from its length field to its end, and its
-/// framing fields.
+/// A CIE or FDE.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Record<'a> {
     offset: usize,
@@ -59,13 +56,13 @@ impl<'a> Record<'a> {
         self.offset + self.bytes.len()
     }
 
-    /// The record's whole length, its length field included.
+    /// Includes the length field.
     #[inline]
     pub const fn total_len(self) -> usize {
         self.bytes.len()
     }
 
-    /// The record's whole bytes, its length field included.
+    /// Includes the length field.
     #[inline]
     pub const fn bytes(self) -> &'a [u8] {
         self.bytes
@@ -78,19 +75,16 @@ impl<'a> Record<'a> {
         self.id
     }
 
-    /// Whether the record is a CIE: its id is zero.
     #[inline]
     pub const fn is_cie(self) -> bool {
         self.id == 0
     }
 
-    /// Whether the record is an FDE: its id is not zero.
     #[inline]
     pub const fn is_fde(self) -> bool {
         self.id != 0
     }
 
-    /// The record's length encoding.
     #[inline]
     pub const fn format(self) -> Format {
         self.format
@@ -109,13 +103,11 @@ impl<'a> Record<'a> {
     }
 }
 
-/// What [`Records`] yields at each position.
+/// An item from [`Records`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Entry<'a> {
-    /// A CIE or FDE.
     Record(Record<'a>),
-    /// A zero length field, which ends a section's records for an unwinder.
-    /// Records may follow it, as in a linked section.
+    /// A zero length field. Unwinders stop at it, but records may follow.
     Terminator {
         /// Offset of the zero length field within the section.
         offset: usize,
@@ -136,14 +128,12 @@ impl Error {
         self.offset
     }
 
-    /// What went wrong.
     #[inline]
     pub const fn kind(&self) -> ErrorKind {
         self.kind
     }
 }
 
-/// What is wrong with a record's framing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     /// Fewer than four bytes remain for the initial length.
@@ -154,16 +144,12 @@ pub enum ErrorKind {
     ReservedInitialLength(u32),
     /// The record is too short to hold its CIE id or CIE pointer.
     RecordTooShort {
-        /// The length the record declares.
         length: u64,
-        /// The bytes its CIE id or CIE pointer needs: 4, or 8 for DWARF64.
+        /// 4, or 8 for DWARF64.
         id_size: usize,
     },
     /// The record runs past the end of the section.
-    RecordOverrun {
-        /// The length the record declares.
-        length: u64,
-    },
+    RecordOverrun { length: u64 },
 }
 
 impl fmt::Display for Error {

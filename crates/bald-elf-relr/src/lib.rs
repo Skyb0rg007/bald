@@ -10,14 +10,13 @@ fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
 /// ELFCLASS32 image, eight in an ELFCLASS64 one.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WordSize {
-    /// Four-byte entries, for ELFCLASS32.
+    /// ELFCLASS32.
     Four,
-    /// Eight-byte entries, for ELFCLASS64.
+    /// ELFCLASS64.
     Eight,
 }
 
 impl WordSize {
-    /// The size in bytes: 4 or 8.
     #[inline]
     pub const fn bytes(self) -> u64 {
         match self {

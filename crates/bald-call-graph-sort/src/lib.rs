@@ -13,12 +13,11 @@ pub struct Edge {
     pub from: NodeId,
     /// The callee.
     pub to: NodeId,
-    /// How many times the call was measured; zero-weight edges are ignored.
+    /// For example a sample count. Zero-weight edges are ignored.
     pub weight: u64,
 }
 
 impl Edge {
-    /// A call from `from` to `to`, measured `weight` times.
     #[inline]
     pub const fn new(from: NodeId, to: NodeId, weight: u64) -> Self {
         Self { from, to, weight }

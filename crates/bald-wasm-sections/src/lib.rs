@@ -19,14 +19,12 @@ impl Error {
         self.offset
     }
 
-    /// What went wrong.
     #[inline]
     pub const fn kind(&self) -> ErrorKind {
         self.kind
     }
 }
 
-/// What is wrong with a module's framing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum ErrorKind {
@@ -74,7 +72,6 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// A result whose error is a framing [`Error`].
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// A failure inside one decoding step. It is one byte, keeping the per-body
@@ -187,7 +184,6 @@ fn finish(reader: &Reader<'_>) -> Step<()> {
     if reader.done() { Ok(()) } else { Err(Fault::TrailingBytes) }
 }
 
-/// A custom section's name and payload.
 #[derive(Clone, Copy, Debug)]
 pub struct Custom<'a> {
     name: &'a str,
@@ -195,7 +191,6 @@ pub struct Custom<'a> {
 }
 
 impl<'a> Custom<'a> {
-    /// The section's name.
     #[inline]
     pub const fn name(&self) -> &'a str {
         self.name
@@ -208,7 +203,7 @@ impl<'a> Custom<'a> {
     }
 }
 
-/// One section: its id and its bounded, otherwise undecoded payload.
+/// A section, its payload undecoded.
 #[derive(Clone, Copy, Debug)]
 pub struct Section<'a> {
     id: u8,
@@ -232,7 +227,7 @@ impl<'a> Section<'a> {
         self.offset
     }
 
-    /// The whole payload, including its count or custom name.
+    /// Includes the count or custom name.
     #[inline]
     pub const fn data(&self) -> &'a [u8] {
         self.data
@@ -244,7 +239,7 @@ impl<'a> Section<'a> {
         self.count
     }
 
-    /// For a custom section, its name and the payload after it.
+    /// The name and the rest of the payload, for a custom section.
     #[inline]
     pub const fn custom(&self) -> Option<Custom<'a>> {
         self.custom
@@ -263,7 +258,7 @@ pub struct Sections<'a> {
 }
 
 impl<'a> Sections<'a> {
-    /// The sections of the module `bytes`, after checking its header.
+    /// Checks the module header.
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
         let mut reader = Reader::new(bytes);
         let header = take(&mut reader, 8).map_err(|_| header_error(bytes))?;

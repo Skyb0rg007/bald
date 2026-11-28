@@ -9,9 +9,7 @@ pub struct Demangler {
     state: bald_msvc_reader::State,
 }
 impl Demangler {
-    /// A demangler that has allocated nothing yet. Each call clears and reuses
-    /// its scratch buffers, which keep the capacity the largest name so far
-    /// needed, so reusing one across names avoids reallocating.
+    /// Allocates nothing. Reuse one across names to keep its buffers.
     pub fn new() -> Self {
         Self::default()
     }
