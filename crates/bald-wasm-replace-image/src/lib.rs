@@ -31,19 +31,6 @@ fn constant(bytes: &[u8], at: &mut usize) -> Option<u64> {
     Some(value & 0xffff_ffff)
 }
 
-/// A relocated field's value: a 4-byte word, or a padded 5-byte LEB,
-/// sign-extended from 35 bits when `signed`.
-pub fn decode_field(field: &[u8], width: usize, signed: bool) -> Option<i64> {
-    match width {
-        4 => Some(i64::from(u32::from_le_bytes(field.try_into().ok()?))),
-        5 => {
-            let value = bald_wasm_room::uleb(field, &mut 0)?;
-            Some(if signed && value & (1 << 34) != 0 { (value as i64) - (1 << 35) } else { value as i64 })
-        }
-        _ => None,
-    }
-}
-
 /// Data a patch replaces, by (address, size): the room a successor that
 /// keeps one of those addresses may fill.
 #[derive(Default)]

@@ -13,7 +13,6 @@ bald-layout-user-placement.workspace = true
 bald-layout-insert-contract.workspace = true
 bald-script-sections.workspace = true
 bald-got-types.workspace = true
-bald-address-domains.workspace = true
 bald-output-section-bits.workspace = true
 bald-layout-script-types.workspace = true
 bald-layout-segments.workspace = true

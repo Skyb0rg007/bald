@@ -11,9 +11,6 @@ bald-relink-state-map.workspace = true
 bald-relink-reuse.workspace = true
 [dev-dependencies]
 bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
-bald-env = { path = "../bald-env" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-storage = { path = "../bald-input-storage" }
 tempfile.workspace = true
 [lints]
 workspace = true

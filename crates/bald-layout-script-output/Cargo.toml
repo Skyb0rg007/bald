@@ -13,7 +13,6 @@ bald-layout-script-empty.workspace = true
 bald-layout-placement.workspace = true
 bald-arithmetic.workspace = true
 bald-address-domains.workspace = true
-bald-output-section-bits.workspace = true
 bald-script-symbol-types.workspace = true
 bald-elf-abi.workspace = true
 anyhow.workspace = true

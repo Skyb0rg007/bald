@@ -788,7 +788,6 @@ dependencies = [
  "bald-args-gnu-defaults",
  "bald-args-macho",
  "bald-args-pe",
- "bald-args-spelling",
  "bald-args-targets",
  "bald-balanced-order-types",
  "bald-call-graph-types",
@@ -1216,7 +1215,6 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-codeview-types",
- "bald-pdb-model",
 ]
 
 [[package]]
@@ -1972,7 +1970,6 @@ dependencies = [
  "bald-elf-map",
  "bald-elf-types",
  "bald-error",
- "bald-error-core",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-dyn-common",
@@ -2369,9 +2366,6 @@ name = "bald-elf-incr-cet-state"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
- "bald-env",
- "bald-input-cache-state",
- "bald-input-storage",
  "bald-relink-reuse",
  "bald-relink-state-map",
  "bald-test-support-reuse-session",
@@ -2520,7 +2514,6 @@ dependencies = [
  "bald-args",
  "bald-args-diagnostics",
  "bald-args-elf",
- "bald-args-spelling",
  "bald-args-targets",
  "bald-arm-attributes",
  "bald-binary-read",
@@ -5812,7 +5805,6 @@ name = "bald-layout-assign-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-address-domains",
  "bald-arithmetic",
  "bald-bumpalloc",
  "bald-elf-abi",
@@ -6350,7 +6342,6 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-segments",
- "bald-output-section-bits",
  "bald-relink-reuse",
  "bald-script-sections",
  "bald-test-support-output-section",
@@ -7147,7 +7138,6 @@ name = "bald-layout-orphan-diagnostics"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-address-domains",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-elf-types",
@@ -7318,14 +7308,12 @@ dependencies = [
 name = "bald-layout-script-early"
 version = "1.0.0"
 dependencies = [
- "bald-address-domains",
  "bald-elf-types",
  "bald-error",
  "bald-error-core",
  "bald-layout-merge-types",
  "bald-layout-script-empty",
  "bald-layout-script-state",
- "bald-output-section-bits",
  "bald-script-early",
  "bald-script-expr",
  "bald-script-operators",
@@ -7350,7 +7338,6 @@ dependencies = [
 name = "bald-layout-script-flags"
 version = "1.0.0"
 dependencies = [
- "bald-address-domains",
  "bald-elf-types",
  "bald-gnu-section-policy",
  "bald-input-origin",
@@ -7495,7 +7482,6 @@ dependencies = [
  "bald-layout-script-empty",
  "bald-layout-script-state",
  "bald-layout-script-types",
- "bald-output-section-bits",
  "bald-script-decls",
  "bald-script-env",
  "bald-script-env-methods",
@@ -7715,7 +7701,6 @@ dependencies = [
  "bald-layout-script-loadaddr",
  "bald-layout-script-phdr-members",
  "bald-layout-script-types",
- "bald-output-section-bits",
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-decls",
@@ -11143,7 +11128,6 @@ name = "bald-output-apply-merge"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-address-domains",
  "bald-binary-read",
  "bald-elf-abi",
  "bald-elf-types",
@@ -11174,7 +11158,6 @@ dependencies = [
  "bald-input-types",
  "bald-output-apply-routing",
  "bald-output-apply-types",
- "bald-output-apply-util",
  "bald-output-debug-relocs",
  "bald-reloc",
  "bald-reloc-scan",
@@ -11308,7 +11291,6 @@ dependencies = [
  "bald-input-types",
  "bald-output-apply-routing",
  "bald-output-apply-types",
- "bald-output-apply-util",
  "bald-output-debug-relocs",
  "bald-reloc",
  "bald-reloc-scan",
@@ -12828,7 +12810,6 @@ dependencies = [
  "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
- "bald-pdb-model",
  "bald-pdb-msf",
  "rustc-hash",
 ]
@@ -13305,7 +13286,6 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-output-retain",
- "bald-output-side",
  "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",
  "bald-pe-incr",
@@ -14592,9 +14572,6 @@ dependencies = [
  "bald-binary-read",
  "bald-coff",
  "bald-coff-types",
- "bald-env",
- "bald-input-cache-state",
- "bald-input-storage",
  "bald-pe-weak",
  "bald-relink-frontier",
  "bald-relink-reuse",
@@ -14653,9 +14630,6 @@ dependencies = [
  "bald-binary-read",
  "bald-cache-codec",
  "bald-coff",
- "bald-env",
- "bald-input-cache-state",
- "bald-input-storage",
  "bald-pe-incr-refs",
  "bald-pe-incr-state",
  "bald-relink-frontier",
@@ -15605,7 +15579,6 @@ name = "bald-plt-unwind"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-address-domains",
  "bald-binary-read",
  "bald-eh-frame-policy",
  "bald-elf-ppc64",
@@ -15813,9 +15786,6 @@ name = "bald-relink-frontier"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
- "bald-env",
- "bald-input-cache-state",
- "bald-input-storage",
  "bald-relink-reuse",
  "bald-test-support-reuse-session",
  "tempfile",

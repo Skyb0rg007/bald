@@ -14,7 +14,6 @@ bald-layout-script-empty.workspace = true
 bald-script-empty-policy.workspace = true
 bald-script-type-choices.workspace = true
 bald-address-domains.workspace = true
-bald-output-section-bits.workspace = true
 bald-script-symbol-types.workspace = true
 bald-script-decls.workspace = true
 bald-script-early.workspace = true

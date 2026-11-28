@@ -17,7 +17,6 @@ bald-elf-target-defaults.workspace = true
 bald-layout-bin-names.workspace = true
 bald-elf-rpath.workspace = true
 bald-ppc64-calls.workspace = true
-bald-args-spelling.workspace = true
 bald-args-diagnostics.workspace = true
 bald-script-targets.workspace = true
 bald-script-early.workspace = true

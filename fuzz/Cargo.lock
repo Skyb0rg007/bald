@@ -656,7 +656,6 @@ dependencies = [
  "bald-args-gnu-defaults",
  "bald-args-macho",
  "bald-args-pe",
- "bald-args-spelling",
  "bald-args-targets",
  "bald-balanced-order-types",
  "bald-call-graph-types",
@@ -3226,7 +3225,6 @@ dependencies = [
  "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
- "bald-pdb-model",
  "bald-pdb-msf",
  "rustc-hash",
 ]

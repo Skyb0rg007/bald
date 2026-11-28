@@ -8,7 +8,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-error-core.workspace = true
 bald-script-name.workspace = true
 bald-elf-map.workspace = true
 bald-elf-cross-reference.workspace = true

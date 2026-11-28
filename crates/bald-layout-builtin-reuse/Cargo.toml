@@ -10,7 +10,6 @@ rust-version.workspace = true
 bald-layout-insert-contract.workspace = true
 bald-script-sections.workspace = true
 bald-address-domains.workspace = true
-bald-output-section-bits.workspace = true
 bald-args-diagnostics.workspace = true
 bald-args-elf.workspace = true
 bald-arithmetic.workspace = true
