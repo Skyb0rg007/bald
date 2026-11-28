@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-error.workspace = true
 bald-pdb-uses.workspace = true
 bald-pdb-incremental-linker.workspace = true

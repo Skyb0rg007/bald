@@ -1,4 +1,5 @@
-use bald_test_support_macho::image::{le32, read_at_vmaddr};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::read_at_vmaddr;
 use bald_test_support_macho::lld_pairs::LldPairs;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, ld64, sym_addr};
 use std::process::Command;
@@ -47,18 +48,18 @@ fn store_hints_preserve_an_address_that_is_also_the_stored_value() {
             let at = sym_addr(path, &format!("_store_{name}"));
             let instructions = read_at_vmaddr(image, at, 12).unwrap();
             assert_eq!(
-                le32(&instructions, 4) & 0xffc0_0000,
+                Le::get_at::<u32>(&instructions, 4) & 0xffc0_0000,
                 0x9100_0000,
                 "{name}: removed the ADD defining the stored value"
             );
-            assert_eq!((le32(&instructions, 8) >> 10) & 0xfff, 0, "{name}: changed the store offset");
+            assert_eq!((Le::get_at::<u32>(&instructions, 8) >> 10) & 0xfff, 0, "{name}: changed the store offset");
         }
     }
     // D8/Q8 are different registers from X8, so those safe folds must survive.
     for name in ["d", "q", "aligned"] {
         let at = sym_addr(&image, &format!("_store_{name}"));
         let instructions = read_at_vmaddr(&bytes, at, 12).unwrap();
-        assert_eq!(le32(&instructions, 4), 0xd503_201f);
+        assert_eq!(Le::get_at::<u32>(&instructions, 4), 0xd503_201f);
     }
 }
 
@@ -106,7 +107,7 @@ fn a_large_section_reaches_thunks_in_both_directions() {
     );
     for (reference, flags) in [(true, &[][..]), (false, &["-no_deduplicate"]), (false, &[])] {
         let (image, _) = t.link_ok("arm64", reference, &[&obj], &[&["-dylib"], flags].concat());
-        let word = |address| le32(&read_at_vmaddr(&image.data, address, 4).unwrap(), 0);
+        let word = |address| Le::get_at::<u32>(&read_at_vmaddr(&image.data, address, 4).unwrap(), 0);
         for (caller, callee) in [("_near", "_far"), ("_far", "_near")] {
             let what = format!("{caller} reference={reference} {flags:?}");
             let (at, target) = (image.value(caller), image.value(callee));

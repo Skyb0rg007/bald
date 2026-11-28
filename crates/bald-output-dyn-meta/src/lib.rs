@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Sym;
 use bald_elf_abi::{Verdaux, Verdef, Vernaux, Verneed};
 use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape, elf_hash, gnu_hash_cstr};
@@ -44,8 +44,8 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             .and_then(|size| dynsyms.len().checked_mul(4).and_then(|n| size.checked_add(n)))
             .context("ELF hash-table size overflows usize")?;
         let h0 = section_start(out, layout.outsecs, hash_sec, required, ".hash")?;
-        write32(out, h0, nbucket);
-        write32(out, h0 + 4, nsym);
+        Le::put_at::<u32>(out, h0, nbucket);
+        Le::put_at::<u32>(out, h0 + 4, nsym);
         let buckets = h0 + 8;
         let chains = buckets + nbucket_usize * 4;
         for (i, sym) in dynsyms.iter().enumerate().skip(1) {
@@ -62,7 +62,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             let head = bucket.read_le();
             let symbol = u32::try_from(i).map_err(|e| int_context(e, "ELF dynamic-symbol index exceeds u32"))?;
             bucket.write_le(symbol);
-            write32(out, chains + i * 4, head);
+            Le::put_at::<u32>(out, chains + i * 4, head);
         }
         // Widen the table in place to s390x's eight-byte words, last word
         // first so no word is read after being overwritten.
@@ -101,10 +101,10 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         let required = usize::try_from(shape.table_size(nexp, word as u64))
             .map_err(|e| int_context(e, "GNU hash-table size overflows usize"))?;
         let g0 = section_start(out, layout.outsecs, gh_sec, required, ".gnu.hash")?;
-        write32(out, g0, shape.nbucket);
-        write32(out, g0 + 4, symoffset);
-        write32(out, g0 + 8, shape.mask_words);
-        write32(out, g0 + 12, GNU_HASH_SHIFT2);
+        Le::put_at::<u32>(out, g0, shape.nbucket);
+        Le::put_at::<u32>(out, g0 + 4, symoffset);
+        Le::put_at::<u32>(out, g0 + 8, shape.mask_words);
+        Le::put_at::<u32>(out, g0 + 12, GNU_HASH_SHIFT2);
         let bloom_off = g0 + 16;
         // Bloom WORDs: eight bytes at 64 bits, four at 32, which is the
         // width the loader reads.
@@ -145,13 +145,13 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
                 }
                 let symbol = u32::try_from(symoffset_usize + k)
                     .map_err(|e| int_context(e, "ELF dynamic-symbol index exceeds u32"))?;
-                write32(out, bucket_off + 4 * bucket as usize, symbol);
+                Le::put_at::<u32>(out, bucket_off + 4 * bucket as usize, symbol);
             }
             previous_bucket = Some(bucket);
             let word_index = (h / bits) as usize & (mask_words - 1);
             bloom[word_index] |= 1u64 << (h % bits);
             bloom[word_index] |= 1u64 << ((h >> GNU_HASH_SHIFT2) % bits);
-            write32(out, chain_off + k * 4, h & !1);
+            Le::put_at::<u32>(out, chain_off + k * 4, h & !1);
         }
         if nexp_usize != 0 {
             out[chain_off + (nexp_usize - 1) * 4] |= 1;

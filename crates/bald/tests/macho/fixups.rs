@@ -1,6 +1,7 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_macho::image::{
-    LC_DYLD_CHAINED_FIXUPS, MachoSection, le32, le64, load_commands, macho_sections, read_at_vmaddr, section, segments,
+    LC_DYLD_CHAINED_FIXUPS, MachoSection, load_commands, macho_sections, read_at_vmaddr, section, segments,
     symbol_table,
 };
 use bald_test_support_macho::macho::{
@@ -64,7 +65,7 @@ fn arm64_simd_pageoff12_immediate_is_scaled() {
     let mut adrp: [u64; 32] = [0; 32];
     let mut have: [bool; 32] = [false; 32];
     for i in (0..text.size as usize).step_by(4) {
-        let insn = le32(&d, text.file_offset as usize + i);
+        let insn = Le::get_at::<u32>(&d, text.file_offset as usize + i);
         let pc = text.address + i as u64;
         if insn & 0x9f00_0000 == 0x9000_0000 {
             let immlo = ((insn >> 29) & 3) as i64;
@@ -92,7 +93,7 @@ fn arm64_simd_pageoff12_immediate_is_scaled() {
                      section (imm12 = {imm12:#x}; _k is at {k:#x})"
                 )
             });
-            let lanes: Vec<i32> = (0..4).map(|i| le32(&bytes, i * 4) as i32).collect();
+            let lanes: Vec<i32> = (0..4).map(|i| Le::get_at::<u32>(&bytes, i * 4) as i32).collect();
             assert_eq!(
                 lanes,
                 vec![3, 5, 7, 11],
@@ -140,7 +141,7 @@ fn subtractor_pairs_apply_the_stored_addend() {
     let diff = section(&d, "__mydiff").expect("no __mydiff section in the output");
     let fo = diff.file_offset as usize;
     assert!(fo != 0, "no __mydiff section in the output");
-    let stored = le64(&d, fo + 16) as i64;
+    let stored = Le::get_at::<u64>(&d, fo + 16) as i64;
     let field_addr = diff.address + 16;
     let got = (field_addr as i64 + stored) as u64;
     assert_eq!(
@@ -189,10 +190,10 @@ fn subtractor_pairs_with_section_based_ends() {
         let data = section(&d, "__data").expect("no __data");
         let at = data.file_offset as usize + (from - 12 - data.address) as usize;
         let got = [
-            le64(&d, at) as i64,
-            i64::from(le32(&d, at + 8) as i32),
-            le64(&d, at + 12) as i64,
-            i64::from(le32(&d, at + 20) as i32),
+            Le::get_at::<u64>(&d, at) as i64,
+            i64::from(Le::get_at::<u32>(&d, at + 8) as i32),
+            Le::get_at::<u64>(&d, at + 12) as i64,
+            i64::from(Le::get_at::<u32>(&d, at + 20) as i32),
         ];
         let lfrom = (from - 12) as i64;
         let want = [to as i64 - lfrom, to as i64 - lfrom, to as i64 - from as i64, to as i64 - from as i64];
@@ -239,8 +240,9 @@ fn same_named_locals_get_their_own_slots() {
     let symbols = symbol_table(&d);
     for (slots, name) in [("__got", "_x"), ("__thread_ptrs", "_counter")] {
         let section = section(&d, slots).unwrap_or_else(|| panic!("no {slots}"));
-        let held: Vec<u64> =
-            (0..section.size as usize / 8).map(|index| le64(&d, section.file_offset as usize + index * 8)).collect();
+        let held: Vec<u64> = (0..section.size as usize / 8)
+            .map(|index| Le::get_at::<u64>(&d, section.file_offset as usize + index * 8))
+            .collect();
         let mut defined: Vec<u64> =
             (symbols.iter()).filter(|symbol| symbol.name == name).map(|symbol| symbol.n_value).collect();
         defined.sort_unstable();
@@ -276,7 +278,7 @@ fn absolute_symbols_resolve_and_export() {
     let p = sym_addr(&dylib, "_p");
     let data = section(&d, "__data").expect("no __data");
     let at = data.file_offset as usize + (p - data.address) as usize;
-    assert_eq!(le64(&d, at), 0x1234, "a pointer to _abs does not hold its value");
+    assert_eq!(Le::get_at::<u64>(&d, at), 0x1234, "a pointer to _abs does not hold its value");
     let rebases = objdump(&["--macho", "--rebase"], &dylib);
     assert!(
         rebases.contains(&format!("{:#010x}", p + 8)) && !rebases.contains(&format!("{p:#010x}")),
@@ -410,7 +412,7 @@ fn got_slot_for_a_local_symbol_is_filled() {
     for got in macho_sections(&d).1.iter().filter(|s| s.name.starts_with("__got")) {
         let fo = got.file_offset as usize;
         for i in 0..got.size as usize / 8 {
-            assert_ne!(le64(&d, fo + i * 8), 0, "__got slot {i} left at zero");
+            assert_ne!(Le::get_at::<u64>(&d, fo + i * 8), 0, "__got slot {i} left at zero");
             checked += 1;
         }
     }
@@ -451,8 +453,9 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
     let segs = segments(&d);
     let sects: Vec<&MachoSection> = segs.iter().flat_map(|s| &s.sections).collect();
     let chained = load_commands(&d).into_iter().rfind(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS);
-    let (cf_off, cf_size) =
-        chained.map_or((0, 0), |c| (le32(&d, c.offset + 8) as usize, le32(&d, c.offset + 12) as usize));
+    let (cf_off, cf_size) = chained.map_or((0, 0), |c| {
+        (Le::get_at::<u32>(&d, c.offset + 8) as usize, Le::get_at::<u32>(&d, c.offset + 12) as usize)
+    });
     assert!(cf_size > 0, "no LC_DYLD_CHAINED_FIXUPS; the test is not exercising anything");
     let image_end = segs.iter().map(|s| s.vmaddr + s.vmsize).max().unwrap();
     let base = segs.iter().map(|s| s.vmaddr).filter(|&a| a != 0).min().unwrap_or(0);
@@ -460,12 +463,12 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
 
     let b = &d[cf_off..cf_off + cf_size];
     let le16 = |o: usize| u16::from_le_bytes(b[o..o + 2].try_into().unwrap());
-    let starts_off = le32(b, 4) as usize;
-    let seg_count = le32(b, starts_off) as usize;
+    let starts_off = Le::get_at::<u32>(b, 4) as usize;
+    let seg_count = Le::get_at::<u32>(b, starts_off) as usize;
     assert!(seg_count <= segs.len(), "fixup table names {seg_count} segments but the image has only {}", segs.len());
     let mut sites = 0;
     for (i, seg) in segs.iter().take(seg_count).enumerate() {
-        let so = le32(b, starts_off + 4 + i * 4) as usize;
+        let so = Le::get_at::<u32>(b, starts_off + 4 + i * 4) as usize;
         if so == 0 {
             continue;
         }
@@ -473,7 +476,7 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
         let page_size = le16(p + 4) as u64;
         let pointer_format = le16(p + 6);
         assert!(matches!(pointer_format, 2 | 6), "unsupported chained pointer format {pointer_format}");
-        let seg_off = le64(b, p + 8);
+        let seg_off = Le::get_at::<u64>(b, p + 8);
         let page_count = le16(p + 20) as usize;
         for pg in 0..page_count {
             let start = le16(p + 22 + pg * 2);
@@ -487,7 +490,7 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
             for _ in 0..100_000 {
                 let file_at = (seg.fileoff + (cur - seg_off)) as usize;
                 assert!(file_at + 8 <= d.len(), "chain entry at {cur:#x} is past EOF");
-                let raw = le64(&d, file_at);
+                let raw = Le::get_at::<u64>(&d, file_at);
                 sites += 1;
                 let site = seg.vmaddr + (cur - seg_off);
                 assert!(in_sec(site), "fixup site {site:#x} is in no section — nothing there needs fixing");
@@ -900,14 +903,14 @@ fn aliases_inherit_definition_attributes() {
                 }
                 let image = std::fs::read(&out).unwrap();
                 assert_eq!(
-                    le32(&image, 24) & 0x8000 != 0,
+                    Le::get_at::<u32>(&image, 24) & 0x8000 != 0,
                     weak && !hidden,
                     "MH_WEAK_DEFINES must include the alias-only export"
                 );
                 let table = symbol_table(&image);
                 let command = load_commands(&image).into_iter().find(|c| c.cmd == 0xb).unwrap();
-                let locals = le32(&image, command.offset + 12) as usize;
-                let definitions = le32(&image, command.offset + 20) as usize;
+                let locals = Le::get_at::<u32>(&image, command.offset + 12) as usize;
+                let definitions = Le::get_at::<u32>(&image, command.offset + 20) as usize;
                 assert!(table[..locals].iter().all(|symbol| symbol.n_type & 1 == 0));
                 assert!(table[locals..locals + definitions].iter().all(|symbol| symbol.n_type & 1 != 0));
                 let reference = t.path("reference.dylib");
@@ -960,7 +963,7 @@ fn weak_alias_references_use_weak_binding() {
             options.push(mode);
             let out = t.link_to_ok("weak-alias.dylib", &[&definition, &user], &options);
             let image = std::fs::read(&out).unwrap();
-            assert_ne!(le32(&image, 24) & 0x10000, 0, "MH_BINDS_TO_WEAK must include aliases");
+            assert_ne!(Le::get_at::<u32>(&image, 24) & 0x10000, 0, "MH_BINDS_TO_WEAK must include aliases");
             let table = objdump(&["--macho", "--indirect-symbols"], &out);
             assert!(table.lines().any(|line| line.trim_end().ends_with(" _chain")), "{table}");
             if mode == "-no_fixup_chains" {
@@ -1010,7 +1013,7 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
          .subsections_via_symbols\n",
     );
     let original = std::fs::read(&object).unwrap();
-    assert_eq!(le32(&original, 8) & 0x00ff_ffff, 2, "arm64e input required");
+    assert_eq!(Le::get_at::<u32>(&original, 8) & 0x00ff_ffff, 2, "arm64e input required");
     let data = section(&original, "__data").unwrap();
     assert_eq!(data.nreloc, 3);
     for key in 0u64..4 {
@@ -1020,8 +1023,8 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
                 let mut input = original.clone();
                 for index in 0..3 {
                     let relocation = data.reloff as usize + index * 8;
-                    let at = le32(&input, relocation) as usize;
-                    let info = le32(&input, relocation + 4);
+                    let at = Le::get_at::<u32>(&input, relocation) as usize;
+                    let info = Le::get_at::<u32>(&input, relocation + 4);
                     assert_eq!(info >> 28, 0);
                     input[relocation + 4..relocation + 8]
                         .copy_from_slice(&((info & 0x0fff_ffff) | (11 << 28)).to_le_bytes());
@@ -1046,26 +1049,26 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
                     ],
                 );
                 let image = std::fs::read(path).unwrap();
-                assert_ne!(le32(&image, 24) & 0x10000, 0, "MH_BINDS_TO_WEAK");
+                assert_ne!(Le::get_at::<u32>(&image, 24) & 0x10000, 0, "MH_BINDS_TO_WEAK");
                 let symbols = symbol_table(&image);
                 let address = |name: &str| symbols.iter().find(|symbol| symbol.name == name).unwrap().n_value;
                 let command =
                     load_commands(&image).into_iter().find(|command| command.cmd == LC_DYLD_CHAINED_FIXUPS).unwrap();
-                let blob_at = le32(&image, command.offset + 8) as usize;
-                let blob = &image[blob_at..blob_at + le32(&image, command.offset + 12) as usize];
-                let record_size = match le32(blob, 20) {
+                let blob_at = Le::get_at::<u32>(&image, command.offset + 8) as usize;
+                let blob = &image[blob_at..blob_at + Le::get_at::<u32>(&image, command.offset + 12) as usize];
+                let record_size = match Le::get_at::<u32>(blob, 20) {
                     1 => 4,
                     2 => 8,
                     3 => 16,
                     value => panic!("import format {value}"),
                 };
-                let imports_at = le32(blob, 8) as usize;
-                let names_at = le32(blob, 12) as usize;
+                let imports_at = Le::get_at::<u32>(blob, 8) as usize;
+                let names_at = Le::get_at::<u32>(blob, 12) as usize;
                 for (name, bind, ordinal) in
                     [("_weakptr", true, -3i64), ("_strongptr", false, 0), ("_importptr", true, -2)]
                 {
                     let bytes = read_at_vmaddr(&image, address(name), 8).unwrap();
-                    let word = le64(&bytes, 0);
+                    let word = Le::get_at::<u64>(&bytes, 0);
                     assert_ne!(word >> 63, 0, "{name}: auth bit");
                     assert_eq!(word >> 62 & 1, u64::from(bind), "{name}: bind bit");
                     assert_eq!(word & (0x7ffff << 32), scheme, "{name}: signing scheme");
@@ -1073,16 +1076,20 @@ fn authenticated_weak_pointers_coalesce_and_keep_their_signing_scheme() {
                         let record = imports_at + (word as u32 & 0x00ff_ffff) as usize * record_size;
                         let (library, name_at, record_addend) = if record_size == 16 {
                             (
-                                i64::from(le64(blob, record) as u16 as i16),
-                                (le64(blob, record) >> 32) as usize,
-                                le64(blob, record + 8) as i64,
+                                i64::from(Le::get_at::<u64>(blob, record) as u16 as i16),
+                                (Le::get_at::<u64>(blob, record) >> 32) as usize,
+                                Le::get_at::<u64>(blob, record + 8) as i64,
                             )
                         } else {
-                            let packed = le32(blob, record);
+                            let packed = Le::get_at::<u32>(blob, record);
                             (
                                 i64::from(packed as u8 as i8),
                                 (packed >> 9) as usize,
-                                if record_size == 8 { i64::from(le32(blob, record + 4) as i32) } else { 0 },
+                                if record_size == 8 {
+                                    i64::from(Le::get_at::<u32>(blob, record + 4) as i32)
+                                } else {
+                                    0
+                                },
                             )
                         };
                         assert_eq!(library, ordinal, "{name}: lookup policy");
@@ -1141,7 +1148,7 @@ fn empty_dylib_export_commands_do_not_leak_symbol_table_definitions() {
             let fields = command.offset + if chains { 8 } else { 40 };
             for size in [0u32, 2] {
                 let mut bytes = original.clone();
-                let trie_at = le32(&bytes, fields) as usize;
+                let trie_at = Le::get_at::<u32>(&bytes, fields) as usize;
                 bytes[fields + 4..fields + 8].copy_from_slice(&size.to_le_bytes());
                 if size != 0 {
                     bytes[trie_at..trie_at + 2].fill(0);
@@ -1222,7 +1229,11 @@ fn classic_weak_locations_rebase_their_default_definitions() {
                     );
                     let initial = read_at_vmaddr(&bytes, address, 8).unwrap();
                     let addend: i64 = fields[4].parse().unwrap();
-                    assert_eq!(le64(&initial, 0), sym_addr(image, fields[5]).wrapping_add_signed(addend), "{line}");
+                    assert_eq!(
+                        Le::get_at::<u64>(&initial, 0),
+                        sym_addr(image, fields[5]).wrapping_add_signed(addend),
+                        "{line}"
+                    );
                     count += 1;
                 }
                 assert!(count >= 4, "fixture must cover GOT, function and data pointers: {weak}");
@@ -1262,13 +1273,13 @@ fn x86_64_got_load_of_absolute_symbol_is_not_relaxed() {
         let text = section(&d, "__text").expect("no __text");
         let at = text.file_offset as usize + (get - text.address) as usize;
         assert_eq!(&d[at..at + 2], &[0x48, 0x8b], "GOT load relaxed to a slide-relative leaq:\n{}", objdump_d(&image));
-        let slot = get + 7 + u64::from(le32(&d, at + 3));
+        let slot = get + 7 + u64::from(Le::get_at::<u32>(&d, at + 3));
         let got = macho_sections(&d)
             .1
             .into_iter()
             .find(|s| s.address <= slot && slot < s.address + s.size)
             .expect("no GOT slot");
-        let value = le64(&d, got.file_offset as usize + (slot - got.address) as usize);
+        let value = Le::get_at::<u64>(&d, got.file_offset as usize + (slot - got.address) as usize);
         assert_eq!(value, 0x321, "absolute GOT slot must hold the raw value:\n{}", objdump_d(&image));
     }
 }

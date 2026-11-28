@@ -1,10 +1,12 @@
 //! Compiler PDB dependencies (LF_TYPESERVER2). Type and item indices in these
 //! files are independent; unlike embedded .debug$T they cannot share a map.
+
 use crate::{
-    msf, put16, put32,
+    msf,
     types::{FIRST, Record, Reference, Space, cstring_end, parse_record, records, u16_at, u32_at},
 };
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -150,23 +152,23 @@ impl Server {
                     let start = offset as usize;
                     let end = cstring_end(strings, start)?;
                     let mut rec = vec![0; 8];
-                    put16(&mut rec, 2, 0x1605);
+                    Le::put_at::<u16>(&mut rec, 2, 0x1605);
                     rec.extend_from_slice(&strings[start..end]);
                     for n in (1..=(4 - rec.len() % 4) % 4).rev() {
                         rec.push(0xf0 + n as u8);
                     }
                     let length = u16::try_from(rec.len() - 2)
                         .map_err(|error| int_context(error, "type-server source path is too long"))?;
-                    put16(&mut rec, 0, length);
+                    Le::put_at::<u16>(&mut rec, 0, length);
                     let id = FIRST.checked_add(u32::try_from(ids.len())?).context("type-server ID overflow")?;
                     ids.push(rec);
                     strings_to_ids.insert(offset, id);
                     id
                 };
                 ids[i].truncate(16);
-                put16(&mut ids[i], 0, 14);
-                put16(&mut ids[i], 2, 0x1606);
-                put32(&mut ids[i], 8, id);
+                Le::put_at::<u16>(&mut ids[i], 0, 14);
+                Le::put_at::<u16>(&mut ids[i], 2, 0x1606);
+                Le::put_at::<u32>(&mut ids[i], 8, id);
             }
         }
         Ok(Self { guid, age, types, ids })

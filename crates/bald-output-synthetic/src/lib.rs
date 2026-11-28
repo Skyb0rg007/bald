@@ -1,6 +1,6 @@
 use bald_aarch64_errata_types::PatchKind;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
 use bald_elf_arch_dynamic::r_irelative;
 use bald_elf_byteorder::swap_records;
@@ -321,17 +321,17 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
             // loading the resolver-filled .igot slot (`lw` on RV32).
             let v = slot_addr as i64 - stub_addr as i64;
-            write32(out, stub, 0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12);
+            Le::put_at::<u32>(out, stub, 0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12);
             let load = if layout.arch.is_32bit() { 0x000e_2e03 } else { 0x000e_3e03 };
-            write32(out, stub + 4, load | ((v as u32 & 0xfff) << 20));
-            write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
-            write32(out, stub + 12, 0x0000_0013); // nop
+            Le::put_at::<u32>(out, stub + 4, load | ((v as u32 & 0xfff) << 20));
+            Le::put_at::<u32>(out, stub + 8, 0x000e_0367); // jalr t1, t3
+            Le::put_at::<u32>(out, stub + 12, 0x0000_0013); // nop
         } else if layout.arch.is_loongarch() {
             // The PLT entry's shape, loading the resolver-filled .igot slot.
             for (k, word) in
                 bald_elf_loongarch::plt_entry(slot_addr, stub_addr, layout.arch.is_32bit()).iter().enumerate()
             {
-                write32(out, stub + k * 4, *word);
+                Le::put_at::<u32>(out, stub + k * 4, *word);
             }
         } else if layout.arch.is_aarch64() {
             // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
@@ -356,7 +356,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 [adrp, ldr, add, br, 0, 0]
             };
             for (k, word) in words.into_iter().take((stride / 4) as usize).enumerate() {
-                write32(out, stub + k * 4, word);
+                Le::put_at::<u32>(out, stub + k * 4, word);
             }
         } else if layout.arch == Arch::S390x {
             // mold's PLT-GOT entry: larl %r1, slot; lg %r1, 0(%r1); br %r1.
@@ -384,9 +384,9 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             // mold's form: the stub is an IFUNC's canonical address, so it
             // starts with an ARM instruction, and Thumb callers `blx` it.
             // Code is little-endian in a BE8 image too; the literal is data.
-            write32(out, stub, 0xe59f_c004); // ldr ip, [pc, #4]
-            write32(out, stub + 4, 0xe08c_c00f); // add ip, ip, pc
-            write32(out, stub + 8, 0xe59c_f000); // ldr pc, [ip]
+            Le::put_at::<u32>(out, stub, 0xe59f_c004); // ldr ip, [pc, #4]
+            Le::put_at::<u32>(out, stub + 4, 0xe08c_c00f); // add ip, ip, pc
+            Le::put_at::<u32>(out, stub + 8, 0xe59c_f000); // ldr pc, [ip]
             let literal = slot_addr.wrapping_sub(stub_addr + 12) as u32;
             bald_elf_byteorder::write(out, stub + 12, 4, layout.arch.big_endian(), literal.into());
         } else if sections.retpoline {
@@ -409,10 +409,10 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             out[at] = 0xff;
             if layout.pic {
                 out[at + 1] = 0xa3; // jmp *disp(%ebx)
-                write32(out, at + 2, slot_addr.wrapping_sub(layout.got_base) as u32);
+                Le::put_at::<u32>(out, at + 2, slot_addr.wrapping_sub(layout.got_base) as u32);
             } else {
                 out[at + 1] = 0x25; // jmp *slot
-                write32(out, at + 2, slot_addr as u32);
+                Le::put_at::<u32>(out, at + 2, slot_addr as u32);
             }
             out[at + 6..stub + 16].fill(0x90);
         } else {
@@ -424,7 +424,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             out[at] = 0xff;
             out[at + 1] = 0x25;
             let next = stub_addr + (at - stub) as u64 + 6;
-            write32(out, at + 2, (slot_addr as i64 - next as i64) as u32);
+            Le::put_at::<u32>(out, at + 2, (slot_addr as i64 - next as i64) as u32);
             out[at + 6..stub + 16].fill(0x90);
         }
         // The slot starts as the resolver's address (the first word of an
@@ -535,7 +535,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         if target & bald_veneer_pads::PAD_TAG != 0 {
             let code = bald_veneer_pads::pad_code(addr, target & !bald_veneer_pads::PAD_TAG);
             for (k, word) in code.into_iter().enumerate() {
-                write32(out, o + k * 4, word);
+                Le::put_at::<u32>(out, o + k * 4, word);
             }
             continue;
         }
@@ -544,11 +544,11 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
                 for (k, word) in
                     bald_aarch64_encoding::thunk::xo_words(addr, target, false)[..5].iter().copied().enumerate()
                 {
-                    write32(out, o + k * 4, word);
+                    Le::put_at::<u32>(out, o + k * 4, word);
                 }
             } else {
-                write32(out, o, 0x5800_0050); // ldr x16, .+8
-                write32(out, o + 4, 0xd61f_0200); // br x16
+                Le::put_at::<u32>(out, o, 0x5800_0050); // ldr x16, .+8
+                Le::put_at::<u32>(out, o + 4, 0xd61f_0200); // br x16
                 bald_elf_byteorder::write(out, o + 8, 8, layout.arch.big_endian(), target);
             }
             continue;
@@ -559,27 +559,27 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
                 let words = bald_aarch64_encoding::thunk::xo_words(addr, target, layout.pic);
                 let count = bald_aarch64_encoding::thunk::xo_size(layout.pic) as usize / 4;
                 for (k, word) in words[..count].iter().copied().enumerate() {
-                    write32(out, o + k * 4, word);
+                    Le::put_at::<u32>(out, o + k * 4, word);
                 }
                 continue;
             }
             // Veneers need only instruction alignment. Align the literal
             // independently for targets that enable strict data alignment.
             let literal = 16 + (addr as usize & 4);
-            write32(out, o, 0x5800_0010 | ((literal as u32) << 3)); // ldr x16
-            write32(out, o + 4, 0x1000_0011); // adr x17, .
-            write32(out, o + 8, 0x8b10_0230); // add x16, x17, x16
-            write32(out, o + 12, 0xd61f_0200); // br x16
+            Le::put_at::<u32>(out, o, 0x5800_0010 | ((literal as u32) << 3)); // ldr x16
+            Le::put_at::<u32>(out, o + 4, 0x1000_0011); // adr x17, .
+            Le::put_at::<u32>(out, o + 8, 0x8b10_0230); // add x16, x17, x16
+            Le::put_at::<u32>(out, o + 12, 0xd61f_0200); // br x16
             if literal == 20 {
-                write32(out, o + 16, bald_aarch64_encoding::NOP);
+                Le::put_at::<u32>(out, o + 16, bald_aarch64_encoding::NOP);
             }
             bald_elf_byteorder::write(out, o + literal, 8, layout.arch.big_endian(), target.wrapping_sub(addr + 4));
             continue;
         }
-        write32(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
-        write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
-        write32(out, o + 8, 0xd61f_0200); // br x16
-        write32(out, o + 12, bald_aarch64_encoding::NOP); // nop (pad to 16)
+        Le::put_at::<u32>(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
+        Le::put_at::<u32>(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
+        Le::put_at::<u32>(out, o + 8, 0xd61f_0200); // br x16
+        Le::put_at::<u32>(out, o + 12, bald_aarch64_encoding::NOP); // nop (pad to 16)
     }
     // Cortex-A53 erratum stubs: each site's relocated instruction moves
     // to its stub, followed by a branch back, and the site branches there.
@@ -636,7 +636,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     // Every word of a note is in the target's byte order.
     let big = layout.arch.big_endian();
     let write32 = |out: &mut [u8], at: usize, value: u32| {
-        write32(out, at, if big { value.swap_bytes() } else { value });
+        Le::put_at::<u32>(out, at, if big { value.swap_bytes() } else { value });
     };
     // Merged .note.gnu.property contents.
     if let Some(properties) = layout.gnu_property

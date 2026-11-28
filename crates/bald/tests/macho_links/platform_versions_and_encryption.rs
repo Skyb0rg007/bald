@@ -1,12 +1,17 @@
 use crate::support::{Ld64Pairs, MACOS13, macho_tools};
-use bald_test_support_macho::image::{LC_BUILD_VERSION, le32, load_commands};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{LC_BUILD_VERSION, load_commands};
 use bald_test_support_macho::lld_pairs::Image;
 
 const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
 
 /// Each LC_BUILD_VERSION's `(platform, minos, sdk)`.
 fn build_versions(image: &Image) -> Vec<(u32, u32, u32)> {
-    image.commands(LC_BUILD_VERSION).iter().map(|c| (le32(c, 8), le32(c, 12), le32(c, 16))).collect()
+    image
+        .commands(LC_BUILD_VERSION)
+        .iter()
+        .map(|c| (Le::get_at::<u32>(c, 8), Le::get_at::<u32>(c, 12), Le::get_at::<u32>(c, 16)))
+        .collect()
 }
 
 #[test]
@@ -109,12 +114,13 @@ fn device_encryption_ranges_follow_the_last_option() {
                     assert_eq!(image.data[start..start + 8], [0, 0, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6], "{what}");
                     if present {
                         let command = commands[0];
-                        let (cryptoff, cryptsize) = (u64::from(le32(command, 8)), u64::from(le32(command, 12)));
+                        let (cryptoff, cryptsize) =
+                            (u64::from(Le::get_at::<u32>(command, 8)), u64::from(Le::get_at::<u32>(command, 12)));
                         let segment = image.segment("__TEXT").unwrap();
                         assert_eq!(cryptoff, 16384, "{what}");
                         assert_eq!(cryptoff + cryptsize, segment.fileoff + segment.filesize, "{what}");
                         assert_eq!(cryptsize % 16384, 0, "{what}");
-                        assert_eq!((le32(command, 16), le32(command, 20)), (0, 0), "{what}");
+                        assert_eq!((Le::get_at::<u32>(command, 16), Le::get_at::<u32>(command, 20)), (0, 0), "{what}");
                         assert!(text.address - segment.vmaddr >= cryptoff, "{what}");
                     }
                 }

@@ -1,5 +1,5 @@
 use crate::support::macho_tools;
-use bald_test_support_macho::image::le64;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_macho::lld_pairs::{LC_MAIN, LldPairs};
 
 #[test]
@@ -14,7 +14,7 @@ fn dynamic_executables_enter_main_and_require_it() {
         for image in t.both(arch, &[&obj, &stub], &["-dead_strip"]) {
             assert!(image.has("_main"), "{arch}");
             assert!(!image.has("__start"), "{arch}");
-            let entry = le64(image.commands(LC_MAIN)[0], 8);
+            let entry = Le::get_at::<u64>(image.commands(LC_MAIN)[0], 8);
             let text = image.section("__TEXT", "__text").unwrap();
             assert_eq!(entry, image.value("_main") - text.address + u64::from(text.file_offset), "{arch}");
         }

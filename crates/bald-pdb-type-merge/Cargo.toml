@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-pdb-type-parallel.workspace = true
 bald-pdb-type-server.workspace = true
 bald-codeview-types.workspace = true

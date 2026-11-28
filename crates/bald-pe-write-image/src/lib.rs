@@ -1,6 +1,7 @@
 #![forbid(clippy::pub_use)]
+
 use anyhow::{Context, Result};
-use bald_binary_write::write_u32_le as write_u32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_error::implementation::integer_context as int_context;
@@ -85,12 +86,12 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         let directory = directory_offset + if debug.record_size == 0 { 0 } else { 28 };
         let directory = output_range(file.len(), directory, 28, "extended DLL characteristics directory")?.start;
         let payload = output_range(file.len(), section.file_off + cet, 4, "extended DLL characteristics record")?.start;
-        write_u32(file, directory + 4, debug.timestamp);
-        write_u32(file, directory + 12, 20); // IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS
-        write_u32(file, directory + 16, 4);
-        write_u32(file, directory + 20, u32::try_from(section.rva + cet)?);
-        write_u32(file, directory + 24, u32::try_from(payload)?);
-        write_u32(file, payload, debug.ex_characteristics);
+        Le::put_at::<u32>(file, directory + 4, debug.timestamp);
+        Le::put_at::<u32>(file, directory + 12, 20); // IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS
+        Le::put_at::<u32>(file, directory + 16, 4);
+        Le::put_at::<u32>(file, directory + 20, u32::try_from(section.rva + cet)?);
+        Le::put_at::<u32>(file, directory + 24, u32::try_from(payload)?);
+        Le::put_at::<u32>(file, payload, debug.ex_characteristics);
     }
     if debug.record_size == 0 {
         return Ok(());
@@ -113,15 +114,15 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
     let record_rva = section.rva.checked_add(debug.record_off).context("PE CodeView-record RVA overflows u64")?;
     let record_rva = u32::try_from(record_rva).map_err(|e| int_context(e, "PE CodeView-record RVA exceeds u32"))?;
     let record_pointer = u32::try_from(record).map_err(|e| int_context(e, "PE CodeView file offset exceeds u32"))?;
-    write_u32(file, directory + 4, debug.timestamp);
-    write_u32(file, directory + 12, 2);
-    write_u32(file, directory + 16, debug.record_size);
-    write_u32(file, directory + 20, record_rva);
-    write_u32(file, directory + 24, record_pointer);
+    Le::put_at::<u32>(file, directory + 4, debug.timestamp);
+    Le::put_at::<u32>(file, directory + 12, 2);
+    Le::put_at::<u32>(file, directory + 16, debug.record_size);
+    Le::put_at::<u32>(file, directory + 20, record_rva);
+    Le::put_at::<u32>(file, directory + 24, record_pointer);
     if !debug.unsigned_record {
         file[record..record + 4].copy_from_slice(b"RSDS");
         file[record + 4..record + 20].copy_from_slice(&debug.guid);
-        write_u32(file, record + 20, 1);
+        Le::put_at::<u32>(file, record + 20, 1);
     }
     let path = bald_input_file_name::decode(&debug.pdb_path);
     file[record + 24..record + 24 + path.len()].copy_from_slice(&path);
@@ -217,7 +218,7 @@ pub fn finish(
         // The last entry, otherwise empty, is IMAGE_DEBUG_TYPE_REPRO: it says
         // the timestamps are a hash, as lld-link and link.exe write it.
         if let Some(&last) = entries.last() {
-            write_u32(file, last + 12, 16);
+            Le::put_at::<u32>(file, last + 12, 16);
         }
         bald_pe_write_headers::write_reproducible_timestamp(file, &entries);
     }

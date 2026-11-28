@@ -1,5 +1,6 @@
 use crate::support::{Ld64Pairs, MACOS13, command_string, macho_tools};
-use bald_test_support_macho::image::{LC_ID_DYLIB, le32, symbol_table};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{LC_ID_DYLIB, symbol_table};
 use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::{assert_success, llvm_tool, objdump};
 use std::ffi::OsStr;
@@ -8,7 +9,7 @@ const CPU_SUBTYPE_X86_64_LIB64: u32 = 0x8000_0003;
 const MH_BINDS_TO_WEAK: u32 = 0x1_0000;
 
 fn cpu_subtype(image: &Image) -> u32 {
-    le32(&image.data, 8)
+    Le::get_at::<u32>(&image.data, 8)
 }
 
 #[test]

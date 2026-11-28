@@ -2,8 +2,8 @@
 //! content hash a later relink re-checks, then the paths it probed and
 //! missed, then its direct inputs in order.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
-use bald_binary_write::{write_u32_le as put_u32, write_u64_le as put_u64};
 use bald_input_name::NoteTime;
 pub mod archives;
 pub mod dependencies;
@@ -82,7 +82,7 @@ fn encode_path_records(
         let path_len = u32::try_from(path.len()).ok()?;
         let record_end = offset.checked_add(PATH_RECORD_HEADER_LEN)?;
         data.get(offset..record_end)?;
-        put_u32(data, offset, path_len);
+        Le::put_at::<u32>(data, offset, path_len);
         let path_end = record_end.checked_add(path.len())?;
         data.get_mut(record_end..path_end)?.copy_from_slice(path.as_bytes());
         offset = align8(path_end)?;
@@ -105,19 +105,19 @@ where
     let miss_count = u32::try_from(misses.len()).ok()?;
     let direct_count = u32::try_from(direct_inputs.len()).ok()?;
     data.get(..NOTES_HEADER_LEN)?;
-    put_u32(data, 0, note_count);
-    put_u32(data, 4, miss_count);
-    put_u32(data, 8, direct_count);
+    Le::put_at::<u32>(data, 0, note_count);
+    Le::put_at::<u32>(data, 4, miss_count);
+    Le::put_at::<u32>(data, 8, direct_count);
     let mut offset = NOTES_HEADER_LEN;
     for note in notes {
         let path_len = u32::try_from(note.path.len()).ok()?;
         let record_end = offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
         data.get(offset..record_end)?;
-        put_u32(data, offset, path_len);
-        put_u32(data, offset + 4, note.time.stamp);
-        put_u64(data, offset + 8, note.size);
-        put_u64(data, offset + 16, note.time.mtime_ns);
-        put_u64(data, offset + 24, note.content_hash);
+        Le::put_at::<u32>(data, offset, path_len);
+        Le::put_at::<u32>(data, offset + 4, note.time.stamp);
+        Le::put_at::<u64>(data, offset + 8, note.size);
+        Le::put_at::<u64>(data, offset + 16, note.time.mtime_ns);
+        Le::put_at::<u64>(data, offset + 24, note.content_hash);
         let path_end = record_end.checked_add(note.path.len())?;
         data.get_mut(record_end..path_end)?.copy_from_slice(note.path.as_bytes());
         offset = align8(path_end)?;
@@ -132,7 +132,7 @@ where
             }
         }),
     )?;
-    put_u32(data, 12, u32::from(probes.get()));
+    Le::put_at::<u32>(data, 12, u32::from(probes.get()));
     let offset = encode_path_records(data, offset, direct_inputs)?;
     (offset == data.len()).then_some(())
 }

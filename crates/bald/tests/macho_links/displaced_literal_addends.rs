@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section, segments};
+use bald_test_support_macho::image::{read_at_vmaddr, section, segments};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,7 +39,7 @@ fn pointer_target(image: &Path) -> Vec<u8> {
     let data = std::fs::read(image).unwrap();
     let ptr = sym_addr(image, "_ptr");
     let value = read_at_vmaddr(&data, ptr, 8).unwrap();
-    read_at_vmaddr(&data, le64(&value, 0), 4).expect("pointer targets a discarded atom")
+    read_at_vmaddr(&data, Le::get_at::<u64>(&value, 0), 4).expect("pointer targets a discarded atom")
 }
 
 fn pointer_source(offset: i64) -> String {
@@ -93,7 +94,7 @@ fn negative_explicit_addends_keep_earlier_literal_atoms() {
         for s in segment.sections {
             for i in 0..s.nreloc as usize {
                 let at = s.reloff as usize + i * 8 + 4;
-                let info = le32(&data, at);
+                let info = Le::get_at::<u32>(&data, at);
                 if info >> 28 == 10 {
                     data[at..at + 4].copy_from_slice(&((info & 0xff00_0000) | 0x00ff_fffc).to_le_bytes());
                     changed += 1;
@@ -107,8 +108,9 @@ fn negative_explicit_addends_keep_earlier_literal_atoms() {
     let data = std::fs::read(image).unwrap();
     let text = section(&data, "__text").unwrap();
     let at = text.file_offset as usize;
-    let adrp = le32(&data, at);
+    let adrp = Le::get_at::<u32>(&data, at);
     let pages = bald_aarch64_encoding::adr_immediate(adrp) << 12;
-    let address = (text.address & !0xfff).wrapping_add_signed(pages) + u64::from((le32(&data, at + 4) >> 10) & 0xfff);
+    let address = (text.address & !0xfff).wrapping_add_signed(pages)
+        + u64::from((Le::get_at::<u32>(&data, at + 4) >> 10) & 0xfff);
     assert_eq!(read_at_vmaddr(&data, address, 4).as_deref(), Some(&b"XYZ\0"[..]));
 }

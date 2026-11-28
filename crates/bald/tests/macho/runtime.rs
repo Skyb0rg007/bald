@@ -1,4 +1,5 @@
-use bald_test_support_macho::image::{last_segment_end, le32};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::last_segment_end;
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_tools, llvm_tool, native_sdk,
     objdump, objdump_d, run,
@@ -665,7 +666,7 @@ int main(void){
     let result = run(&exe);
     assert_eq!(result.status.code(), Some(4), "thread-locals wrong: {}", String::from_utf8_lossy(&result.stderr));
 
-    let flags = le32(&std::fs::read(&exe).unwrap(), 24);
+    let flags = Le::get_at::<u32>(&std::fs::read(&exe).unwrap(), 24);
     assert_ne!(flags & 0x0080_0000, 0, "MH_HAS_TLV_DESCRIPTORS not set (flags {flags:#x})");
 }
 

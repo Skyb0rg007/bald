@@ -1,6 +1,7 @@
 use crate::types::{u16_at, u32_at};
-use crate::{Contribution, push16, push32, put16, put32};
+use crate::{Contribution, push16, push32};
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
@@ -18,12 +19,12 @@ pub fn headers(image: &[u8]) -> Result<Vec<u8>> {
 
 pub fn contribution(c: &Contribution) -> [u8; 28] {
     let mut out = [0; 28];
-    put16(&mut out, 0, c.section);
-    put32(&mut out, 4, c.offset);
-    put32(&mut out, 8, c.size);
-    put32(&mut out, 12, c.characteristics);
-    put16(&mut out, 16, c.module);
-    put32(&mut out, 20, c.data_crc);
+    Le::put_at::<u16>(&mut out, 0, c.section);
+    Le::put_at::<u32>(&mut out, 4, c.offset);
+    Le::put_at::<u32>(&mut out, 8, c.size);
+    Le::put_at::<u32>(&mut out, 12, c.characteristics);
+    Le::put_at::<u16>(&mut out, 16, c.module);
+    Le::put_at::<u32>(&mut out, 20, c.data_crc);
     out
 }
 /// The DBI's section contribution substream of `all`, and its order: the
@@ -104,7 +105,7 @@ mod tests {
     #[test]
     fn contribution_bounds_and_header_truncation_are_rejected() {
         let mut headers = vec![0; 40];
-        put32(&mut headers, 8, 32);
+        Le::put_at::<u32>(&mut headers, 8, 32);
         let valid =
             Contribution { module: 0, section: 1, offset: 16, size: 16, characteristics: 0x60000020, data_crc: 0 };
         assert_eq!(contributions(&[valid], &headers, 1).unwrap().0.len(), 32);
@@ -119,9 +120,9 @@ mod tests {
         assert!(super::headers(b"MZ").is_err());
         let mut image = vec![0; 128];
         image[..2].copy_from_slice(b"MZ");
-        put32(&mut image, 0x3c, 64);
+        Le::put_at::<u32>(&mut image, 0x3c, 64);
         image[64..68].copy_from_slice(b"PE\0\0");
-        put16(&mut image, 70, 2);
+        Le::put_at::<u16>(&mut image, 70, 2);
         assert!(super::headers(&image).is_err());
     }
 }

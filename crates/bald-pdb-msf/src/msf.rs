@@ -1,6 +1,7 @@
-use super::{push32, put32};
+use super::push32;
 use crate::types::u32_at;
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 
@@ -308,7 +309,7 @@ impl<'a> Reader<'a> {
             let mut page_bytes = vec![0; bs];
             page_bytes[..chunk.len()].copy_from_slice(chunk);
             pages.insert(block as usize, page_bytes);
-            put32(&mut map_bytes, i * 4, block);
+            Le::put_at::<u32>(&mut map_bytes, i * 4, block);
         }
         pages.insert(map as usize, map_bytes);
         let blocks = next as usize;
@@ -347,9 +348,9 @@ impl<'a> Reader<'a> {
             }
         }
         let mut header = self.bytes[..bs].to_vec();
-        put32(&mut header, 40, next);
-        put32(&mut header, 44, u32::try_from(directory.len())?);
-        put32(&mut header, 52, map);
+        Le::put_at::<u32>(&mut header, 40, next);
+        Le::put_at::<u32>(&mut header, 44, u32::try_from(directory.len())?);
+        Le::put_at::<u32>(&mut header, 52, map);
         let mut writes: Vec<(usize, Vec<u8>)> = Vec::new();
         for (page, bytes) in pages {
             let at = page * bs;
@@ -752,7 +753,7 @@ mod tests {
             let map = u32_at(&pdb, 52).unwrap() as usize;
             let directory = u32_at(&pdb, map * block).unwrap() as usize * block;
             let first = u32_at(&pdb, directory + 12).unwrap();
-            put32(&mut pdb, directory + 16, first);
+            Le::put_at::<u32>(&mut pdb, directory + 16, first);
             assert!(Reader::new(&pdb).unwrap().unaliased().is_none());
         }
     }

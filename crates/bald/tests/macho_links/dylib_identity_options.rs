@@ -1,5 +1,6 @@
 use crate::support::macho_tools;
-use bald_test_support_macho::image::{LC_ID_DYLIB, le32};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::LC_ID_DYLIB;
 use bald_test_support_macho::lld_pairs::LldPairs;
 
 #[test]
@@ -14,7 +15,7 @@ fn dylib_versions_default_to_zero() {
     {
         for image in t.both("arm64", &[&obj], &[&["-dylib"][..], flags].concat()) {
             let id = image.commands(LC_ID_DYLIB)[0];
-            assert_eq!((le32(id, 16), le32(id, 20)), versions, "{flags:?}");
+            assert_eq!((Le::get_at::<u32>(id, 16), Le::get_at::<u32>(id, 20)), versions, "{flags:?}");
         }
     }
 }

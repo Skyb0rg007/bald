@@ -1,16 +1,17 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, read_u32, run, tools};
+use bald_test_support_pe::pe::{P, run, tools};
 use std::{fs, path::Path, process::Command};
 
 fn summary(image: &Path) -> (u32, Option<Vec<u8>>) {
     let bytes = fs::read(image).unwrap();
-    let pe = read_u32(&bytes, 60) as usize;
-    let symbols = read_u32(&bytes, pe + 16);
+    let pe = Le::get_at::<u32>(&bytes, 60) as usize;
+    let symbols = Le::get_at::<u32>(&bytes, pe + 16);
     let optional = pe + 24;
     let directories = if bytes[optional..optional + 2] == [0x0b, 0x02] { optional + 112 } else { optional + 96 };
-    let debug_rva = read_u32(&bytes, directories + 6 * 8);
-    let debug_size = read_u32(&bytes, directories + 6 * 8 + 4) as usize;
+    let debug_rva = Le::get_at::<u32>(&bytes, directories + 6 * 8);
+    let debug_size = Le::get_at::<u32>(&bytes, directories + 6 * 8 + 4) as usize;
     if debug_rva == 0 {
         return (symbols, None);
     }
@@ -20,18 +21,18 @@ fn summary(image: &Path) -> (u32, Option<Vec<u8>>) {
     let debug_offset = (0..usize::from(section_count))
         .find_map(|i| {
             let section = section_table + i * 40;
-            let rva = read_u32(&bytes, section + 12);
-            let raw_size = read_u32(&bytes, section + 16);
+            let rva = Le::get_at::<u32>(&bytes, section + 12);
+            let raw_size = Le::get_at::<u32>(&bytes, section + 16);
             (debug_rva >= rva && debug_rva - rva < raw_size)
-                .then(|| (read_u32(&bytes, section + 20) + debug_rva - rva) as usize)
+                .then(|| (Le::get_at::<u32>(&bytes, section + 20) + debug_rva - rva) as usize)
         })
         .unwrap();
     let record = (debug_offset..debug_offset + debug_size).step_by(28).find_map(|directory| {
-        if read_u32(&bytes, directory + 12) != 2 {
+        if Le::get_at::<u32>(&bytes, directory + 12) != 2 {
             return None;
         }
-        let start = read_u32(&bytes, directory + 24) as usize;
-        let size = read_u32(&bytes, directory + 16) as usize;
+        let start = Le::get_at::<u32>(&bytes, directory + 24) as usize;
+        let size = Le::get_at::<u32>(&bytes, directory + 16) as usize;
         Some(bytes[start..start + size].to_vec())
     });
     (symbols, record)
@@ -90,7 +91,7 @@ fn build_id_and_symbol_table_matrix_matches_lld() {
                     }
                     assert_eq!(&record[..4], b"RSDS", "{reference} {target} {flags:?}");
                     assert_ne!(&record[4..20], &[0; 16]);
-                    assert_eq!(read_u32(&record, 20), 1);
+                    assert_eq!(Le::get_at::<u32>(&record, 20), 1);
                     assert_eq!(&record[24..], &[0]);
                 }
             }
@@ -126,7 +127,7 @@ fn pdb_replaces_symtab_unless_strip_debug_requests_both() {
             let record = record.unwrap();
             assert_eq!(&record[..4], b"RSDS");
             assert_ne!(&record[4..20], &[0; 16]);
-            assert_eq!(read_u32(&record, 20), 1);
+            assert_eq!(Le::get_at::<u32>(&record, 20), 1);
             assert!(record[24..].ends_with(b"debug.pdb\0"));
             assert!(pdb.exists());
         }

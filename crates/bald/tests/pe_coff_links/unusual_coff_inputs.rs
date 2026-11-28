@@ -2,7 +2,8 @@
 
 use crate::lld_link_fixture::Image;
 use crate::support::header_section_names;
-use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section, read_u32};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -161,9 +162,9 @@ fn image_symbol_names(image: &Path) -> Vec<String> {
 /// `(name, type)` of each record in the image's COFF symbol table.
 fn image_symbols(image: &Path) -> Vec<(String, u16)> {
     let file = std::fs::read(image).unwrap();
-    let coff = read_u32(&file, 0x3c) as usize + 4;
-    let table = read_u32(&file, coff + 8) as usize;
-    let count = read_u32(&file, coff + 12) as usize;
+    let coff = Le::get_at::<u32>(&file, 0x3c) as usize + 4;
+    let table = Le::get_at::<u32>(&file, coff + 8) as usize;
+    let count = Le::get_at::<u32>(&file, coff + 12) as usize;
     assert!(table != 0, "no COFF symbol table");
     let strings = table + 18 * count;
     let mut names = Vec::new();
@@ -171,7 +172,7 @@ fn image_symbols(image: &Path) -> Vec<(String, u16)> {
     while index < count {
         let record = &file[table + 18 * index..table + 18 * index + 18];
         let name = if record[..4] == [0; 4] {
-            let at = strings + read_u32(record, 4) as usize;
+            let at = strings + Le::get_at::<u32>(record, 4) as usize;
             let end = file[at..].iter().position(|&byte| byte == 0).unwrap();
             file[at..at + end].to_vec()
         } else {
@@ -496,7 +497,7 @@ fn a34_coffin_13_only_the_last_directive_section_counts() {
     let export_rva = u64::from(Image::read(&image).directory(0).0);
     let (rdata, contents) = pe_section(&image, b".rdata");
     let directory = (export_rva - rdata) as usize;
-    assert_eq!(read_u32(&contents, directory + 24), 1, "LLD 23 exports only `bar`");
+    assert_eq!(Le::get_at::<u32>(&contents, directory + 24), 1, "LLD 23 exports only `bar`");
 }
 
 /// A resolved weak alias is, in LLD, a byte copy of its target's `Defined`

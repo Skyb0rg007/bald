@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
-use bald_pdb_model::{push32, put32};
+use bald_pdb_model::push32;
 use rayon::prelude::*;
 
 pub const SIGNATURE: &[u8; 32] = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0";
@@ -162,11 +163,11 @@ pub fn write_msf(
     writer(output_size, &mut |out: &mut [u8]| {
         ensure!(out.len() == output_size, "PDB writer returned an incorrectly sized buffer");
         out[..32].copy_from_slice(SIGNATURE);
-        put32(out, 32, u32::try_from(block_size).expect("PDB block size fits u32"));
-        put32(out, 36, 2); // active free-block map
-        put32(out, 40, next_block);
-        put32(out, 44, encoded_directory_size);
-        put32(out, 52, 3); // directory block-map block
+        Le::put_at::<u32>(out, 32, u32::try_from(block_size).expect("PDB block size fits u32"));
+        Le::put_at::<u32>(out, 36, 2); // active free-block map
+        Le::put_at::<u32>(out, 40, next_block);
+        Le::put_at::<u32>(out, 44, encoded_directory_size);
+        Le::put_at::<u32>(out, 52, 3); // directory block-map block
 
         for interval in (0..block_count).step_by(block_size) {
             for slot in [1, 2] {
@@ -178,7 +179,7 @@ pub fn write_msf(
         }
         mark_pages_used(out, block_count, block_size);
         for (i, &block) in directory_blocks.iter().enumerate() {
-            put32(out, 3 * block_size + i * 4, block);
+            Le::put_at::<u32>(out, 3 * block_size + i * 4, block);
         }
         if output_size >= 4 * 1024 * 1024 && rayon::current_num_threads() > 1 {
             // Split large streams too, so one big symbol/type stream does not

@@ -3,10 +3,11 @@
 //! members and debug-map paths, by bald and its references.
 
 use crate::native_links::{NativeLinks, bytes, contains, joined, ok, read};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_as;
 use bald_test_support_host_tools::{gnu_ld, have};
 use bald_test_support_lld::Flavor;
-use bald_test_support_macho::image::{le32, load_commands};
+use bald_test_support_macho::image::load_commands;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -140,12 +141,12 @@ fn wasm_native_thin_archive_members_reach_the_trace_and_reports() {
 fn oso_names(path: &Path) -> Vec<Vec<u8>> {
     let data = read(path);
     let symtab = load_commands(&data).into_iter().find(|command| command.cmd == 2).expect("an LC_SYMTAB");
-    let [symbols, count, strings] = [8, 12, 16].map(|at| le32(&data, symtab.offset + at) as usize);
+    let [symbols, count, strings] = [8, 12, 16].map(|at| Le::get_at::<u32>(&data, symtab.offset + at) as usize);
     (0..count)
         .map(|index| symbols + index * 16)
         .filter(|entry| data[entry + 4] == 0x66)
         .map(|entry| {
-            let name = &data[strings + le32(&data, entry) as usize..];
+            let name = &data[strings + Le::get_at::<u32>(&data, entry) as usize..];
             name[..name.iter().position(|byte| *byte == 0).unwrap()].to_vec()
         })
         .collect()

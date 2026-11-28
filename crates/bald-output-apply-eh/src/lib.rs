@@ -1,6 +1,6 @@
 use anyhow::Result;
-use bald_binary_read::endian::{ByteOrder, Order};
-use bald_binary_write::{signed32, unsigned32, write_u32_le as write32};
+use bald_binary_read::endian::{ByteOrder, Le, Order};
+use bald_binary_write::{signed32, unsigned32};
 use bald_eh_frame_policy::errors::{absolute_in_pic, range_error};
 use bald_elf_abi::Rela;
 use bald_elf_types::Arch;
@@ -796,8 +796,8 @@ pub fn write_eh_frame<'link>(
     let modulo32 = !layout.lld && layout.arch.is_32bit();
     let eh_pointer = if modulo32 { header_offset32::<true>(eh_pointer) } else { header_offset32::<false>(eh_pointer) }
         .ok_or_else(|| missing(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range"))?;
-    write32(header, 4, eh_pointer);
-    write32(header, 8, fde_count);
+    Le::put_at::<u32>(header, 4, eh_pointer);
+    Le::put_at::<u32>(header, 8, fde_count);
     if modulo32 {
         write_header_entries::<true>(&mut header[12..], &fde_table, hdr.addr, big)?;
     } else {
@@ -833,8 +833,8 @@ fn write_header_entries<const MODULO32: bool>(
             })?;
             let fde = header_offset32::<MODULO32>(fde.wrapping_sub(header_addr))
                 .ok_or_else(|| missing("FDE record is out of .eh_frame_hdr's signed 32-bit range"))?;
-            write32(entries, i * 8, pc);
-            write32(entries, 4 + i * 8, fde);
+            Le::put_at::<u32>(entries, i * 8, pc);
+            Le::put_at::<u32>(entries, 4 + i * 8, fde);
         }
         // Everything after the four encoding bytes is a 32-bit word.
         if big {

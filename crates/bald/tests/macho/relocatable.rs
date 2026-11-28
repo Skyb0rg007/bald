@@ -1,4 +1,5 @@
-use bald_test_support_macho::image::{le64, macho_sections, section, symbol_table};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{macho_sections, section, symbol_table};
 use bald_test_support_macho::macho::{
     Md, assert_success, can_execute_macho, exit_code, exports_text, have_tools, ld64, llvm_tool, native_sdk, nm_with,
     objdump, run,
@@ -94,7 +95,7 @@ fn r_rebases_section_based_relocation_fields() {
     // Three functions: three distinct pointers inside the merged __text.
     let n = (cu.size / 32) as usize;
     assert_eq!(n, 3, "expected one compact-unwind entry per function");
-    let mut fns: Vec<u64> = (0..n).map(|i| le64(&data, cu.file_offset as usize + i * 32)).collect();
+    let mut fns: Vec<u64> = (0..n).map(|i| Le::get_at::<u64>(&data, cu.file_offset as usize + i * 32)).collect();
     for &f in &fns {
         assert!(
             f >= text.address && f < text.address + text.size,

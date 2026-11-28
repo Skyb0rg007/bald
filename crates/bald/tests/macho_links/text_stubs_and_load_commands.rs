@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_macho::image::{c_str, le32, load_commands};
+use bald_test_support_macho::image::{c_str, load_commands};
 use bald_test_support_macho::macho::{Md, have_tools};
 use bald_test_support_macho::tbd::{TARGETS, Tbd};
 use std::path::{Path, PathBuf};
@@ -58,7 +59,7 @@ fn dependencies(image: &Path) -> Vec<String> {
                 0x8000_0023 => "UPWARD",
                 _ => return None,
             };
-            let name = c_str(&data, command.offset + le32(&data, command.offset + 8) as usize);
+            let name = c_str(&data, command.offset + Le::get_at::<u32>(&data, command.offset + 8) as usize);
             Some(format!("{kind} {name}"))
         })
         .collect()
@@ -159,12 +160,14 @@ fn weak_reference(image: &Path, name: &str) -> bool {
     let Some(symtab) = load_commands(&data).into_iter().find(|command| command.cmd == 0x2) else {
         return false;
     };
-    let symoff = le32(&data, symtab.offset + 8) as usize;
-    let nsyms = le32(&data, symtab.offset + 12) as usize;
-    let stroff = le32(&data, symtab.offset + 16) as usize;
+    let symoff = Le::get_at::<u32>(&data, symtab.offset + 8) as usize;
+    let nsyms = Le::get_at::<u32>(&data, symtab.offset + 12) as usize;
+    let stroff = Le::get_at::<u32>(&data, symtab.offset + 16) as usize;
     (0..nsyms).any(|index| {
         let entry = symoff + index * 16;
         let desc = u16::from_le_bytes([data[entry + 6], data[entry + 7]]);
-        data[entry + 4] & 0x0e == 0 && desc & 0x40 != 0 && c_str(&data, stroff + le32(&data, entry) as usize) == name
+        data[entry + 4] & 0x0e == 0
+            && desc & 0x40 != 0
+            && c_str(&data, stroff + Le::get_at::<u32>(&data, entry) as usize) == name
     })
 }

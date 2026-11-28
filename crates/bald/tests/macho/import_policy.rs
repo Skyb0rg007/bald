@@ -1,4 +1,5 @@
-use bald_test_support_macho::image::{c_str, le32, load_commands};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{c_str, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, fixups_text, have_tools, sym_addr};
 use bald_test_support_macho::tbd::Tbd;
 use std::path::{Path, PathBuf};
@@ -44,7 +45,7 @@ fn library_load(path: &Path, library: &Path) -> u32 {
         .into_iter()
         .find(|command| {
             [0xc, 0x8000_0018].contains(&command.cmd)
-                && c_str(&bytes, command.offset + le32(&bytes, command.offset + 8) as usize)
+                && c_str(&bytes, command.offset + Le::get_at::<u32>(&bytes, command.offset + 8) as usize)
                     == library.to_str().unwrap()
         })
         .unwrap()
@@ -174,12 +175,12 @@ fn custom_section(path: &Path) -> (u32, Vec<u8>) {
         if command.cmd != 0x19 {
             continue;
         }
-        for index in 0..le32(&bytes, command.offset + 64) as usize {
+        for index in 0..Le::get_at::<u32>(&bytes, command.offset + 64) as usize {
             let at = command.offset + 72 + index * 80;
             let name = c_str(&bytes, at);
             if name == "__custom" || name == "__init_offsets" {
-                let flags = le32(&bytes, at + 64);
-                let offset = le32(&bytes, at + 48) as usize;
+                let flags = Le::get_at::<u32>(&bytes, at + 64);
+                let offset = Le::get_at::<u32>(&bytes, at + 48) as usize;
                 let width = if flags & 0xff == 22 { 4 } else { 8 };
                 return (flags, if flags & 0xff == 1 { vec![0; 8] } else { bytes[offset..offset + width].to_vec() });
             }

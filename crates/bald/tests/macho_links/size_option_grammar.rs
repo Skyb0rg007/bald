@@ -1,6 +1,7 @@
 use crate::retained_link_fixture::{RetainedLinks, args};
 use crate::support::macho_tools;
-use bald_test_support_macho::image::{LC_SEGMENT_64, le32};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::LC_SEGMENT_64;
 use bald_test_support_macho::lld_pairs::Image;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -74,9 +75,9 @@ fn cases() -> Vec<(Vec<String>, bool)> {
 fn alignments(image: &Image) -> BTreeMap<Vec<u8>, u32> {
     let mut result = BTreeMap::new();
     for command in image.commands(LC_SEGMENT_64) {
-        for i in 0..le32(command, 64) as usize {
+        for i in 0..Le::get_at::<u32>(command, 64) as usize {
             let at = 72 + 80 * i;
-            result.insert(command[at..at + 32].to_vec(), le32(command, at + 52));
+            result.insert(command[at..at + 32].to_vec(), Le::get_at::<u32>(command, at + 52));
         }
     }
     result
@@ -89,7 +90,7 @@ fn pagezero(image: &Image) -> Option<(u64, u64)> {
 
 /// The room between the load commands and the first section's bytes.
 fn header_room(image: &Image) -> u64 {
-    let end = 32 + u64::from(le32(&image.data, 20));
+    let end = 32 + u64::from(Le::get_at::<u32>(&image.data, 20));
     let first = image.sections().iter().map(|s| u64::from(s.file_offset)).filter(|&o| o != 0).min().unwrap();
     first - end
 }

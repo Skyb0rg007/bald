@@ -1,7 +1,8 @@
 //! BFD-recognisable x86 IBT PLTs: bound stubs and lazy resolvers are separate.
+
 use super::PltLayout;
 use anyhow::Result;
-use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::Arch;
 use bald_layout_merge_types::OutputSection;
 use bald_output_plt::{PltSymbols, put_reloc, write_word};
@@ -39,7 +40,7 @@ pub(super) fn write(
             } else {
                 address
             };
-            write32(out, at + offset, operand as u32);
+            Le::put_at::<u32>(out, at + offset, operand as u32);
         }
     }
     let mut reloc = rel.offset.get() as usize;
@@ -59,16 +60,16 @@ pub(super) fn write(
             } else {
                 slot
             };
-            write32(out, at + 6, operand as u32);
+            Le::put_at::<u32>(out, at + 6, operand as u32);
             out[at + 10..at + 16].copy_from_slice(&[0x66, 0x0f, 0x1f, 0x44, 0, 0]);
         }
         if !lazy.is_nobits() {
             let at = (lazy.offset + 16 + index * 16).get() as usize;
             out[at..at + 4].copy_from_slice(&endbr);
             out[at + 4] = 0x68;
-            write32(out, at + 5, (index * if wide { 1 } else { 8 }) as u32);
+            Le::put_at::<u32>(out, at + 5, (index * if wide { 1 } else { 8 }) as u32);
             out[at + 9] = 0xe9;
-            write32(out, at + 10, lazy.addr.wrapping_sub(resolver + 14) as u32);
+            Le::put_at::<u32>(out, at + 10, lazy.addr.wrapping_sub(resolver + 14) as u32);
             out[at + 14..at + 16].copy_from_slice(&[0x66, 0x90]);
         }
         if !got.is_nobits() {
@@ -90,7 +91,7 @@ fn write_x86_64(
     layout: PltLayout<'_>,
     dynamic_addr: u64,
 ) {
-    write64(out, got.offset.get() as usize, dynamic_addr);
+    Le::put_at::<u64>(out, got.offset.get() as usize, dynamic_addr);
     let mut header = [0xff, 0x35, 0, 0, 0, 0, 0xff, 0x25, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90];
     header[2..6].copy_from_slice(&(got.addr.wrapping_add(8).wrapping_sub(lazy.addr + 6) as u32).to_le_bytes());
     header[8..12].copy_from_slice(&(got.addr.wrapping_add(16).wrapping_sub(lazy.addr + 12) as u32).to_le_bytes());
@@ -110,7 +111,7 @@ fn write_x86_64(
         code[10..14].copy_from_slice(&(lazy.addr.wrapping_sub(resolver + 14) as u32).to_le_bytes());
         let at = (lazy.offset + 16 + index * 16).get() as usize;
         out[at..at + 16].copy_from_slice(&code);
-        write64(out, (got.offset + (3 + index) * 8).get() as usize, resolver);
+        Le::put_at::<u64>(out, (got.offset + (3 + index) * 8).get() as usize, resolver);
         let relocation = bald_elf_abi::Rela {
             r_offset: slot,
             r_info: (u64::from(layout.dynsym_map.index(global).get()) << 32)

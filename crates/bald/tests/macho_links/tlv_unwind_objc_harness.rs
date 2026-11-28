@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::system_tbd;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_macho::image::le32;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
 use bald_test_support_macho::tbd::TARGETS;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,7 @@ fn link(linker: &Path, arch: &str, out: &Path, inputs: &[&Path], extra: &[&str],
 /// weak-bind entry for it.
 fn weak_bound(image: &Path) -> (bool, bool) {
     let bytes = std::fs::read(image).unwrap();
-    let flag = le32(&bytes, 24) & MH_BINDS_TO_WEAK != 0;
+    let flag = Le::get_at::<u32>(&bytes, 24) & MH_BINDS_TO_WEAK != 0;
     let weak_binds = objdump(&["--macho", "--weak-bind"], image);
     (flag, weak_binds.lines().any(|line| line.trim_end().ends_with(" _s")))
 }

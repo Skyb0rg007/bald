@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -7,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use bald_pdb_model::{hash_string_v1, push32, put16, put32};
+use bald_pdb_model::{hash_string_v1, push32};
 pub const FIRST: u32 = 0x1000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Space {
@@ -511,7 +512,7 @@ pub fn merge_records_seeded(
             for reference in rec.references(references) {
                 let value = u32_at(&bytes, reference.at as usize)?;
                 if value >= FIRST {
-                    put32(
+                    Le::put_at::<u32>(
                         &mut bytes,
                         reference.at as usize,
                         map[dependency(value, reference.space)].expect("visited type dependency").value,
@@ -520,7 +521,7 @@ pub fn merge_records_seeded(
             }
             pad_record(&mut bytes);
             let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
-            put16(&mut bytes, 0, length);
+            Le::put_at::<u16>(&mut bytes, 0, length);
             let value = if rec.space == Space::Type { tpi.insert(&bytes)? } else { ipi.insert(&bytes)? };
             map[index] = Some(Index { space: rec.space, value });
             visiting[index] = false;
@@ -649,21 +650,21 @@ pub fn stream_after(records: Records, hash_stream: u16, kept: usize, old_hashes:
     }
     let count = records.len();
     let mut out = records.bytes;
-    put32(&mut out, 0, 20040203);
-    put32(&mut out, 4, 56);
-    put32(&mut out, 8, FIRST);
-    put32(&mut out, 12, FIRST.checked_add(u32::try_from(count)?).context("too many PDB types")?);
+    Le::put_at::<u32>(&mut out, 0, 20040203);
+    Le::put_at::<u32>(&mut out, 4, 56);
+    Le::put_at::<u32>(&mut out, 8, FIRST);
+    Le::put_at::<u32>(&mut out, 12, FIRST.checked_add(u32::try_from(count)?).context("too many PDB types")?);
     let size = u32::try_from(out.len() - 56).map_err(|e| int_context(e, "PDB type stream exceeds 4 GiB"))?;
-    put32(&mut out, 16, size);
-    put16(&mut out, 20, hash_stream);
-    put16(&mut out, 22, u16::MAX);
-    put32(&mut out, 24, 4);
-    put32(&mut out, 28, 0x3ffff);
+    Le::put_at::<u32>(&mut out, 16, size);
+    Le::put_at::<u16>(&mut out, 20, hash_stream);
+    Le::put_at::<u16>(&mut out, 22, u16::MAX);
+    Le::put_at::<u32>(&mut out, 24, 4);
+    Le::put_at::<u32>(&mut out, 28, 0x3ffff);
     let hash_size = u32::try_from(hashes.len())?;
-    put32(&mut out, 36, hash_size);
-    put32(&mut out, 40, hash_size);
-    put32(&mut out, 44, u32::try_from(offsets.len())?);
-    put32(&mut out, 48, hash_size);
+    Le::put_at::<u32>(&mut out, 36, hash_size);
+    Le::put_at::<u32>(&mut out, 40, hash_size);
+    Le::put_at::<u32>(&mut out, 44, u32::try_from(offsets.len())?);
+    Le::put_at::<u32>(&mut out, 48, hash_size);
     hashes.extend_from_slice(&offsets);
     Ok((out, hashes))
 }
@@ -758,11 +759,11 @@ pub fn stable_graph_records(old: &[u8], new: &[u8], map: &Map) -> Result<Vec<Sta
             let mut bytes = record.to_vec();
             for r in &a {
                 let v = map.remap(u32_at(record, r.at as usize)?, r.space)?;
-                put32(&mut bytes, r.at as usize, v);
+                Le::put_at::<u32>(&mut bytes, r.at as usize, v);
             }
             pad_record(&mut bytes);
             let len = u16::try_from(bytes.len() - 2)?;
-            put16(&mut bytes, 0, len);
+            Le::put_at::<u16>(&mut bytes, 0, len);
             Ok(bytes)
         };
         output.push(StableRecord { index: map.records[i], old: remap_record(old)?, new: remap_record(new)? });
@@ -783,10 +784,10 @@ mod stream_tests {
         let mut records = Records::default();
         for i in 0..count {
             let mut record = vec![0; 12];
-            put16(&mut record, 0, 10);
-            put16(&mut record, 2, 0x1002);
-            put32(&mut record, 4, 0x74 + i % 7);
-            put32(&mut record, 8, 0x1000c + i);
+            Le::put_at::<u16>(&mut record, 0, 10);
+            Le::put_at::<u16>(&mut record, 2, 0x1002);
+            Le::put_at::<u32>(&mut record, 4, 0x74 + i % 7);
+            Le::put_at::<u32>(&mut record, 8, 0x1000c + i);
             records.push(&record).unwrap();
         }
         records

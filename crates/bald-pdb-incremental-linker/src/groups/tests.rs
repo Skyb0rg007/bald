@@ -1,8 +1,9 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::borrow::Cow;
 
 use super::{S_COFFGROUP, S_SECTION, group_of, kind, merge};
 use bald_codeview_types::u16_at;
-use bald_pdb_model::{CoffGroup, put32};
+use bald_pdb_model::CoffGroup;
 
 fn slow(records: &mut Vec<Vec<u8>>, group: &CoffGroup) {
     let key = (group.name.as_slice(), group.characteristics);
@@ -18,8 +19,8 @@ fn slow(records: &mut Vec<Vec<u8>>, group: &CoffGroup) {
                 if (name, chars) == key {
                     let start = offset.min(group.offset);
                     let end = (offset + size).max(group.offset + group.size);
-                    put32(record, 12, start);
-                    put32(record, 4, end - start);
+                    Le::put_at::<u32>(record, 12, start);
+                    Le::put_at::<u32>(record, 4, end - start);
                     return;
                 }
                 if (name, chars) < key {

@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_macho::image::{le32, read_at_vmaddr, section};
+
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{read_at_vmaddr, section};
 use bald_test_support_macho::macho::{Md, Sdk, have_tools, sym_addr};
 
 /// An x86_64 `X86_64_RELOC_GOT_LOAD` (`movq _x@GOTPCREL(%rip), %reg`) only asks
@@ -51,7 +53,7 @@ fn x86_64_got_load_to_far_target_keeps_the_got_slot() {
             // `movq disp(%rip), %rax` is 48 8b 05 <disp32>.
             let insn = read_at_vmaddr(&d, main_addr, 7).expect("_main bytes");
             assert_eq!(&insn[..3], &[0x48, 0x8b, 0x05], "the load must stay a GOT load: {insn:02x?}");
-            let slot = (main_addr + 7).wrapping_add(le32(&insn, 3) as i32 as i64 as u64);
+            let slot = (main_addr + 7).wrapping_add(Le::get_at::<u32>(&insn, 3) as i32 as i64 as u64);
             let got = section(&d, "__got").expect("no __got");
             assert!(got.address <= slot && slot < got.address + got.size, "movq must read a __got slot, not {slot:#x}");
             if !incremental {
@@ -104,7 +106,7 @@ fn x86_64_got_load_rechecks_reach_after_incremental_layout_changes() {
         let main = sym_addr(&exe, "_main");
         let target = sym_addr(&exe, "_far_var");
         let insn = read_at_vmaddr(&d, main, 7).unwrap();
-        let address = (main + 7).wrapping_add_signed(le32(&insn, 3) as i32 as i64);
+        let address = (main + 7).wrapping_add_signed(Le::get_at::<u32>(&insn, 3) as i32 as i64);
         if size == 0x1000 {
             assert_eq!(&insn[..3], &[0x48, 0x8d, 0x05], "near target should relax to LEA");
             assert_eq!(address, target);
@@ -142,15 +144,15 @@ fn arm64_small_selector_stub_loads_the_selector_and_branches_to_dispatcher() {
         assert_eq!(stubs.size, width);
         if width == 12 {
             let stub = read_at_vmaddr(&bytes, stubs.address, 12).unwrap();
-            assert_eq!(le32(&stub, 0) & 0x9f00_001f, 0x9000_0001, "ADRP x1");
-            assert_eq!(le32(&stub, 4) & 0xffc0_03ff, 0xf940_0021, "LDR x1, [x1]");
-            let adrp = le32(&stub, 0);
+            assert_eq!(Le::get_at::<u32>(&stub, 0) & 0x9f00_001f, 0x9000_0001, "ADRP x1");
+            assert_eq!(Le::get_at::<u32>(&stub, 4) & 0xffc0_03ff, 0xf940_0021, "LDR x1, [x1]");
+            let adrp = Le::get_at::<u32>(&stub, 0);
             let pages = i64::from(((adrp >> 5) & 0x7ffff) << 2 | ((adrp >> 29) & 3));
             let page_delta = (pages << 43) >> 31;
             let selector = (stubs.address & !0xfff).wrapping_add_signed(page_delta)
-                + u64::from((le32(&stub, 4) >> 10) & 0xfff) * 8;
+                + u64::from((Le::get_at::<u32>(&stub, 4) >> 10) & 0xfff) * 8;
             assert_eq!(selector, section(&bytes, "__objc_selrefs").unwrap().address);
-            let branch = le32(&stub, 8);
+            let branch = Le::get_at::<u32>(&stub, 8);
             assert_eq!(branch & 0xfc00_0000, 0x1400_0000, "B dispatcher");
             let delta = ((branch << 6) as i32 >> 4) as i64;
             assert_eq!((stubs.address + 8).wrapping_add_signed(delta), sym_addr(&exe, "_objc_msgSend"));
@@ -195,7 +197,11 @@ fn retained_weak_exports_keep_both_weak_header_flags_without_references() {
                 link(dir, &args, true);
                 for output in ["out", "scratch/out"] {
                     let bytes = std::fs::read(dir.join(output)).unwrap();
-                    assert_eq!(le32(&bytes, 24) & 0x1_8000, 0x1_8000, "{arch} {fixups} {output} edit={value}");
+                    assert_eq!(
+                        Le::get_at::<u32>(&bytes, 24) & 0x1_8000,
+                        0x1_8000,
+                        "{arch} {fixups} {output} edit={value}"
+                    );
                 }
             }
         }

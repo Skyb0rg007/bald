@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{FIRST, Map, Records, Reference, Space, Table, embedded_map, parse_record, u32_at};
-use bald_pdb_model::put32;
 
 pub struct Replay {
     pub local: Map,
@@ -23,7 +23,7 @@ fn translate_into(record: &[u8], mapping: &[Vec<u32>; 2], out: &mut Vec<u8>, ref
             .get((value - FIRST) as usize)
             .context("invalid baseline type reference")?;
         ensure!(value >= FIRST, "baseline dependency disappeared");
-        put32(out, r.at as usize, value);
+        Le::put_at::<u32>(out, r.at as usize, value);
     }
     Ok(())
 }
@@ -200,7 +200,7 @@ mod tests {
         modifier.extend_from_slice(&(FIRST + 1).to_le_bytes());
         modifier.extend_from_slice(&[1, 0, 0xf2, 0xf1]);
         types.push(&modifier).unwrap();
-        put32(&mut modifier, 4, 0x74);
+        Le::put_at::<u32>(&mut modifier, 4, 0x74);
         types.push(&modifier).unwrap();
         assert!(
             replay(&[], &[], &Map::default(), &[types, Records::default()], &[vec![FIRST], vec![]], [0; 2], [0; 2])

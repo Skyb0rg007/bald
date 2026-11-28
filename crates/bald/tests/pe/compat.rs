@@ -1,9 +1,9 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
     P, assert_runs_42, assert_windows_exit, bald_msvc, contains_bytes, has, header_field, pe_command,
-    pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload_on_macos, run_err,
-    tools,
+    pe_data_directory, pe_section_bytes, read_at_rva, readobj, run, run_arm64_pe_payload_on_macos, run_err, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,10 +25,10 @@ fn section_block<'a>(dump: &'a str, name: &str) -> &'a str {
 fn section_characteristics(image: &Path, name: &[u8; 8]) -> u32 {
     let bytes = std::fs::read(image).unwrap();
     let read16 = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
-    let pe = read_u32(&bytes, 0x3c) as usize;
+    let pe = Le::get_at::<u32>(&bytes, 0x3c) as usize;
     let first = pe + 24 + read16(pe + 20);
     let header = (0..read16(pe + 6)).map(|i| first + i * 40).find(|&at| bytes[at..at + 8] == *name).unwrap();
-    read_u32(&bytes, header + 36)
+    Le::get_at::<u32>(&bytes, header + 36)
 }
 
 fn read_u64(bytes: &[u8], at: usize) -> u64 {
@@ -282,10 +282,10 @@ _load_config_used = {320, {0}, &cookie, {0}};",
         .arg(&thin));
     assert_windows_exit(&thin_output, 42);
     let file = std::fs::read(&output).unwrap();
-    let pe = read_u32(&file, 60) as usize;
-    assert_eq!(read_u32(&file, pe + 8), 1785646800);
+    let pe = Le::get_at::<u32>(&file, 60) as usize;
+    assert_eq!(Le::get_at::<u32>(&file, pe + 8), 1785646800);
     assert_eq!(header_field(&output, "MajorSubsystemVersion"), "10");
-    assert_eq!(read_u32(&std::fs::read(&pdb).unwrap(), 32), 8192);
+    assert_eq!(Le::get_at::<u32>(&std::fs::read(&pdb).unwrap(), 32), 8192);
     let debug = readobj(&["--coff-debug-directory"], &output);
     assert!(debug.contains("PDBFileName: windows.pdb"), "{debug}");
     let export = readobj(&["--coff-exports"], &output);
@@ -482,11 +482,11 @@ _load_config_used:
         let config = read_at_rva(&output, u64::from(directory.0), 192);
         let count = read_u64(&config, 136);
         assert_eq!(count, 3);
-        assert_eq!(read_u32(&config, 144), 0x10500);
+        assert_eq!(Le::get_at::<u32>(&config, 144), 0x10500);
         assert_eq!(read_u64(&config, 168), 0);
         let table = read_u64(&config, 128) - 0x140000000;
         let fids = read_at_rva(&output, table, count as usize * 4);
-        let values: Vec<_> = (0..fids.len()).step_by(4).map(|at| read_u32(&fids, at)).collect();
+        let values: Vec<_> = (0..fids.len()).step_by(4).map(|at| Le::get_at::<u32>(&fids, at)).collect();
         assert!(values.windows(2).all(|v| v[0] < v[1]));
         assert!(values.iter().all(|rva| rva % 16 == 0));
         let dump = readobj(&["--coff-load-config", "--coff-debug-directory", "--file-headers", "--sections"], &output);
@@ -762,7 +762,7 @@ _load_config_used:
                 assert_eq!(size, 280);
                 let config = read_at_rva(&image, u64::from(rva), 296);
                 let u64_at = |at| read_u64(&config, at);
-                let actual_flags = read_u32(&config, 144);
+                let actual_flags = Le::get_at::<u32>(&config, 144);
                 assert_eq!(actual_flags, flags, "{linker:?} {target} {mode}");
                 assert_eq!(u64_at(272), count);
                 if count == 0 {
@@ -770,7 +770,7 @@ _load_config_used:
                 } else {
                     let values = read_at_rva(&image, u64_at(264) - 0x140000000, 8);
                     assert_eq!(
-                        [read_u32(&values, 0), read_u32(&values, 4)].map(u64::from),
+                        [Le::get_at::<u32>(&values, 0), Le::get_at::<u32>(&values, 4)].map(u64::from),
                         [u64_at(280) - 0x140000000, u64_at(288) - 0x140000000]
                     );
                 }
@@ -937,14 +937,14 @@ fn fixed_images_and_optional_security_flags_match_lld() {
                     .arg(&object));
                 let bytes = std::fs::read(&image).unwrap();
                 let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
-                let pe = read_u32(&bytes, 0x3c) as usize;
+                let pe = Le::get_at::<u32>(&bytes, 0x3c) as usize;
                 let opt = pe + 24;
                 assert_eq!(u16_at(pe + 22) & 1 != 0, fixed);
                 assert_eq!(u16_at(opt + 70) & 0x40 != 0, dynamic);
                 assert_eq!(u16_at(opt + 70) & 0x100 != 0, nx);
                 assert_eq!(pe_data_directory(&image, 5) == (0, 0), fixed);
-                assert_eq!(read_u32(&bytes, opt + 32), 16384);
-                assert_eq!(read_u32(&bytes, opt + 36), 1024);
+                assert_eq!(Le::get_at::<u32>(&bytes, opt + 32), 16384);
+                assert_eq!(Le::get_at::<u32>(&bytes, opt + 36), 1024);
                 if target.starts_with("aarch64") {
                     if let Some(code) = run_arm64_pe_payload_on_macos(&t, &image) {
                         assert_eq!(code, 42);
@@ -1349,9 +1349,9 @@ fn batched_ordinary_merges_preserve_thousands_of_relocated_subsections() {
             .arg(format!("/out:{}", image.display()))
             .arg(&object));
         let bytes = pe_section_bytes(&image, b"target");
-        assert_eq!(read_u32(&bytes, 0), 7);
+        assert_eq!(Le::get_at::<u32>(&bytes, 0), 7);
         for i in 0..4096 {
-            assert_eq!(read_u32(&bytes, 4 + i * 4), i as u32);
+            assert_eq!(Le::get_at::<u32>(&bytes, 4 + i * 4), i as u32);
         }
         let data = pe_section_bytes(&image, b".data");
         let first = read_u64(&data, 0);
@@ -1436,7 +1436,7 @@ _load_config_used:
         Vec::new()
     } else {
         let table = read_at_rva(&output, read_u64(&config, 128) - 0x180000000, count * 4);
-        (0..count).map(|i| read_u32(&table, i * 4)).collect()
+        (0..count).map(|i| Le::get_at::<u32>(&table, i * 4)).collect()
     };
     for name in ["wk", "api"] {
         let rva = export_rva(name);

@@ -1,6 +1,7 @@
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 use bald_test_support_macho::image::{
-    DylibCommand, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, be32, dylib_commands, le32, le64, load_commands, macho_sections,
-    section, section_size, segments, symbol_table,
+    DylibCommand, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, dylib_commands, load_commands, macho_sections, section,
+    section_size, segments, symbol_table,
 };
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, have_clangxx, native_sdk, nm, run,
@@ -191,11 +192,11 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
         let mut found: Vec<String> = Vec::new();
         let mut cies: Vec<usize> = Vec::new();
         while o + 8 <= eh_size {
-            let len = le32(&d, eh_off + o) as usize;
+            let len = Le::get_at::<u32>(&d, eh_off + o) as usize;
             if len == 0 {
                 break;
             }
-            let cie_id = le32(&d, eh_off + o + 4);
+            let cie_id = Le::get_at::<u32>(&d, eh_off + o + 4);
             if cie_id == 0 {
                 cies.push(o);
             } else {
@@ -206,7 +207,7 @@ fn dead_strip_prunes_eh_frame_and_the_survivors_still_point_at_their_functions()
                     "{label}: the FDE at {o:#x} has a CIE pointer of {cie_id}, which \
                      lands at {target:?} — not one of the CIEs at {cies:?}"
                 );
-                let v = le64(&d, eh_off + o + 8);
+                let v = Le::get_at::<u64>(&d, eh_off + o + 8);
                 let pc = (eh_addr + (o as u64) + 8).wrapping_add(v);
                 let name = at.get(&pc).cloned().unwrap_or_default();
                 assert!(
@@ -362,7 +363,7 @@ fn const_data_goes_in_a_read_only_segment() {
     let d = std::fs::read(&exe).unwrap();
     assert_eq!(
         load_commands(&d).len(),
-        le32(&d, 16) as usize,
+        Le::get_at::<u32>(&d, 16) as usize,
         "the header's command count does not match the commands"
     );
     let segs: Vec<(String, u32, Vec<String>)> = segments(&d)
@@ -493,9 +494,9 @@ fn a_universal_binary_builds_and_both_slices_run() {
 
     // Really fat, and holding both slices.
     let d = std::fs::read(&out_path).unwrap();
-    let magic = be32(&d, 0);
+    let magic = Be::get_at::<u32>(&d, 0);
     assert!(magic == 0xcafe_babe || magic == 0xcafe_babf, "not a universal file (magic {magic:#x})");
-    assert_eq!(be32(&d, 4), 2, "expected two slices");
+    assert_eq!(Be::get_at::<u32>(&d, 4), 2, "expected two slices");
 
     assert_eq!(exit_code(&out_path), Some(42), "the arm64 slice misbehaved");
 

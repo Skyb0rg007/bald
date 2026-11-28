@@ -2,8 +2,9 @@
 //! output) and the reference ld64.lld, and the image facts their tests
 //! compare: defined addresses, symbol bodies and bind opcodes.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le32, symbol_table};
+use bald_test_support_macho::image::symbol_table;
 use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::{Md, ld64, objdump};
 use std::cell::Cell;
@@ -24,7 +25,7 @@ pub(crate) fn defined_address(image: &Image, name: &str) -> Option<u64> {
 /// The first instruction bytes of defined `name`: 8 on arm64, 6 on x86-64.
 pub(crate) fn body(image: &Image, name: &str) -> Option<Vec<u8>> {
     let address = defined_address(image, name)?;
-    let width = if le32(&image.data, 4) == 0x0100_000c { 8 } else { 6 };
+    let width = if Le::get_at::<u32>(&image.data, 4) == 0x0100_000c { 8 } else { 6 };
     let at = image.file_offset(address, width).unwrap_or_else(|| panic!("{name} at {address:#x} is in no section"));
     Some(image.data[at..at + width as usize].to_vec())
 }

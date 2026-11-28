@@ -2,18 +2,19 @@
 mod tests {
     use crate::type_server::{Dependency, Server};
     use crate::types;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_codeview_types::{FIRST, Space, u16_at, u32_at};
-    use bald_pdb_model::{Module, put16, put32};
+    use bald_pdb_model::Module;
 
     fn record(kind: u16, payload: &[u8]) -> Vec<u8> {
         let mut bytes = vec![0; 4];
-        put16(&mut bytes, 2, kind);
+        Le::put_at::<u16>(&mut bytes, 2, kind);
         bytes.extend_from_slice(payload);
         for n in (1..=(4 - bytes.len() % 4) % 4).rev() {
             bytes.push(0xf0 + n as u8);
         }
         let length = (bytes.len() - 2) as u16;
-        put16(&mut bytes, 0, length);
+        Le::put_at::<u16>(&mut bytes, 0, length);
         bytes
     }
 
@@ -26,7 +27,7 @@ mod tests {
         function.extend_from_slice(b"function\0");
         let ids = type_stream(&[record(0x1601, &function)], 6);
         let mut info = bald_pdb_model::info_stream([0xab; 16], &[]).unwrap();
-        put32(&mut info, 8, 7);
+        Le::put_at::<u32>(&mut info, 8, 7);
         bald_pdb_msf_write::write::build_msf(&[vec![], info, types, vec![], ids]).unwrap()
     }
 
@@ -93,7 +94,7 @@ mod tests {
         }
         for (at, value) in [(32, 0), (40, u32::MAX), (44, u32::MAX), (52, u32::MAX), (3 * 4096, u32::MAX)] {
             let mut bad = bytes.clone();
-            put32(&mut bad, at, value);
+            Le::put_at::<u32>(&mut bad, at, value);
             assert!(Server::read(&bad).is_err(), "offset {at}");
         }
         let dep = dependency("compiler.pdb", 3);
@@ -117,10 +118,10 @@ mod tests {
         source.extend_from_slice(&3u16.to_le_bytes());
         streams[4] = type_stream(&[record(0x1607, &source)], 7);
         let mut names = vec![0; 12];
-        put32(&mut names, 0, 0xeffeeffe);
-        put32(&mut names, 4, 1);
+        Le::put_at::<u32>(&mut names, 0, 0xeffeeffe);
+        Le::put_at::<u32>(&mut names, 4, 1);
         let strings = b"\0source.cpp\0";
-        put32(&mut names, 8, strings.len() as u32);
+        Le::put_at::<u32>(&mut names, 8, strings.len() as u32);
         names.extend_from_slice(strings);
         streams.push(names);
         let server = Server::read(&bald_pdb_msf_write::write::build_msf(&streams).unwrap()).unwrap();

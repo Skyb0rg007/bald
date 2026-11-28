@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, has, pe_command, pe_section, read_u32, run, run_err, stderr};
+use bald_test_support_pe::pe::{P, has, pe_command, pe_section, run, run_err, stderr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -242,26 +243,26 @@ fn dll_input_metadata_uses_image_rvas_and_raw_section_extents() {
             "int a_func(void); __declspec(dllimport) extern int z_value; int main(void) { return a_func() + z_value; }",
         );
         let original = std::fs::read(&provider).unwrap();
-        let pe = read_u32(&original, 0x3c) as usize;
+        let pe = Le::get_at::<u32>(&original, 0x3c) as usize;
         let optional = pe + 24;
         let count = u16::from_le_bytes(original[pe + 6..pe + 8].try_into().unwrap()) as usize;
         let sections = optional + u16::from_le_bytes(original[pe + 20..pe + 22].try_into().unwrap()) as usize;
         let directories = optional + if triple.starts_with("i686") { 96 } else { 112 };
-        let export_rva = read_u32(&original, directories);
+        let export_rva = Le::get_at::<u32>(&original, directories);
         let file_offset = |rva: u32| {
             (0..count)
                 .find_map(|index| {
                     let section = sections + index * 40;
-                    let address = read_u32(&original, section + 12);
-                    let size = read_u32(&original, section + 16);
+                    let address = Le::get_at::<u32>(&original, section + 12);
+                    let size = Le::get_at::<u32>(&original, section + 16);
                     (address <= rva && rva - address < size)
-                        .then(|| read_u32(&original, section + 20) as usize + (rva - address) as usize)
+                        .then(|| Le::get_at::<u32>(&original, section + 20) as usize + (rva - address) as usize)
                 })
                 .unwrap()
         };
         let export = file_offset(export_rva);
         let spare_header = (sections + count * 40).next_multiple_of(16);
-        assert!(spare_header + 40 <= read_u32(&original, optional + 60) as usize);
+        assert!(spare_header + 40 <= Le::get_at::<u32>(&original, optional + 60) as usize);
         for variant in ["short-directory", "header-directory", "header-name", "zero-virtual-size"] {
             let mut image = original.clone();
             match variant {
@@ -272,8 +273,8 @@ fn dll_input_metadata_uses_image_rvas_and_raw_section_extents() {
                     image[directories + 4..directories + 8].copy_from_slice(&40u32.to_le_bytes());
                 }
                 "header-name" => {
-                    let names = file_offset(read_u32(&original, export + 32));
-                    let name = file_offset(read_u32(&original, names));
+                    let names = file_offset(Le::get_at::<u32>(&original, export + 32));
+                    let name = file_offset(Le::get_at::<u32>(&original, names));
                     assert_eq!(&original[name..name + 7], b"a_func\0");
                     image.copy_within(name..name + 7, spare_header);
                     image[names..names + 4].copy_from_slice(&(spare_header as u32).to_le_bytes());

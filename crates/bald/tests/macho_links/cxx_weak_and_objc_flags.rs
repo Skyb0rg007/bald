@@ -1,11 +1,12 @@
 #![cfg(target_os = "linux")]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::run_linker;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_macho::image::le32;
 use bald_test_support_macho::macho::{Md, assert_success, have_clangxx};
 use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 
@@ -31,7 +32,7 @@ fn cxx_sdk(t: &Md) -> PathBuf {
 }
 
 fn header_flags(path: &Path) -> u32 {
-    le32(&std::fs::read(path).unwrap(), 24)
+    Le::get_at::<u32>(&std::fs::read(path).unwrap(), 24)
 }
 
 /// An image that replaces a dylib's weak definition with a strong one (the

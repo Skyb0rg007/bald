@@ -1,4 +1,6 @@
 #![cfg(unix)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_incremental::checked;
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
@@ -148,17 +150,20 @@ fn new_live_support_atoms_follow_current_dependencies() {
 
 #[test]
 fn executable_entry_candidates_cannot_disappear_or_change_silently() {
-    use bald_test_support_macho::image::{le32, le64, segments};
+    use bald_test_support_macho::image::segments;
     use bald_test_support_macho::macho::Sdk;
     let sdk = Sdk::stand_in();
     let entry_word = |image: &[u8]| {
         let base = segments(image).into_iter().find(|s| s.name == "__TEXT").unwrap().vmaddr;
         let mut at = 32;
         loop {
-            if le32(image, at) == 0x8000_0028 {
-                return le32(&read_at_vmaddr(image, base + le64(image, at + 8), 4).unwrap(), 0);
+            if Le::get_at::<u32>(image, at) == 0x8000_0028 {
+                return Le::get_at::<u32>(
+                    &read_at_vmaddr(image, base + Le::get_at::<u64>(image, at + 8), 4).unwrap(),
+                    0,
+                );
             }
-            at += le32(image, at + 4) as usize;
+            at += Le::get_at::<u32>(image, at + 4) as usize;
             assert!(at < image.len(), "missing LC_MAIN");
         }
     };

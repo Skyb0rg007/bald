@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
-use bald_test_support_macho::image::{le32, section};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::section;
 use bald_test_support_macho::macho::have_arm64_clang;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -127,7 +128,7 @@ fn coalesced_objc_records_refresh_flags_and_validate_swift_versions() {
             t.agrees(&["a.o", "b.o"], incremental);
             let bytes = std::fs::read(t.path().join("out")).unwrap();
             let info = section(&bytes, "__objc_imageinfo").unwrap();
-            assert_eq!(le32(&bytes, info.file_offset as usize + 4), flags);
+            assert_eq!(Le::get_at::<u32>(&bytes, info.file_offset as usize + 4), flags);
         }
         t.compile("b", &source(0x740));
         for fresh in [false, true] {

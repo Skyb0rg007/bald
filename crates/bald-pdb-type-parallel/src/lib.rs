@@ -3,13 +3,15 @@
 //! Fingerprints only propose equivalence classes. A mismatch falls back to the
 //! scalar merger; malformed references and cycles remain errors. Postorder ranks
 //! preserve the scalar merger's first-encounter ordering, including forward edges.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{
     FIRST, Index, Map, Merged, Record, Records, Reference, Space, is_precompiled_end, parse_record, record_iter, u32_at,
 };
 use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::{SharedMut, UninitVec};
-use bald_pdb_model::{TypeSource, put16, put32};
+use bald_pdb_model::TypeSource;
 use bald_pdb_type_server::type_server::{Dependency, Server};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -51,7 +53,7 @@ fn normalized(record: &Record<'_>, bytes: &mut Vec<u8>) -> Result<()> {
         bytes.push(0xf0 + n as u8);
     }
     let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
-    put16(bytes, 0, length);
+    Le::put_at::<u16>(bytes, 0, length);
     Ok(())
 }
 
@@ -148,7 +150,7 @@ fn remap_record(record: &Record<'_>, references: &[Reference], map: &Map, bytes:
     normalized(record, bytes)?;
     for reference in record.references(references) {
         let value = map.remap(u32_at(bytes, reference.at as usize)?, reference.space)?;
-        put32(bytes, reference.at as usize, value);
+        Le::put_at::<u32>(bytes, reference.at as usize, value);
     }
     Ok(())
 }

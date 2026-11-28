@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, assert_ok, bald, has, hex, read_at_rva, read_u32, tools};
+use bald_test_support_pe::pe::{P, assert_ok, bald, has, hex, read_at_rva, tools};
 use std::{fs, path::Path, process::Command};
 
 /// (name, size of raw data, raw-data offset, relocation count) of each
@@ -14,8 +15,8 @@ fn coff_sections(object: &[u8]) -> Vec<(String, usize, usize, u16)> {
             let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(8)];
             (
                 String::from_utf8(name.to_vec()).unwrap(),
-                read_u32(header, 16) as usize,
-                read_u32(header, 20) as usize,
+                Le::get_at::<u32>(header, 16) as usize,
+                Le::get_at::<u32>(header, 20) as usize,
                 u16::from_le_bytes([header[32], header[33]]),
             )
         })
@@ -99,7 +100,7 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
     for wanted in ["b.obj:(.data)", "c.obj:(.rdata)", "a.obj:(.rdata)"] {
         assert!(compared.iter().any(|seen| seen == wanted), "{compared:?}\n{text}");
     }
-    let entry = read_u32(&image, read_u32(&image, 0x3c) as usize + 24 + 16);
+    let entry = Le::get_at::<u32>(&image, Le::get_at::<u32>(&image, 0x3c) as usize + 24 + 16);
     assert_eq!(seen_main, Some(u64::from(entry)), "{text}");
 
     // GNU `-Map` writes the same map; `/MAP` link.exe's format.
@@ -257,7 +258,7 @@ fn sections_without_an_alignment_take_the_coff_default() {
     let mut object = fs::read(&second).unwrap();
     for (index, (name, ..)) in coff_sections(&object).into_iter().enumerate() {
         let at = 20 + 40 * index + 36;
-        let flags = read_u32(&object, at) & !0x00f0_0000 | if name == ".data$p" { 8 } else { 0 };
+        let flags = Le::get_at::<u32>(&object, at) & !0x00f0_0000 | if name == ".data$p" { 8 } else { 0 };
         object[at..at + 4].copy_from_slice(&flags.to_le_bytes());
     }
     fs::write(&second, object).unwrap();
@@ -303,7 +304,7 @@ fn gnu_style_sections_without_an_alignment_take_bfds_default() {
         for (index, (name, ..)) in coff_sections(&bytes).into_iter().enumerate() {
             if name.starts_with(".rdata") {
                 let at = 20 + 40 * index + 36;
-                let flags = read_u32(&bytes, at) & !0x00f0_0000;
+                let flags = Le::get_at::<u32>(&bytes, at) & !0x00f0_0000;
                 bytes[at..at + 4].copy_from_slice(&flags.to_le_bytes());
             }
         }

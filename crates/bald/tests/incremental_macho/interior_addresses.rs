@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le32, le64, segments};
+use bald_test_support_macho::image::segments;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -99,7 +100,7 @@ impl Project {
         let target = if pointer || own {
             // Classic images hold absolute pointers; chained pointers hold
             // an image-relative target in their low 36 bits.
-            let value = le64(&bytes, at(sym_addr(image, if own { "_own" } else { "_ptr" })));
+            let value = Le::get_at::<u64>(&bytes, at(sym_addr(image, if own { "_own" } else { "_ptr" })));
             if self.chained {
                 let base = segments(&bytes).iter().find(|s| s.name == "__TEXT").unwrap().vmaddr;
                 base + (value & ((1 << 36) - 1))
@@ -110,11 +111,11 @@ impl Project {
             let site = sym_addr(image, "_caller");
             let field = at(site);
             if self.arch == "arm64" {
-                let delta = (le32(&bytes, field) << 6) as i32 >> 4;
+                let delta = (Le::get_at::<u32>(&bytes, field) << 6) as i32 >> 4;
                 site.wrapping_add_signed(i64::from(delta))
             } else {
                 assert_eq!(bytes[field], 0xe9);
-                site.wrapping_add_signed(5 + i64::from(le32(&bytes, field + 1) as i32))
+                site.wrapping_add_signed(5 + i64::from(Le::get_at::<u32>(&bytes, field + 1) as i32))
             }
         };
         let expected =
@@ -277,9 +278,9 @@ fn a_moved_name_inside_a_re_placed_atom_reaches_its_own_code() {
             for _ in 0..2 {
                 let o = offset(at);
                 if x86 && bytes[o] == 0xe9 {
-                    at = at.wrapping_add_signed(5 + i64::from(le32(&bytes, o + 1) as i32));
-                } else if !x86 && le32(&bytes, o) & 0xfc00_0000 == 0x1400_0000 {
-                    at = at.wrapping_add_signed(i64::from((le32(&bytes, o) << 6) as i32 >> 4));
+                    at = at.wrapping_add_signed(5 + i64::from(Le::get_at::<u32>(&bytes, o + 1) as i32));
+                } else if !x86 && Le::get_at::<u32>(&bytes, o) & 0xfc00_0000 == 0x1400_0000 {
+                    at = at.wrapping_add_signed(i64::from((Le::get_at::<u32>(&bytes, o) << 6) as i32 >> 4));
                 }
             }
             let o = offset(at);
@@ -325,7 +326,7 @@ fn rip_relative_references_past_trailing_immediates_reach_the_body() {
             // the immediate.
             let site = sym_addr(&image, "_caller");
             let length = if store.starts_with("movl") { 10 } else { 7 };
-            let target = site.wrapping_add_signed(length + i64::from(le32(&bytes, at(site) + 2) as i32));
+            let target = site.wrapping_add_signed(length + i64::from(Le::get_at::<u32>(&bytes, at(site) + 2) as i32));
             // `_helper`'s body starts with eight `nop`s; a thunk with a jump.
             assert_eq!(bytes[at(target - offset)], 0x90, "{store} chained={chained}: {stats}");
         }

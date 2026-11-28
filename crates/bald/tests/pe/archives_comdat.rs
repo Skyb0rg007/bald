@@ -1,9 +1,10 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
     P, assert_runs_42, assert_windows_exit, bald_as_lld_link, contains_bytes, file_has_u64, has, header_field, hex,
-    lld_link, pe_command, pe_data_directory, pe_has_section, pe_section, pe_section_bytes, read_u32, readobj, run,
-    run_err, stderr, tools,
+    lld_link, pe_command, pe_data_directory, pe_has_section, pe_section, pe_section_bytes, readobj, run, run_err,
+    stderr, tools,
 };
 use std::{
     path::{Path, PathBuf},
@@ -617,7 +618,7 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
             &format!("static __declspec(noinline) int local_fn(void) {{ volatile int x = {value}; return x; }} int {name}(void) {{ return local_fn(); }}"),
             &["-ffunction-sections"]);
         let mut bytes = std::fs::read(&object).unwrap();
-        let u32_at = |bytes: &[u8], at| read_u32(bytes, at) as usize;
+        let u32_at = |bytes: &[u8], at| Le::get_at::<u32>(bytes, at) as usize;
         let u16_at = |bytes: &[u8], at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
         let table = u32_at(&bytes, 8);
         let count = u32_at(&bytes, 12);
@@ -720,7 +721,7 @@ shared_type: .long 22
             for image in [&output, &reference] {
                 assert!(!pe_has_section(image, b".xdata"));
                 let (_, bytes) = pe_section(image, b".rdata");
-                assert_eq!(read_u32(&bytes, 0), expected);
+                assert_eq!(Le::get_at::<u32>(&bytes, 0), expected);
                 assert_runs_42(image);
             }
         }

@@ -8,12 +8,12 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-error-core.workspace = true
 bald-reloc-scan-ppc32.workspace = true
 bald-output-plt.workspace = true
 bald-address-domains.workspace = true
 bald-output-section-bits.workspace = true
-bald-binary-write.workspace = true
 bald-arm-errata.workspace = true
 bald-arm-a8.workspace = true
 bald-layout-records.workspace = true

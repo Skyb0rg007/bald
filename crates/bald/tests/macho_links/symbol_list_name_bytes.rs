@@ -2,8 +2,9 @@
 //! lossy UTF-8 reading, in the export tries and layouts bald writes.
 
 use crate::support::{llvm_archive, macho_tools};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{LC_SYMTAB, le32, le64, load_commands};
+use bald_test_support_macho::image::{LC_SYMTAB, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, ld64};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -59,23 +60,30 @@ fn read(path: &Path) -> Symbols {
         let at = command.offset;
         match command.cmd {
             LC_SYMTAB => {
-                let (symoff, count, stroff) =
-                    (le32(&data, at + 8) as usize, le32(&data, at + 12) as usize, le32(&data, at + 16) as usize);
+                let (symoff, count, stroff) = (
+                    Le::get_at::<u32>(&data, at + 8) as usize,
+                    Le::get_at::<u32>(&data, at + 12) as usize,
+                    Le::get_at::<u32>(&data, at + 16) as usize,
+                );
                 for entry in (0..count).map(|i| symoff + 16 * i) {
                     let kind = data[entry + 4];
                     if kind & 0xe0 != 0 {
                         continue;
                     }
-                    let start = stroff + le32(&data, entry) as usize;
+                    let start = stroff + Le::get_at::<u32>(&data, entry) as usize;
                     let name = data[start..start + data[start..].iter().position(|&b| b == 0).unwrap()].to_vec();
-                    symbols.values.insert(name.clone(), le64(&data, entry + 8));
+                    symbols.values.insert(name.clone(), Le::get_at::<u64>(&data, entry + 8));
                     if kind & 1 != 0 && kind & 0x10 == 0 {
                         symbols.public.insert(name);
                     }
                 }
             }
-            0x8000_0022 => trie = Some((le32(&data, at + 40) as usize, le32(&data, at + 44) as usize)),
-            0x8000_0033 => trie = Some((le32(&data, at + 8) as usize, le32(&data, at + 12) as usize)),
+            0x8000_0022 => {
+                trie = Some((Le::get_at::<u32>(&data, at + 40) as usize, Le::get_at::<u32>(&data, at + 44) as usize))
+            }
+            0x8000_0033 => {
+                trie = Some((Le::get_at::<u32>(&data, at + 8) as usize, Le::get_at::<u32>(&data, at + 12) as usize))
+            }
             _ => {}
         }
     }

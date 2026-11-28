@@ -1,5 +1,6 @@
 use crate::support::macho_tools;
-use bald_test_support_macho::image::{le32, le64, read_at_vmaddr};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::read_at_vmaddr;
 use bald_test_support_macho::lld_pairs::{Image, LldPairs};
 use bald_test_support_macho::macho::objdump;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ fn link(t: &LldPairs, arch: &str, version: &'static str, obj: &Path, flags: &[&s
 }
 
 fn init_address(image: &Image) -> u64 {
-    le64(image.commands(LC_ROUTINES_64)[0], 8)
+    Le::get_at::<u64>(image.commands(LC_ROUTINES_64)[0], 8)
 }
 
 fn has_type(image: &Image, kind: u32) -> bool {
@@ -81,8 +82,9 @@ fn init_command_precedes_aligned_source_pointers() {
                 if let Some(offsets) = offsets {
                     assert_eq!(offsets.flags & 0xff, S_INIT_FUNC_OFFSETS, "{what}");
                     let at = offsets.file_offset as usize;
-                    let pointers: Vec<u64> =
-                        (0..offsets.size as usize / 4).map(|i| u64::from(le32(&image.data, at + 4 * i))).collect();
+                    let pointers: Vec<u64> = (0..offsets.size as usize / 4)
+                        .map(|i| u64::from(Le::get_at::<u32>(&image.data, at + 4 * i)))
+                        .collect();
                     assert_eq!(pointers, expected, "{what}");
                     continue;
                 }
@@ -93,7 +95,7 @@ fn init_command_precedes_aligned_source_pointers() {
                 let pointers: Vec<u64> = sections
                     .iter()
                     .flat_map(|s| (0..s.size).step_by(8).map(move |offset| s.address + offset))
-                    .map(|address| le64(&read_at_vmaddr(&image.data, address, 8).unwrap(), 0))
+                    .map(|address| Le::get_at::<u64>(&read_at_vmaddr(&image.data, address, 8).unwrap(), 0))
                     .map(|value| if classic { value } else { value & ((1 << 36) - 1) })
                     .collect();
                 assert_eq!(pointers, expected, "{what}");

@@ -1,7 +1,9 @@
 //! Delay descriptors are read-only; the handle and IAT are writable on every PE target.
+
 use crate::lld_link_fixture::Image;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, read_at_rva, read_u32, run, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, read_at_rva, run, tools};
 use std::path::Path;
 
 fn directory(image: &Path, index: usize) -> (u32, u32) {
@@ -77,7 +79,7 @@ int entry(void) { return answer(); }
                 assert_eq!(characteristics(&image, rva) & 0x8000_0000, 0);
                 let descriptor = read_at_rva(&image, u64::from(rva), 32);
                 for field in [8, 12] {
-                    let pointer = read_u32(&descriptor, field);
+                    let pointer = Le::get_at::<u32>(&descriptor, field);
                     assert_ne!(
                         characteristics(&image, pointer) & 0x8000_0000,
                         0,
@@ -87,7 +89,7 @@ int entry(void) { return answer(); }
                     assert_eq!(value.iter().all(|&byte| byte == 0), field == 8);
                 }
                 // The name table remains valid after separation from the IAT.
-                let name_table = read_u32(&descriptor, 16);
+                let name_table = Le::get_at::<u32>(&descriptor, 16);
                 let bytes = read_at_rva(&image, u64::from(name_table), width);
                 let hint_name = u32::from_le_bytes(bytes[..4].try_into().unwrap());
                 assert_eq!(read_at_rva(&image, u64::from(hint_name) + 2, 7), b"answer\0");
@@ -148,7 +150,9 @@ fn delay_handle_and_iat_permissions_follow_the_last_writable_contributor() {
                         let (rva, _) = directory(&image, 13);
                         assert_ne!(rva, 0);
                         let descriptor = read_at_rva(&image, u64::from(rva), 16);
-                        [8, 12].map(|field| characteristics(&image, read_u32(&descriptor, field)) & 0x8000_0000 != 0)
+                        [8, 12].map(|field| {
+                            characteristics(&image, Le::get_at::<u32>(&descriptor, field)) & 0x8000_0000 != 0
+                        })
                     })
                     .collect();
                 assert!(

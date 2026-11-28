@@ -1,7 +1,8 @@
 //! Scratch links use the same file name as the relink: the ad-hoc signature
 //! names the file.
 
-use bald_test_support_macho::image::{c_str, chained_imports, le32, load_commands};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{c_str, chained_imports, load_commands};
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
 };
@@ -2185,7 +2186,7 @@ fn rapid_forked_relinks_do_not_record_new_inputs_against_old_outputs() {
             .unwrap()
             .n_value;
         let pointer = bald_test_support_macho::image::section(&image, "__data").unwrap();
-        let value = bald_test_support_macho::image::le64(&image, pointer.file_offset as usize);
+        let value = Le::get_at::<u64>(&image, pointer.file_offset as usize);
         assert_eq!(value, target + addend, "generation {index}: {}", String::from_utf8_lossy(&linked.stderr));
     }
 }
@@ -2257,7 +2258,7 @@ fn incremental_imports_from_public_reexports_link_in_full() {
         let image = std::fs::read(out).unwrap();
         let loads: Vec<String> = (load_commands(&image).into_iter())
             .filter(|command| command.cmd == 0xc)
-            .map(|command| c_str(&image, command.offset + le32(&image, command.offset + 8) as usize))
+            .map(|command| c_str(&image, command.offset + Le::get_at::<u32>(&image, command.offset + 8) as usize))
             .collect();
         (patched(&stats), loads, stats)
     };
@@ -2381,12 +2382,12 @@ fn incremental_linkedit_tables_stay_ordered_after_relinks() {
             let streams: Vec<_> = if chained {
                 [0x8000_0034, 0x8000_0033].into_iter().map(|cmd| {
                     let c = commands.iter().find(|c| c.cmd == cmd).unwrap();
-                    (le32(&data, c.offset + 8), le32(&data, c.offset + 12))
+                    (Le::get_at::<u32>(&data, c.offset + 8), Le::get_at::<u32>(&data, c.offset + 12))
                 }).collect()
             } else {
                 let c = commands.iter().find(|c| c.cmd == 0x8000_0022).unwrap();
                 [8, 16, 24, 32, 40].into_iter().map(|field| {
-                    (le32(&data, c.offset + field), le32(&data, c.offset + field + 4))
+                    (Le::get_at::<u32>(&data, c.offset + field), Le::get_at::<u32>(&data, c.offset + field + 4))
                 }).collect()
             };
             for (offset, size) in streams {
@@ -2396,9 +2397,9 @@ fn incremental_linkedit_tables_stay_ordered_after_relinks() {
                 }
             }
             let sym = load_commands(&data).into_iter().find(|c| c.cmd == 2).unwrap();
-            assert!(le32(&data, sym.offset + 8) >= previous_end, "symbols precede dyld streams");
-            let symbol_end = le32(&data, sym.offset + 8) + le32(&data, sym.offset + 12) * 16;
-            assert!(le32(&data, sym.offset + 16) >= symbol_end, "strings precede symbols");
+            assert!(Le::get_at::<u32>(&data, sym.offset + 8) >= previous_end, "symbols precede dyld streams");
+            let symbol_end = Le::get_at::<u32>(&data, sym.offset + 8) + Le::get_at::<u32>(&data, sym.offset + 12) * 16;
+            assert!(Le::get_at::<u32>(&data, sym.offset + 16) >= symbol_end, "strings precede symbols");
             let exports = exports_text(&out);
             assert!(exports.contains("_call") && exports.contains("_pointer"), "{exports}");
             assert_eq!(exports.contains("_second"), index > 0, "{exports}");
@@ -2452,7 +2453,7 @@ fn incremental_first_reference_to_exported_weak_definition_coalesces() {
                 // Weak exports set MH_BINDS_TO_WEAK even before the first
                 // location needs coalescing. Inspect the actual fixups rather
                 // than using that header bit as a reference counter.
-                assert_ne!(le32(&std::fs::read(&initial).unwrap(), 24) & 0x10000, 0);
+                assert_ne!(Le::get_at::<u32>(&std::fs::read(&initial).unwrap(), 24) & 0x10000, 0);
                 // Apple's objdump prints no chained import names, so read them.
                 let fixups = |image: &Path| {
                     if chained {
@@ -2471,7 +2472,7 @@ fn incremental_first_reference_to_exported_weak_definition_coalesces() {
                 let object = p.object(&format!("{key}.c"), &source(body));
                 let (cached, stats) = link(&object, true);
                 let (fresh, _) = link(&object, false);
-                let flags = |path: &Path| le32(&std::fs::read(path).unwrap(), 24) & 0x10000;
+                let flags = |path: &Path| Le::get_at::<u32>(&std::fs::read(path).unwrap(), 24) & 0x10000;
                 assert_ne!(flags(&fresh), 0, "fresh link must coalesce {key}");
                 assert_eq!(flags(&cached), flags(&fresh), "{key}: cached link misses first weak binding:\n{stats}");
                 let symbol = if label == "call" { "_target" } else { "_value" };
@@ -2597,7 +2598,7 @@ fn incremental_executable_weak_references_check_dependency_identity() {
             let object = p.object(&name, &source("return anchor+value;"));
             let (cached, stats) = link(&object, true);
             let (fresh, _) = link(&object, false);
-            let binds_weakly = |path: &Path| le32(&std::fs::read(path).unwrap(), 24) & 0x10000 != 0;
+            let binds_weakly = |path: &Path| Le::get_at::<u32>(&std::fs::read(path).unwrap(), 24) & 0x10000 != 0;
             let reference = p.t.path(&format!("{key}-reference"));
             let version = if chained { "13" } else { "11" };
             assert_success(
@@ -2724,7 +2725,8 @@ fn repeated_edits_reuse_symbol_names_and_keep_the_signature_in_place() {
             let commands = load_commands(&bytes);
             let symtab = commands.iter().find(|c| c.cmd == LC_SYMTAB).unwrap();
             let signature = commands.iter().find(|c| c.cmd == LC_CODE_SIGNATURE).unwrap();
-            let layout = (le32(&bytes, symtab.offset + 20), le32(&bytes, signature.offset + 8));
+            let layout =
+                (Le::get_at::<u32>(&bytes, symtab.offset + 20), Le::get_at::<u32>(&bytes, signature.offset + 8));
             if let Some(previous) = previous {
                 assert_eq!(layout, previous, "duplicate symbol names grew LINKEDIT: {stats}");
             }

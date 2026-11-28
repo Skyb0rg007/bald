@@ -11,7 +11,6 @@ rust-version.workspace = true
 bald-error.workspace = true
 bald-address-domains.workspace = true
 bald-output-section-bits.workspace = true
-bald-binary-write.workspace = true
 bald-binary-read.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true

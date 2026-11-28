@@ -1,10 +1,12 @@
 #![cfg(target_os = "linux")]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::support::target;
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{LC_SEGMENT_64, LC_SYMTAB, c_str, le32, load_commands};
+use bald_test_support_macho::image::{LC_SEGMENT_64, LC_SYMTAB, c_str, load_commands};
 use bald_test_support_macho::macho::{Md, have_tools};
 use bald_test_support_macho::tbd::Tbd;
 
@@ -18,13 +20,13 @@ fn symbols_with_desc(d: &[u8]) -> Vec<(String, u8, u16)> {
     let Some(symtab) = load_commands(d).into_iter().find(|c| c.cmd == LC_SYMTAB) else {
         return Vec::new();
     };
-    let symoff = le32(d, symtab.offset + 8) as usize;
-    let nsyms = le32(d, symtab.offset + 12) as usize;
-    let stroff = le32(d, symtab.offset + 16) as usize;
+    let symoff = Le::get_at::<u32>(d, symtab.offset + 8) as usize;
+    let nsyms = Le::get_at::<u32>(d, symtab.offset + 12) as usize;
+    let stroff = Le::get_at::<u32>(d, symtab.offset + 16) as usize;
     (0..nsyms)
         .map(|i| {
             let e = symoff + i * 16;
-            (c_str(d, stroff + le32(d, e) as usize), d[e + 4], u16::from_le_bytes([d[e + 6], d[e + 7]]))
+            (c_str(d, stroff + Le::get_at::<u32>(d, e) as usize), d[e + 4], u16::from_le_bytes([d[e + 6], d[e + 7]]))
         })
         .collect()
 }
@@ -32,10 +34,10 @@ fn symbols_with_desc(d: &[u8]) -> Vec<(String, u8, u16)> {
 /// The (address, flags) of the first section named `name`.
 fn section_flags(d: &[u8], name: &str) -> Option<(u64, u32)> {
     load_commands(d).into_iter().filter(|c| c.cmd == LC_SEGMENT_64).find_map(|c| {
-        (0..le32(d, c.offset + 64) as usize).find_map(|i| {
+        (0..Le::get_at::<u32>(d, c.offset + 64) as usize).find_map(|i| {
             let h = c.offset + 72 + i * 80;
             (c_str(&d[h..h + 16], 0) == name)
-                .then(|| (u64::from_le_bytes(d[h + 32..h + 40].try_into().unwrap()), le32(d, h + 64)))
+                .then(|| (u64::from_le_bytes(d[h + 32..h + 40].try_into().unwrap()), Le::get_at::<u32>(d, h + 64)))
         })
     })
 }
@@ -228,7 +230,7 @@ fn exported_weak_definition_sets_binds_to_weak() {
                 "__attribute__((weak)) int wx(void) { return 3; }\nint main(void) { return 0; }\n",
             );
             let d = link_ok(&t, "out", arch, &[&o], kind);
-            let flags = le32(&d, 24);
+            let flags = Le::get_at::<u32>(&d, 24);
             assert_ne!(flags & MH_WEAK_DEFINES, 0, "{arch} {kind:?}: test needs an exported weak definition");
             assert_ne!(
                 flags & MH_BINDS_TO_WEAK,

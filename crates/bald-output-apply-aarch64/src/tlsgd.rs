@@ -22,7 +22,7 @@
 use crate::{ApplyInput, patch_at};
 use anyhow::{Error, Result};
 use bald_aarch64_encoding::patch_adr;
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{
     R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PAGE21, R_AARCH64_TLSGD_ADR_PREL21, R_AARCH64_TLSGD_MOVW_G0_NC,
     R_AARCH64_TLSGD_MOVW_G1,
@@ -88,21 +88,21 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("TLSGD page out of ±4GB range"));
             }
-            write32(dst, off, patch_adr(read32(dst, off), v));
+            Le::put_at::<u32>(dst, off, patch_adr(read32(dst, off), v));
         }
         (R_AARCH64_TLSGD_ADR_PAGE21, None) => {
             if !(0..(1i64 << 32)).contains(&tprel) {
                 return Err(err("TLS offset out of 32-bit range"));
             }
-            write32(dst, off, MOVZ_X0_LSL16 | imm16(tprel >> 16));
+            Le::put_at::<u32>(dst, off, MOVZ_X0_LSL16 | imm16(tprel >> 16));
         }
         (R_AARCH64_TLSGD_ADD_LO12_NC, Some(slot)) if shared => {
             patch_at(dst, off, 10, 12, (slot & 0xfff) as u32);
         }
         (R_AARCH64_TLSGD_ADD_LO12_NC, Some(slot)) => {
-            write32(dst, off, LDR_X0_X0 | (((slot & 0xfff) >> 3) as u32) << 10);
+            Le::put_at::<u32>(dst, off, LDR_X0_X0 | (((slot & 0xfff) >> 3) as u32) << 10);
         }
-        (R_AARCH64_TLSGD_ADD_LO12_NC, None) => write32(dst, off, MOVK_X0 | imm16(tprel)),
+        (R_AARCH64_TLSGD_ADD_LO12_NC, None) => Le::put_at::<u32>(dst, off, MOVK_X0 | imm16(tprel)),
         (R_AARCH64_TLSGD_ADR_PREL21, Some(slot)) => {
             let v = (slot as i64).wrapping_sub(p);
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
@@ -113,7 +113,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             } else {
                 LDR_X0_LITERAL | (((v >> 2) & 0x7ffff) as u32) << 5
             };
-            write32(dst, off, insn);
+            Le::put_at::<u32>(dst, off, insn);
         }
         (R_AARCH64_TLSGD_ADR_PREL21, None) => {
             // The tiny sequence has no second instruction before the call:
@@ -122,9 +122,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             if !(0..(1i64 << 24)).contains(&tprel) {
                 return Err(err("TLS offset out of 24-bit range"));
             }
-            write32(dst, off, MRS_X1_TPIDR_EL0);
-            write32(dst, off + 4, ADD_X0_X1_HI12 | (((tprel >> 12) & 0xfff) as u32) << 10);
-            write32(dst, off + 8, ADD_X0_X0_IMM | ((tprel & 0xfff) as u32) << 10);
+            Le::put_at::<u32>(dst, off, MRS_X1_TPIDR_EL0);
+            Le::put_at::<u32>(dst, off + 4, ADD_X0_X1_HI12 | (((tprel >> 12) & 0xfff) as u32) << 10);
+            Le::put_at::<u32>(dst, off + 8, ADD_X0_X0_IMM | ((tprel & 0xfff) as u32) << 10);
             return Ok(true);
         }
         (R_AARCH64_TLSGD_MOVW_G1, slot) => {
@@ -143,17 +143,17 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
                         patch_at(dst, off, 5, 16, (v >> 16) as u32 & 0xffff);
                     } else {
                         // movz x0, #:gottprel_g1:, lsl #16 ... ldr x0, [gp, x0]
-                        write32(dst, off, MOVZ_X0_LSL16 | imm16(v >> 16));
+                        Le::put_at::<u32>(dst, off, MOVZ_X0_LSL16 | imm16(v >> 16));
                         let gp = read32(dst, off + 8) & (0x1f << 5);
-                        write32(dst, off + 8, LDR_X0_REGISTER | gp);
+                        Le::put_at::<u32>(dst, off + 8, LDR_X0_REGISTER | gp);
                     }
                 }
                 None => {
                     if !(0..(1i64 << 48)).contains(&tprel) {
                         return Err(err("TLS offset out of 48-bit range"));
                     }
-                    write32(dst, off, MOVZ_X0_LSL32 | imm16(tprel >> 32));
-                    write32(dst, off + 8, MOVK_X0 | imm16(tprel));
+                    Le::put_at::<u32>(dst, off, MOVZ_X0_LSL32 | imm16(tprel >> 32));
+                    Le::put_at::<u32>(dst, off + 8, MOVK_X0 | imm16(tprel));
                 }
             }
         }
@@ -161,15 +161,15 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             patch_at(dst, off, 5, 16, (got_offset(slot) & 0xffff) as u32);
         }
         (R_AARCH64_TLSGD_MOVW_G0_NC, None) => {
-            write32(dst, off, MOVK_X0_LSL16 | imm16(tprel >> 16));
+            Le::put_at::<u32>(dst, off, MOVK_X0_LSL16 | imm16(tprel >> 16));
         }
         _ => {
             return Err(bald_error::internal(err("internal error: not a TLSGD relocation").to_string()));
         }
     }
     if let Some(call) = call {
-        write32(dst, call, MRS_X1_TPIDR_EL0);
-        write32(dst, call + 4, ADD_X0_X1_X0);
+        Le::put_at::<u32>(dst, call, MRS_X1_TPIDR_EL0);
+        Le::put_at::<u32>(dst, call + 4, ADD_X0_X1_X0);
     }
     Ok(call.is_some())
 }

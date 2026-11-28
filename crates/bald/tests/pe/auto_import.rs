@@ -1,6 +1,7 @@
 use super::link_log;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, header_field, hex, lld_link, pe_command, pe_section, read_at_rva, read_u32, run, run_err, tools,
+    P, assert_runs_42, header_field, hex, lld_link, pe_command, pe_section, read_at_rva, run, run_err, tools,
 };
 use std::{path::Path, process::Command};
 
@@ -34,7 +35,15 @@ fn table(exe: &Path) -> (u64, Vec<[u32; 3]>) {
     let end = u64le(&data[8..]) - base;
     let bytes = read_at_rva(exe, start, (end - start) as usize);
     assert_eq!(&bytes[..12], &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
-    (base, bytes[12..].as_chunks::<12>().0.iter().map(|b| [read_u32(b, 0), read_u32(b, 4), read_u32(b, 8)]).collect())
+    (
+        base,
+        bytes[12..]
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|b| [Le::get_at::<u32>(b, 0), Le::get_at::<u32>(b, 4), Le::get_at::<u32>(b, 8)])
+            .collect(),
+    )
 }
 
 #[test]
@@ -75,7 +84,7 @@ fn auto_import_table_preserves_addends_and_relative_bias() {
     let correction = imported - (base + slot);
     assert_eq!(u64le(&data[16..]) + correction, imported + 12);
     assert_eq!(
-        i64::from(read_u32(&data, 24) as i32) + correction as i64,
+        i64::from(Le::get_at::<u32>(&data, 24) as i32) + correction as i64,
         imported as i64 - (base + data_rva + 28) as i64
     );
     let reference = t.path("reference.exe");
@@ -416,15 +425,15 @@ fn loader_auto_import_zeroes_descriptors_and_ilt_in_executable_rdata() {
         .args([&object, &lib])
         .env("BALD_CACHE", "0"));
     let bytes = std::fs::read(&exe).unwrap();
-    let optional = read_u32(&bytes, 60) as usize + 24;
-    let import_rva = u64::from(read_u32(&bytes, optional + 120));
-    let import_size = read_u32(&bytes, optional + 124) as usize;
+    let optional = Le::get_at::<u32>(&bytes, 60) as usize + 24;
+    let import_rva = u64::from(Le::get_at::<u32>(&bytes, optional + 120));
+    let import_size = Le::get_at::<u32>(&bytes, optional + 124) as usize;
     let descriptors = read_at_rva(&exe, import_rva, import_size);
     assert_eq!(descriptors.len(), 60, "provider, loader fixup, and null descriptor");
     assert_eq!(&descriptors[40..], &[0; 20], "the loader stops at a null descriptor");
     for descriptor in descriptors[..40].as_chunks::<20>().0 {
         assert_eq!(&descriptor[4..12], &[0; 8], "timestamp and forwarder chain stay zero");
-        let lookup = u64::from(read_u32(descriptor, 0));
+        let lookup = u64::from(Le::get_at::<u32>(descriptor, 0));
         let entries = read_at_rva(&exe, lookup, 16);
         assert_ne!(u64le(&entries), 0, "the singleton lookup names the import");
         assert_eq!(&entries[8..], &[0; 8], "the lookup ends before trap-filled padding");

@@ -8,9 +8,9 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-pe-warning.workspace = true
 anyhow.workspace = true
-bald-binary-write.workspace = true
 bald-coff.workspace = true
 bald-coff-types.workspace = true
 bald-error.workspace = true

@@ -1,7 +1,8 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assembler, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, bald_msvc, has, hex,
-    pe_data_directory, read_u32, readobj, run, run_err, stderr, tools,
+    pe_data_directory, readobj, run, run_err, stderr, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -329,13 +330,13 @@ retq
         .map(|index| section_base + index * 40)
         .find(|&offset| &bytes[offset..offset + 5] == b".data")
         .expect(".data section header");
-    let relocation_pointer = read_u32(&bytes, data_header + 24) as usize;
+    let relocation_pointer = Le::get_at::<u32>(&bytes, data_header + 24) as usize;
     let relocation_count = u16::from_le_bytes(bytes[data_header + 32..data_header + 34].try_into().unwrap());
-    let characteristics = read_u32(&bytes, data_header + 36);
+    let characteristics = Le::get_at::<u32>(&bytes, data_header + 36);
     assert_eq!(relocation_count, u16::MAX);
     assert_ne!(characteristics & 0x0100_0000, 0);
     // The sentinel includes itself: 65,535 real entries plus one count entry.
-    assert_eq!(read_u32(&bytes, relocation_pointer), 65_536);
+    assert_eq!(Le::get_at::<u32>(&bytes, relocation_pointer), 65_536);
 
     let bald_image = t.link_bald("extended_relocations.exe", "mainCRTStartup", &[&object]);
     let lld = t.link_lld("extended_relocations_lld.exe", "mainCRTStartup", &[&object]);

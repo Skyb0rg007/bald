@@ -2,8 +2,9 @@
 //! directory, against TAPI text stubs instead of an SDK. Nothing here runs
 //! the outputs, so the tests work on any host with clang.
 
-use crate::image::{LoadCommand, MachoSection, Segment, Symbol, le32, le64, load_commands, segments, symbol_table};
+use crate::image::{LoadCommand, MachoSection, Segment, Symbol, load_commands, segments, symbol_table};
 use crate::macho::{Md, ld64};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -74,11 +75,11 @@ impl Image {
     }
 
     pub fn u64(&self, address: u64) -> u64 {
-        le64(self.bytes(address, 8), 0)
+        Le::get_at::<u64>(self.bytes(address, 8), 0)
     }
 
     pub fn u32(&self, address: u64) -> u32 {
-        le32(self.bytes(address, 4), 0)
+        Le::get_at::<u32>(self.bytes(address, 4), 0)
     }
 
     /// The symbols that are not stabs.
@@ -104,7 +105,7 @@ impl Image {
     }
 
     pub fn header_flags(&self) -> u32 {
-        le32(&self.data, 24)
+        Le::get_at::<u32>(&self.data, 24)
     }
 }
 

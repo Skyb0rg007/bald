@@ -1,8 +1,10 @@
 //! Keep a fixed baseline permutation so later edits can remove those additions.
+
 use super::{
     BTreeMap, Context, FIRST, History, Index, Map, Result, Space, State, ensure, position, serialize_state, state,
     types, u16_at, u32_at,
 };
+use bald_binary_read::endian::{ByteOrder, Le};
 use rayon::prelude::*;
 
 pub struct Reindex {
@@ -114,7 +116,7 @@ fn inlinees(bytes: &mut [u8], map: &Map) -> Result<()> {
             while entry < data.len() {
                 ensure!(data.len() - entry >= 12, "truncated inlinee entry");
                 let value = map.remap(u32_at(data, entry)?, Space::Id)?;
-                crate::put32(data, entry, value);
+                Le::put_at::<u32>(data, entry, value);
                 entry += 12;
                 if signature == 1 {
                     let count = u32_at(data, entry)? as usize;
@@ -195,13 +197,13 @@ mod tests {
             data.extend_from_slice(&n.to_le_bytes());
         }
         let mut expected = data.clone();
-        crate::put32(&mut expected, 12, FIRST + 2);
+        Le::put_at::<u32>(&mut expected, 12, FIRST + 2);
         inlinees(&mut data, &map).unwrap();
         assert_eq!(data, expected);
-        crate::put32(&mut data, 12, FIRST);
+        Le::put_at::<u32>(&mut data, 12, FIRST);
         let removed = Map { records: vec![Index { space: Space::Id, value: u32::MAX }].into(), id_start: Some(0) };
         assert!(inlinees(&mut data, &removed).is_err());
-        crate::put32(&mut data, 24, 3);
+        Le::put_at::<u32>(&mut data, 24, 3);
         assert!(inlinees(&mut data, &map).is_err());
     }
 }

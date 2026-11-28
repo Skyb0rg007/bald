@@ -3,8 +3,9 @@
 use crate::lld_link_fixture::Image;
 use crate::support::bald_lld_link_ok;
 use crate::support::x64;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, pe_data_directory, pe_has_section, pe_section, read_at_rva, read_u32, tools};
+use bald_test_support_pe::pe::{P, pe_data_directory, pe_has_section, pe_section, read_at_rva, tools};
 use std::path::{Path, PathBuf};
 
 /// Link `inputs` into `out` as a console program entered at
@@ -44,7 +45,7 @@ fn a34_lldlinkopts_01_lld_link_writes_lld_dos_program() {
     let t = P::new();
     let object = x64(&t, "a", MAIN);
     let image = std::fs::read(link(&t, "a.exe", &[&object], &[])).unwrap();
-    assert_eq!(read_u32(&image, 0x3c), 0x78, "e_lfanew");
+    assert_eq!(Le::get_at::<u32>(&image, 0x3c), 0x78, "e_lfanew");
     assert_eq!(u16::from_le_bytes([image[2], image[3]]), 0x78, "e_cblp");
     assert_eq!(&image[0x6c..0x78], b"DOS mode.$\0\0", "LLD's DOS message tail");
     assert_eq!(&image[0x78..0x7c], b"PE\0\0");
@@ -197,8 +198,8 @@ fn a34_lldlinkopts_06_resource_directories_are_breadth_first() {
     std::fs::write(&res, res_file(&[(10, 1, b"hello"), (10, 2, b"w"), (24, 5, b"<assembly/>")])).unwrap();
     let image = link(&t, "r.exe", &[&object, &res], &[]);
     let (_, rsrc) = pe_section(&image, b".rsrc");
-    assert_eq!(read_u32(&rsrc, 16 + 4), 0x8000_0020, "RCDATA's table follows the root");
-    assert_eq!(read_u32(&rsrc, 24 + 4), 0x8000_0040, "RT_MANIFEST's table follows RCDATA's");
+    assert_eq!(Le::get_at::<u32>(&rsrc, 16 + 4), 0x8000_0020, "RCDATA's table follows the root");
+    assert_eq!(Le::get_at::<u32>(&rsrc, 24 + 4), 0x8000_0040, "RT_MANIFEST's table follows RCDATA's");
 }
 
 /// In LLD's resource object the data is a separate `.rsrc$02` section (default
@@ -215,7 +216,7 @@ fn a34_lldlinkopts_07_resource_data_is_16_aligned_and_8_padded() {
     std::fs::write(&res, res_file(&[(10, 1, b"hello")])).unwrap();
     let image = link(&t, "r.exe", &[&object, &res], &[]);
     let (rva, rsrc) = pe_section(&image, b".rsrc");
-    assert_eq!(u64::from(read_u32(&rsrc, 0x48)), rva + 0x60, "data entry RVA");
+    assert_eq!(u64::from(Le::get_at::<u32>(&rsrc, 0x48)), rva + 0x60, "data entry RVA");
     assert_eq!(section_extent(&image, b".rsrc").1, 0x68, ".rsrc VirtualSize");
 }
 
@@ -234,7 +235,7 @@ fn a34_lldlinkopts_08_export_dll_name_follows_the_directory() {
     bald_lld_link_ok(&t, &["/dll", "/noentry", "/nodefaultlib", "/export:fx", out.as_str(), object.to_str().unwrap()]);
     let (edata, _) = pe_data_directory(&image, 0);
     let directory = read_at_rva(&image, u64::from(edata), 40);
-    assert_eq!(read_u32(&directory, 12), edata + 40, "Name RVA");
+    assert_eq!(Le::get_at::<u32>(&directory, 12), edata + 40, "Name RVA");
 }
 
 /// LLD gives each import thunk its machine's alignment: `ImportThunkChunkX64`
@@ -279,7 +280,7 @@ fn a34_lldlinkopts_12_section_names_lead_the_string_table() {
     let object =
         x64(&t, "st", ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.section .debug_xyzzy,\"dr\"\n.byte 2\n");
     let image = std::fs::read(link(&t, "st.exe", &[&object], &["/debug:dwarf"])).unwrap();
-    let coff = read_u32(&image, 0x3c) as usize + 4;
+    let coff = Le::get_at::<u32>(&image, 0x3c) as usize + 4;
     let count = u16::from_le_bytes([image[coff + 2], image[coff + 3]]) as usize;
     let optional = u16::from_le_bytes([image[coff + 16], image[coff + 17]]) as usize;
     let names: Vec<&[u8]> = (0..count).map(|index| &image[coff + 20 + optional + index * 40..][..8]).collect();
@@ -376,7 +377,7 @@ fn a34_lldlinkopts_15_i386_delay_handles_and_terminators_are_8_bytes() {
     let image = link(&t, "d.exe", &[&object, &lib], &["/delayload:k.dll", "/safeseh:no"]);
     let (delay, _) = pe_data_directory_32(&image, 13);
     let descriptor = read_at_rva(&image, u64::from(delay), 32);
-    let (handle, iat) = (read_u32(&descriptor, 8), read_u32(&descriptor, 12));
+    let (handle, iat) = (Le::get_at::<u32>(&descriptor, 8), Le::get_at::<u32>(&descriptor, 12));
     assert_eq!(iat - handle, 8, "module handle is 8 bytes");
 }
 
@@ -467,26 +468,26 @@ fn a34_lldlinkopts_16_arm64_delay_helper_has_precise_unwind() {
                 let mut prior = None;
                 let mut synthetic = 0;
                 for row in rows.as_chunks::<8>().0 {
-                    let begin = read_u32(row, 0);
+                    let begin = Le::get_at::<u32>(row, 0);
                     assert!(prior.is_none_or(|previous| previous < begin));
                     prior = Some(begin);
-                    let unwind = read_u32(row, 4);
+                    let unwind = Le::get_at::<u32>(row, 4);
                     assert_eq!(unwind & 3, 0, "full ARM64 xdata");
                     let xdata = read_at_rva(&image, u64::from(unwind), 16);
-                    if read_u32(&xdata, 0) & 0x3ffff != 29 {
+                    if Le::get_at::<u32>(&xdata, 0) & 0x3ffff != 29 {
                         continue;
                     }
                     synthetic += 1;
                     assert_eq!(xdata, expected, "LLVM frame/epilogue metadata");
-                    let epilogue_offset = (read_u32(&xdata, 4) & 0x3ffff) * 4;
+                    let epilogue_offset = (Le::get_at::<u32>(&xdata, 4) & 0x3ffff) * 4;
                     assert_eq!(epilogue_offset, 108, "the unwind range includes the tail branch");
                     let code = read_at_rva(&image, u64::from(begin), 116);
-                    assert_eq!(read_u32(&code, 0), 0xa9b27bfd); //224-byte FP/LR frame.
-                    assert_eq!(read_u32(&code, 4), 0x910003fd); //Set FP from SP.
-                    assert_eq!(read_u32(&code, 24), 0xf9002be8); //Preserve indirect-result x8.
-                    assert_eq!(read_u32(&code, 88), 0xf9402be8);
-                    assert_eq!(read_u32(&code, 108), 0xa8ce7bfd); //Epilogue starts at instruction27.
-                    assert_eq!(read_u32(&code, 112), 0xd61f0200); //Tail branch.
+                    assert_eq!(Le::get_at::<u32>(&code, 0), 0xa9b27bfd); //224-byte FP/LR frame.
+                    assert_eq!(Le::get_at::<u32>(&code, 4), 0x910003fd); //Set FP from SP.
+                    assert_eq!(Le::get_at::<u32>(&code, 24), 0xf9002be8); //Preserve indirect-result x8.
+                    assert_eq!(Le::get_at::<u32>(&code, 88), 0xf9402be8);
+                    assert_eq!(Le::get_at::<u32>(&code, 108), 0xa8ce7bfd); //Epilogue starts at instruction27.
+                    assert_eq!(Le::get_at::<u32>(&code, 112), 0xd61f0200); //Tail branch.
                 }
                 assert_eq!(synthetic, usize::from(delay));
             }

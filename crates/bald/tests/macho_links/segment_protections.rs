@@ -1,5 +1,6 @@
 use crate::support::macho_tools;
-use bald_test_support_macho::image::{LC_DYLD_CHAINED_FIXUPS, le32};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::LC_DYLD_CHAINED_FIXUPS;
 use bald_test_support_macho::lld_pairs::LldPairs;
 
 const SG_READ_ONLY: u32 = 0x10;
@@ -109,7 +110,7 @@ fn segprot_applies_to_renamed_segments_across_linkedit_pages() {
                 assert_eq!(image.section("__RENAMED", "__data").unwrap().size, 8 * count as u64, "{arch} {count}");
                 assert_eq!(protections["__TEXT"], images[0].protections()["__TEXT"], "{arch} {count}");
             }
-            sizes.push(images.map(|i| le32(i.commands(LC_DYLD_CHAINED_FIXUPS)[0], 12)));
+            sizes.push(images.map(|i| Le::get_at::<u32>(i.commands(LC_DYLD_CHAINED_FIXUPS)[0], 12)));
         }
         for (small, large) in sizes[0].iter().zip(&sizes[1]) {
             assert!(*large > small + 4096, "{arch}: {sizes:?}");

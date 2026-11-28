@@ -1,6 +1,5 @@
-use bald_test_support_macho::image::{
-    LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, le64, load_commands, read_at_vmaddr, section,
-};
+use bald_binary_read::endian::{Be, ByteOrder, Le};
+use bald_test_support_macho::image::{LC_BUILD_VERSION, LC_CODE_SIGNATURE, load_commands, read_at_vmaddr, section};
 use bald_test_support_macho::macho::{
     Md, Sdk, exports_text, file_headers, fixups_text, have_clangxx, have_tools, ld64, nm, objdump, objdump_d, sym_addr,
 };
@@ -259,7 +258,7 @@ fn x86_64_compact_unwind_modes_and_frames() {
             // The FDE at the offset the entry names describes the function.
             let fde = u64::from(encoding & 0x00ff_ffff);
             let field = eh.file_offset as usize + fde as usize + 8;
-            let pc_begin = (eh.address + fde + 8).wrapping_add(le64(&d, field));
+            let pc_begin = (eh.address + fde + 8).wrapping_add(Le::get_at::<u64>(&d, field));
             assert_eq!(
                 pc_begin,
                 sym_addr(&exe, name),
@@ -312,7 +311,7 @@ fn x86_64_relocatable_output_keeps_fde_pointers() {
         assert_eq!(encoding >> 24, 4, "{name} is not DWARF mode");
         let fde = u64::from(encoding & 0x00ff_ffff);
         let field = eh.file_offset as usize + fde as usize + 8;
-        let pc_begin = (eh.address + fde + 8).wrapping_add(le64(&d, field));
+        let pc_begin = (eh.address + fde + 8).wrapping_add(Le::get_at::<u64>(&d, field));
         assert_eq!(pc_begin, sym_addr(&exe, name), "{name}'s entry names the FDE at {fde:#x}, for {pc_begin:#x}");
     }
 }
@@ -433,7 +432,7 @@ fn compact_unwind_personality_named_by_section() {
         let image = std::fs::read(&dylib).unwrap();
         let pointer = read_at_vmaddr(&image, slot, 8).expect("personality slot unreadable");
         assert_eq!(
-            le64(&pointer, 0),
+            Le::get_at::<u64>(&pointer, 0),
             sym_addr(&dylib, "___gxx_personality_v0"),
             "{arch}: the personality slot does not hold the personality"
         );
@@ -454,10 +453,13 @@ fn platform_version_reaches_final_and_relocatable_load_commands() {
         let flags: Vec<&str> = std::iter::once(mode).chain(requested).collect();
         let output = t.link_to_ok(name, &[&object], &flags);
         let data = std::fs::read(&output).unwrap();
-        let build_version = load_commands(&data)
-            .into_iter()
-            .find(|c| c.cmd == LC_BUILD_VERSION)
-            .map(|c| (le32(&data, c.offset + 8), le32(&data, c.offset + 12), le32(&data, c.offset + 16)));
+        let build_version = load_commands(&data).into_iter().find(|c| c.cmd == LC_BUILD_VERSION).map(|c| {
+            (
+                Le::get_at::<u32>(&data, c.offset + 8),
+                Le::get_at::<u32>(&data, c.offset + 12),
+                Le::get_at::<u32>(&data, c.offset + 16),
+            )
+        });
         assert_eq!(build_version, Some((7, (17 << 16) | (2 << 8), (18 << 16) | (1 << 8) | 3)));
     }
 }
@@ -624,20 +626,20 @@ fn adhoc_code_signature_is_well_formed() {
     let data = std::fs::read(&exe).unwrap();
 
     let sig = load_commands(&data).into_iter().rfind(|c| c.cmd == LC_CODE_SIGNATURE).expect("no LC_CODE_SIGNATURE");
-    let soff = le32(&data, sig.offset + 8) as usize;
-    let ssize = le32(&data, sig.offset + 12) as usize;
+    let soff = Le::get_at::<u32>(&data, sig.offset + 8) as usize;
+    let ssize = Le::get_at::<u32>(&data, sig.offset + 12) as usize;
     let sb = &data[soff..soff + ssize];
-    assert_eq!(be32(sb, 0), 0xfade_0cc0, "SuperBlob magic");
-    assert_eq!(be32(sb, 8), 1, "one sub-blob");
+    assert_eq!(Be::get_at::<u32>(sb, 0), 0xfade_0cc0, "SuperBlob magic");
+    assert_eq!(Be::get_at::<u32>(sb, 8), 1, "one sub-blob");
     // magic, length, count, then {type, offset} records: index[0].offset.
-    let cd_off = be32(sb, 16) as usize;
+    let cd_off = Be::get_at::<u32>(sb, 16) as usize;
     let cd = &sb[cd_off..];
-    assert_eq!(be32(cd, 0), 0xfade_0c02, "CodeDirectory magic");
-    let flags = be32(cd, 12);
+    assert_eq!(Be::get_at::<u32>(cd, 0), 0xfade_0c02, "CodeDirectory magic");
+    let flags = Be::get_at::<u32>(cd, 12);
     assert_eq!(flags & 0x2, 0x2, "CS_ADHOC not set");
-    let code_limit = be32(cd, 32);
+    let code_limit = Be::get_at::<u32>(cd, 32);
     assert_eq!(code_limit as usize, soff, "codeLimit != signature offset");
-    let n_code = be32(cd, 28);
+    let n_code = Be::get_at::<u32>(cd, 28);
     let expected = (soff as u64).div_ceil(4096) as u32;
     assert_eq!(n_code, expected, "nCodeSlots mismatch");
     // hashType SHA-256, hashSize 32, pageSize log2 12.
@@ -859,10 +861,10 @@ fn common_visibility_and_export_lists_match_ld64() {
                 let data = std::fs::read(image).unwrap();
                 let command = load_commands(&data).into_iter().find(|command| command.cmd == 0xb).unwrap();
                 let table = load_commands(&data).into_iter().find(|command| command.cmd == 2).unwrap();
-                let offset = le32(&data, table.offset + 8) as usize;
-                let locals = le32(&data, command.offset + 12) as usize;
-                let external_start = le32(&data, command.offset + 16) as usize;
-                let external_count = le32(&data, command.offset + 20) as usize;
+                let offset = Le::get_at::<u32>(&data, table.offset + 8) as usize;
+                let locals = Le::get_at::<u32>(&data, command.offset + 12) as usize;
+                let external_start = Le::get_at::<u32>(&data, command.offset + 16) as usize;
+                let external_count = Le::get_at::<u32>(&data, command.offset + 20) as usize;
                 assert_eq!(external_start, locals);
                 for index in 0..locals + external_count {
                     assert_eq!(data[offset + 16 * index + 4] & 1 != 0, index >= locals);

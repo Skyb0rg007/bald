@@ -10,7 +10,6 @@ rust-version.workspace = true
 [dependencies]
 bald-running-build-id.workspace = true
 bald-input-cache-notes.workspace = true
-bald-binary-write.workspace = true
 bald-binary-read.workspace = true
 bald-input-name.workspace = true
 bald-input-types.workspace = true

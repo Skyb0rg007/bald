@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_macho::image::{
-    LC_LOAD_DYLIB, LC_RPATH, dylib_commands, le32, load_commands, read_at_vmaddr, segments,
+    LC_LOAD_DYLIB, LC_RPATH, dylib_commands, load_commands, read_at_vmaddr, segments,
 };
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, ld64, native_sdk, nm, nm_with, objdump,
@@ -89,8 +90,8 @@ fn icf_address(image: &Path, symbol: &str) -> u64 {
     let address = sym_addr(image, symbol);
     let image = std::fs::read(image).unwrap();
     let code = read_at_vmaddr(&image, address, 8).unwrap();
-    let page = bald_aarch64_encoding::adr_immediate(le32(&code, 0));
-    (address & !0xfff).wrapping_add_signed(page << 12) + u64::from((le32(&code, 4) >> 10) & 0xfff)
+    let page = bald_aarch64_encoding::adr_immediate(Le::get_at::<u32>(&code, 0));
+    (address & !0xfff).wrapping_add_signed(page << 12) + u64::from((Le::get_at::<u32>(&code, 4) >> 10) & 0xfff)
 }
 
 #[test]
@@ -134,11 +135,11 @@ fn icf_relocation_targets_follow_overridden_weak_definitions() {
             for (caller, target) in [(weak, "_weak"), (local, "_local")] {
                 let code = read_at_vmaddr(&bytes, caller, if arch == "arm64" { 4 } else { 5 }).unwrap();
                 let actual = if arch == "arm64" {
-                    let delta = i64::from((le32(&code, 0) << 6) as i32 >> 6) << 2;
+                    let delta = i64::from((Le::get_at::<u32>(&code, 0) << 6) as i32 >> 6) << 2;
                     caller.wrapping_add_signed(delta)
                 } else {
                     assert_eq!(code[0], 0xe9);
-                    (caller + 5).wrapping_add_signed(i64::from(le32(&code, 1) as i32))
+                    (caller + 5).wrapping_add_signed(i64::from(Le::get_at::<u32>(&code, 1) as i32))
                 };
                 assert_eq!(actual, sym_addr(&image, target), "{arch}: wrong branch target");
             }
@@ -238,10 +239,10 @@ fn icf_relocation_targets_keep_flat_namespace_bindings_distinct() {
             let destination = |address| {
                 let code = read_at_vmaddr(&bytes, address, if arch == "arm64" { 4 } else { 5 }).unwrap();
                 if arch == "arm64" {
-                    address.wrapping_add_signed(i64::from((le32(&code, 0) << 6) as i32 >> 6) << 2)
+                    address.wrapping_add_signed(i64::from((Le::get_at::<u32>(&code, 0) << 6) as i32 >> 6) << 2)
                 } else {
                     assert_eq!(code[0], 0xe9);
-                    (address + 5).wrapping_add_signed(i64::from(le32(&code, 1) as i32))
+                    (address + 5).wrapping_add_signed(i64::from(Le::get_at::<u32>(&code, 1) as i32))
                 }
             };
             assert_ne!(destination(a), destination(b), "{arch}/{mode}: same dyld stub");

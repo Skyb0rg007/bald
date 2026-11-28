@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_macho::image::{
-    LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, read_at_vmaddr, section, section_size, segments,
+    LC_ID_DYLIB, Segment, dylib_commands, macho_sections, read_at_vmaddr, section, section_size, segments,
 };
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, have_arm64_clang, have_clangxx,
@@ -30,7 +31,7 @@ fn check_exit(exe: &Path, want: i32) {
 /// Where the branch at `at` ends up: through a `b`/`bl`, then through the
 /// `adrp`/`add`/`br x16` thunk it lands on, if any.
 fn arm64_branch_destination(image: &[u8], at: u64) -> u64 {
-    let word = |at: u64| le32(&read_at_vmaddr(image, at, 4).unwrap(), 0);
+    let word = |at: u64| Le::get_at::<u32>(&read_at_vmaddr(image, at, 4).unwrap(), 0);
     let branch = word(at);
     assert_eq!(branch & 0x7c00_0000, 0x1400_0000, "no branch at {at:#x}");
     let target = at.wrapping_add_signed((i64::from(branch << 6) as i32 as i64) >> 4);
@@ -82,8 +83,8 @@ _far:
     assert_eq!(arm64_branch_destination(&image, main), far);
     assert_eq!(arm64_branch_destination(&image, main + 4), far);
     assert_eq!(
-        le32(&read_at_vmaddr(&image, main, 4).unwrap(), 0) - 1,
-        le32(&read_at_vmaddr(&image, main + 4, 4).unwrap(), 0),
+        Le::get_at::<u32>(&read_at_vmaddr(&image, main, 4).unwrap(), 0) - 1,
+        Le::get_at::<u32>(&read_at_vmaddr(&image, main + 4, 4).unwrap(), 0),
         "the two calls to _far share a thunk"
     );
     assert_eq!(arm64_branch_destination(&image, far), stubs);
@@ -681,7 +682,7 @@ fn a_small_addend_does_not_pin_its_whole_section() {
     let raw = std::fs::read(&obj).unwrap();
     let has_addend_1 = macho_sections(&raw).1.iter().any(|s| {
         (0..s.nreloc as usize).any(|k| {
-            let info = le32(&raw, s.reloff as usize + k * 8 + 4);
+            let info = Le::get_at::<u32>(&raw, s.reloff as usize + k * 8 + 4);
             let r_type = (info >> 28) & 0xf;
             let r_extern = (info >> 27) & 1;
             let symnum = info & 0x00ff_ffff;
@@ -756,7 +757,7 @@ fn headerpad_size_is_hexadecimal() {
     // Bytes between the end of the load commands and the first section.
     let pad_of = |exe: &Path| -> u64 {
         let d = std::fs::read(exe).unwrap();
-        let sizeofcmds = le32(&d, 20) as u64;
+        let sizeofcmds = Le::get_at::<u32>(&d, 20) as u64;
         let first =
             macho_sections(&d).1.iter().map(|s| s.file_offset as u64).filter(|&fo| fo != 0).min().unwrap_or(u64::MAX);
         first - 32 - sizeofcmds

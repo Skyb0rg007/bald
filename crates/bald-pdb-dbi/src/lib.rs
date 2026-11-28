@@ -1,8 +1,10 @@
 //! The DBI stream: module records, section contributions and map, source
 //! files, the EC name table and the optional debug streams.
+
 use anyhow::{Context, Result};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
-use bald_pdb_model::{pad4, push16, put16, put32};
+use bald_pdb_model::{pad4, push16};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
@@ -45,16 +47,16 @@ pub fn dbi_stream(machine: u16, modules: &[DbiModule<'_>], extra: &DbiExtra<'_>)
         if let Some(first) = &module.first {
             out[start + 4..start + 32].copy_from_slice(first);
         }
-        put16(&mut out, start + 34, module.stream.unwrap_or(u16::MAX));
-        put32(&mut out, start + 36, module.symbols_size);
-        put32(&mut out, start + 44, module.c13_size);
-        put16(
+        Le::put_at::<u16>(&mut out, start + 34, module.stream.unwrap_or(u16::MAX));
+        Le::put_at::<u32>(&mut out, start + 36, module.symbols_size);
+        Le::put_at::<u32>(&mut out, start + 44, module.c13_size);
+        Le::put_at::<u16>(
             &mut out,
             start + 48,
             u16::try_from(module.sources.len())
                 .map_err(|e| int_context(e, "too many source files in one PDB module"))?,
         );
-        put32(&mut out, start + 60, module.ec_name);
+        Le::put_at::<u32>(&mut out, start + 60, module.ec_name);
         out.extend_from_slice(&bald_input_file_name::restore(module.module_name.as_bytes()));
         out.push(0);
         out.extend_from_slice(&bald_input_file_name::restore(module.obj_name.as_bytes()));
@@ -64,28 +66,40 @@ pub fn dbi_stream(machine: u16, modules: &[DbiModule<'_>], extra: &DbiExtra<'_>)
 
     let file_info = build_file_info(modules)?;
     let modules_size = out.len() - 64;
-    put32(&mut out, 0, u32::MAX); // version signature
-    put32(&mut out, 4, 19_990_903); // V70 DBI
-    put32(&mut out, 8, 1); // age
-    put16(&mut out, 12, extra.global_index); // globals stream
+    Le::put_at::<u32>(&mut out, 0, u32::MAX); // version signature
+    Le::put_at::<u32>(&mut out, 4, 19_990_903); // V70 DBI
+    Le::put_at::<u32>(&mut out, 8, 1); // age
+    Le::put_at::<u16>(&mut out, 12, extra.global_index); // globals stream
     // Build 14.11 in the new version format (the high bit), as lld-link
     // writes it.
-    put16(&mut out, 14, 0x8e0b);
-    put16(&mut out, 16, extra.global_index + 1); // publics stream
-    put16(&mut out, 20, extra.global_index + 2); // symbol-record stream
-    put32(&mut out, 24, u32::try_from(modules_size).map_err(|e| int_context(e, "PDB module table is too large"))?);
-    put32(&mut out, 36, u32::try_from(file_info.len()).map_err(|e| int_context(e, "PDB file table is too large"))?);
-    put32(&mut out, 28, u32::try_from(extra.section_contributions.len())?);
-    put32(&mut out, 32, u32::try_from(extra.section_map.len())?);
-    put32(&mut out, 48, 22); // eleven optional-debug stream indices
+    Le::put_at::<u16>(&mut out, 14, 0x8e0b);
+    Le::put_at::<u16>(&mut out, 16, extra.global_index + 1); // publics stream
+    Le::put_at::<u16>(&mut out, 20, extra.global_index + 2); // symbol-record stream
+    Le::put_at::<u32>(
+        &mut out,
+        24,
+        u32::try_from(modules_size).map_err(|e| int_context(e, "PDB module table is too large"))?,
+    );
+    Le::put_at::<u32>(
+        &mut out,
+        36,
+        u32::try_from(file_info.len()).map_err(|e| int_context(e, "PDB file table is too large"))?,
+    );
+    Le::put_at::<u32>(&mut out, 28, u32::try_from(extra.section_contributions.len())?);
+    Le::put_at::<u32>(&mut out, 32, u32::try_from(extra.section_map.len())?);
+    Le::put_at::<u32>(&mut out, 48, 22); // eleven optional-debug stream indices
     // The EC name table (module NIs address it): the PDB path for the
     // linker module, else empty.
     let ec_names = extra.linker_pdb.map_or_else(
         || vec![0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         bald_pdb_linker::ec_names,
     );
-    put32(&mut out, 52, u32::try_from(ec_names.len()).map_err(|e| int_context(e, "PDB EC name table is too large"))?);
-    put16(&mut out, 58, machine);
+    Le::put_at::<u32>(
+        &mut out,
+        52,
+        u32::try_from(ec_names.len()).map_err(|e| int_context(e, "PDB EC name table is too large"))?,
+    );
+    Le::put_at::<u16>(&mut out, 58, machine);
     out.reserve(extra.section_contributions.len() + extra.section_map.len() + file_info.len() + ec_names.len() + 22);
     out.extend_from_slice(&extra.section_contributions);
     out.extend_from_slice(&extra.section_map);
@@ -189,11 +203,11 @@ fn build_file_info(modules: &[DbiModule<'_>]) -> Result<Vec<u8>> {
                     offset
                 }
             };
-            put32(&mut out, offsets_at + index * 4, offset);
+            Le::put_at::<u32>(&mut out, offsets_at + index * 4, offset);
             index += 1;
         }
     }
-    put16(&mut out, 2, names.len().min(u16::MAX as usize) as u16);
+    Le::put_at::<u16>(&mut out, 2, names.len().min(u16::MAX as usize) as u16);
     out.extend_from_slice(&name_bytes);
     pad4(&mut out);
     Ok(out)

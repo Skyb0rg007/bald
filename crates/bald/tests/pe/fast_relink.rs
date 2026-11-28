@@ -1,10 +1,11 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 #[cfg(unix)]
 use bald_test_support_output_edits::coarse_times_prove_the_output;
 use bald_test_support_output_edits::flip_byte_keeping_mtime;
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, file_has_u64, has, header_field, pdb_streams_without_invocation,
-    pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj, run_arm64_pe_payload, stderr, tools,
+    pe_data_directory, pe_section_bytes, read_at_rva, readobj, run_arm64_pe_payload, stderr, tools,
 };
 #[cfg(unix)]
 use bald_test_support_relink::coarse_mount::CoarseMount;
@@ -1591,7 +1592,7 @@ fn re_placing_refreshes_load_config_size_in_headers() {
         let (rva, actual_size) = pe_data_directory(&image, 10);
         assert_eq!(actual_size, size);
         let config_bytes = read_at_rva(&image, u64::from(rva), size as usize);
-        assert_eq!(read_u32(&config_bytes, 0), size);
+        assert_eq!(Le::get_at::<u32>(&config_bytes, 0), size);
         assert_pdb_matches(&t);
         assert!(null(&link_replacing(&t, &o, &[])));
         assert_ok(&incremental(&t, "fresh").arg(&o).env("BALD_CACHE", "0").output().unwrap());
@@ -2215,11 +2216,12 @@ _load_config_used:
     let fids = || {
         let directory = pe_data_directory(&t.path("app.exe"), 10);
         let config = read_at_rva(&t.path("app.exe"), u64::from(directory.0), 192);
-        let u64_at = |at: usize| u64::from(read_u32(&config, at)) | u64::from(read_u32(&config, at + 4)) << 32;
+        let u64_at =
+            |at: usize| u64::from(Le::get_at::<u32>(&config, at)) | u64::from(Le::get_at::<u32>(&config, at + 4)) << 32;
         let count = u64_at(136) as usize;
         let table = u64_at(128) - 0x140000000;
         let bytes = read_at_rva(&t.path("app.exe"), table, count * 4);
-        (0..count).map(|i| read_u32(&bytes, i * 4)).collect::<Vec<_>>()
+        (0..count).map(|i| Le::get_at::<u32>(&bytes, i * 4)).collect::<Vec<_>>()
     };
     let object = code(
         "static int a(void){return 40;}int (*volatile fp)(void);\

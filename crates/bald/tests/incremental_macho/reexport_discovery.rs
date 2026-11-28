@@ -1,8 +1,10 @@
 // Mach-O patch links are recorded on Unix only (bald_macho_driver: record_patch).
 #![cfg(unix)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_incremental::{checked, compile_asm, fixture, link};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_macho::image::{c_str, le32, load_commands};
+use bald_test_support_macho::image::{c_str, load_commands};
 use std::path::Path;
 
 fn stub(install: &str, symbols: &str) -> String {
@@ -14,11 +16,11 @@ fn stub(install: &str, symbols: &str) -> String {
 fn ordinal(dir: &Path, fresh: bool) -> u8 {
     let image = std::fs::read(dir.join(if fresh { "scratch/out" } else { "out" })).unwrap();
     let table = load_commands(&image).into_iter().find(|c| c.cmd == 2).unwrap();
-    let symbols = le32(&image, table.offset + 8) as usize;
-    let strings = le32(&image, table.offset + 16) as usize;
-    for i in 0..le32(&image, table.offset + 12) as usize {
+    let symbols = Le::get_at::<u32>(&image, table.offset + 8) as usize;
+    let strings = Le::get_at::<u32>(&image, table.offset + 16) as usize;
+    for i in 0..Le::get_at::<u32>(&image, table.offset + 12) as usize {
         let at = symbols + i * 16;
-        if image[at + 4] & 14 == 0 && c_str(&image, strings + le32(&image, at) as usize) == "_value" {
+        if image[at + 4] & 14 == 0 && c_str(&image, strings + Le::get_at::<u32>(&image, at) as usize) == "_value" {
             return image[at + 7];
         }
     }

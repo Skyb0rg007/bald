@@ -1,6 +1,7 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_pe::pe::{
     P, assert_ok, assert_runs_42, assert_windows_exit, bald, has, header_field, hex, lld_link, pe_section,
-    pe_section_bytes, read_at_rva, read_u32, readobj, run, run_err, stderr, tools,
+    pe_section_bytes, read_at_rva, readobj, run, run_err, stderr, tools,
 };
 use std::{
     collections::BTreeMap,
@@ -62,7 +63,7 @@ fn call_target(image: &Path, at: u64) -> u64 {
 fn assert_movl_eax(image: &Path, rva: u64, value: u32) {
     let bytes = read_at_rva(image, rva, 5);
     assert_eq!(bytes[0], 0xb8);
-    assert_eq!(read_u32(&bytes, 1), value);
+    assert_eq!(Le::get_at::<u32>(&bytes, 1), value);
 }
 
 #[test]
@@ -183,7 +184,7 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
                 [("a", u32::MAX, 4), ("b", u32::MAX, 4), ("c", u32::MAX, 0), ("d", 0x7fffffff, 4)]
             {
                 assert_movl_eax(&image, symbols[name], absolute);
-                assert_eq!(read_u32(&read_at_rva(&image, symbols[name], 10), 6), offset);
+                assert_eq!(Le::get_at::<u32>(&read_at_rva(&image, symbols[name], 10), 6), offset);
             }
             images.push(std::fs::read(&image).unwrap());
         }
@@ -412,10 +413,10 @@ retq
             assert_eq!(u64::from_le_bytes(*pointer), target);
         }
         let data_rva = pe_section(&image, b".data").0;
-        assert_eq!(u64::from(read_u32(&bytes, 512)), symbols["target"] - data_rva);
+        assert_eq!(u64::from(Le::get_at::<u32>(&bytes, 512)), symbols["target"] - data_rva);
         let pe = std::fs::read(&image).unwrap();
         let u16_at = |at: usize| u16::from_le_bytes(pe[at..at + 2].try_into().unwrap());
-        let header = read_u32(&pe, 0x3c) as usize;
+        let header = Le::get_at::<u32>(&pe, 0x3c) as usize;
         let section_base = header + 24 + usize::from(u16_at(header + 20));
         let data_index = (0..u16_at(header + 6))
             .find(|&i| {
@@ -483,7 +484,7 @@ fn first_relocation_error_precedes_later_undefined_symbol() {
     let mut bytes = std::fs::read(&references).unwrap();
     let count = u16::from_le_bytes(bytes[2..4].try_into().unwrap()) as usize;
     let data = (0..count).map(|i| 20 + i * 40).find(|&i| &bytes[i..i + 5] == b".data").unwrap();
-    let relocs = read_u32(&bytes, data + 24) as usize;
+    let relocs = Le::get_at::<u32>(&bytes, data + 24) as usize;
     // The first reference resolves but has an unsupported relocation. The
     // later missing external must not overtake its diagnostic during binding.
     bytes[relocs + 8..relocs + 10].copy_from_slice(&0x7777u16.to_le_bytes());

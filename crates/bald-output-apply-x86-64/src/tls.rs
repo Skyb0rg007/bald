@@ -1,6 +1,6 @@
 use crate::ApplyInput;
 use anyhow::Result;
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_got_types::tls::Addend;
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
@@ -196,7 +196,7 @@ fn apply_general_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<
             if check_i32(value).is_err() {
                 input.range_error::<INSPECT>("GOT TP offset out of range")?;
             }
-            write32(dst, off + 8, value as u32);
+            Le::put_at::<u32>(dst, off + 8, value as u32);
         }
         (GdForm::Small, false) => {
             const LE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x81, 0xc0];
@@ -205,7 +205,7 @@ fn apply_general_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<
             if check_i32(value).is_err() {
                 input.range_error::<INSPECT>("TP offset out of range")?;
             }
-            write32(dst, off + 8, value as u32);
+            Le::put_at::<u32>(dst, off + 8, value as u32);
         }
         // Large model: MOV FS, ADD/LEA TP offset, then a six-byte NOP.
         (GdForm::Large, imported) => {
@@ -224,7 +224,7 @@ fn apply_general_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<
             if check_i32(value).is_err() {
                 input.range_error::<INSPECT>("TP offset out of range")?;
             }
-            write32(dst, off + 9, value as u32);
+            Le::put_at::<u32>(dst, off + 9, value as u32);
         }
     }
     Ok(true)
@@ -257,18 +257,18 @@ fn apply_local_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_
         Some(LdForm::Direct) => {
             const LE: [u8; 8] = [0x31, 0xc0, 0x64, 0x48, 0x8b, 0x00, 0x48, 0x2d];
             dst[off - 3..off + 5].copy_from_slice(&LE);
-            write32(dst, off + 5, tls_size);
+            Le::put_at::<u32>(dst, off + 5, tls_size);
         }
         Some(LdForm::Indirect) => {
             const LE: [u8; 9] = [0x48, 0x31, 0xc0, 0x64, 0x48, 0x8b, 0x00, 0x48, 0x2d];
             dst[off - 3..off + 6].copy_from_slice(&LE);
-            write32(dst, off + 6, tls_size);
+            Le::put_at::<u32>(dst, off + 6, tls_size);
         }
         Some(LdForm::Large) => {
             const LE: [u8; 11] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x2d];
             const NOPL: [u8; 7] = [0x0f, 0x1f, 0x80, 0, 0, 0, 0];
             dst[off - 3..off + 8].copy_from_slice(&LE);
-            write32(dst, off + 8, tls_size);
+            Le::put_at::<u32>(dst, off + 8, tls_size);
             dst[off + 12..off + 19].copy_from_slice(&NOPL);
         }
         None => {

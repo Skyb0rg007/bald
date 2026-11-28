@@ -1,8 +1,10 @@
 //! Merge changed COFF groups through an index, without rescanning every record.
+
 use crate::{S_COFFGROUP, S_SECTION, group_of, kind};
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::u16_at;
-use bald_pdb_model::{CoffGroup, put32};
+use bald_pdb_model::CoffGroup;
 use std::{borrow::Cow, collections::BTreeMap};
 
 type Key = (u16, Vec<u8>, u32);
@@ -50,8 +52,8 @@ pub fn merge(records: &mut Vec<Cow<'_, [u8]>>, groups: &[CoffGroup]) -> Result<(
             let end = (offset + size).max(group.offset + group.size);
             if start != offset || end - start != size {
                 let record = records[at].to_mut();
-                put32(record, 12, start);
-                put32(record, 4, end - start);
+                Le::put_at::<u32>(record, 12, start);
+                Le::put_at::<u32>(record, 4, end - start);
             }
         } else {
             pending
@@ -112,8 +114,8 @@ fn merge_group(records: &mut Vec<Cow<'_, [u8]>>, group: &CoffGroup) -> Result<()
                     let end = (offset + size).max(group.offset + group.size);
                     if start != offset || end - start != size {
                         let record = record.to_mut();
-                        put32(record, 12, start);
-                        put32(record, 4, end - start);
+                        Le::put_at::<u32>(record, 12, start);
+                        Le::put_at::<u32>(record, 4, end - start);
                     }
                     return Ok(());
                 }

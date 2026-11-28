@@ -1,6 +1,7 @@
 //! Thumb-only PLT and IPLT entries for inputs without ARM ISA use.
+
 use crate::{PltSymbols, put_reloc};
-use bald_binary_write::write_u32_le;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::Arch;
 use bald_layout_merge_types::OutputSection;
 
@@ -9,7 +10,7 @@ pub fn write_entry(out: &mut [u8], offset: usize, address: u64, slot: u64) {
     let delta = slot.wrapping_sub(address + 12) as u32;
     for (at, opcode, value) in [(0, 0x0c00_f240, delta & 0xffff), (4, 0x0c00_f2c0, delta >> 16)] {
         let word = bald_elf_arm::encode::write(bald_elf_arm::Field::ThumbMov, opcode, value);
-        write_u32_le(out, offset + at, word);
+        Le::put_at::<u32>(out, offset + at, word);
     }
     out[offset + 8..offset + 16].copy_from_slice(&[0xfc, 0x44, 0xdc, 0xf8, 0x00, 0xf0, 0xfc, 0xe7]);
 }

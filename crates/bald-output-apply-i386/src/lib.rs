@@ -13,7 +13,7 @@
 //! 32-bit position-independent code addresses anything at all, since the
 //! instruction set has no PC-relative data addressing.
 
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod site;
 
 use anyhow::Result;
@@ -90,13 +90,13 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
     };
     match rtype {
         R_386_NONE => {}
-        R_386_32 => write32(dst, off, (s + a) as u32),
+        R_386_32 => Le::put_at::<u32>(dst, off, (s + a) as u32),
         // A PC-relative field on i386 holds the displacement from the END of
         // the instruction; the assembler puts that adjustment (usually -4) in
         // the field, and widening carried it here as the addend. Addresses
         // wrap at 4 GiB, so every displacement reaches: none overflows (GNU
         // ld and lld check none).
-        R_386_PC32 | R_386_PLT32 => write32(dst, off, (s + a - p) as u32),
+        R_386_PC32 | R_386_PLT32 => Le::put_at::<u32>(dst, off, (s + a - p) as u32),
         R_386_16 => {
             let v = wrap32(s + a);
             if !check_range(v, 16, false, lld) {
@@ -129,27 +129,27 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         }
         // The GOT's own address, relative to the place: how PIC code loads
         // %ebx with the GOT base.
-        R_386_GOTPC => write32(dst, off, (got + a - p) as u32),
+        R_386_GOTPC => Le::put_at::<u32>(dst, off, (got + a - p) as u32),
         // A symbol's distance from the GOT base, which is how PIC code
         // reaches its own data once %ebx holds that base.
-        R_386_GOTOFF => write32(dst, off, (s + a - got) as u32),
+        R_386_GOTOFF => Le::put_at::<u32>(dst, off, (s + a - got) as u32),
         // The offset of the symbol's GOT slot from the GOT base, or, with
         // no base register in the instruction, the slot's own address (the
         // scan refuses that form in a PIC image).
         R_386_GOT32 | R_386_GOT32X => {
             let base = if bald_elf_i386::got32_has_base(dst, off as u64) { got } else { 0 };
             let v = slot("R_386_GOT32")? - base + a;
-            write32(dst, off, v as u32);
+            Le::put_at::<u32>(dst, off, v as u32);
         }
         // Local-exec TLS: the variable's offset from the thread pointer,
         // which on i386 (variant 2) is negative (`@ntpoff`), or that offset
         // negated, for code that subtracts it from the thread pointer
         // (`@tpoff`).
-        R_386_TLS_LE => write32(dst, off, (s + a - tp) as u32),
-        R_386_TLS_LE_32 => write32(dst, off, (tp - s + a) as u32),
+        R_386_TLS_LE => Le::put_at::<u32>(dst, off, (s + a - tp) as u32),
+        R_386_TLS_LE_32 => Le::put_at::<u32>(dst, off, (tp - s + a) as u32),
         // Local-dynamic offset within this module's TLS block. i386 keeps
         // every local-dynamic sequence, so this is always the DTP offset.
-        R_386_TLS_LDO_32 => write32(dst, off, (s + a - tls_base) as u32),
+        R_386_TLS_LDO_32 => Le::put_at::<u32>(dst, off, (s + a - tls_base) as u32),
         // Initial-exec: the code loads the TP-relative offset out of a GOT
         // slot. `_32` spells the slot's offset from the GOT base, the plain
         // form its absolute address.
@@ -158,34 +158,34 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             let sub = dst[off - 2] == 0x2b;
             dst[off - 2] = if dst[off - 2] == 0x8b { 0xc7 } else { 0x81 };
             dst[off - 1] = (if sub { 0xe8 } else { 0xc0 }) | ((modrm >> 3) & 7);
-            write32(dst, off, (if rtype == R_386_TLS_IE_32 { tp - s + a } else { s + a - tp }) as u32);
+            Le::put_at::<u32>(dst, off, (if rtype == R_386_TLS_IE_32 { tp - s + a } else { s + a - tp }) as u32);
         }
         R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
             let v = slot("R_386_TLS_IE_32")? - got + a;
-            write32(dst, off, v as u32);
+            Le::put_at::<u32>(dst, off, v as u32);
         }
         // Without a slot, an executable's own thread-local: the load of the
         // offset becomes the offset itself (local-exec), as with GNU ld.
         R_386_TLS_IE if got_slot.is_none() => {
             ie_to_le(dst, off).ok_or_else(|| err("is not in a movl or addl GNU ld relaxes"))?;
-            write32(dst, off, (s + a - tp) as u32);
+            Le::put_at::<u32>(dst, off, (s + a - tp) as u32);
         }
         R_386_TLS_IE => {
             let v = slot("R_386_TLS_IE")? + a;
-            write32(dst, off, v as u32);
+            Le::put_at::<u32>(dst, off, v as u32);
         }
         // General and local dynamic TLS: the code loads the address of a
         // tls_index pair — as an offset from the GOT base, which %ebx holds
         // — and calls `___tls_get_addr` with it.
         R_386_TLS_GD | R_386_TLS_GD_32 | R_386_TLS_LDM | R_386_TLS_LDM_32 => {
             let v = slot("a TLS index")? - got + a;
-            write32(dst, off, v as u32);
+            Le::put_at::<u32>(dst, off, v as u32);
         }
         // TLS descriptors: `leal x@tlsdesc(%reg), %eax` names the
         // descriptor's slot, and `call *x@tlscall(%eax)` calls its entry.
         R_386_TLS_GOTDESC if !relax_desc => {
             let v = slot("R_386_TLS_GOTDESC")? - got + a;
-            write32(dst, off, v as u32);
+            Le::put_at::<u32>(dst, off, v as u32);
         }
         // An executable's import: the `leal` loads the TP offset from its
         // slot instead (`movl x@gotntpoff(%reg), %eax`), as in GNU ld.
@@ -196,14 +196,14 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             desc_lea(dst, off).ok_or_else(|| err("is not in a leal GNU ld relaxes"))?;
             dst[off - 2] = 0x8b;
             let v = slot("R_386_TLS_GOTDESC")? - got + a;
-            write32(dst, off, v as u32);
+            Le::put_at::<u32>(dst, off, v as u32);
         }
         // An executable's own thread-local: the `leal` takes the offset
         // itself (`leal x@ntpoff, %eax`).
         R_386_TLS_GOTDESC => {
             let modrm = desc_lea(dst, off).ok_or_else(|| err("is not in a leal GNU ld relaxes"))?;
             dst[off - 1] = 0x05 | (modrm & 0x38);
-            write32(dst, off, (s + a - tp) as u32);
+            Le::put_at::<u32>(dst, off, (s + a - tp) as u32);
         }
         // The call has nothing left to do: `xchg %ax, %ax`.
         R_386_TLS_DESC_CALL if relax_desc => {
@@ -215,7 +215,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         R_386_TLS_DESC_CALL => {}
         // The caller passes the symbol's size as S (0 under a dynamic
         // record, which leaves the addend in place for the loader).
-        R_386_SIZE32 => write32(dst, off, (s + a) as u32),
+        R_386_SIZE32 => Le::put_at::<u32>(dst, off, (s + a) as u32),
         other => {
             return Err(bald_error::unsupported(
                 err(&format!("i386 relocation type {other} is not implemented")).to_string(),

@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
 use bald_binary_read::endian::{ByteOrder, Le};
-use bald_binary_write::write_u32_le as write32;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_core::{MachoPlacements, OutSec, read_field};
@@ -164,8 +163,8 @@ fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: us
     let Some(adr) = encode_adr(adrp_pc, target, register) else {
         return false;
     };
-    write32(out, adrp_field, adr);
-    write32(out, add_field, 0xd503_201f);
+    Le::put_at::<u32>(out, adrp_field, adr);
+    Le::put_at::<u32>(out, add_field, 0xd503_201f);
     true
 }
 
@@ -184,7 +183,7 @@ fn relax_adrp_adrp(out: &mut [u8], first_field: usize, first_pc: u64, second_fie
     if first_page != second_page {
         return false;
     }
-    write32(out, second_field, 0xd503_201f);
+    Le::put_at::<u32>(out, second_field, 0xd503_201f);
     true
 }
 
@@ -255,8 +254,8 @@ fn relax_adrp_ldr(out: &mut [u8], adrp_field: usize, adrp_pc: u64, load_field: u
     let Some(literal) = literal_load(load, load_pc, page) else {
         return false;
     };
-    write32(out, adrp_field, 0xd503_201f);
-    write32(out, load_field, literal);
+    Le::put_at::<u32>(out, adrp_field, 0xd503_201f);
+    Le::put_at::<u32>(out, load_field, literal);
     true
 }
 
@@ -279,16 +278,16 @@ fn relax_adrp_add_memory(
         return false;
     }
     if is_load && let Some(literal) = literal_load(memory, memory_pc, target) {
-        write32(out, adrp_field, 0xd503_201f);
-        write32(out, add_field, 0xd503_201f);
-        write32(out, memory_field, literal);
+        Le::put_at::<u32>(out, adrp_field, 0xd503_201f);
+        Le::put_at::<u32>(out, add_field, 0xd503_201f);
+        Le::put_at::<u32>(out, memory_field, literal);
         return true;
     }
     let Some(folded) = fold_pageoff_into_memory(memory, target, is_load) else {
         return false;
     };
-    write32(out, add_field, 0xd503_201f);
-    write32(out, memory_field, folded);
+    Le::put_at::<u32>(out, add_field, 0xd503_201f);
+    Le::put_at::<u32>(out, memory_field, folded);
     true
 }
 
@@ -351,19 +350,19 @@ fn relax_adrp_ldr_got(
         if tail.is_load
             && let Some(literal) = literal_load(tail_instruction, tail.pc, target)
         {
-            write32(out, adrp_field, 0xd503_201f);
-            write32(out, got_load_field, 0xd503_201f);
-            write32(out, tail.field, literal);
+            Le::put_at::<u32>(out, adrp_field, 0xd503_201f);
+            Le::put_at::<u32>(out, got_load_field, 0xd503_201f);
+            Le::put_at::<u32>(out, tail.field, literal);
             return true;
         }
     }
 
     if let Some(adr) = encode_adr(adrp_pc, target, target_register) {
-        write32(out, adrp_field, adr);
-        write32(out, got_load_field, 0xd503_201f);
+        Le::put_at::<u32>(out, adrp_field, adr);
+        Le::put_at::<u32>(out, got_load_field, 0xd503_201f);
     } else if let Some((adrp, add)) = encode_adrp_add(adrp_pc, target, target_register) {
-        write32(out, adrp_field, adrp);
-        write32(out, got_load_field, add);
+        Le::put_at::<u32>(out, adrp_field, adrp);
+        Le::put_at::<u32>(out, got_load_field, add);
     } else {
         return false;
     }

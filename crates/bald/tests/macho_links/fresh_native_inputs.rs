@@ -1,8 +1,9 @@
 #![cfg(unix)]
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_incremental::{compile_asm, fixture};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_macho::image::{le32, load_commands};
+use bald_test_support_macho::image::load_commands;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -138,10 +139,10 @@ fn regular_and_legacy_coalesced_frames_can_be_linked_together() {
             if command.cmd != 0x19 {
                 continue;
             }
-            for index in 0..le32(&bytes, command.offset + 64) as usize {
+            for index in 0..Le::get_at::<u32>(&bytes, command.offset + 64) as usize {
                 let section = command.offset + 72 + index * 80;
                 if bytes[section..section + 16].split(|&b| b == 0).next() == Some(b"__eh_frame") {
-                    let flags = (le32(&bytes, section + 64) & !0xff) | kind;
+                    let flags = (Le::get_at::<u32>(&bytes, section + 64) & !0xff) | kind;
                     bytes[section + 64..section + 68].copy_from_slice(&flags.to_le_bytes());
                     found = true;
                 }

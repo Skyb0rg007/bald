@@ -1,9 +1,10 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, has, header_field, hex, pe_data_directory, pe_section_bytes, read_at_rva,
-    read_u32, readobj, run, stderr, tools,
+    readobj, run, stderr, tools,
 };
 use std::{
     fs,
@@ -65,7 +66,12 @@ fn cc(t: &P, name: &str, src: &str) -> PathBuf {
 fn exception_records(exe: &Path) -> Vec<(u32, u32, u32)> {
     let (rva, size) = pe_data_directory(exe, 3);
     let table = read_at_rva(exe, u64::from(rva), size as usize);
-    table.as_chunks::<12>().0.iter().map(|r| (read_u32(r, 0), read_u32(r, 4), read_u32(r, 8))).collect()
+    table
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|r| (Le::get_at::<u32>(r, 0), Le::get_at::<u32>(r, 4), Le::get_at::<u32>(r, 8)))
+        .collect()
 }
 
 /// A first patch sorts the exception table again; a second, of another
@@ -309,7 +315,7 @@ fn grouped_table_entries_stay_between_their_markers() {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .map(|word| read_u32(word, 0))
+                .map(|word| Le::get_at::<u32>(word, 0))
                 .filter(|&value| value != 0)
                 .collect::<Vec<_>>()
         };
@@ -821,7 +827,7 @@ fn local_import_pointers_follow_moving_definitions() {
         let slot = rva(b"__imp_val");
         let pointer = u64::from_le_bytes(read_at_rva(&t.path("app.exe"), slot, 8).try_into().unwrap());
         assert_eq!(pointer, state.image_base + target);
-        assert_eq!(read_u32(&read_at_rva(&t.path("app.exe"), target, 4), 0), expected);
+        assert_eq!(Le::get_at::<u32>(&read_at_rva(&t.path("app.exe"), target, 4), 0), expected);
         slot
     };
     let slot = check_root(42);
@@ -958,11 +964,12 @@ fn section_sentinels_link_in_full() {
 fn fids(exe: &Path) -> Vec<u32> {
     let directory = pe_data_directory(exe, 10);
     let config = read_at_rva(exe, u64::from(directory.0), 0x94);
-    let u64_at = |at: usize| u64::from(read_u32(&config, at)) | u64::from(read_u32(&config, at + 4)) << 32;
+    let u64_at =
+        |at: usize| u64::from(Le::get_at::<u32>(&config, at)) | u64::from(Le::get_at::<u32>(&config, at + 4)) << 32;
     let count = u64_at(0x88) as usize;
     let table = u64_at(0x80) - 0x1_4000_0000;
     let bytes = read_at_rva(exe, table, count * 4);
-    (0..count).map(|i| read_u32(&bytes, i * 4)).collect()
+    (0..count).map(|i| Le::get_at::<u32>(&bytes, i * 4)).collect()
 }
 
 /// An address an uninstrumented object takes is a FID only for a COFF

@@ -1,6 +1,7 @@
 use crate::retained_link_fixture::{RetainedLinks, args};
 use crate::support::macho_tools;
-use bald_test_support_macho::image::{LC_ID_DYLIB, le32};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::LC_ID_DYLIB;
 use bald_test_support_macho::lld_pairs::Image;
 
 /// `value` quoted for a response file, as Python's `shlex.quote` would.
@@ -13,7 +14,7 @@ pub(crate) fn quote(value: &str) -> String {
 fn identity(image: &std::path::Path) -> (u32, u32) {
     let image = Image::read(image);
     let command = image.commands(LC_ID_DYLIB)[0];
-    (le32(command, 16), le32(command, 20))
+    (Le::get_at::<u32>(command, 16), Le::get_at::<u32>(command, 20))
 }
 
 /// `-current_version` and `-platform_version` spellings edited in a response

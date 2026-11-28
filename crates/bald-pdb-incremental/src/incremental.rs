@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod reindex;
 use bald_error::implementation::integer_context as int_context;
 use reindex::Reindex;
@@ -398,8 +399,8 @@ fn prepare_checked(
         };
         built.bytes.truncate(built.bytes.len() - 4);
         built.bytes.extend_from_slice(&references);
-        crate::put32(&mut dbi, at + 36, built.symbols_size);
-        crate::put32(&mut dbi, at + 44, built.c13_size);
+        Le::put_at::<u32>(&mut dbi, at + 36, built.symbols_size);
+        Le::put_at::<u32>(&mut dbi, at + 44, built.c13_size);
         for &(section, offset, old, new) in &change.sizes {
             if old == new {
                 continue;
@@ -412,13 +413,13 @@ fn prepare_checked(
                     && u16_at(&dbi, p + 16)? as usize == module
                     && u32_at(&dbi, p + 8)? == old
                 {
-                    crate::put32(&mut dbi, p + 8, new);
+                    Le::put_at::<u32>(&mut dbi, p + 8, new);
                     found += 1;
                 }
             }
             ensure!(found == 1, "ambiguous or changed contribution");
             if u16_at(&dbi, at + 4)? == section && u32_at(&dbi, at + 8)? == offset && u32_at(&dbi, at + 12)? == old {
-                crate::put32(&mut dbi, at + 12, new);
+                Le::put_at::<u32>(&mut dbi, at + 12, new);
             }
         }
         for &(section, offset, size, crc) in &change.data_crcs {
@@ -428,13 +429,13 @@ fn prepare_checked(
             let mut found = 0;
             for p in (module_end + 4..contribution_end).step_by(28) {
                 if same(&dbi, p)? && u16_at(&dbi, p + 16)? as usize == module {
-                    crate::put32(&mut dbi, p + 20, crc);
+                    Le::put_at::<u32>(&mut dbi, p + 20, crc);
                     found += 1;
                 }
             }
             ensure!(found == 1, "ambiguous or changed contribution");
             if same(&dbi, at + 4)? {
-                crate::put32(&mut dbi, at + 24, crc);
+                Le::put_at::<u32>(&mut dbi, at + 24, crc);
             }
         }
     }

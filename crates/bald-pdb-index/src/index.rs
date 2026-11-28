@@ -1,9 +1,11 @@
 //! On-disk GSI buckets use 12-byte inflated hash-record offsets, but 8-byte wire records.
+
 use crate::types::{cstring_end, numeric_end, record_iter, u16_at, u32_at};
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_parallel_write::SharedMut;
 use bald_pdb_model::scope::{ScopeEdge, scope_edge};
-use bald_pdb_model::{Module, PublicSymbol, hash_string_v1, push32, put32};
+use bald_pdb_model::{Module, PublicSymbol, hash_string_v1, push32};
 #[cfg(test)]
 use bald_pdb_model::{begin_symbol_record, finish_symbol_record};
 use hashbrown::HashTable;
@@ -159,11 +161,11 @@ pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
 }
 
 pub fn finish_hash_stream(mut out: Vec<u8>, bitmap: [u32; 129], buckets: Vec<u8>) -> Result<Vec<u8>> {
-    put32(&mut out, 0, u32::MAX);
-    put32(&mut out, 4, 0xeffe0000u32 + 19990810);
+    Le::put_at::<u32>(&mut out, 0, u32::MAX);
+    Le::put_at::<u32>(&mut out, 4, 0xeffe0000u32 + 19990810);
     let record_size = u32::try_from(out.len() - 16)?;
-    put32(&mut out, 8, record_size);
-    put32(&mut out, 12, u32::try_from(516 + buckets.len())?);
+    Le::put_at::<u32>(&mut out, 8, record_size);
+    Le::put_at::<u32>(&mut out, 12, u32::try_from(516 + buckets.len())?);
     out.reserve(516 + buckets.len());
     for word in bitmap {
         push32(&mut out, word);
@@ -370,8 +372,8 @@ pub fn build(
         let out = unsafe { shared.range(*at..*at + *size) };
         out[..2].copy_from_slice(&((*size - 2) as u16).to_le_bytes());
         out[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
-        put32(out, 4, if p.function { 2 } else { 0 });
-        put32(out, 8, p.offset);
+        Le::put_at::<u32>(out, 4, if p.function { 2 } else { 0 });
+        Le::put_at::<u32>(out, 8, p.offset);
         out[12..14].copy_from_slice(&p.section.to_le_bytes());
         let name = record_name(p.name);
         out[14..14 + name.len()].copy_from_slice(name);
@@ -398,8 +400,12 @@ pub fn build(
     let hash = hash_stream(&public_entries)?;
     phase("pe-pdb-public-index");
     let mut psi = vec![0; 28];
-    put32(&mut psi, 0, u32::try_from(hash.len())?);
-    put32(&mut psi, 4, u32::try_from(address_map.len().checked_mul(4).context("PDB address map overflow")?)?);
+    Le::put_at::<u32>(&mut psi, 0, u32::try_from(hash.len())?);
+    Le::put_at::<u32>(
+        &mut psi,
+        4,
+        u32::try_from(address_map.len().checked_mul(4).context("PDB address map overflow")?)?,
+    );
     psi.extend(hash);
     address_map.par_sort_unstable();
     for (_, _, _, offset) in address_map {
@@ -480,7 +486,7 @@ pub fn patch_procedures(
                 "ambiguous procedure reference"
             );
             ensure!(global.get(at + 14..at + 14 + name.len()) == Some(name), "procedure name changed");
-            put32(global, at + 8, *new);
+            Le::put_at::<u32>(global, at + 8, *new);
             *seen = true;
         }
         at += len;

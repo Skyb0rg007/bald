@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -457,12 +458,8 @@ pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
     panic!("rva {rva:#x} not found in any section of {}", exe.display());
 }
 
-pub fn read_u32(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
 fn le_u32(bytes: &[u8], at: usize) -> usize {
-    read_u32(bytes, at) as usize
+    Le::get_at::<u32>(bytes, at) as usize
 }
 
 fn section_header(file: &[u8], wanted: &[u8]) -> Option<usize> {
@@ -517,7 +514,7 @@ pub fn pe_data_directory(exe: &Path, index: usize) -> (u32, u32) {
     assert_eq!(&file[optional..optional + 2], &0x20bu16.to_le_bytes());
     assert!(index < le_u32(&file, optional + 108));
     let at = optional + 112 + index * 8;
-    (read_u32(&file, at), read_u32(&file, at + 4))
+    (Le::get_at::<u32>(&file, at), Le::get_at::<u32>(&file, at + 4))
 }
 
 pub fn coff_relocation_offset(object: &Path, kind: &str, symbol: &str) -> usize {

@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section, segments};
+use bald_test_support_macho::image::{read_at_vmaddr, section, segments};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, ld64, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -43,17 +44,17 @@ fn pruned_frames_keep_their_cies_and_function_pointers() {
             let mut functions = Vec::new();
             let mut at = 0;
             while at + 8 <= bytes.len() {
-                let length = le32(bytes, at) as usize;
+                let length = Le::get_at::<u32>(bytes, at) as usize;
                 if length == 0 {
                     break;
                 }
-                let pointer = le32(bytes, at + 4);
+                let pointer = Le::get_at::<u32>(bytes, at + 4);
                 if pointer == 0 {
                     cies.push(at);
                 } else {
                     let cie = (at + 4).checked_sub(pointer as usize).unwrap();
                     assert!(cies.contains(&cie), "{arch}/{threads}: invalid CIE");
-                    functions.push((eh.address + at as u64 + 8).wrapping_add(le64(bytes, at + 8)));
+                    functions.push((eh.address + at as u64 + 8).wrapping_add(Le::get_at::<u64>(bytes, at + 8)));
                 }
                 at += length + 4;
             }
@@ -112,11 +113,11 @@ fn coalescing_redirects_local_references_to_the_selected_weak_definition() {
                 let image = link(&t, arch, &[&chosen, &copies], &["-no_deduplicate"], threads);
                 let data = std::fs::read(&image).unwrap();
                 assert_eq!(
-                    le64(&read_at_vmaddr(&data, sym_addr(&image, "_root"), 8).unwrap(), 0),
+                    Le::get_at::<u64>(&read_at_vmaddr(&data, sym_addr(&image, "_root"), 8).unwrap(), 0),
                     sym_addr(&image, "_a")
                 );
                 for (name, value) in [("_a", 1), ("_b", 2), ("_c", 3)] {
-                    assert_eq!(le64(&read_at_vmaddr(&data, sym_addr(&image, name), 8).unwrap(), 0), value);
+                    assert_eq!(Le::get_at::<u64>(&read_at_vmaddr(&data, sym_addr(&image, name), 8).unwrap(), 0), value);
                 }
                 for name in ["__weak_a", "__weak_b", "__weak_c", "__weak_d", "__weak_e"] {
                     assert!(section(&data, name).is_none(), "losing weak body survived");

@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_macho::image::{c_str, chained_imports, le32, load_commands};
+use bald_test_support_macho::image::{c_str, chained_imports, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,13 +9,13 @@ fn description(path: &Path, name: &str) -> Option<u16> {
     let bytes = std::fs::read(path).unwrap();
     let sym = load_commands(&bytes).into_iter().find(|c| c.cmd == 2).unwrap();
     let (offset, count, strings) = (
-        le32(&bytes, sym.offset + 8) as usize,
-        le32(&bytes, sym.offset + 12) as usize,
-        le32(&bytes, sym.offset + 16) as usize,
+        Le::get_at::<u32>(&bytes, sym.offset + 8) as usize,
+        Le::get_at::<u32>(&bytes, sym.offset + 12) as usize,
+        Le::get_at::<u32>(&bytes, sym.offset + 16) as usize,
     );
     (0..count).find_map(|i| {
         let at = offset + i * 16;
-        (bytes[at + 4] & 0xe == 0 && c_str(&bytes, strings + le32(&bytes, at) as usize) == name)
+        (bytes[at + 4] & 0xe == 0 && c_str(&bytes, strings + Le::get_at::<u32>(&bytes, at) as usize) == name)
             .then_some(u16::from_le_bytes([bytes[at + 6], bytes[at + 7]]))
     })
 }
@@ -31,7 +32,7 @@ fn chained_import(path: &Path, name: &str) -> Option<(u8, bool)> {
 
 fn weak_metadata(path: &Path) -> (u32, Vec<String>) {
     let bytes = std::fs::read(path).unwrap();
-    let flags = le32(&bytes, 24) & 0x18000; // MH_WEAK_DEFINES | MH_BINDS_TO_WEAK
+    let flags = Le::get_at::<u32>(&bytes, 24) & 0x18000; // MH_WEAK_DEFINES | MH_BINDS_TO_WEAK
     let text = objdump(&["--macho", "--weak-bind"], path);
     let mut locations = std::collections::BTreeSet::new();
     let mut records = Vec::new();

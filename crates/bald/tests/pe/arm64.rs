@@ -1,8 +1,9 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
     P, arm64_veneer_target, bald, bald_msvc, coff_relocation_offset, first_pointer_in, has, header_field, hex,
-    lld_link, pe_data_directory, pe_section, pe_section_bytes, read_at_rva, read_u32, readobj, run,
-    run_arm64_pe_payload, run_arm64_pe_payload_on_macos, run_err, tools,
+    lld_link, pe_data_directory, pe_section, pe_section_bytes, read_at_rva, readobj, run, run_arm64_pe_payload,
+    run_arm64_pe_payload_on_macos, run_err, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -124,7 +125,7 @@ fn allocated_section_relative_relocations_match_lld() {
             "{tag} SECTION relocation was left unapplied"
         );
         assert_eq!(
-            read_u32(&bald_data, 0x23a),
+            Le::get_at::<u32>(&bald_data, 0x23a),
             0x234,
             "{tag} SECREL relocation did not encode the target's section offset"
         );
@@ -161,17 +162,17 @@ fn clang_tls_section_relative_relocations_match_lld() {
 
         if tag == "amd64" {
             let at = coff_relocation_offset(&code, "IMAGE_REL_AMD64_SECREL", "tls_value");
-            let bald_value = read_u32(&bald_text, at);
-            let lld_value = read_u32(&lld_text, at);
+            let bald_value = Le::get_at::<u32>(&bald_text, at);
+            let lld_value = Le::get_at::<u32>(&lld_text, at);
             assert_eq!(bald_value, lld_value, "AMD64 TLS SECREL differs from lld");
             assert_eq!(bald_value, 0x5120, "AMD64 TLS SECREL was left unapplied");
         } else {
             let high = coff_relocation_offset(&code, "IMAGE_REL_ARM64_SECREL_HIGH12A", "tls_value");
             let low = coff_relocation_offset(&code, "IMAGE_REL_ARM64_SECREL_LOW12L", "tls_value");
-            let bald_high = read_u32(&bald_text, high);
-            let lld_high = read_u32(&lld_text, high);
-            let bald_low = read_u32(&bald_text, low);
-            let lld_low = read_u32(&lld_text, low);
+            let bald_high = Le::get_at::<u32>(&bald_text, high);
+            let lld_high = Le::get_at::<u32>(&lld_text, high);
+            let bald_low = Le::get_at::<u32>(&bald_text, low);
+            let lld_low = Le::get_at::<u32>(&lld_text, low);
             assert_eq!(bald_high, lld_high, "ARM64 high TLS SECREL differs from lld");
             assert_eq!(bald_low, lld_low, "ARM64 low TLS SECREL differs from lld");
             assert_eq!((bald_high >> 10) & 0xfff, 5);
@@ -206,7 +207,7 @@ fn arm64_high_section_relative_addends_are_byte_offsets() {
         let bald = t.link_bald("high.exe", "entry", &[&object]);
         let lld = link_lld_machine(&t, "high_lld.exe", "arm64", &[&object]);
         for image in [&bald, &lld] {
-            let word = read_u32(&pe_section_bytes(image, b".text"), at);
+            let word = Le::get_at::<u32>(&pe_section_bytes(image, b".text"), at);
             assert_eq!((word >> 10) & 0xfff, expected, "{}", image.display());
             if let Some(status) = run_arm64_pe_payload(&t, image, false) {
                 assert_eq!(status, expected as i32, "{}", image.display());
@@ -248,13 +249,13 @@ fn arm64_page_relocations_preserve_addends_and_vector_scale() {
     for (name, exe) in [("bald", &bald), ("lld", &lld)] {
         let (text_rva, text) = pe_section(exe, b".text");
         let (data_rva, _) = pe_section(exe, b".data");
-        let adrp_word = read_u32(&text, adrp);
+        let adrp_word = Le::get_at::<u32>(&text, adrp);
         let encoded = (((adrp_word >> 29) & 0x3) | ((adrp_word >> 3) & 0x1f_fffc)) as i64;
         let page_delta = (encoded << 43) >> 43;
         let resolved_page = (((text_rva + adrp as u64) as i64 >> 12) + page_delta) << 12;
         assert_eq!(resolved_page as u64, data_rva + 0x1000, "{name} discarded ADRP's implicit +16 addend");
 
-        let ldr_word = read_u32(&text, ldr);
+        let ldr_word = Le::get_at::<u32>(&text, ldr);
         assert_eq!((ldr_word >> 10) & 0xfff, 0, "{name} did not scale and page-wrap the LDR Q offset");
     }
 }
@@ -283,7 +284,7 @@ fn arm64_branch_addends_reach_adjusted_bodies() {
                 let mut bytes = std::fs::read(&code).unwrap();
                 let object = bald_coff::CoffObject::parse("branch", &bytes).unwrap();
                 let field = object.sections[0].pointer_to_raw_data as usize + 8;
-                let original = read_u32(&bytes, field);
+                let original = Le::get_at::<u32>(&bytes, field);
                 let lsb = if bits == 28 { 0 } else { 5 };
                 let patched = bald_aarch64_encoding::patch_field(original, lsb, bits - 2, (addend / 4) as u32);
                 bytes[field..field + 4].copy_from_slice(&patched.to_le_bytes());
@@ -400,7 +401,7 @@ fn arm64_out_of_range_branches_use_veneers() {
         for (linker, exe, target_section) in [("bald", &bald, b".bss".as_slice()), ("lld", &lld, b".data")] {
             let (text_rva, text) = pe_section(exe, b".text");
             assert!(text.len() >= 16, "{linker} emitted no {name} veneer");
-            let branch = read_u32(&text, 0);
+            let branch = Le::get_at::<u32>(&text, 0);
             let encoded_words = match name {
                 "branch26" => branch & 0x03ff_ffff,
                 "branch19" => (branch >> 5) & 0x0007_ffff,
@@ -464,9 +465,9 @@ fn arm64_range_thunks_sit_next_to_their_branches() {
     let exe = t.link_bald("islands.exe", "entry", &[&object]);
     let (_, text) = pe_section(&exe, b".text");
     // entry's 20 bytes, then one shared thunk for far1.
-    let thunks = (0..text.len() / 4).filter(|&word| read_u32(&text, word * 4) == 0xd61f_0200).count();
+    let thunks = (0..text.len() / 4).filter(|&word| Le::get_at::<u32>(&text, word * 4) == 0xd61f_0200).count();
     assert_eq!(thunks, 2, "one thunk per target per island");
-    assert_eq!(read_u32(&text, 28), 0xd61f_0200, "far1's thunk follows entry");
+    assert_eq!(Le::get_at::<u32>(&text, 28), 0xd61f_0200, "far1's thunk follows entry");
     let Some(code) = run_arm64_pe_payload(&t, &exe, false) else {
         eprintln!("skipping: qemu-aarch64-static or cross-binutils unavailable");
         return;
@@ -508,7 +509,7 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
                             .find(|&i| coff.section_name_at(i) == entry_section.as_bytes())
                             .unwrap();
                         let field = coff.sections[index].pointer_to_raw_data as usize + 8;
-                        let original = read_u32(&bytes, field);
+                        let original = Le::get_at::<u32>(&bytes, field);
                         drop(coff);
                         let patched = bald_aarch64_encoding::patch_field(original, 5, bits - 2, (addend / 4) as u32);
                         bytes[field..field + 4].copy_from_slice(&patched.to_le_bytes());
@@ -517,7 +518,8 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
                         let (text_rva, text) = pe_section(&image, b".text");
                         let entry = hex(&header_field(&image, "AddressOfEntryPoint"));
                         let site = entry + 8;
-                        let marker = (0..text.len()).step_by(4).find(|&at| read_u32(&text, at) == 0x5280_0160).unwrap();
+                        let marker =
+                            (0..text.len()).step_by(4).find(|&at| Le::get_at::<u32>(&text, at) == 0x5280_0160).unwrap();
                         let effective = (text_rva + marker as u64).wrapping_add_signed(addend);
                         let actual = effective as i64 - site as i64;
                         if actual != goal {
@@ -528,7 +530,7 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
                             );
                             continue;
                         }
-                        let word = read_u32(&text, (site - text_rva) as usize);
+                        let word = Le::get_at::<u32>(&text, (site - text_rva) as usize);
                         let encoded = ((word >> 5) & ((1 << (bits - 2)) - 1)) as i64;
                         let displacement = (encoded << (66 - bits)) >> (64 - bits);
                         let destination = site.wrapping_add_signed(displacement);
@@ -602,14 +604,14 @@ fn arm64_force_unresolved_branches_and_pages_target_null() {
         (2, 0x7_ffff << 5), // CBZ: imm19
         (3, 0x3fff << 5),   // TBZ: imm14
     ] {
-        let instruction = read_u32(&text, word * 4);
+        let instruction = Le::get_at::<u32>(&text, word * 4);
         let target = word * 4 + ((instruction & field) >> field.trailing_zeros()) as usize * 4;
-        let thunk: Vec<u32> = (0..3).map(|i| read_u32(&text, target + i * 4)).collect();
+        let thunk: Vec<u32> = (0..3).map(|i| Le::get_at::<u32>(&text, target + i * 4)).collect();
         assert_eq!(thunk, null_thunk, "branch {word} does not reach a null thunk");
     }
-    assert_eq!(read_u32(&text, 16), 0xd280_0001, "ADRP is not `movz x1, #0`");
-    assert_eq!(read_u32(&text, 20), 0x9100_0021, "ADD keeps a zero offset");
-    assert_eq!(read_u32(&text, 24), 0xf940_0022, "LDR keeps a zero offset");
+    assert_eq!(Le::get_at::<u32>(&text, 16), 0xd280_0001, "ADRP is not `movz x1, #0`");
+    assert_eq!(Le::get_at::<u32>(&text, 20), 0x9100_0021, "ADD keeps a zero offset");
+    assert_eq!(Le::get_at::<u32>(&text, 24), 0xf940_0022, "LDR keeps a zero offset");
 }
 
 #[test]
@@ -781,7 +783,7 @@ fn ordinal_only_import_sets_the_pe32plus_ordinal_flag() {
     let import_rva = u64::from(pe_data_directory(&exe, 1).0);
     assert_ne!(import_rva, 0, "missing import directory");
     let descriptor = read_at_rva(&exe, import_rva, 20);
-    let lookup_rva = u64::from(read_u32(&descriptor, 0));
+    let lookup_rva = u64::from(Le::get_at::<u32>(&descriptor, 0));
     let lookup = u64::from_le_bytes(read_at_rva(&exe, lookup_rva, 8).try_into().unwrap());
     assert_eq!(lookup, (1u64 << 63) | 37, "wrong ordinal import lookup entry");
 }
@@ -924,9 +926,9 @@ fn arm64_branch_addends_reserve_thunks() {
         );
         let mut bytes = std::fs::read(&object).unwrap();
         let lsb = if bits == 26 { 0 } else { 5 };
-        let at = read_u32(&bytes, 40) as usize;
+        let at = Le::get_at::<u32>(&bytes, 40) as usize;
         bytes[at..at + 4].copy_from_slice(&(instruction | (((1 << (bits - 1)) - 1) << lsb)).to_le_bytes());
-        let relocation = read_u32(&bytes, 44) as usize;
+        let relocation = Le::get_at::<u32>(&bytes, 44) as usize;
         bytes[relocation + 8..relocation + 10].copy_from_slice(&kind.to_le_bytes());
         std::fs::write(&object, bytes).unwrap();
         for flags in [&[][..], &["/incremental"]] {
@@ -938,10 +940,10 @@ fn arm64_branch_addends_reserve_thunks() {
                 .args(flags)
                 .arg(&object));
             let text = pe_section_bytes(&image, b".text");
-            let field = (read_u32(&text, 0) >> lsb) & ((1 << bits) - 1);
+            let field = (Le::get_at::<u32>(&text, 0) >> lsb) & ((1 << bits) - 1);
             let thunk = ((i64::from(field) << (64 - bits)) >> (64 - bits)) * 4;
             assert!(thunk >= 8, "{bits} {flags:?}: {thunk}");
-            assert_eq!(read_u32(&text, thunk as usize + 8), 0xd61f_0200, "{bits} {flags:?}: br x16");
+            assert_eq!(Le::get_at::<u32>(&text, thunk as usize + 8), 0xd61f_0200, "{bits} {flags:?}: br x16");
         }
     }
 }

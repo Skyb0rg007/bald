@@ -1,5 +1,5 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
-use bald_binary_write::{write_u32_le as put_u32, write_u64_le as put_u64};
 use bald_input_cache_check::{blob_check, fields_check, key_check, table_check_seed};
 #[cfg(windows)]
 use bald_input_name::file_identity;
@@ -309,26 +309,26 @@ impl CacheHeader {
         data[..8].copy_from_slice(MAGIC);
         data[HEADER_CODE_ROOT..HEADER_LEN].copy_from_slice(&self.code_root);
         data[HEADER_GENERATION..HEADER_GENERATION + 16].copy_from_slice(&self.generation);
-        put_u32(data, 8, ENTRY_LEN as u32);
-        put_u32(data, 12, size_of::<GsymMeta>() as u32);
-        put_u64(data, 16, self.entry_count as u64);
-        put_u64(data, 24, len as u64);
-        put_u64(data, HEADER_ARGS, self.args_hash);
-        put_u64(data, HEADER_RENAME_ARGS, self.rename_args_hash);
+        Le::put_at::<u32>(data, 8, ENTRY_LEN as u32);
+        Le::put_at::<u32>(data, 12, size_of::<GsymMeta>() as u32);
+        Le::put_at::<u64>(data, 16, self.entry_count as u64);
+        Le::put_at::<u64>(data, 24, len as u64);
+        Le::put_at::<u64>(data, HEADER_ARGS, self.args_hash);
+        Le::put_at::<u64>(data, HEADER_RENAME_ARGS, self.rename_args_hash);
         data[HEADER_OUT_SIZE..OUTPUT_END].copy_from_slice(&self.output.encode());
-        put_u64(data, HEADER_NOTES_OFF, self.notes_offset as u64);
-        put_u64(data, HEADER_NOTES_LEN, self.notes_len as u64);
-        put_u64(data, HEADER_BUILD_ID_OFF, self.build_id_offset);
-        put_u32(data, HEADER_BUILD_ID_LEN, self.build_id_len);
+        Le::put_at::<u64>(data, HEADER_NOTES_OFF, self.notes_offset as u64);
+        Le::put_at::<u64>(data, HEADER_NOTES_LEN, self.notes_len as u64);
+        Le::put_at::<u64>(data, HEADER_BUILD_ID_OFF, self.build_id_offset);
+        Le::put_at::<u32>(data, HEADER_BUILD_ID_LEN, self.build_id_len);
         data[HEADER_BUILD_ID_KIND] = self.build_id_kind;
         data[HEADER_INCREMENTAL] = self.incremental as u8;
         data[HEADER_RECENT_RELINK] = self.recent_relink as u8;
         data[HEADER_SIZE_RELOCATIONS] = self.size_relocations as u8;
-        put_u64(data, HEADER_EXE_ID, exe_identity());
+        Le::put_at::<u64>(data, HEADER_EXE_ID, exe_identity());
         for (i, key) in name_hash_keys.words().iter().enumerate() {
-            put_u64(data, HEADER_LEN + i * 8, *key);
+            Le::put_at::<u64>(data, HEADER_LEN + i * 8, *key);
         }
-        put_u32(data, HEADER_STATIC_CHECK, Self::static_check(data));
+        Le::put_at::<u32>(data, HEADER_STATIC_CHECK, Self::static_check(data));
     }
 
     pub fn code_root_patch(value: [u8; 16]) -> CacheHeaderPatch<16> {
@@ -496,27 +496,27 @@ impl CacheEntryRecord {
     pub fn encode_at(self, data: &mut [u8], index: usize) -> Option<usize> {
         let offset = entry_offset(index)?;
         let entry = data.get_mut(offset..offset.checked_add(ENTRY_LEN)?)?;
-        put_u64(entry, ENTRY_PATH_OFF, self.path_offset as u64);
-        put_u32(entry, ENTRY_PATH_LEN, u32::try_from(self.path_len).ok()?);
-        put_u64(entry, ENTRY_SIZE, self.size);
-        put_u64(entry, ENTRY_MTIME, self.mtime_ns);
-        put_u32(entry, ENTRY_STAMP, self.stamp);
-        put_u32(entry, ENTRY_NSYMS, self.symbol_count);
-        put_u32(entry, ENTRY_FIRST_GLOBAL, self.first_global);
-        put_u32(entry, ENTRY_STRTAB_LEN, u32::try_from(self.string_table_len).ok()?);
-        put_u64(entry, ENTRY_META_OFF, self.metadata_offset as u64);
-        put_u64(entry, ENTRY_SYMTAB_HASH, self.symbol_table_hash);
-        put_u32(entry, ENTRY_META_COUNT, u32::try_from(self.metadata_count).ok()?);
-        put_u64(entry, ENTRY_SIG_OFF, self.signature_offset as u64);
-        put_u32(entry, ENTRY_SIG_COUNT, u32::try_from(self.signature_count).ok()?);
-        put_u64(entry, ENTRY_SECLENS_OFF, self.section_lengths_offset as u64);
-        put_u32(entry, ENTRY_SECLENS_COUNT, u32::try_from(self.section_lengths_count).ok()?);
-        put_u64(entry, ENTRY_GCPRE_OFF, self.gc_precompute_offset as u64);
-        put_u32(entry, ENTRY_GCPRE_LEN, u32::try_from(self.gc_precompute_len).ok()?);
-        put_u64(entry, ENTRY_MERGESCAN_OFF, self.merge_scan_offset as u64);
-        put_u32(entry, ENTRY_MERGESCAN_LEN, u32::try_from(self.merge_scan_len).ok()?);
-        put_u64(entry, ENTRY_PATCH_OFF, self.patch_offset as u64);
-        put_u32(entry, ENTRY_PATCH_LEN, u32::try_from(self.patch_len).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_PATH_OFF, self.path_offset as u64);
+        Le::put_at::<u32>(entry, ENTRY_PATH_LEN, u32::try_from(self.path_len).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_SIZE, self.size);
+        Le::put_at::<u64>(entry, ENTRY_MTIME, self.mtime_ns);
+        Le::put_at::<u32>(entry, ENTRY_STAMP, self.stamp);
+        Le::put_at::<u32>(entry, ENTRY_NSYMS, self.symbol_count);
+        Le::put_at::<u32>(entry, ENTRY_FIRST_GLOBAL, self.first_global);
+        Le::put_at::<u32>(entry, ENTRY_STRTAB_LEN, u32::try_from(self.string_table_len).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_META_OFF, self.metadata_offset as u64);
+        Le::put_at::<u64>(entry, ENTRY_SYMTAB_HASH, self.symbol_table_hash);
+        Le::put_at::<u32>(entry, ENTRY_META_COUNT, u32::try_from(self.metadata_count).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_SIG_OFF, self.signature_offset as u64);
+        Le::put_at::<u32>(entry, ENTRY_SIG_COUNT, u32::try_from(self.signature_count).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_SECLENS_OFF, self.section_lengths_offset as u64);
+        Le::put_at::<u32>(entry, ENTRY_SECLENS_COUNT, u32::try_from(self.section_lengths_count).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_GCPRE_OFF, self.gc_precompute_offset as u64);
+        Le::put_at::<u32>(entry, ENTRY_GCPRE_LEN, u32::try_from(self.gc_precompute_len).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_MERGESCAN_OFF, self.merge_scan_offset as u64);
+        Le::put_at::<u32>(entry, ENTRY_MERGESCAN_LEN, u32::try_from(self.merge_scan_len).ok()?);
+        Le::put_at::<u64>(entry, ENTRY_PATCH_OFF, self.patch_offset as u64);
+        Le::put_at::<u32>(entry, ENTRY_PATCH_LEN, u32::try_from(self.patch_len).ok()?);
         Some(offset)
     }
 
@@ -547,11 +547,11 @@ impl CacheEntryRecord {
         );
         let patch = blob_check(region(record.patch_offset, record.patch_len)?);
         let entry = data.get_mut(wire_offset..wire_offset.checked_add(ENTRY_LEN)?)?;
-        put_u32(entry, ENTRY_TABLE_CHECK, tables);
-        put_u32(entry, ENTRY_PATCH_CHECK, patch);
+        Le::put_at::<u32>(entry, ENTRY_TABLE_CHECK, tables);
+        Le::put_at::<u32>(entry, ENTRY_PATCH_CHECK, patch);
         let path = region_path(data, record.path_offset, record.path_len)?;
         let check = entry_key_check(data, wire_offset, path)?;
-        put_u32(data, wire_offset + ENTRY_KEY_CHECK, check);
+        Le::put_at::<u32>(data, wire_offset + ENTRY_KEY_CHECK, check);
         Some(())
     }
 

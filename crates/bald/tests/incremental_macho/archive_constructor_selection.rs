@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le64, read_at_vmaddr};
+use bald_test_support_macho::image::read_at_vmaddr;
 use bald_test_support_macho::lld_pairs::{Image, LldPairs};
 use bald_test_support_macho::macho::{assert_success, have_tools, llvm_tool};
 use std::path::{Path, PathBuf};
@@ -160,7 +161,7 @@ fn archive_selection_changes_drop_obsolete_constructors() {
                 }
                 if edit == "define" {
                     let value = read_at_vmaddr(&image.data, image.value("_libfn"), 8).unwrap();
-                    assert_eq!(le64(&value, 0), 0, "{what} {mode}");
+                    assert_eq!(Le::get_at::<u64>(&value, 0), 0, "{what} {mode}");
                 }
             }
         }
@@ -313,7 +314,7 @@ fn a_legacy_initializer_moves_independently_of_another_export() {
             if entry.is_some() {
                 assert!(log.contains("patch-link:"), "{arch} {nops}: {log}");
             }
-            assert_eq!(le64(image.commands(LC_ROUTINES_64)[0], 8), image.value("_first"), "{arch} {nops}");
+            assert_eq!(Le::get_at::<u64>(image.commands(LC_ROUTINES_64)[0], 8), image.value("_first"), "{arch} {nops}");
             assert_eq!(*entry.get_or_insert(image.value("_entry")), image.value("_entry"), "{arch} {nops}");
         }
     }

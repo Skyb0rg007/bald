@@ -36,6 +36,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-args",
+ "bald-binary-read",
  "bald-bumpalloc",
  "bald-coff",
  "bald-dynamic-library",
@@ -1207,6 +1208,7 @@ name = "bald-codeview-reindex"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-pdb-model",
 ]
@@ -4552,7 +4554,6 @@ name = "bald-input-cache-format"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
- "bald-binary-write",
  "bald-input-cache-check",
  "bald-input-cache-notes",
  "bald-input-name",
@@ -4596,7 +4597,6 @@ name = "bald-input-cache-notes"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
- "bald-binary-write",
  "bald-env",
  "bald-input-name",
  "rustc-hash",
@@ -8676,6 +8676,7 @@ dependencies = [
 name = "bald-macho"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-build-runtime",
  "bald-bumpalloc",
  "bald-lto-built",
@@ -8772,7 +8773,6 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-arithmetic",
  "bald-binary-read",
- "bald-binary-write",
  "bald-error",
  "bald-input-types",
  "bald-macho-atoms",
@@ -9978,7 +9978,6 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-binary-read",
- "bald-binary-write",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
@@ -10833,7 +10832,6 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-aarch64-got-relax",
  "bald-binary-read",
- "bald-binary-write",
  "bald-elf-types",
  "bald-error",
  "bald-output-apply-util",
@@ -10971,7 +10969,7 @@ name = "bald-output-apply-i386"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-write",
+ "bald-binary-read",
  "bald-elf-i386",
  "bald-elf-types",
  "bald-error",
@@ -11251,7 +11249,7 @@ name = "bald-output-apply-x86-64"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-write",
+ "bald-binary-read",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-got-types",
@@ -11551,7 +11549,6 @@ dependencies = [
  "anyhow",
  "bald-address-domains",
  "bald-binary-read",
- "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-hash",
  "bald-elf-types",
@@ -11658,7 +11655,7 @@ dependencies = [
  "bald-address-domains",
  "bald-android-relocs",
  "bald-args-elf-formats",
- "bald-binary-write",
+ "bald-binary-read",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-ppc32",
@@ -11979,7 +11976,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-address-domains",
- "bald-binary-write",
+ "bald-binary-read",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-arm",
@@ -12349,7 +12346,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-arm-a8",
  "bald-arm-errata",
- "bald-binary-write",
+ "bald-binary-read",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-arm",
@@ -12478,6 +12475,7 @@ name = "bald-pdb-dbi"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-error",
  "bald-input-file-name",
  "bald-pdb-linker",
@@ -12505,6 +12503,7 @@ name = "bald-pdb-incremental"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-reindex",
  "bald-codeview-types",
  "bald-error",
@@ -12545,6 +12544,7 @@ name = "bald-pdb-incremental-linker"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
  "bald-pdb-dbi",
@@ -12576,6 +12576,7 @@ name = "bald-pdb-index"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-parallel-write",
  "bald-pdb-model",
@@ -12599,6 +12600,7 @@ name = "bald-pdb-model"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-error",
  "crc32fast",
  "rustc-hash",
@@ -12609,6 +12611,7 @@ name = "bald-pdb-msf"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
  "bald-pdb-model",
@@ -12621,6 +12624,7 @@ name = "bald-pdb-msf-write"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-error",
  "bald-parallel-write",
  "bald-pdb-model",
@@ -12632,6 +12636,7 @@ name = "bald-pdb-sections"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
  "bald-pdb-model",
@@ -12643,6 +12648,7 @@ name = "bald-pdb-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
  "bald-input-file-name",
@@ -12664,6 +12670,7 @@ name = "bald-pdb-type-merge"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-pdb-incremental-state",
  "bald-pdb-model",
@@ -12680,6 +12687,7 @@ name = "bald-pdb-type-parallel"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
  "bald-parallel-write",
@@ -12695,6 +12703,7 @@ name = "bald-pdb-type-server"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-codeview-types",
  "bald-error",
  "bald-pdb-model",
@@ -15193,7 +15202,7 @@ name = "bald-pe-write-image"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-write",
+ "bald-binary-read",
  "bald-coff",
  "bald-coff-types",
  "bald-error",
@@ -17840,6 +17849,7 @@ version = "1.0.0"
 name = "bald-test-support-macho"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-test-support-base",
  "bald-test-support-lld",
  "tempfile",
@@ -17866,6 +17876,7 @@ dependencies = [
 name = "bald-test-support-pe"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-coff-types",
  "bald-pe-comdat",
  "bald-pe-write-types",

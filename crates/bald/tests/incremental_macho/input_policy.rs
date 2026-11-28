@@ -1,6 +1,8 @@
 #![cfg(unix)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_incremental::{cache, checked, compile_asm, fixture, link};
-use bald_test_support_macho::image::{c_str, le32, load_commands, read_at_vmaddr, symbol_table};
+use bald_test_support_macho::image::{c_str, load_commands, read_at_vmaddr, symbol_table};
 use std::path::Path;
 use std::process::Command;
 
@@ -32,10 +34,10 @@ fn image(dir: &Path, fresh: bool) -> Vec<u8> {
 }
 fn metadata(image: &[u8], name: &str) -> (u32, u32) {
     for cmd in load_commands(image).into_iter().filter(|c| c.cmd == 0x19) {
-        for i in 0..le32(image, cmd.offset + 64) as usize {
+        for i in 0..Le::get_at::<u32>(image, cmd.offset + 64) as usize {
             let at = cmd.offset + 72 + 80 * i;
             if image[at..at + 16].split(|&b| b == 0).next().unwrap() == name.as_bytes() {
-                return (le32(image, at + 64), le32(image, at + 52));
+                return (Le::get_at::<u32>(image, at + 64), Le::get_at::<u32>(image, at + 52));
             }
         }
     }
@@ -249,12 +251,12 @@ fn new_imports(inlined: bool) {
             let imported = symbols.iter().find(|s| s.name == symbol && s.n_type & 0xe == 0).unwrap();
             let bytes = image(dir, fresh);
             let sym = load_commands(&bytes).into_iter().find(|c| c.cmd == 2).unwrap();
-            let offset = le32(&bytes, sym.offset + 8) as usize;
-            let count = le32(&bytes, sym.offset + 12) as usize;
-            let strings = le32(&bytes, sym.offset + 16) as usize;
+            let offset = Le::get_at::<u32>(&bytes, sym.offset + 8) as usize;
+            let count = Le::get_at::<u32>(&bytes, sym.offset + 12) as usize;
+            let strings = Le::get_at::<u32>(&bytes, sym.offset + 16) as usize;
             let at = (0..count)
                 .map(|i| offset + i * 16)
-                .find(|&at| c_str(&bytes, strings + le32(&bytes, at) as usize) == imported.name)
+                .find(|&at| c_str(&bytes, strings + Le::get_at::<u32>(&bytes, at) as usize) == imported.name)
                 .unwrap();
             assert_eq!(u16::from_le_bytes(bytes[at + 6..at + 8].try_into().unwrap()) >> 8, 1);
         }

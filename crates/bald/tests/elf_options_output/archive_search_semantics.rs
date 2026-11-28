@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
+
 use crate::support::{bald_as, ok, write};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -221,18 +223,18 @@ fn lto_archive_members_are_claimed_in_extraction_order() {
 /// `__init_offsets` records or the `__mod_init_func` pointers (chained
 /// fixup rebases keep the target in their low 36 bits).
 fn macho_initializers(image: &Path) -> Vec<String> {
-    use bald_test_support_macho::image::{le32, le64, section, symbol_table};
+    use bald_test_support_macho::image::{section, symbol_table};
     let data = std::fs::read(image).unwrap();
     let base = 0x1_0000_0000u64;
     let targets: Vec<u64> = if let Some(offsets) = section(&data, "__init_offsets") {
         (0..offsets.size as usize / 4)
-            .map(|i| base + u64::from(le32(&data, offsets.file_offset as usize + 4 * i)))
+            .map(|i| base + u64::from(Le::get_at::<u32>(&data, offsets.file_offset as usize + 4 * i)))
             .collect()
     } else {
         let pointers = section(&data, "__mod_init_func").expect("an initializer table");
         (0..pointers.size as usize / 8)
             .map(|i| {
-                let target = le64(&data, pointers.file_offset as usize + 8 * i) & 0xf_ffff_ffff;
+                let target = Le::get_at::<u64>(&data, pointers.file_offset as usize + 8 * i) & 0xf_ffff_ffff;
                 if target < base { base + target } else { target }
             })
             .collect()

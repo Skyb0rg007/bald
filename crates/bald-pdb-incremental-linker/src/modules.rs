@@ -1,9 +1,10 @@
 use crate::{LinkerEdits, append_thunks, import_stream, modules};
 use anyhow::{Context, Result};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{u16_at, u32_at};
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_incremental_edits::edits::{module_count, module_record};
-use bald_pdb_model::{Contribution, ImportThunk, put32};
+use bald_pdb_model::{Contribution, ImportThunk};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
@@ -49,10 +50,10 @@ impl Thunks {
             let (stream, size) = import_stream(edits.machine, dll, thunks)?;
             streams.insert(first + j, stream);
             let at = module_record(dbi, index - 1)?;
-            put32(dbi, at + 36, 0);
+            Le::put_at::<u32>(dbi, at + 36, 0);
             dbi[at + 4..at + 32].copy_from_slice(&bald_pdb_dbi::NO_CONTRIBUTION);
             let at = module_record(dbi, index)?;
-            put32(dbi, at + 36, size);
+            Le::put_at::<u32>(dbi, at + 36, size);
             set_first(dbi, at, index, thunks, *characteristics)?;
         }
         Ok(())
@@ -146,7 +147,7 @@ pub fn existing_thunks(
         let size = u32_at(dbi, at + 36)? as usize;
         let (stream, size) = append_thunks(&old, size, edits.machine, dll, &thunks)?;
         streams.insert(stream_index, stream);
-        put32(dbi, at + 36, size);
+        Le::put_at::<u32>(dbi, at + 36, size);
         let characteristics = u32_at(dbi, at + 16)?;
         set_first(dbi, at, index, &thunks, characteristics)?;
     }
@@ -203,7 +204,7 @@ pub fn refresh(
     };
     let size = u32_at(dbi, at + 36)? as usize;
     if let Some((new, size)) = crate::linker_stream(&old, size, sections, sizes, groups)? {
-        put32(dbi, at + 36, size);
+        Le::put_at::<u32>(dbi, at + 36, size);
         streams.insert(index, new);
     }
     Ok(())

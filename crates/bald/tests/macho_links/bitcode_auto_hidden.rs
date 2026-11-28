@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::{link, target};
-use bald_test_support_macho::image::{le32, symbol_table};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::symbol_table;
 use bald_test_support_macho::macho::{Md, exports_text, have_clangxx, have_tools};
 
 const N_EXT: u8 = 0x01;
@@ -58,7 +59,7 @@ fn bitcode_auto_hidden_copy_does_not_hide_a_native_exported_copy() {
                 exports_text(&path)
             );
             assert_ne!(
-                le32(&image, 24) & MH_WEAK_DEFINES,
+                Le::get_at::<u32>(&image, 24) & MH_WEAK_DEFINES,
                 0,
                 "{tag}: the dylib exports a weak definition, so MH_WEAK_DEFINES must be set"
             );

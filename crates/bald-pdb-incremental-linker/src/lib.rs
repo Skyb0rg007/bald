@@ -1,9 +1,10 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod groups;
 use std::borrow::Cow;
 pub mod modules;
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{u16_at, u32_at};
-use bald_pdb_model::{CoffGroup, Contribution, ImportThunk, put32};
+use bald_pdb_model::{CoffGroup, Contribution, ImportThunk};
 
 /// An import thunk a patch added, with its DLL's module names.
 #[derive(Clone, Debug)]
@@ -113,7 +114,7 @@ pub fn linker_stream(
                     new.push(Cow::Borrowed(*record));
                 } else {
                     let mut record = record.to_vec();
-                    put32(&mut record, 4, end - offset);
+                    Le::put_at::<u32>(&mut record, 4, end - offset);
                     new.push(Cow::Owned(record));
                 }
             }
@@ -153,7 +154,7 @@ fn thunk_records(machine: u16, dll: &str, thunks: &[ImportThunk], base: usize) -
                 0x1102 => scope = Some(at),
                 0x0006 => {
                     let opener = scope.take().context("unbalanced thunk scope")?;
-                    put32(&mut out, opener + 8, u32::try_from(base + at)?);
+                    Le::put_at::<u32>(&mut out, opener + 8, u32::try_from(base + at)?);
                 }
                 _ => {}
             }

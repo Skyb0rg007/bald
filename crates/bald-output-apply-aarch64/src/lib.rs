@@ -3,8 +3,7 @@
 
 use anyhow::{Error, Result};
 use bald_aarch64_encoding::{patch_adr, patch_field as patch};
-use bald_binary_read::endian::{ByteOrder, Order};
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le, Order};
 use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_GOT_PAGE,
     R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26,
@@ -35,7 +34,7 @@ mod tests;
 /// Set bits `lsb..lsb + width` of the instruction at `off` to `value`.
 #[inline(always)]
 pub(crate) fn patch_at(dst: &mut [u8], off: usize, lsb: u32, width: u32, value: u32) {
-    write32(dst, off, patch(read32(dst, off), lsb, width, value));
+    Le::put_at::<u32>(dst, off, patch(read32(dst, off), lsb, width, value));
 }
 
 /// Encode a CONDBR19 or TSTBR14 displacement, preserving opcode bits.
@@ -61,7 +60,7 @@ pub fn short_branch(
     }
     let mask = if conditional { 0x00ff_ffe0 } else { 0x0007_ffe0 };
     let instruction = read32(dst, off);
-    write32(dst, off, (instruction & !mask) | ((displacement as u32) << 3 & mask));
+    Le::put_at::<u32>(dst, off, (instruction & !mask) | ((displacement as u32) << 3 & mask));
     Ok(())
 }
 
@@ -88,7 +87,7 @@ fn movw(dst: &mut [u8], off: usize, v: i64, shift: u32, bits: Option<u32>, lld: 
         Some(_) => signed_movw(insn, v, shift, v < 0),
         None => patch(insn, 5, 16, (v >> shift) as u32),
     };
-    write32(dst, off, insn);
+    Le::put_at::<u32>(dst, off, insn);
     Some(())
 }
 
@@ -118,7 +117,7 @@ pub fn unresolved_weak_branch(dst: &mut [u8], off: usize, err: &dyn Fn(&str) -> 
     if off.checked_add(4).is_none_or(|end| end > dst.len()) {
         return Err(err("has out-of-bounds offset"));
     }
-    write32(dst, off, 0xd503_201f); // nop
+    Le::put_at::<u32>(dst, off, 0xd503_201f); // nop
     Ok(())
 }
 
@@ -236,7 +235,7 @@ pub fn apply_with_mode<const BE: bool>(
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("ADR_PREL_LO21 out of ±1MB range"));
             }
-            write32(dst, off, patch_adr(read32(dst, off), v));
+            Le::put_at::<u32>(dst, off, patch_adr(read32(dst, off), v));
         }
         // LDR (literal): a 19-bit word offset from P at bits 23:5.
         R_AARCH64_LD_PREL_LO19 => {
@@ -255,7 +254,7 @@ pub fn apply_with_mode<const BE: bool>(
             if rtype == R_AARCH64_ADR_PREL_PG_HI21 && !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("ADRP out of ±4GB range"));
             }
-            write32(dst, off, patch_adr(read32(dst, off), v));
+            Le::put_at::<u32>(dst, off, patch_adr(read32(dst, off), v));
         }
         // GOT-relative: ADRP to the GOT slot's page, then a 64-bit load at
         // its 12-bit offset (>>3 for an 8-byte slot). The addend adjusts the
@@ -269,14 +268,14 @@ pub fn apply_with_mode<const BE: bool>(
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOT page out of ±4GB range"));
             }
-            write32(dst, off, patch_adr(read32(dst, off), v));
+            Le::put_at::<u32>(dst, off, patch_adr(read32(dst, off), v));
         }
         R_AARCH64_LD64_GOT_LO12_NC => {
             if let Some(slot) = got_slot {
                 load_slot(dst, off, slot.wrapping_add_signed(a), err)?;
             } else {
                 let insn = bald_aarch64_got_relax::add_replacing(read32(dst, off), sa as u64);
-                write32(dst, off, insn);
+                Le::put_at::<u32>(dst, off, insn);
             }
         }
         // TLS initial-exec: the GOT slot holds the symbol's TP-relative
@@ -289,7 +288,7 @@ pub fn apply_with_mode<const BE: bool>(
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOTTPREL page out of ±4GB range"));
             }
-            write32(dst, off, patch_adr(read32(dst, off), v));
+            Le::put_at::<u32>(dst, off, patch_adr(read32(dst, off), v));
         }
         R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
             load_slot(dst, off, slot_or("has no GOT slot")?, err)?;
@@ -377,14 +376,14 @@ pub fn apply_with_mode<const BE: bool>(
                     return Err(err("TLSDESC page out of ±4GB range"));
                 }
                 let base = if shared { read32(dst, off) } else { 0x90000000 };
-                write32(dst, off, patch_adr(base, v));
+                Le::put_at::<u32>(dst, off, patch_adr(base, v));
             } else {
                 // LE relax: movz x0, #(tprel >> 16) & 0xffff, lsl #16.
                 let v = sa.wrapping_sub(tp);
                 if !(0..(1i64 << 32)).contains(&v) {
                     return Err(err("TLS offset out of 32-bit range"));
                 }
-                write32(dst, off, 0xd2a0_0000 | ((((v >> 16) & 0xffff) as u32) << 5));
+                Le::put_at::<u32>(dst, off, 0xd2a0_0000 | ((((v >> 16) & 0xffff) as u32) << 5));
             }
         }
         R_AARCH64_TLSDESC_LD64_LO12 => {
@@ -399,12 +398,12 @@ pub fn apply_with_mode<const BE: bool>(
                     if slot & 7 != 0 {
                         return Err(err("GOT load address is not 8-byte aligned"));
                     }
-                    write32(dst, off, 0xf940_0000 | (((slot & 0xfff) >> 3) as u32) << 10);
+                    Le::put_at::<u32>(dst, off, 0xf940_0000 | (((slot & 0xfff) >> 3) as u32) << 10);
                 }
                 // LE relax: movk x0, #tprel & 0xffff.
                 (false, None) => {
                     let v = sa.wrapping_sub(tp);
-                    write32(dst, off, 0xf280_0000 | (((v & 0xffff) as u32) << 5));
+                    Le::put_at::<u32>(dst, off, 0xf280_0000 | (((v & 0xffff) as u32) << 5));
                 }
                 (true, None) => {
                     return Err(bald_error::internal(err("internal error: kept TLSDESC without slot").to_string()));
@@ -416,14 +415,14 @@ pub fn apply_with_mode<const BE: bool>(
                 let slot = slot_or("internal error: no TLSDESC slot")?;
                 patch_at(dst, off, 10, 12, (slot & 0xfff) as u32);
             } else {
-                write32(dst, off, 0xd503_201f); // nop
+                Le::put_at::<u32>(dst, off, 0xd503_201f); // nop
             }
         }
         R_AARCH64_TLSDESC_CALL => {
             // Kept: leave the `blr x1` into the resolver. Relaxed: nop (the TP
             // offset is already materialized in x0).
             if !shared {
-                write32(dst, off, 0xd503_201f);
+                Le::put_at::<u32>(dst, off, 0xd503_201f);
             }
         }
         // LDR from the GOT addressed off the GOT's own page: the pair is

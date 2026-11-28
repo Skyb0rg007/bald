@@ -20,7 +20,7 @@
 use crate::{ApplyInput, patch_at};
 use anyhow::{Error, Result};
 use bald_aarch64_encoding::patch_adr;
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PAGE21, R_AARCH64_TLSLD_ADR_PREL21};
 use bald_output_apply_util::read32;
 
@@ -55,9 +55,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         if call.is_some() && off + 8 > dst.len() {
             return Err(err("TLSLD sequence runs off the section"));
         }
-        write32(dst, off, first);
+        Le::put_at::<u32>(dst, off, first);
         if let Some(call) = call {
-            write32(dst, off + 4, call);
+            Le::put_at::<u32>(dst, off + 4, call);
         }
         return Ok(call.is_some());
     };
@@ -68,7 +68,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("TLSLD page out of ±4GB range"));
             }
-            write32(dst, off, patch_adr(read32(dst, off), v));
+            Le::put_at::<u32>(dst, off, patch_adr(read32(dst, off), v));
         }
         R_AARCH64_TLSLD_ADD_LO12_NC => patch_at(dst, off, 10, 12, (slot & 0xfff) as u32),
         R_AARCH64_TLSLD_ADR_PREL21 => {
@@ -76,7 +76,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("TLSLD_ADR_PREL21 out of ±1MB range"));
             }
-            write32(dst, off, patch_adr(read32(dst, off), v));
+            Le::put_at::<u32>(dst, off, patch_adr(read32(dst, off), v));
         }
         _ => {
             return Err(bald_error::internal(err("internal error: not a TLSLD relocation").to_string()));

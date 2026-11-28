@@ -2,8 +2,9 @@
 //! Relocations run in offset order because relaxation rewrites instruction pairs.
 //! Deleting a `pcalau12i` replaces the moved instruction with `pcaddi` and consumes
 //! the low relocation. Deletions record the planner's decisions, like mold r_deltas.
+
 use anyhow::{Result, bail};
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     ADDI_D, B, BL, PCADDI, R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20,
@@ -413,7 +414,7 @@ pub fn apply_section<'link>(
                 if at != off {
                     patch32(dst, off, |w| j20(w, 0));
                 }
-                write32(dst, at, 0x4c00_0000 | link);
+                Le::put_at::<u32>(dst, at, 0x4c00_0000 | link);
                 continue;
             }
             let d = if weak_zero { 0 } else { target.wrapping_sub(p) as i64 };
@@ -441,7 +442,7 @@ pub fn apply_section<'link>(
                         return Err(err("has out-of-bounds offset"));
                     };
                     let op = if rd(u32::from_le_bytes(*jirl)) == 0 { B } else { BL };
-                    write32(dst, off, d10k16(op, low));
+                    Le::put_at::<u32>(dst, off, d10k16(op, low));
                 }
                 R_LARCH_CALL30 => {
                     // CALL30 uses an unrounded signed high20 and a positive low10.
@@ -465,7 +466,7 @@ pub fn apply_section<'link>(
         match rtype {
             R_LARCH_32 => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
-                write32(dst, off, sa as u32);
+                Le::put_at::<u32>(dst, off, sa as u32);
             }
             R_LARCH_64 => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
@@ -498,7 +499,7 @@ pub fn apply_section<'link>(
                 if !fits(d, 22) || d & 3 != 0 {
                     return Err(err("was relaxed to pcaddi out of its range"));
                 }
-                write32(dst, off, j20(PCADDI | rd(read32(dst, off)), (d >> 2) as u64));
+                Le::put_at::<u32>(dst, off, j20(PCADDI | rd(read32(dst, off)), (d >> 2) as u64));
                 i += 3;
             }
             R_LARCH_PCALA_HI20 => {
@@ -514,14 +515,14 @@ pub fn apply_section<'link>(
             R_LARCH_GOT_PC_HI20 if rebase_got && pcala_reaches(sa, p) => {
                 let r = rd(read32(dst, off));
                 patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
-                write32(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));
+                Le::put_at::<u32>(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));
                 i = lld_got_low.map_or(i + 3, |low| low + 1);
             }
             R_LARCH_PCADD_HI20..=R_LARCH_TLS_DESC_PCADD_LO12 => {
                 // Relaxed load/call slots materialize the address. The low
                 // relocation is already rebound to its high partner here.
                 if rela.rtype() == R_LARCH_TLS_DESC_PCADD_HI20 && desc() != TlsDescForm::Descriptor {
-                    write32(dst, off, 0x0340_0000);
+                    Le::put_at::<u32>(dst, off, 0x0340_0000);
                     continue;
                 }
                 let target = match rela.rtype() {
@@ -564,12 +565,12 @@ pub fn apply_section<'link>(
             {
                 let offset = offset as u32;
                 let register = rd(read32(dst, off));
-                write32(
+                Le::put_at::<u32>(
                     dst,
                     off,
                     if offset < 4096 { 0x0340_0000 } else { j20(0x1400_0000 | register, u64::from(offset >> 12)) },
                 );
-                write32(
+                Le::put_at::<u32>(
                     dst,
                     off + 4,
                     k12(0x0380_0000 | (if offset < 4096 { 0 } else { register << 5 }) | register, u64::from(offset)),
@@ -679,7 +680,7 @@ pub fn apply_section<'link>(
                 if !fits(d, 32) {
                     return Err(err("is out of range"));
                 }
-                write32(dst, off, d as u32);
+                Le::put_at::<u32>(dst, off, d as u32);
             }
             R_LARCH_64_PCREL => dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(p).to_le_bytes()),
             // TLS descriptors: `pcalau12i`/`addi.d` build the descriptor's
@@ -704,7 +705,7 @@ pub fn apply_section<'link>(
                         patch32(dst, off, |w| k12(w, g));
                     } else if fits(d, 22) {
                         let r = rd(read32(dst, off));
-                        write32(dst, off, j20(PCADDI | r, (d >> 2) as u64));
+                        Le::put_at::<u32>(dst, off, j20(PCADDI | r, (d >> 2) as u64));
                     } else if dels.is_some_and(|d| d.deleted_at(rela.r_offset.wrapping_sub(4))) {
                         // The `pcalau12i` is gone: only `pcaddi` can stand in.
                         return Err(err("was relaxed to pcaddi out of its range"));
@@ -726,7 +727,7 @@ pub fn apply_section<'link>(
                 } else {
                     0x0340_0000 // andi $zero, $zero, 0
                 };
-                write32(dst, off, insn);
+                Le::put_at::<u32>(dst, off, insn);
             }
             // The extreme code model's upper halves of the descriptor's
             // offset. A relaxed sequence leaves them, and the `li.d` before
@@ -757,11 +758,11 @@ pub fn apply_section<'link>(
                     )?;
                     let g = layout.got_addr
                         + layout.got.tls_offset(target, GotEntry::TpOff, a, bald_got_types::tls::Addend::Reject)?;
-                    write32(dst, off, j20(0x1a00_0004, hi20(g, p) as u64)); // pcalau12i $a0
+                    Le::put_at::<u32>(dst, off, j20(0x1a00_0004, hi20(g, p) as u64)); // pcalau12i $a0
                 }
                 TlsDescForm::LocalExec => {
                     let v = sa.wrapping_sub(tp).wrapping_add(0x800) >> 12;
-                    write32(dst, off, j20(0x1400_0004, v)); // lu12i.w $a0
+                    Le::put_at::<u32>(dst, off, j20(0x1400_0004, v)); // lu12i.w $a0
                 }
             },
             R_LARCH_TLS_DESC_CALL => match desc() {
@@ -776,7 +777,7 @@ pub fn apply_section<'link>(
                         + layout.got.tls_offset(target, GotEntry::TpOff, a, bald_got_types::tls::Addend::Reject)?;
                     // ld.d $a0, $a0 (ld.w on LA32)
                     let ld = if layout.arch.is_32bit() { 0x2880_0084 } else { 0x28c0_0084 };
-                    write32(dst, off, k12(ld, g));
+                    Le::put_at::<u32>(dst, off, k12(ld, g));
                 }
                 TlsDescForm::LocalExec => {
                     let v = sa.wrapping_sub(tp);
@@ -785,7 +786,7 @@ pub fn apply_section<'link>(
                     } else {
                         0x0280_0084 // addi.w $a0, $a0
                     };
-                    write32(dst, off, k12(op, v));
+                    Le::put_at::<u32>(dst, off, k12(op, v));
                 }
             },
             // Local-exec's `lu12i.w`/`add.d $tp`/`addi.d` triple: the first
@@ -812,7 +813,7 @@ pub fn apply_section<'link>(
             R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64 => {
                 let v = sa.wrapping_sub(tls::dtp_base(layout, symbol_flags[sym], dtp as i64, 0) as u64);
                 if rtype == R_LARCH_TLS_DTPREL32 {
-                    write32(dst, off, v as u32);
+                    Le::put_at::<u32>(dst, off, v as u32);
                 } else {
                     dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
                 }

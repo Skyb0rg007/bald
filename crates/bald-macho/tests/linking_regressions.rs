@@ -1,5 +1,7 @@
 //! SDK-independent regressions for final links and archive selection.
-use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section};
+
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{read_at_vmaddr, section};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -25,7 +27,7 @@ fn linked(t: &Md, name: &str, arch: &str, objects: &[&Path], flags: &[&str]) -> 
 
 fn pointer(image: &Path, symbol: &str, offset: u64) -> u64 {
     let bytes = std::fs::read(image).unwrap();
-    le64(&read_at_vmaddr(&bytes, sym_addr(image, symbol) + offset, 8).unwrap(), 0)
+    Le::get_at::<u64>(&read_at_vmaddr(&bytes, sym_addr(image, symbol) + offset, 8).unwrap(), 0)
 }
 
 fn assert_string(image: &Path, address: u64) {
@@ -112,7 +114,7 @@ fn authenticated_pointer_addends_retain_their_literal() {
     let data = section(&input, "__data").unwrap();
     assert_eq!(data.nreloc, 1);
     let at = data.reloff as usize + 4;
-    let info = le32(&input, at);
+    let info = Le::get_at::<u32>(&input, at);
     input[at..at + 4].copy_from_slice(&((info & 0x0fff_ffff) | (11 << 28)).to_le_bytes());
     std::fs::write(&object, input).unwrap();
     let flags = ["-dylib", "-fixup_chains", "-platform_version", "macos", "13", "13"];
@@ -153,7 +155,7 @@ fn got_references_to_local_absolute_symbols_preserve_distinct_constant_addresses
         // unrebased constant slot, as an absolute GOT reference requires.
         assert_eq!(&code[..3], &[0x48, 0x8b, 0x05], "absolute GOT loads must retain their constant slot");
         let slot = (pc + 7).wrapping_add_signed(i64::from(disp));
-        assert_eq!(le64(&read_at_vmaddr(&bytes, slot, 8).unwrap(), 0), value);
+        assert_eq!(Le::get_at::<u64>(&read_at_vmaddr(&bytes, slot, 8).unwrap(), 0), value);
     }
     assert!(!objdump(&["--macho", "--rebase"], &image).contains("pointer"));
 }

@@ -8,10 +8,10 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-output-apply-x86-64-errors.workspace = true
 bald-x86-got-relax.workspace = true
 bald-got-types.workspace = true
-bald-binary-write.workspace = true
 bald-resolve-types.workspace = true
 anyhow.workspace = true
 bald-elf-types.workspace = true

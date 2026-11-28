@@ -2,13 +2,14 @@
 //! `--incremental` patch re-places atoms, so it is compared symbolically. The
 //! long mode is in `scripts/README.md`.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_verdict::Verdict;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_macho::image::{
-    LC_DYLD_CHAINED_FIXUPS, MachoSection, le32, load_commands, macho_sections, symbol_table,
+    LC_DYLD_CHAINED_FIXUPS, MachoSection, load_commands, macho_sections, symbol_table,
 };
 use bald_test_support_macho::macho::{can_execute_macho, have_tools, objdump, sdk_path};
 use bald_test_support_relink::exec::checked;
@@ -651,9 +652,9 @@ fn symbolic_comparison_sees_a_misdirected_call() {
     let offset = |address: u64| (address - text.address + u64::from(text.file_offset)) as usize;
     let call = (at("_main")..at("_main") + 64)
         .step_by(4)
-        .find(|&pc| le32(&bytes, offset(pc)) & 0x7c00_0000 == 0x1400_0000)
+        .find(|&pc| Le::get_at::<u32>(&bytes, offset(pc)) & 0x7c00_0000 == 0x1400_0000)
         .unwrap();
-    let opcode = le32(&bytes, offset(call)) & 0xfc00_0000;
+    let opcode = Le::get_at::<u32>(&bytes, offset(call)) & 0xfc00_0000;
     let word = opcode | ((at("_g").wrapping_sub(call) >> 2) as u32 & 0x3ff_ffff);
     bytes[offset(call)..offset(call) + 4].copy_from_slice(&word.to_le_bytes());
     std::fs::write(path("misdirected"), bytes).unwrap();

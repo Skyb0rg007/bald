@@ -26,6 +26,7 @@ bald-bumpalloc.workspace = true
 bald-memory-advice.workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-error-core = { path = "../bald-error-core" }
 bald-test-support-verdict = { path = "../bald-test-support-verdict" }
 anyhow.workspace = true

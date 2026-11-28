@@ -1,6 +1,5 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod thumb;
-
-use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela};
 use bald_elf_arch_dynamic::{plt_entry_size, plt0_size, r_jump_slot};
 use bald_elf_types::{Arch, R_386_PC32, R_386_TLS_DESC, SHF_ALLOC};
@@ -66,16 +65,16 @@ fn write_plt_i386_classic(out: &mut [u8], symbols: PltSymbols<'_>, plt: &OutputS
         // ff b3 04 00 00 00   push 4(%ebx)
         // ff a3 08 00 00 00   jmp  *8(%ebx)
         out[p0..p0 + 2].copy_from_slice(&[0xff, 0xb3]);
-        write32(out, p0 + 2, 4);
+        Le::put_at::<u32>(out, p0 + 2, 4);
         out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0xa3]);
-        write32(out, p0 + 8, 8);
+        Le::put_at::<u32>(out, p0 + 8, 8);
     } else {
         // ff 35 <got+4>       push .got.plt[1]
         // ff 25 <got+8>       jmp  *.got.plt[2]
         out[p0..p0 + 2].copy_from_slice(&[0xff, 0x35]);
-        write32(out, p0 + 2, (gp.addr + 4) as u32);
+        Le::put_at::<u32>(out, p0 + 2, (gp.addr + 4) as u32);
         out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0x25]);
-        write32(out, p0 + 8, (gp.addr + 8) as u32);
+        Le::put_at::<u32>(out, p0 + 8, (gp.addr + 8) as u32);
     }
     out[p0 + 12..p0 + 16].fill(0x90);
     for i in 0..symbols.symbols.len() {
@@ -86,20 +85,20 @@ fn write_plt_i386_classic(out: &mut [u8], symbols: PltSymbols<'_>, plt: &OutputS
         if pic {
             // ff a3 <slot-GOT>    jmp *slot(%ebx)
             out[e..e + 2].copy_from_slice(&[0xff, 0xa3]);
-            write32(out, e + 2, slot_off as u32);
+            Le::put_at::<u32>(out, e + 2, slot_off as u32);
         } else {
             // ff 25 <slot>        jmp *slot
             out[e..e + 2].copy_from_slice(&[0xff, 0x25]);
-            write32(out, e + 2, slot_addr as u32);
+            Le::put_at::<u32>(out, e + 2, slot_addr as u32);
         }
         // 68 <index>            push $reloc_index
         out[e + 6] = 0x68;
         // The index is a BYTE OFFSET into .rel.plt on i386, not an entry
         // number: the loader reads the relocation at that offset.
-        write32(out, e + 7, (i as u64 * 8) as u32);
+        Le::put_at::<u32>(out, e + 7, (i as u64 * 8) as u32);
         // e9 <rel>              jmp PLT0
         out[e + 11] = 0xe9;
-        write32(out, e + 12, (plt.addr as i64 - (entry_addr as i64 + 16)) as u32);
+        Le::put_at::<u32>(out, e + 12, (plt.addr as i64 - (entry_addr as i64 + 16)) as u32);
         // The lazy slot points at the push, so the first call resolves.
         write_word(out, Arch::X86, (gp.offset + slot_off).get() as usize, entry_addr + 6);
     }
@@ -112,9 +111,9 @@ fn write_plt_i386_ibt(out: &mut [u8], symbols: PltSymbols<'_>, plt: &OutputSecti
     const ENDBR32: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfb];
     let p0 = plt.offset.get() as usize;
     out[p0..p0 + 2].copy_from_slice(&[0xff, if pic { 0xb3 } else { 0x35 }]);
-    write32(out, p0 + 2, if pic { 4 } else { (gp.addr + 4) as u32 });
+    Le::put_at::<u32>(out, p0 + 2, if pic { 4 } else { (gp.addr + 4) as u32 });
     out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, if pic { 0xa3 } else { 0x25 }]);
-    write32(out, p0 + 8, if pic { 8 } else { (gp.addr + 8) as u32 });
+    Le::put_at::<u32>(out, p0 + 8, if pic { 8 } else { (gp.addr + 8) as u32 });
     out[p0 + 12..p0 + 16].fill(0x90);
     for i in 0..symbols.symbols.len() {
         let delta = 16 + i as u64 * 32;
@@ -122,12 +121,12 @@ fn write_plt_i386_ibt(out: &mut [u8], symbols: PltSymbols<'_>, plt: &OutputSecti
         let slot = (3 + i as u64) * 4;
         out[e..e + 4].copy_from_slice(&ENDBR32);
         out[e + 4..e + 6].copy_from_slice(&[0xff, if pic { 0xa3 } else { 0x25 }]);
-        write32(out, e + 6, if pic { slot as u32 } else { (gp.addr + slot) as u32 });
+        Le::put_at::<u32>(out, e + 6, if pic { slot as u32 } else { (gp.addr + slot) as u32 });
         out[e + 10..e + 14].copy_from_slice(&ENDBR32);
         out[e + 14] = 0x68;
-        write32(out, e + 15, (i * 8) as u32);
+        Le::put_at::<u32>(out, e + 15, (i * 8) as u32);
         out[e + 19] = 0xe9;
-        write32(out, e + 20, (0i64 - (delta + 24) as i64) as u32);
+        Le::put_at::<u32>(out, e + 20, (0i64 - (delta + 24) as i64) as u32);
         out[e + 24..e + 32].fill(0xcc);
         write_word(out, Arch::X86, (gp.offset + slot).get() as usize, plt.addr + delta + 10);
     }
@@ -165,7 +164,7 @@ pub fn write_plt_aarch64(
 
     fn put(out: &mut [u8], at: usize, words: &[u32]) {
         for (k, &word) in words.iter().enumerate() {
-            write32(out, at + k * 4, word);
+            Le::put_at::<u32>(out, at + k * 4, word);
         }
     }
     // Header and entry landing-pad policies differ for GNU shared libraries.
@@ -201,7 +200,7 @@ pub fn write_plt_aarch64(
         entry[branch] = 0xd61f_0220; // br x17
         put(out, e, &entry[..entry_size as usize / 4]);
         // Lazy slot: initially points at PLT0 so the first call resolves.
-        write64(out, (gp.offset + (3 + i as u64) * 8).get() as usize, plt.addr);
+        Le::put_at::<u64>(out, (gp.offset + (3 + i as u64) * 8).get() as usize, plt.addr);
         let r = symbols.jump_slot(Arch::Aarch64, gidx, slot_addr, 0);
         let off = (rp.offset + i as u64 * 24).get() as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -234,21 +233,21 @@ pub fn write_plt_riscv64(
     // PLT0: derive &.got.plt PC-relatively from the first instruction.
     let p0 = plt.offset.get() as usize;
     let v = gp.addr as i64 - plt.addr as i64;
-    write32(out, p0, hi20(0x0000_0397, v)); // auipc t2, %pcrel_hi(.got.plt)
-    write32(out, p0 + 4, 0x41c3_0333); // sub t1, t1, t3
-    write32(out, p0 + 8, lo12(ld_t3_t2, v)); // ld t3, %pcrel_lo(.got.plt)(t2)
-    write32(out, p0 + 12, 0xfd43_0313); // addi t1, t1, -44
-    write32(out, p0 + 16, lo12(0x0003_8293, v)); // addi t0, t2, %pcrel_lo(.got.plt)
-    write32(out, p0 + 20, srli); // srli t1, t1, 1 (2 on RV32)
-    write32(out, p0 + 24, ld_t0); // ld t0, 8(t0) (lw t0, 4(t0) on RV32)
-    write32(out, p0 + 28, 0x000e_0067); // jr t3
+    Le::put_at::<u32>(out, p0, hi20(0x0000_0397, v)); // auipc t2, %pcrel_hi(.got.plt)
+    Le::put_at::<u32>(out, p0 + 4, 0x41c3_0333); // sub t1, t1, t3
+    Le::put_at::<u32>(out, p0 + 8, lo12(ld_t3_t2, v)); // ld t3, %pcrel_lo(.got.plt)(t2)
+    Le::put_at::<u32>(out, p0 + 12, 0xfd43_0313); // addi t1, t1, -44
+    Le::put_at::<u32>(out, p0 + 16, lo12(0x0003_8293, v)); // addi t0, t2, %pcrel_lo(.got.plt)
+    Le::put_at::<u32>(out, p0 + 20, srli); // srli t1, t1, 1 (2 on RV32)
+    Le::put_at::<u32>(out, p0 + 24, ld_t0); // ld t0, 8(t0) (lw t0, 4(t0) on RV32)
+    Le::put_at::<u32>(out, p0 + 28, 0x000e_0067); // jr t3
 
     write_lazy_entries(out, arch, symbols, [plt, gp, rp], |entry, entry_addr, slot_addr| {
         let v = slot_addr as i64 - entry_addr as i64;
-        write32(entry, 0, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
-        write32(entry, 4, lo12(ld_t3_t3, v)); // ld t3, %pcrel_lo(slot)(t3)
-        write32(entry, 8, 0x000e_0367); // jalr t1, t3
-        write32(entry, 12, 0x0000_0013); // nop
+        Le::put_at::<u32>(entry, 0, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
+        Le::put_at::<u32>(entry, 4, lo12(ld_t3_t3, v)); // ld t3, %pcrel_lo(slot)(t3)
+        Le::put_at::<u32>(entry, 8, 0x000e_0367); // jalr t1, t3
+        Le::put_at::<u32>(entry, 12, 0x0000_0013); // nop
     })
 }
 
@@ -317,11 +316,11 @@ pub fn write_plt_loongarch(
     let la32 = arch.is_32bit();
     let p0 = plt.offset.get() as usize;
     for (k, word) in plt0(gp.addr, plt.addr, la32).iter().enumerate() {
-        write32(out, p0 + k * 4, *word);
+        Le::put_at::<u32>(out, p0 + k * 4, *word);
     }
     write_lazy_entries(out, arch, symbols, [plt, gp, rp], |entry, entry_addr, slot_addr| {
         for (k, w) in plt_entry(slot_addr, entry_addr, la32).iter().enumerate() {
-            write32(entry, k * 4, *w);
+            Le::put_at::<u32>(entry, k * 4, *w);
         }
     })
 }
@@ -348,10 +347,10 @@ pub fn write_plt_arm(
     let arch = if big { Arch::ArmBe } else { Arch::Arm };
     let stride = if long { 20 } else { 16 };
     let p0 = plt.offset.get() as usize;
-    write32(out, p0, 0xe52d_e004); // push {lr}
-    write32(out, p0 + 4, 0xe59f_e004); // ldr lr, [pc, #4]
-    write32(out, p0 + 8, 0xe08f_e00e); // add lr, pc, lr
-    write32(out, p0 + 12, 0xe5be_f008); // ldr pc, [lr, #8]!
+    Le::put_at::<u32>(out, p0, 0xe52d_e004); // push {lr}
+    Le::put_at::<u32>(out, p0 + 4, 0xe59f_e004); // ldr lr, [pc, #4]
+    Le::put_at::<u32>(out, p0 + 8, 0xe08f_e00e); // add lr, pc, lr
+    Le::put_at::<u32>(out, p0 + 12, 0xe5be_f008); // ldr pc, [lr, #8]!
     // PLT0's literal is data: big-endian in a BE8 image, whose code is not.
     let literal = gp.addr.wrapping_sub(plt.addr + 16);
     bald_elf_byteorder::write(out, p0 + 16, 4, big, literal & 0xffff_ffff);
@@ -364,13 +363,13 @@ pub fn write_plt_arm(
         // unless a fourth adds the top 4 bits (`--long-plt`).
         let off = slot.wrapping_sub(arm + 8) & 0xffff_ffff;
         let off = off as u32;
-        write32(out, e, 0x46c0_4778); // bx pc; nop
+        Le::put_at::<u32>(out, e, 0x46c0_4778); // bx pc; nop
         let mut at = e + 4;
         if long {
-            write32(out, at, 0xe28f_c200 | (off >> 28)); // add ip, pc, #top
-            write32(out, at + 4, 0xe28c_c600 | ((off >> 20) & 0xff)); // add ip, ip, #hi
-            write32(out, at + 8, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
-            write32(out, at + 12, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
+            Le::put_at::<u32>(out, at, 0xe28f_c200 | (off >> 28)); // add ip, pc, #top
+            Le::put_at::<u32>(out, at + 4, 0xe28c_c600 | ((off >> 20) & 0xff)); // add ip, ip, #hi
+            Le::put_at::<u32>(out, at + 8, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
+            Le::put_at::<u32>(out, at + 12, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
         } else {
             let words = if off < 1 << 28 {
                 [
@@ -389,12 +388,12 @@ pub fn write_plt_arm(
                 );
             };
             for word in words {
-                write32(out, at, word);
+                Le::put_at::<u32>(out, at, word);
                 at += 4;
             }
         }
         // Lazy slot: PLT0 until the loader binds it.
-        write32(out, (gp.offset + (3 + i as u64) * 4).get() as usize, plt.addr as u32);
+        Le::put_at::<u32>(out, (gp.offset + (3 + i as u64) * 4).get() as usize, plt.addr as u32);
         let r = symbols.jump_slot(Arch::Arm, gidx, slot, 0);
         let mut at = (rp.offset + i as u64 * 8).get() as usize;
         put_reloc(out, arch, None, &mut at, r)?;
@@ -477,7 +476,7 @@ pub fn write_plt_s390x(
         out[e + 2..e + 6].copy_from_slice(&halfwords(entry_addr, slot_addr).to_be_bytes());
         out[e + 24..e + 28].copy_from_slice(&halfwords(entry_addr + 22, plt.addr).to_be_bytes());
         out[e + 28..e + 32].copy_from_slice(&(i as u32 * 24).to_be_bytes());
-        write64(out, (gp.offset + (3 + i as u64) * 8).get() as usize, entry_addr + 14);
+        Le::put_at::<u64>(out, (gp.offset + (3 + i as u64) * 8).get() as usize, entry_addr + 14);
         let r = symbols.jump_slot(Arch::S390x, gidx, slot_addr, 0);
         let off = (rp.offset + i as u64 * 24).get() as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));

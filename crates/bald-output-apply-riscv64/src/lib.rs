@@ -14,8 +14,7 @@
 //! Instructions are little-endian in big-endian RISC-V too; only the data
 //! relocations' fields follow the target's byte order (`BE`).
 use anyhow::{Result, bail};
-use bald_binary_read::endian::{ByteOrder, Order};
-use bald_binary_write::write_u32_le as write32;
+use bald_binary_read::endian::{ByteOrder, Le, Order};
 use bald_elf_types::{
     R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN,
     R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL,
@@ -409,7 +408,7 @@ pub fn apply_section<'link, const BE: bool>(
                 if end - start < n as usize {
                     let mut at = start;
                     while at + 4 <= end {
-                        write32(dst, at, NOP);
+                        Le::put_at::<u32>(dst, at, NOP);
                         at += 4;
                     }
                     if at + 2 == end {
@@ -528,7 +527,7 @@ pub fn apply_section<'link, const BE: bool>(
             R_RISCV_HI20 if deleted => {}
             R_RISCV_HI20 => {
                 let insn = set_hi20(read32(dst, off), hi20(sa(rela.sym(), rela.r_addend)?)?);
-                write32(dst, off, insn);
+                Le::put_at::<u32>(dst, off, insn);
             }
             // Low parts. A rebased one lost the high part that set up its
             // base register and now reads gp (or, for TPREL, tp) directly.
@@ -556,7 +555,7 @@ pub fn apply_section<'link, const BE: bool>(
                 } else {
                     set_lo12_s(insn, v)
                 };
-                write32(dst, off, insn);
+                Le::put_at::<u32>(dst, off, insn);
             }
             // PC-relative pair (medany): auipc %pcrel_hi, then the low part
             // recovered from that same auipc's value.
@@ -569,7 +568,7 @@ pub fn apply_section<'link, const BE: bool>(
                 } else {
                     set_hi20(read32(dst, off), hi20(t.wrapping_sub(p))?)
                 };
-                write32(dst, off, insn);
+                Le::put_at::<u32>(dst, off, insn);
             }
             // auipc to a GOT slot: the address's, or for TLS initial-exec and
             // general-dynamic the TP offset's or tls_index's. The paired
@@ -583,7 +582,7 @@ pub fn apply_section<'link, const BE: bool>(
                 let v =
                     slot_of(rela.sym(), kind)?.wrapping_add(if layout.lld { rela.r_addend } else { 0 }).wrapping_sub(p);
                 let insn = set_hi20(read32(dst, off), hi20(v)?);
-                write32(dst, off, insn);
+                Le::put_at::<u32>(dst, off, insn);
             }
             // Calls: an auipc + jalr pair carrying one relocation. In a static
             // link CALL_PLT resolves straight to the target. When relaxation
@@ -615,7 +614,7 @@ pub fn apply_section<'link, const BE: bool>(
                              layout (link with --no-relax)"));
                     }
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
-                    write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
+                    Le::put_at::<u32>(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
                 } else if !pic
                     && v.wrapping_add(p) == 0
                     && i32::try_from(v.wrapping_add(0x800)).is_err()
@@ -628,13 +627,13 @@ pub fn apply_section<'link, const BE: bool>(
                     // A call to an undefined weak function out of the
                     // auipc's reach: GNU ld's `jalr rd, 0(zero)`, which
                     // reaches 0 from anywhere.
-                    write32(dst, off, set_hi20(read32(dst, off), 0));
+                    Le::put_at::<u32>(dst, off, set_hi20(read32(dst, off), 0));
                     let jalr = set_lo12_i(read32(dst, off + 4), 0);
-                    write32(dst, off + 4, set_rs1(jalr, 0));
+                    Le::put_at::<u32>(dst, off + 4, set_rs1(jalr, 0));
                 } else {
                     let v = hi20(v)?;
-                    write32(dst, off, set_hi20(read32(dst, off), v));
-                    write32(dst, off + 4, set_lo12_i(read32(dst, off + 4), v));
+                    Le::put_at::<u32>(dst, off, set_hi20(read32(dst, off), v));
+                    Le::put_at::<u32>(dst, off + 4, set_lo12_i(read32(dst, off + 4), v));
                 }
             }
             R_RISCV_BRANCH => {
@@ -642,7 +641,7 @@ pub fn apply_section<'link, const BE: bool>(
                 if !fits_branch(v, 12) {
                     return Err(err("branch out of ±4KB range or not 2-byte aligned"));
                 }
-                write32(dst, off, set_branch(read32(dst, off), v));
+                Le::put_at::<u32>(dst, off, set_branch(read32(dst, off), v));
             }
             R_RISCV_JAL => {
                 let v = relative_branch(
@@ -654,7 +653,7 @@ pub fn apply_section<'link, const BE: bool>(
                 if !fits_branch(v, 20) {
                     return Err(err("jump out of ±1MB range or not 2-byte aligned"));
                 }
-                write32(dst, off, set_jal(read32(dst, off), v));
+                Le::put_at::<u32>(dst, off, set_jal(read32(dst, off), v));
             }
             R_RISCV_RVC_BRANCH => {
                 let v = relative_branch(rela.sym(), rela.r_addend, branch_target(rela.sym(), rela.r_addend)?, p)?;
@@ -766,7 +765,7 @@ pub fn apply_section<'link, const BE: bool>(
                 if !layout.deletions.deleted_at(job.section, rela.r_offset) {
                     let v = hi20(tpoff(rela.sym(), rela.r_addend)?)?;
                     let insn = set_hi20(read32(dst, off), v);
-                    write32(dst, off, insn);
+                    Le::put_at::<u32>(dst, off, insn);
                 }
             }
             // TLS descriptors: kept in a shared library; in an executable
@@ -820,7 +819,7 @@ pub fn apply_section<'link, const BE: bool>(
                         }
                     }
                 };
-                write32(dst, off, out);
+                Le::put_at::<u32>(dst, off, out);
             }
             other => {
                 return Err(bald_error::unsupported(err(&format!("is unsupported (type {other})")).to_string()));

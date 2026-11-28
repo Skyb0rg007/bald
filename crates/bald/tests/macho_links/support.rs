@@ -3,9 +3,10 @@
 // helpers here go unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::fs::make_file_link;
-use bald_test_support_macho::image::{MachoSection, c_str, le32};
+use bald_test_support_macho::image::{MachoSection, c_str};
 use bald_test_support_macho::lld_pairs::{Image, LldPairs};
 use bald_test_support_macho::macho::Md;
 use bald_test_support_macho::macho::assert_success;
@@ -280,7 +281,7 @@ pub(crate) fn section_bytes(image: &Image, segment: &str, name: &str) -> Vec<u8>
 
 /// The string a load command (a dylib or install-name one) points at.
 pub(crate) fn command_string(command: &[u8]) -> String {
-    c_str(command, le32(command, 8) as usize)
+    c_str(command, Le::get_at::<u32>(command, 8) as usize)
 }
 
 /// The names of the function and static stabs.

@@ -1,8 +1,9 @@
 use crate::{
-    Module, put16, put32,
+    Module,
     types::{self, FIRST, Map, Space, u16_at, u32_at},
 };
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::scope::{Nesting, ScopeEdge, scope_edge};
 use rustc_hash::FxHashMap;
@@ -15,7 +16,7 @@ fn references(bytes: &mut [u8], map: &Map, at: usize, count: usize, space: Space
     for n in 0..count {
         let at = at + n * 4;
         let value = map.remap(u32_at(bytes, at)?, space)?;
-        put32(bytes, at, value);
+        Le::put_at::<u32>(bytes, at, value);
     }
     Ok(())
 }
@@ -35,9 +36,9 @@ fn remap(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Result<()> {
                     matches!(u16_at(record, 2)?, 0x1601 | 0x1602),
                     "procedure item is not LF_FUNC_ID/LF_MFUNC_ID"
                 );
-                put32(bytes, 28, u32_at(record, 8)?);
+                Le::put_at::<u32>(bytes, 28, u32_at(record, 8)?);
             }
-            put16(
+            Le::put_at::<u16>(
                 bytes,
                 2,
                 match kind {
@@ -80,7 +81,7 @@ fn remap(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Result<()> {
             references(bytes, map, 8, count, Id)?;
         }
         0x114d | 0x115d => references(bytes, map, 12, 1, Id)?,
-        0x114f => put16(bytes, 2, 0x0006),
+        0x114f => Le::put_at::<u16>(bytes, 2, 0x0006),
         // Records containing only registers, addresses, strings or scope offsets.
         0x0006
         | 0x0007 // S_SKIP reserves uninterpreted symbol-table space.
@@ -104,7 +105,7 @@ fn remap(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Result<()> {
         0x1132 => ensure!(bytes.len() >= 32, "truncated separated-code symbol"),
         // A kind with type references this writer does not know (S_POGODATA,
         // say) becomes an S_SKIP of the same size, as lld-link writes it.
-        _ => put16(bytes, 2, 0x0007),
+        _ => Le::put_at::<u16>(bytes, 2, 0x0007),
     }
     Ok(())
 }
@@ -171,7 +172,7 @@ pub fn append(
                 u32_at(&bytes, field)?;
                 let value =
                     if name.is_empty() { 0 } else { *names.get(name.as_str()).context("missing PDB symbol string")? };
-                put32(&mut bytes, field, value);
+                Le::put_at::<u32>(&mut bytes, field, value);
             }
             let kind = u16_at(&bytes, 2)?;
             let global_only = matches!(kind, 0x110d | 0x1113) || scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
@@ -179,18 +180,18 @@ pub fn append(
             match scope_edge(kind) {
                 Some(ScopeEdge::Opens(nesting)) => {
                     u32_at(&bytes, 8)?;
-                    put32(&mut bytes, 4, u32::try_from(scopes.last().map_or(0, |&(at, _)| at))?);
-                    put32(&mut bytes, 8, 0);
+                    Le::put_at::<u32>(&mut bytes, 4, u32::try_from(scopes.last().map_or(0, |&(at, _)| at))?);
+                    Le::put_at::<u32>(&mut bytes, 8, 0);
                     if matches!(kind, 0x1102 | 0x110f | 0x1110 | 0x1155) {
                         u32_at(&bytes, 12)?;
-                        put32(&mut bytes, 12, 0);
+                        Le::put_at::<u32>(&mut bytes, 12, 0);
                     }
                     scopes.push((here, nesting));
                 }
                 Some(ScopeEdge::Closes(nesting)) => {
                     let (start, opener) = scopes.pop().context("unbalanced CodeView symbol scope end")?;
                     ensure!(nesting == opener, "mismatched CodeView symbol scope end");
-                    put32(out, start + 8, u32::try_from(here)?);
+                    Le::put_at::<u32>(out, start + 8, u32::try_from(here)?);
                 }
                 None => {}
             }
@@ -198,7 +199,7 @@ pub fn append(
                 bytes.push(0);
             }
             let size = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB symbol record is too large"))?;
-            put16(&mut bytes, 0, size);
+            Le::put_at::<u16>(&mut bytes, 0, size);
             if global_only {
                 globals.extend_from_slice(&bytes);
             } else {
@@ -218,8 +219,8 @@ mod tests {
 
     fn record(kind: u16, size: usize) -> Vec<u8> {
         let mut bytes = vec![0; size];
-        put16(&mut bytes, 0, (size - 2) as u16);
-        put16(&mut bytes, 2, kind);
+        Le::put_at::<u16>(&mut bytes, 0, (size - 2) as u16);
+        Le::put_at::<u16>(&mut bytes, 2, kind);
         bytes
     }
 
@@ -227,24 +228,24 @@ mod tests {
     fn indirect_register_locations_preserve_offsets_ranges_and_gaps() {
         let map = Map::embedded(vec![Index { space: Space::Type, value: FIRST + 7 }]);
         let mut variable = record(0x1171, 24);
-        put32(&mut variable, 4, (-32i32) as u32);
-        put32(&mut variable, 8, FIRST);
-        put32(&mut variable, 12, 8);
-        put16(&mut variable, 16, 335); // RSP
+        Le::put_at::<u32>(&mut variable, 4, (-32i32) as u32);
+        Le::put_at::<u32>(&mut variable, 8, FIRST);
+        Le::put_at::<u32>(&mut variable, 12, 8);
+        Le::put_at::<u16>(&mut variable, 16, 335); // RSP
         variable[18..24].copy_from_slice(b"value\0");
         let mut expected = variable.clone();
-        put32(&mut expected, 8, FIRST + 7);
+        Le::put_at::<u32>(&mut expected, 8, FIRST + 7);
         remap(&mut variable, &map, &types::Records::default()).unwrap();
         assert_eq!(variable, expected);
         let mut range = record(0x1177, 28);
-        put16(&mut range, 4, 335);
-        put32(&mut range, 8, (-32i32) as u32);
-        put32(&mut range, 12, 8);
-        put32(&mut range, 16, 0x2460);
-        put16(&mut range, 20, 3);
-        put16(&mut range, 22, 90);
-        put16(&mut range, 24, 5);
-        put16(&mut range, 26, 2);
+        Le::put_at::<u16>(&mut range, 4, 335);
+        Le::put_at::<u32>(&mut range, 8, (-32i32) as u32);
+        Le::put_at::<u32>(&mut range, 12, 8);
+        Le::put_at::<u32>(&mut range, 16, 0x2460);
+        Le::put_at::<u16>(&mut range, 20, 3);
+        Le::put_at::<u16>(&mut range, 22, 90);
+        Le::put_at::<u16>(&mut range, 24, 5);
+        Le::put_at::<u16>(&mut range, 26, 2);
         let expected = range.clone();
         remap(&mut range, &map, &types::Records::default()).unwrap();
         assert_eq!(range, expected);
@@ -256,10 +257,10 @@ mod tests {
     #[test]
     fn static_local_associations_preserve_both_relocated_addresses() {
         let mut association = record(0x1176, 16);
-        put32(&mut association, 4, 0x102030);
-        put32(&mut association, 8, 0x405060);
-        put16(&mut association, 12, 2);
-        put16(&mut association, 14, 1);
+        Le::put_at::<u32>(&mut association, 4, 0x102030);
+        Le::put_at::<u32>(&mut association, 8, 0x405060);
+        Le::put_at::<u16>(&mut association, 12, 2);
+        Le::put_at::<u16>(&mut association, 14, 1);
         let expected = association.clone();
         remap(&mut association, &Map::default(), &types::Records::default()).unwrap();
         assert_eq!(association, expected);
@@ -272,17 +273,17 @@ mod tests {
     fn procedure_and_hotpatch_ids_use_the_merged_item_stream() {
         let map = Map::embedded(vec![Index { space: Space::Id, value: FIRST + 1 }]);
         let mut id = record(0x1601, 16);
-        put32(&mut id, 8, FIRST + 42);
+        Le::put_at::<u32>(&mut id, 8, FIRST + 42);
         let mut ids = types::Records::default();
         ids.push(&record(0x1605, 12)).unwrap();
         ids.push(&id).unwrap();
         let mut proc = record(0x1147, 44);
-        put32(&mut proc, 28, FIRST);
+        Le::put_at::<u32>(&mut proc, 28, FIRST);
         remap(&mut proc, &map, &ids).unwrap();
         assert_eq!(u16_at(&proc, 2).unwrap(), 0x1110);
         assert_eq!(u32_at(&proc, 28).unwrap(), FIRST + 42);
         let mut hotpatch = record(0x1169, 12);
-        put32(&mut hotpatch, 4, FIRST);
+        Le::put_at::<u32>(&mut hotpatch, 4, FIRST);
         remap(&mut hotpatch, &map, &ids).unwrap();
         assert_eq!(u32_at(&hotpatch, 4).unwrap(), FIRST + 1);
     }
@@ -290,14 +291,14 @@ mod tests {
     #[test]
     fn rejects_missing_wrong_namespace_and_truncated_symbol_types() {
         let mut local = record(0x113e, 12);
-        put32(&mut local, 4, FIRST);
+        Le::put_at::<u32>(&mut local, 4, FIRST);
         assert!(remap(&mut local, &Map::default(), &types::Records::default()).is_err());
         let map = Map::embedded(vec![Index { space: Space::Id, value: FIRST }]);
         assert!(remap(&mut local, &map, &types::Records::default()).is_err());
         assert!(remap(&mut record(0x1110, 12), &Map::default(), &types::Records::default()).is_err());
         // An unknown kind (here S_POGODATA) is skipped, as lld-link skips it.
         let mut pogo = record(0x115c, 16);
-        put32(&mut pogo, 4, FIRST);
+        Le::put_at::<u32>(&mut pogo, 4, FIRST);
         remap(&mut pogo, &Map::default(), &types::Records::default()).unwrap();
         assert_eq!(u16_at(&pogo, 2).unwrap(), 0x0007);
         assert_eq!(u32_at(&pogo, 4).unwrap(), FIRST);

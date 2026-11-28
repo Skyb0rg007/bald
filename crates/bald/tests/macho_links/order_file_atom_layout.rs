@@ -4,7 +4,7 @@
 
 use crate::dylib_link_fixture::{ARCHES, DylibLinks};
 use crate::elf_carrier::run_carrier;
-use bald_test_support_macho::image::le32;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::have_tools;
 use std::collections::BTreeMap;
@@ -143,7 +143,7 @@ fn assert_fdes_follow_functions(path: &Path) {
     let (mut targets, mut lsdas) = (Vec::new(), Vec::new());
     let mut at = 0;
     while at + 8 <= data.len() {
-        let (length, cie) = (le32(data, at) as usize, le32(data, at + 4) as usize);
+        let (length, cie) = (Le::get_at::<u32>(data, at) as usize, Le::get_at::<u32>(data, at + 4) as usize);
         if length == 0 {
             break;
         }

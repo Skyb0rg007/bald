@@ -1,5 +1,6 @@
 //! Reading 64-bit little-endian Mach-O images straight from their bytes.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::Path;
 
 pub const LC_SYMTAB: u32 = 0x2;
@@ -11,18 +12,6 @@ pub const LC_BUILD_VERSION: u32 = 0x32;
 pub const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
 pub const LC_RPATH: u32 = 0x8000_001c;
 pub const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
-
-pub fn le32(d: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(d[off..off + 4].try_into().unwrap())
-}
-
-pub fn le64(d: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes(d[off..off + 8].try_into().unwrap())
-}
-
-pub fn be32(d: &[u8], off: usize) -> u32 {
-    u32::from_be_bytes(d[off..off + 4].try_into().unwrap())
-}
 
 /// The NUL-terminated string starting at `off`.
 pub fn c_str(d: &[u8], off: usize) -> String {
@@ -44,9 +33,13 @@ pub struct LoadCommand {
 
 pub fn load_commands(d: &[u8]) -> Vec<LoadCommand> {
     let mut offset = 32usize;
-    (0..le32(d, 16))
+    (0..Le::get_at::<u32>(d, 16))
         .map(|_| {
-            let command = LoadCommand { cmd: le32(d, offset), offset, size: le32(d, offset + 4) as usize };
+            let command = LoadCommand {
+                cmd: Le::get_at::<u32>(d, offset),
+                offset,
+                size: Le::get_at::<u32>(d, offset + 4) as usize,
+            };
             offset += command.size;
             command
         })
@@ -60,13 +53,13 @@ pub fn chained_imports(d: &[u8]) -> Vec<(String, u32)> {
     let Some(command) = load_commands(d).into_iter().find(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS) else {
         return Vec::new();
     };
-    let blob = le32(d, command.offset + 8) as usize;
-    assert_eq!(le32(d, blob + 20), 1, "only DYLD_CHAINED_IMPORT is decoded");
-    let imports = blob + le32(d, blob + 8) as usize;
-    let symbols = blob + le32(d, blob + 12) as usize;
-    (0..le32(d, blob + 16) as usize)
+    let blob = Le::get_at::<u32>(d, command.offset + 8) as usize;
+    assert_eq!(Le::get_at::<u32>(d, blob + 20), 1, "only DYLD_CHAINED_IMPORT is decoded");
+    let imports = blob + Le::get_at::<u32>(d, blob + 8) as usize;
+    let symbols = blob + Le::get_at::<u32>(d, blob + 12) as usize;
+    (0..Le::get_at::<u32>(d, blob + 16) as usize)
         .map(|index| {
-            let record = le32(d, imports + index * 4);
+            let record = Le::get_at::<u32>(d, imports + index * 4);
             (c_str(d, symbols + (record >> 9) as usize), record)
         })
         .collect()
@@ -105,30 +98,30 @@ pub fn segments(d: &[u8]) -> Vec<Segment> {
         .filter(|c| c.cmd == LC_SEGMENT_64)
         .map(|c| {
             let off = c.offset;
-            let sections = (0..le32(d, off + 64) as usize)
+            let sections = (0..Le::get_at::<u32>(d, off + 64) as usize)
                 .map(|i| {
                     let s = off + 72 + i * 80;
                     MachoSection {
                         segment: name16(&d[s + 16..s + 32]),
                         name: name16(&d[s..s + 16]),
-                        address: le64(d, s + 32),
-                        size: le64(d, s + 40),
-                        file_offset: le32(d, s + 48),
-                        reloff: le32(d, s + 56),
-                        nreloc: le32(d, s + 60),
-                        flags: le32(d, s + 64),
+                        address: Le::get_at::<u64>(d, s + 32),
+                        size: Le::get_at::<u64>(d, s + 40),
+                        file_offset: Le::get_at::<u32>(d, s + 48),
+                        reloff: Le::get_at::<u32>(d, s + 56),
+                        nreloc: Le::get_at::<u32>(d, s + 60),
+                        flags: Le::get_at::<u32>(d, s + 64),
                     }
                 })
                 .collect();
             Segment {
                 name: name16(&d[off + 8..off + 24]),
-                vmaddr: le64(d, off + 24),
-                vmsize: le64(d, off + 32),
-                fileoff: le64(d, off + 40),
-                filesize: le64(d, off + 48),
-                maxprot: le32(d, off + 56),
-                initprot: le32(d, off + 60),
-                flags: le32(d, off + 68),
+                vmaddr: Le::get_at::<u64>(d, off + 24),
+                vmsize: Le::get_at::<u64>(d, off + 32),
+                fileoff: Le::get_at::<u64>(d, off + 40),
+                filesize: Le::get_at::<u64>(d, off + 48),
+                maxprot: Le::get_at::<u32>(d, off + 56),
+                initprot: Le::get_at::<u32>(d, off + 60),
+                flags: Le::get_at::<u32>(d, off + 68),
                 sections,
             }
         })
@@ -138,7 +131,7 @@ pub fn segments(d: &[u8]) -> Vec<Segment> {
 /// The file type and every section, in the order the segments emit them.
 pub fn macho_sections(data: &[u8]) -> (u32, Vec<MachoSection>) {
     let sections = segments(data).into_iter().flat_map(|s| s.sections).collect();
-    (le32(data, 12), sections)
+    (Le::get_at::<u32>(data, 12), sections)
 }
 
 /// The first section named `name`, in any segment.
@@ -182,8 +175,13 @@ pub fn dylib_commands(d: &[u8]) -> Vec<DylibCommand> {
         .filter(|c| [LC_LOAD_DYLIB, LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB].contains(&c.cmd))
         .map(|c| {
             let off = c.offset;
-            let name = &d[off + le32(d, off + 8) as usize..off + c.size];
-            DylibCommand { cmd: c.cmd, name: c_str(name, 0), current: le32(d, off + 16), compat: le32(d, off + 20) }
+            let name = &d[off + Le::get_at::<u32>(d, off + 8) as usize..off + c.size];
+            DylibCommand {
+                cmd: c.cmd,
+                name: c_str(name, 0),
+                current: Le::get_at::<u32>(d, off + 16),
+                compat: Le::get_at::<u32>(d, off + 20),
+            }
         })
         .collect()
 }
@@ -202,17 +200,17 @@ pub fn symbol_table(d: &[u8]) -> Vec<Symbol> {
     let Some(symtab) = load_commands(d).into_iter().find(|c| c.cmd == LC_SYMTAB) else {
         return Vec::new();
     };
-    let symoff = le32(d, symtab.offset + 8) as usize;
-    let nsyms = le32(d, symtab.offset + 12) as usize;
-    let stroff = le32(d, symtab.offset + 16) as usize;
+    let symoff = Le::get_at::<u32>(d, symtab.offset + 8) as usize;
+    let nsyms = Le::get_at::<u32>(d, symtab.offset + 12) as usize;
+    let stroff = Le::get_at::<u32>(d, symtab.offset + 16) as usize;
     (0..nsyms)
         .map(|i| {
             let e = symoff + i * 16;
             Symbol {
-                name: c_str(d, stroff + le32(d, e) as usize),
+                name: c_str(d, stroff + Le::get_at::<u32>(d, e) as usize),
                 n_type: d[e + 4],
                 n_sect: d[e + 5],
-                n_value: le64(d, e + 8),
+                n_value: Le::get_at::<u64>(d, e + 8),
             }
         })
         .collect()

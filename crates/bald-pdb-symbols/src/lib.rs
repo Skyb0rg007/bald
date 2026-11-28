@@ -1,8 +1,9 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod symbols;
 use anyhow::{Context, Result};
 use bald_codeview_types as types;
 use bald_error::implementation::integer_context as int_context;
-use bald_pdb_model::{Module, ModuleStream, begin_symbol_record, finish_symbol_record, push32, put16, put32};
+use bald_pdb_model::{Module, ModuleStream, begin_symbol_record, finish_symbol_record, push32};
 use rustc_hash::FxHashMap;
 pub fn build_module_stream(
     module: &Module<'_>,
@@ -28,7 +29,7 @@ pub fn build_module_stream(
     bytes.extend_from_slice(&module.c13);
     for &offset in &module.inlinee_indices {
         let value = types::u32_at(&module.c13, offset)?;
-        put32(&mut bytes, c13_start + offset, type_map.remap(value, types::Space::Id)?);
+        Le::put_at::<u32>(&mut bytes, c13_start + offset, type_map.remap(value, types::Space::Id)?);
     }
     for (at, name) in &module.checksum_names {
         let id = *name_ids

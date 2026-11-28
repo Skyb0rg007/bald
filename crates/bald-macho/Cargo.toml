@@ -21,6 +21,7 @@ bald-bumpalloc.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-test-support-macho = { path = "../bald-test-support-macho" }
 
 [build-dependencies]

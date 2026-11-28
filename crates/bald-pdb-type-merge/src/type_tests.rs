@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_codeview_types::FIRST;
 
     use bald_codeview_types::Records;
@@ -24,8 +25,6 @@ mod tests {
 
     use bald_pdb_model::hash_string_v1;
     use bald_pdb_model::push32;
-    use bald_pdb_model::put16;
-    use bald_pdb_model::put32;
 
     #[test]
     fn scalar_readers_distinguish_offset_overflow_from_truncation() {
@@ -64,13 +63,13 @@ mod tests {
 
     fn record(kind: u16, payload: &[u8]) -> Vec<u8> {
         let mut b = vec![0; 4];
-        put16(&mut b, 2, kind);
+        Le::put_at::<u16>(&mut b, 2, kind);
         b.extend_from_slice(payload);
         for n in (1..=(4 - b.len() % 4) % 4).rev() {
             b.push(0xf0 + n as u8);
         }
         let n = (b.len() - 2) as u16;
-        put16(&mut b, 0, n);
+        Le::put_at::<u16>(&mut b, 0, n);
         b
     }
     fn section(records: &[Vec<u8>]) -> Vec<u8> {
@@ -151,7 +150,7 @@ mod tests {
         let private_ref = section(&[pointer(FIRST + 2), record(0x0014, &42u32.to_le_bytes()), pointer(0x74)]);
         assert!(merge(&[module(&private_ref), module(&consumer)], None).is_err());
         let mut invalid_start = consumer;
-        put32(&mut invalid_start, 8, FIRST + 1);
+        Le::put_at::<u32>(&mut invalid_start, 8, FIRST + 1);
         assert!(merge(&[module(&provider), module(&invalid_start)], None).is_err());
     }
     #[test]
@@ -163,10 +162,10 @@ mod tests {
         let rebuilt = stream(Records::from_stream(bytes.clone()).unwrap(), 7).unwrap();
         assert_eq!(rebuilt, (bytes.clone(), hashes));
         let mut bad = bytes.clone();
-        put32(&mut bad, 16, (bytes.len() - 55) as u32);
+        Le::put_at::<u32>(&mut bad, 16, (bytes.len() - 55) as u32);
         assert!(Records::from_stream(bad).is_err());
         let mut bad = bytes.clone();
-        put32(&mut bad, 12, FIRST + 3);
+        Le::put_at::<u32>(&mut bad, 12, FIRST + 3);
         assert!(Records::from_stream(bad).is_err());
         let mut bad = bytes;
         bad.pop();
@@ -177,9 +176,9 @@ mod tests {
     fn compact_type_metadata_preserves_maximum_record_offsets() {
         let mut bytes = vec![0; u16::MAX as usize + 2];
         let count = (bytes.len() - 8) / 4;
-        put16(&mut bytes, 0, u16::MAX);
-        put16(&mut bytes, 2, 0x1201);
-        put32(&mut bytes, 4, count as u32);
+        Le::put_at::<u16>(&mut bytes, 0, u16::MAX);
+        Le::put_at::<u16>(&mut bytes, 2, 0x1201);
+        Le::put_at::<u32>(&mut bytes, 4, count as u32);
         let mut references = Vec::new();
         let record = parse_record(&bytes, &mut references).unwrap();
         assert_eq!(record.references(&references).len(), count);
@@ -216,7 +215,7 @@ mod tests {
                         pointer(target)
                     };
                     if module_index % 2 != 0 && target >= FIRST {
-                        put32(&mut bytes, 4, FIRST + RECORDS - 1 - (target - FIRST));
+                        Le::put_at::<u32>(&mut bytes, 4, FIRST + RECORDS - 1 - (target - FIRST));
                     }
                     input.push(bytes);
                     if is_id {
@@ -266,8 +265,8 @@ mod tests {
         id.extend_from_slice(b"function\0");
         let a = section(&[args.clone(), proc.clone(), record(0x1601, &id)]);
         let mut shifted_proc = proc;
-        put32(&mut shifted_proc, 12, FIRST + 1);
-        put32(&mut id, 4, FIRST + 2);
+        Le::put_at::<u32>(&mut shifted_proc, 12, FIRST + 1);
+        Le::put_at::<u32>(&mut id, 4, FIRST + 2);
         let b = section(&[pointer(0x74), args, shifted_proc, record(0x1601, &id)]);
         let merged = merge(&[module(&a), module(&b)], None).unwrap();
         assert_eq!(merged.types.len(), 3);

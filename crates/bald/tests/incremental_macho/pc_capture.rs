@@ -1,7 +1,9 @@
 //! A local call/pop computes the physical function address without a relocation.
 #![cfg(unix)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le64, read_at_vmaddr, symbol_table};
+use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::process::Command;
 
@@ -80,7 +82,7 @@ fn exercise(introduce: bool, distant: bool, mixed: bool) {
         let image = std::fs::read(t.path(name)).unwrap();
         let symbols = symbol_table(&image);
         let address = |name| symbols.iter().find(|s| s.name == name).unwrap().n_value;
-        let pointer = le64(&read_at_vmaddr(&image, address("_ptr"), 8).unwrap(), 0);
+        let pointer = Le::get_at::<u64>(&read_at_vmaddr(&image, address("_ptr"), 8).unwrap(), 0);
         let first = read_at_vmaddr(&image, pointer, 5).unwrap();
         let body = if first[0] == 0xe9 {
             pointer.wrapping_add(5).wrapping_add_signed(i64::from(i32::from_le_bytes(first[1..].try_into().unwrap())))

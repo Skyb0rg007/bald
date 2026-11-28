@@ -1,5 +1,6 @@
-use super::{hash_string_v1, push32, put32};
+use super::{hash_string_v1, push32};
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use rustc_hash::FxHashSet;
 
 pub fn virtual_name(name: &str) -> String {
@@ -27,15 +28,15 @@ pub fn add(
         ensure!(seen.insert(virtual_name.clone()), "duplicate injected source: {name}");
         let key = names[virtual_name.as_str()];
         let mut entry = [0; 40];
-        put32(&mut entry, 0, 40);
-        put32(&mut entry, 4, 19980827);
+        Le::put_at::<u32>(&mut entry, 0, 40);
+        Le::put_at::<u32>(&mut entry, 4, 19980827);
         // PDB uses the reflected CRC polynomial with both init and xor-out 0.
         let crc = if content.is_empty() { 0 } else { source_crc(content) };
-        put32(&mut entry, 8, crc);
-        put32(&mut entry, 12, u32::try_from(content.len())?);
-        put32(&mut entry, 16, names[name.as_str()]);
-        put32(&mut entry, 20, 1);
-        put32(&mut entry, 24, key);
+        Le::put_at::<u32>(&mut entry, 8, crc);
+        Le::put_at::<u32>(&mut entry, 12, u32::try_from(content.len())?);
+        Le::put_at::<u32>(&mut entry, 16, names[name.as_str()]);
+        Le::put_at::<u32>(&mut entry, 20, 1);
+        Le::put_at::<u32>(&mut entry, 24, key);
         entries.push((u32::from(key as u16), key, entry));
         named.push((format!("/src/files/{virtual_name}"), u32::try_from(streams.len())?));
         streams.push(content.clone());
@@ -43,8 +44,8 @@ pub fn add(
     let mut header = vec![0; 64];
     header.extend_from_slice(&table(&entries)?);
     let size = u32::try_from(header.len())?;
-    put32(&mut header, 0, 19980827);
-    put32(&mut header, 4, size);
+    Le::put_at::<u32>(&mut header, 0, 19980827);
+    Le::put_at::<u32>(&mut header, 4, size);
     streams[header_index] = header;
     Ok(named)
 }

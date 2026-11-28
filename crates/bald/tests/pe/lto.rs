@@ -1,8 +1,8 @@
 use super::{link_log, pdbutil};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_lto::{cache_snapshot, helper::helper_for_library};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, pdb_streams_without_invocation, pe_command, pe_section_bytes, read_u32, readobj, run, run_err,
-    tools,
+    P, assert_runs_42, pdb_streams_without_invocation, pe_command, pe_section_bytes, readobj, run, run_err, tools,
 };
 use std::{
     fs,
@@ -470,7 +470,7 @@ fn mixed_lto_comdat_order_and_duplicate_strong_definitions_are_preserved() {
             }
             run(&mut link);
             let data = pe_section_bytes(&t.path("app.exe"), b".data");
-            assert_eq!(read_u32(&data, 0) as i32, expected);
+            assert_eq!(Le::get_at::<u32>(&data, 0) as i32, expected);
             if let Some(mut runner) = pe_command(&t.path("app.exe")) {
                 assert_eq!(runner.output().unwrap().status.code(), Some(expected));
             }
@@ -919,7 +919,7 @@ fn edited_fat_objects_recompile_the_embedded_bitcode() {
         // the entry's tail call reaches the native body, rather than old IR.
         let text = pe_section_bytes(&t.path("app.exe"), b".text");
         assert_eq!(text[0], 0xe9);
-        let target = (5 + i64::from(read_u32(&text, 1) as i32)) as usize;
+        let target = (5 + i64::from(Le::get_at::<u32>(&text, 1) as i32)) as usize;
         assert_eq!(&text[target..target + 6], b"\xb8\x29\0\0\0\xc3");
         if let Some(mut runner) = pe_command(&t.path("app.exe")) {
             assert_eq!(runner.status().unwrap().code(), Some(41));

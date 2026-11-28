@@ -1,4 +1,5 @@
-use bald_test_support_macho::image::{LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB, le32, load_commands, section_size};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB, load_commands, section_size};
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_clangxx, ld64, llvm_tool, native_sdk, nm,
     nm_has, nm_with, run, sdk_path,
@@ -311,7 +312,7 @@ fn bundle_output_loads_through_dlopen() {
     let bundle = t.link_to_ok("pl.bundle", &[&o], &sdk.with(&["-bundle"]));
 
     let d = std::fs::read(&bundle).unwrap();
-    assert_eq!(le32(&d, 12), 0x8, "filetype is not MH_BUNDLE");
+    assert_eq!(Le::get_at::<u32>(&d, 12), 0x8, "filetype is not MH_BUNDLE");
     for c in load_commands(&d) {
         assert_ne!(c.cmd, LC_ID_DYLIB, "a bundle must not carry LC_ID_DYLIB");
     }

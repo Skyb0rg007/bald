@@ -1,5 +1,6 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section, segments, symbol_table};
+use bald_test_support_macho::image::{read_at_vmaddr, section, segments, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::process::Command;
 
@@ -29,7 +30,7 @@ impl Project {
             let data = section(&bytes, "__data").unwrap();
             assert_eq!(data.nreloc, 1);
             let at = data.reloff as usize + 4;
-            let info = le32(&bytes, at);
+            let info = Le::get_at::<u32>(&bytes, at);
             bytes[at..at + 4].copy_from_slice(&((info & 0x0fff_ffff) | (11 << 28)).to_le_bytes());
             let at = data.file_offset as usize;
             bytes[at..at + 8].copy_from_slice(&(0xbeefu64 << 32 | 1 << 48 | 2 << 49).to_le_bytes());
@@ -58,7 +59,7 @@ impl Project {
         let base = segments(image).iter().find(|s| s.name == "__TEXT").unwrap().vmaddr;
         let pointer = |name: &str, auth: bool| {
             let field = read_at_vmaddr(image, address(name), 8).unwrap();
-            let value = le64(&field, 0);
+            let value = Le::get_at::<u64>(&field, 0);
             if !self.chained {
                 value
             } else if auth {
@@ -76,11 +77,11 @@ impl Project {
         if adr {
             let mut body = outside;
             // An entry thunk may precede the physical function body.
-            let word = le32(&read_at_vmaddr(image, body, 4).unwrap(), 0);
+            let word = Le::get_at::<u32>(&read_at_vmaddr(image, body, 4).unwrap(), 0);
             if word & 0xfc00_0000 == 0x1400_0000 {
                 body = body.wrapping_add_signed(i64::from((word << 6) as i32 >> 4));
             }
-            let word = le32(&read_at_vmaddr(image, body, 4).unwrap(), 0);
+            let word = Le::get_at::<u32>(&read_at_vmaddr(image, body, 4).unwrap(), 0);
             assert_eq!(word & 0x9f00_0000, 0x1000_0000, "expected ADR");
             let delta = bald_aarch64_encoding::adr_immediate(word);
             assert_eq!(body.wrapping_add_signed(delta), outside, "ADR disagrees with external pointer");

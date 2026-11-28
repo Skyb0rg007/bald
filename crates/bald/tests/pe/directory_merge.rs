@@ -1,20 +1,21 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, has, pe_command, pe_has_section, pe_section, read_at_rva, read_u32, readobj, run, tools,
+    P, assert_runs_42, has, pe_command, pe_has_section, pe_section, read_at_rva, readobj, run, tools,
 };
 use std::path::Path;
 use std::process::Command;
 
 fn directory(image: &Path, index: usize) -> (u32, u32) {
     let file = std::fs::read(image).unwrap();
-    let optional = read_u32(&file, 0x3c) as usize + 24;
+    let optional = Le::get_at::<u32>(&file, 0x3c) as usize + 24;
     let base = match u16::from_le_bytes(file[optional..optional + 2].try_into().unwrap()) {
         0x10b => 96,
         0x20b => 112,
         magic => panic!("bad PE magic {magic:x}"),
     };
-    (read_u32(&file, optional + base + index * 8), read_u32(&file, optional + base + index * 8 + 4))
+    (Le::get_at::<u32>(&file, optional + base + index * 8), Le::get_at::<u32>(&file, optional + base + index * 8 + 4))
 }
 
 #[test]
@@ -48,7 +49,7 @@ __declspec(noinline) int entry(void) { volatile int x=38; return x+values[3]; }
                 assert!(rva != 0 && size != 0, "{target} {rule}");
                 sizes.push(size);
                 let record = read_at_rva(&image, rva as u64, size as usize);
-                let start = read_u32(&record, 0);
+                let start = Le::get_at::<u32>(&record, 0);
                 assert_ne!(start, 0);
                 let source = rule.split_once('=').unwrap().0;
                 assert!(!pe_has_section(&image, source.as_bytes()), "{rule}");
@@ -115,7 +116,7 @@ int entry(void) { if (!GetCurrentProcessId()) return 1; for (int i=0;i<64;i++) i
             // CodeView's raw-file pointer must still point at the RSDS record.
             let (rva, _) = directory(&image, 6);
             let entry = read_at_rva(&image, rva as u64, 28);
-            let raw = read_u32(&entry, 24) as usize;
+            let raw = Le::get_at::<u32>(&entry, 24) as usize;
             let bytes = std::fs::read(&image).unwrap();
             assert_eq!(&bytes[raw..raw + 4], b"RSDS");
             if i == 0 {
@@ -178,9 +179,9 @@ fn merged_directory_section_relocations_use_physical_numbers_and_offsets() {
                 .arg(format!("/out:{}", image.display()))
                 .arg(t.path("section.obj")));
             let (_, bytes) = pe_section(&image, b".tls");
-            assert_eq!(read_u32(&bytes, 0), 17);
-            assert_eq!(read_u32(&bytes, 4), 42);
-            assert_eq!(read_u32(&bytes, 8), 4);
+            assert_eq!(Le::get_at::<u32>(&bytes, 0), 17);
+            assert_eq!(Le::get_at::<u32>(&bytes, 4), 42);
+            assert_eq!(Le::get_at::<u32>(&bytes, 8), 4);
             assert_ne!(u16::from_le_bytes(bytes[12..14].try_into().unwrap()), 0);
         }
     }

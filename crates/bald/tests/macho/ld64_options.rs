@@ -3,7 +3,8 @@
 //! `-exported_symbol`'s argument as an input, `-macos_version_min` as an
 //! `-m` emulation.
 
-use bald_test_support_macho::image::{LC_RPATH, c_str, le32, load_commands, section, segments, symbol_table};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::{LC_RPATH, c_str, load_commands, section, segments, symbol_table};
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, fixups_text, have_arm64_clang, have_tools,
     ld64, llvm_tool, nm, nm_with, sym_addr,
@@ -621,7 +622,7 @@ _dead:
         let dataoff: u64 =
             (command.lines()).find_map(|line| line.trim().strip_prefix("dataoff ")).unwrap().parse().unwrap();
         let data = std::fs::read(&exe).unwrap();
-        let first = u64::from(le32(&data, dataoff as usize));
+        let first = u64::from(Le::get_at::<u32>(&data, dataoff as usize));
         let main = sym_addr(&exe, "_main");
         let text = headers.split("sectname __text").nth(1).unwrap();
         // Addresses print in hex, file offsets in decimal.
@@ -773,7 +774,7 @@ fn ld64_link_err(t: &Md, inputs: &[&Path], flags: &[&str]) -> String {
 fn command_strings(image: &[u8], cmd: u32) -> Vec<String> {
     (load_commands(image).into_iter())
         .filter(|command| command.cmd == cmd)
-        .map(|command| c_str(image, command.offset + le32(image, command.offset + 8) as usize))
+        .map(|command| c_str(image, command.offset + Le::get_at::<u32>(image, command.offset + 8) as usize))
         .collect()
 }
 
@@ -789,13 +790,13 @@ fn no_pie_makes_an_x86_64_executable_fixed() {
     let object = t.cc_for("x86_64-apple-macos11", "pointers.c", POINTERS);
     let rebase_size = |image: &[u8]| {
         let info = load_commands(image).into_iter().find(|c| c.cmd == LC_DYLD_INFO_ONLY).unwrap();
-        le32(image, info.offset + 12)
+        Le::get_at::<u32>(image, info.offset + 12)
     };
     let pie = ld64_link_ok(&t, "x86_64", "pie", &[&object, &stub], &[]);
-    assert!(le32(&pie, 24) & MH_PIE != 0 && rebase_size(&pie) > 0);
+    assert!(Le::get_at::<u32>(&pie, 24) & MH_PIE != 0 && rebase_size(&pie) > 0);
     // A fixed image never slides, so nothing is rebased.
     let fixed = ld64_link_ok(&t, "x86_64", "fixed", &[&object, &stub], &["-no_pie"]);
-    assert_eq!((le32(&fixed, 24) & MH_PIE, rebase_size(&fixed)), (0, 0));
+    assert_eq!((Le::get_at::<u32>(&fixed, 24) & MH_PIE, rebase_size(&fixed)), (0, 0));
     let out = t.path("lld-fixed");
     let lld = Command::new(ld64())
         .args(["-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", "-no_pie", "-o"])
@@ -805,13 +806,13 @@ fn no_pie_makes_an_x86_64_executable_fixed() {
         .unwrap();
     assert_success(&lld, "ld64.lld");
     let lld = std::fs::read(out).unwrap();
-    assert_eq!((le32(&lld, 24) & MH_PIE, rebase_size(&lld)), (0, 0));
+    assert_eq!((Le::get_at::<u32>(&lld, 24) & MH_PIE, rebase_size(&lld)), (0, 0));
     let arm = t.cc("pointers_arm.c", POINTERS);
     let (path, output) = ld64_link(&t, "arm64", "arm", &[&arm, &stub], &["-no_pie"]);
     assert_success(&output, "bald -no_pie");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("-no_pie ignored for arm64"), "{stderr}");
-    assert!(le32(&std::fs::read(path).unwrap(), 24) & MH_PIE != 0);
+    assert!(Le::get_at::<u32>(&std::fs::read(path).unwrap(), 24) & MH_PIE != 0);
     let error = ld64_link_err(&t, &[&object, &stub], &["-arch", "x86_64", "-no_pie", "-fixup_chains"]);
     assert!(error.contains("not supported by bald"), "{error}");
 }
@@ -997,7 +998,7 @@ fn data_in_code_info_toggles_its_command() {
     let base = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &[]);
     assert_eq!(count(&base), 1);
     let without = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &["-no_data_in_code_info"]);
-    assert_eq!((count(&without), le32(&without, 16)), (0, le32(&base, 16) - 1));
+    assert_eq!((count(&without), Le::get_at::<u32>(&without, 16)), (0, Le::get_at::<u32>(&base, 16) - 1));
     let again = ld64_link_ok(
         &t,
         "arm64",
@@ -1346,7 +1347,8 @@ fn x86_64_objc_selector_stubs() {
         assert_eq!(code[..3], [0x48, 0x8b, 0x35], "{code:x?}");
         assert_eq!(code[7..9], [0xff, 0x25], "{code:x?}");
         let stub = stubs.address + 13 * index;
-        let target = |end: u64, field: usize| (stub + end).wrapping_add_signed(i64::from(le32(code, field) as i32));
+        let target =
+            |end: u64, field: usize| (stub + end).wrapping_add_signed(i64::from(Le::get_at::<u32>(code, field) as i32));
         let selref = target(7, 3);
         assert!((selrefs.address..selrefs.address + selrefs.size).contains(&selref), "{selref:#x}");
         let slot = target(13, 9);
@@ -1502,7 +1504,7 @@ fn objc_image_info_is_merged() {
         };
         let info = section(&image, "__objc_imageinfo").expect("__objc_imageinfo");
         assert_eq!(info.size, 8);
-        le32(&image, info.file_offset as usize + 4)
+        Le::get_at::<u32>(&image, info.file_offset as usize + 4)
     };
     for relocatable in [false, true] {
         assert_eq!(merged(&[&properties, &swift], relocatable), 0x540);

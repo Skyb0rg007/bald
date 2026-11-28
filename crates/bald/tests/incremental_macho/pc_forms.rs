@@ -1,7 +1,9 @@
 //! PC-derived values must follow physical bodies when growth needs a new slot.
 #![cfg(unix)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le64, read_at_vmaddr, symbol_table};
+use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::process::Command;
 
@@ -75,7 +77,7 @@ fn exercise_sequence(arch: &str, capture: &str, introduce: bool) {
         let image = std::fs::read(t.path(name)).unwrap();
         let symbols = symbol_table(&image);
         let address = |name| symbols.iter().find(|s| s.name == name).unwrap().n_value;
-        let pointer = le64(&read_at_vmaddr(&image, address("_ptr"), 8).unwrap(), 0);
+        let pointer = Le::get_at::<u64>(&read_at_vmaddr(&image, address("_ptr"), 8).unwrap(), 0);
         assert_eq!(pointer, address("_helper"));
         let bytes = read_at_vmaddr(&image, pointer, 4).unwrap();
         let thunk = if arm {

@@ -8,10 +8,10 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-elf-arm.workspace = true
 bald-address-domains.workspace = true
 bald-output-section-bits.workspace = true
-bald-binary-write.workspace = true
 bald-elf-sparc64-plt.workspace = true
 bald-elf-arch-dynamic.workspace = true
 bald-elf-byteorder.workspace = true

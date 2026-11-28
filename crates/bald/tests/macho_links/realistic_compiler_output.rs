@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::{link, target};
-use bald_test_support_macho::image::{le32, symbol_table};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::symbol_table;
 use bald_test_support_macho::macho::{Md, have_clangxx, have_tools};
 
 /// An archive member is loaded only for a name nothing else defines yet; a
@@ -90,7 +91,7 @@ fn native_and_bitcode_auto_hidden_copies_stay_hidden() {
              non-external definition; bald exports it: {dtor:?}"
         );
         assert_eq!(
-            le32(&image, 24) & MH_WEAK_DEFINES,
+            Le::get_at::<u32>(&image, 24) & MH_WEAK_DEFINES,
             0,
             "{arch}: the dylib exports no weak definition, so MH_WEAK_DEFINES must be clear"
         );

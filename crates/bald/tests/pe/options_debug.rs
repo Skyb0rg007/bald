@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod auto_import;
 mod lld_link_driver;
 mod lld_link_options;
@@ -6,8 +7,8 @@ mod lto;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj, reference_mingw_ld,
-    run, run_err, stderr, tools,
+    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, readobj, reference_mingw_ld, run,
+    run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -676,8 +677,8 @@ fn pdb_merges_types_and_remaps_module_symbols() {
         let before = fs::read(&pdb).unwrap();
         let types = pdb_stream(&before, 2);
         let ids = pdb_stream(&before, 4);
-        assert!(read_u32(&types, 12) > 0x1000);
-        assert!(read_u32(&ids, 12) > 0x1000);
+        assert!(Le::get_at::<u32>(&types, 12) > 0x1000);
+        assert!(Le::get_at::<u32>(&ids, 12) > 0x1000);
         let shared: Vec<u32> = codeview_records(&types, 56, types.len())
             .zip(0x1000u32..)
             .filter(|(record, _)| {
@@ -691,13 +692,13 @@ fn pdb_merges_types_and_remaps_module_symbols() {
         let public = pdb_stream(&before, read_u16(&dbi, 16));
         let records = pdb_stream(&before, read_u16(&dbi, 20));
         let mut refs = 0;
-        for h in global[16..16 + read_u32(&global, 8) as usize].as_chunks::<8>().0 {
-            let offset = read_u32(h, 0) as usize - 1;
+        for h in global[16..16 + Le::get_at::<u32>(&global, 8) as usize].as_chunks::<8>().0 {
+            let offset = Le::get_at::<u32>(h, 0) as usize - 1;
             let record = &records[offset..];
             if read_u16(record, 2) == 0x1125 {
                 let module = read_u16(record, 12);
                 let target = pdb_stream(&before, 6 + module);
-                let target = &target[read_u32(record, 8) as usize..];
+                let target = &target[Le::get_at::<u32>(record, 8) as usize..];
                 assert_eq!(read_u16(target, 2), 0x1110);
                 let end = record[14..].iter().position(|&v| v == 0).unwrap();
                 assert_eq!(&record[14..14 + end], &target[39..39 + end]);
@@ -705,27 +706,28 @@ fn pdb_merges_types_and_remaps_module_symbols() {
             }
         }
         assert!(refs >= 2);
-        let address_start = 28 + read_u32(&public, 0) as usize;
+        let address_start = 28 + Le::get_at::<u32>(&public, 0) as usize;
         let mut previous = (0, 0);
         for offset in public[address_start..].as_chunks::<4>().0 {
-            let record = &records[read_u32(offset, 0) as usize..];
+            let record = &records[Le::get_at::<u32>(offset, 0) as usize..];
             assert_eq!(read_u16(record, 2), 0x110e);
-            let address = (read_u16(record, 12), read_u32(record, 8));
+            let address = (read_u16(record, 12), Le::get_at::<u32>(record, 8));
             assert!(address >= previous);
             previous = address;
         }
-        assert!(read_u32(&dbi, 28) >= 4 + 28 * 2);
-        let optional = 64 + [24, 28, 32, 36, 40, 52].into_iter().map(|at| read_u32(&dbi, at) as usize).sum::<usize>();
+        assert!(Le::get_at::<u32>(&dbi, 28) >= 4 + 28 * 2);
+        let optional =
+            64 + [24, 28, 32, 36, 40, 52].into_iter().map(|at| Le::get_at::<u32>(&dbi, at) as usize).sum::<usize>();
         let headers = pdb_stream(&before, read_u16(&dbi, optional + 10));
         let image_bytes = fs::read(&image).unwrap();
-        let pe = read_u32(&image_bytes, 0x3c) as usize;
+        let pe = Le::get_at::<u32>(&image_bytes, 0x3c) as usize;
         let section_start = pe + 24 + read_u16(&image_bytes, pe + 20);
         assert_eq!(headers, image_bytes[section_start..section_start + read_u16(&image_bytes, pe + 6) * 40]);
         let mut modi = 64;
         let mut shared_udt_offsets = Vec::new();
         for module in [7, 8] {
             let symbols = pdb_stream(&before, module);
-            let symbol_size = read_u32(&dbi, modi + 36) as usize;
+            let symbol_size = Le::get_at::<u32>(&dbi, modi + 36) as usize;
             let mut shared_local = false;
             for record in codeview_records(&symbols, 4, symbol_size) {
                 let kind = read_u16(record, 2);
@@ -735,22 +737,24 @@ fn pdb_merges_types_and_remaps_module_symbols() {
                     "module {module} repeats a global S_UDT"
                 );
                 if kind == 0x113e && record[10..].starts_with(b"local\0") && module == 7 {
-                    assert_eq!(read_u32(record, 4), shared[0]);
+                    assert_eq!(Le::get_at::<u32>(record, 4), shared[0]);
                     shared_local = true;
                 }
             }
             // The module references them through its global-reference list.
-            let references = symbol_size + read_u32(&dbi, modi + 44) as usize;
-            let size = read_u32(&symbols, references) as usize;
+            let references = symbol_size + Le::get_at::<u32>(&dbi, modi + 44) as usize;
+            let size = Le::get_at::<u32>(&symbols, references) as usize;
             assert_eq!(references + 4 + size, symbols.len());
-            let shared_udt =
-                symbols[references + 4..].as_chunks::<4>().0.iter().map(|offset| read_u32(offset, 0) as usize).find(
-                    |&offset| {
-                        read_u16(&records[offset..], 2) == 0x1108 && records[offset + 8..].starts_with(b"Shared\0")
-                    },
-                );
+            let shared_udt = symbols[references + 4..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|offset| Le::get_at::<u32>(offset, 0) as usize)
+                .find(|&offset| {
+                    read_u16(&records[offset..], 2) == 0x1108 && records[offset + 8..].starts_with(b"Shared\0")
+                });
             let shared_udt = shared_udt.unwrap_or_else(|| panic!("module {module} lacks its shared S_UDT reference"));
-            assert_eq!(read_u32(&records[shared_udt..], 4), shared[0]);
+            assert_eq!(Le::get_at::<u32>(&records[shared_udt..], 4), shared[0]);
             shared_udt_offsets.push(shared_udt);
             assert!(module != 7 || shared_local, "module {module} lacks remapped shared type symbols");
             modi += 64;
@@ -1486,12 +1490,12 @@ fn pdb_indexes_only_the_selected_comdat_function() {
     let dbi = pdb_stream(&bytes, 3);
     let global = pdb_stream(&bytes, read_u16(&dbi, 12));
     let records = pdb_stream(&bytes, read_u16(&dbi, 20));
-    let common_refs = global[16..16 + read_u32(&global, 8) as usize]
+    let common_refs = global[16..16 + Le::get_at::<u32>(&global, 8) as usize]
         .as_chunks::<8>()
         .0
         .iter()
         .filter(|&h| {
-            let record = &records[read_u32(h, 0) as usize - 1..];
+            let record = &records[Le::get_at::<u32>(h, 0) as usize - 1..];
             read_u16(record, 2) == 0x1125 && record[14..].starts_with(b"common\0")
         })
         .count();

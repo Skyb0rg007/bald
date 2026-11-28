@@ -1,5 +1,6 @@
 use crate::support::{Ld64Pairs, MACOS13, header_section, macho_tools, section_bytes};
-use bald_test_support_macho::image::{chained_imports, le64};
+use bald_binary_read::endian::{ByteOrder, Le};
+use bald_test_support_macho::image::chained_imports;
 use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::{assert_success, llvm_tool};
 
@@ -150,7 +151,7 @@ fn renamed_pieces_merge_and_relocations_follow_them() {
         }
         assert_eq!(section_bytes(&image, "__DATA", "__custom"), 9u32.to_le_bytes(), "reference={reference}");
         let mask = (1 << 36) - 1;
-        let pointer = le64(&section_bytes(&image, "__DATA", "__ptr"), 0);
+        let pointer = Le::get_at::<u64>(&section_bytes(&image, "__DATA", "__ptr"), 0);
         assert_eq!(pointer & mask, image.value("_md") & mask, "reference={reference}");
         assert_eq!(section_bytes(&image, "__DATA", "__cs"), b"rename\0", "reference={reference}");
         assert!(header_section(&image, "__DATA", "__mydata").is_none(), "reference={reference}");
