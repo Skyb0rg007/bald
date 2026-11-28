@@ -9,12 +9,16 @@ pub mod cdsort;
 /// One call, with its measured count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Edge {
+    /// The caller.
     pub from: NodeId,
+    /// The callee.
     pub to: NodeId,
+    /// How many times the call was measured; zero-weight edges are ignored.
     pub weight: u64,
 }
 
 impl Edge {
+    /// A call from `from` to `to`, measured `weight` times.
     #[inline]
     pub const fn new(from: NodeId, to: NodeId, weight: u64) -> Self {
         Self { from, to, weight }
@@ -29,6 +33,7 @@ const _: [(); 16] = [(); std::mem::size_of::<Edge>()];
 pub struct NodeId(u32);
 
 impl NodeId {
+    /// The node at `index` in `sizes`.
     #[inline]
     pub const fn new(index: u32) -> Self {
         Self(index)
@@ -41,6 +46,7 @@ impl NodeId {
         Self(value as u32)
     }
 
+    /// The node's index in `sizes`.
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize

@@ -27,12 +27,14 @@ impl CieError {
         self.offset
     }
 
+    /// What went wrong.
     #[inline]
     pub const fn kind(&self) -> CieErrorKind {
         self.kind
     }
 }
 
+/// What stops a CIE's augmentation from being read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CieErrorKind {
     /// The CIE ends inside its header or augmentation.

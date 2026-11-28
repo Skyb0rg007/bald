@@ -9,6 +9,7 @@ pub struct Demangler {
     state: bald_msvc_reader::State,
 }
 impl Demangler {
+    /// A new demangler. Reuse it across names to keep its scratch space.
     pub fn new() -> Self {
         Self::default()
     }

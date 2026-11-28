@@ -27,6 +27,7 @@ impl<'a> Directive<'a> {
         &self.name
     }
 
+    /// The text after the name's first `:`, or `None` when there is no `:`.
     #[inline]
     pub fn value(&self) -> Option<&[u8]> {
         self.value.as_deref()
