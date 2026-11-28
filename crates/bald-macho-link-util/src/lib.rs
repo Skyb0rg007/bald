@@ -20,7 +20,7 @@ fn relocation_field(bytes: &[u8], offset: usize) -> Result<FixedRecord<'_, 8>> {
     // pointer field past the bytes its section has.
     FixedRecord::at(bytes, offset).ok_or_else(|| {
         bald_error::message(
-            bald_error_core::ErrorKind::MalformedInput,
+            bald_error_core::ErrorKind::InvalidInput,
             "a Mach-O relocation's pointer field is outside its section's bytes",
         )
         .into_anyhow()

@@ -327,7 +327,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             if si >= values.len() {
                 return Err(bald_error::message(
-                    bald_error_core::ErrorKind::MalformedInput,
+                    bald_error_core::ErrorKind::InvalidInput,
                     format!("{}: an .eh_frame relocation names symbol {si}, past its symbol table", obj.name),
                 )
                 .into_anyhow());
@@ -833,7 +833,7 @@ fn write_header_entries<const MODULO32: bool>(
             let pc = header_offset32::<MODULO32>(pc.wrapping_sub(header_addr)).ok_or_else(|| {
                 // An FDE's own encoding gives its address: an object's.
                 bald_error::message(
-                    bald_error_core::ErrorKind::MalformedInput,
+                    bald_error_core::ErrorKind::InvalidInput,
                     format!("an FDE's address {pc:#x} is too far from .eh_frame_hdr for its table"),
                 )
                 .into_anyhow()

@@ -822,7 +822,7 @@ pub fn decode_pc_begin_in(bytes: &[u8], enc: u8, field_addr: u64, absptr: usize,
         .into());
     }
     let truncated = "eh_frame: truncated pc_begin";
-    let missing = |m: &str| bald_error::message(bald_error_core::ErrorKind::MalformedInput, m).into_anyhow();
+    let missing = |m: &str| bald_error::message(bald_error_core::ErrorKind::InvalidInput, m).into_anyhow();
     let u32_at = |bytes: &[u8]| {
         bald_binary_read::read_u32_le(bytes, 0)
             .ok_or_else(|| missing(truncated))

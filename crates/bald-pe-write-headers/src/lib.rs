@@ -217,7 +217,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     // The entry symbol's value is an object's, which may be anything.
     let encoded_entry_rva = u32::try_from(entry_rva).map_err(|_| {
         Diagnostic::new(
-            ErrorKind::MalformedInput,
+            ErrorKind::InvalidInput,
             format!("the entry RVA {entry_rva:#x} (its symbol's value) is outside the image"),
         )
     })?;
