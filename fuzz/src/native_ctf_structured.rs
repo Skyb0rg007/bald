@@ -1,9 +1,8 @@
 //! Data-directed graphs reach successful linking paths without wire rejection.
 
+use bald_binary_read::endian::Endian;
 use bald_ctf_link::{Input, merge};
-use bald_ctf_types::{
-    Binding, CHILD_BIT, Container, Dictionary, Endian, Entry, Enumerator, Kind, Label, Member, Type, TypeId,
-};
+use bald_ctf_types::{Binding, CHILD_BIT, Container, Dictionary, Entry, Enumerator, Kind, Label, Member, Type, TypeId};
 use bald_ctf_validate::validate;
 
 use crate::native_ctf::{LIMITS, round_trip};

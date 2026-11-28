@@ -11,6 +11,7 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
+bald-binary-read = { path = "../crates/bald-binary-read" }
 bald-ctf-read = { path = "../crates/bald-ctf-read" }
 bald-ctf-types = { path = "../crates/bald-ctf-types" }
 bald-ctf-validate = { path = "../crates/bald-ctf-validate" }

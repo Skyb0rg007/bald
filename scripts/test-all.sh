@@ -75,6 +75,10 @@ uv run --managed-python --script scripts/test-check-env-reads.py || exit 1
 uv run --managed-python --script scripts/check-env-reads.py || exit 1
 echo
 
+echo "== Re-export guard =="
+uv run --managed-python --script scripts/check-pub-use.py || exit 1
+echo
+
 echo "== Git file-size guard =="
 uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo

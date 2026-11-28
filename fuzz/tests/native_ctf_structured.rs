@@ -1,5 +1,6 @@
+use bald_binary_read::endian::Endian;
 use bald_ctf_link::{Input, merge};
-use bald_ctf_types::{Endian, Kind, Limits};
+use bald_ctf_types::{Kind, Limits};
 use bald_ctf_validate::validate;
 use bald_fuzz::native_ctf_structured::{container, exercise};
 

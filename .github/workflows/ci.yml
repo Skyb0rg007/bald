@@ -68,6 +68,10 @@ jobs:
         run: |
           uv run --managed-python --script scripts/test-check-env-reads.py
           uv run --managed-python --script scripts/check-env-reads.py
+      - name: Re-exports
+        run: uv run --managed-python --script scripts/check-pub-use.py
+      - name: Git file sizes
+        run: uv run --managed-python --script scripts/check-git-size.py
       - name: Format
         run: |
           cargo fmt --all -- --check

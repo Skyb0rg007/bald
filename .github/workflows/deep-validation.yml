@@ -154,7 +154,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y \
             clang llvm gcc-multilib gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu qemu-user-static
       - name: Build the debug linker
-        run: cargo build -p bald
+        run: cargo build --locked -p bald
       - name: Fetch GNU binutils 2.44 and cross sysroots
         env:
           RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
