@@ -12,7 +12,6 @@ bald-binary-read.workspace = true
 bald-error.workspace = true
 bald-pdb-msf.workspace = true
 bald-codeview-types.workspace = true
-bald-pdb-model.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 

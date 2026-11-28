@@ -16,16 +16,6 @@ pub enum WordSize {
     Eight,
 }
 
-impl WordSize {
-    #[inline]
-    pub const fn bytes(self) -> u64 {
-        match self {
-            Self::Four => 4,
-            Self::Eight => 8,
-        }
-    }
-}
-
 /// The RELR entries relocating every address in `addrs`, which is sorted in
 /// place. With four-byte entries each bitmap covers 31 words rather than
 /// 63, and every returned value fits in four bytes.

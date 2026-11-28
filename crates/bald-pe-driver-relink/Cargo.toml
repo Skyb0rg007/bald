@@ -33,7 +33,6 @@ bald-pe-incr.workspace = true
 bald-pe-incr-pdb.workspace = true
 bald-input-name.workspace = true
 bald-output-retain.workspace = true
-bald-output-side.workspace = true
 rustc-hash.workspace = true
 bald-pe-driver-types.workspace = true
 bald-input-fingerprint.workspace = true

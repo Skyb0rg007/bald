@@ -115,19 +115,6 @@ pub struct Error {
     kind: ErrorKind,
 }
 
-impl Error {
-    /// Offset of the failing record in the section.
-    #[inline]
-    pub const fn offset(&self) -> usize {
-        self.offset
-    }
-
-    #[inline]
-    pub const fn kind(&self) -> ErrorKind {
-        self.kind
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     /// Fewer than four bytes remain for the initial length.

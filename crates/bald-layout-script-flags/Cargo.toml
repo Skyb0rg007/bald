@@ -9,7 +9,6 @@ rust-version.workspace = true
 
 [dependencies]
 bald-gnu-section-policy.workspace = true
-bald-address-domains.workspace = true
 bald-output-section-bits.workspace = true
 bald-input-types.workspace = true
 rustc-hash.workspace = true

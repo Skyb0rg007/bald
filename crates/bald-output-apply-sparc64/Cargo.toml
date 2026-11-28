@@ -12,7 +12,6 @@ bald-binary-read.workspace = true
 bald-output-debug-relocs.workspace = true
 bald-got-types.workspace = true
 bald-output-apply-routing.workspace = true
-bald-output-apply-util.workspace = true
 anyhow.workspace = true
 bald-error.workspace = true
 bald-elf-types.workspace = true
