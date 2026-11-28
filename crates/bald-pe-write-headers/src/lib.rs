@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_error::Diagnostic;
 use bald_error_core::ErrorKind;
@@ -191,9 +192,9 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         resource_dir,
     } = inputs;
     let file_align = u64::from(opts.optional.file_alignment);
-    let put16 = |f: &mut [u8], o: usize, v: u16| f[o..o + 2].copy_from_slice(&v.to_le_bytes());
-    let put32 = |f: &mut [u8], o: usize, v: u32| f[o..o + 4].copy_from_slice(&v.to_le_bytes());
-    let put64 = |f: &mut [u8], o: usize, v: u64| f[o..o + 8].copy_from_slice(&v.to_le_bytes());
+    let put16 = |f: &mut [u8], o: usize, v: u16| Le::put_at::<u16>(f, o, v);
+    let put32 = |f: &mut [u8], o: usize, v: u32| Le::put_at::<u32>(f, o, v);
+    let put64 = |f: &mut [u8], o: usize, v: u64| Le::put_at::<u64>(f, o, v);
 
     let pe_off = pe_offset_for(dos_stub, opts.gnu_ld);
     let pe_offset = u32::try_from(pe_off).map_err(|_| invariant("PE header offset exceeds u32"))?;
@@ -612,7 +613,7 @@ pub fn write_checksum(file: &mut [u8]) {
         sum = (sum & 0xffff) + (sum >> 16);
     }
     let checksum = (sum as u32).wrapping_add(file.len() as u32);
-    file[at..at + 4].copy_from_slice(&checksum.to_le_bytes());
+    Le::put_at::<u32>(file, at, checksum);
 }
 
 /// Map accumulated content/permission bits to a PE section's Characteristics.
@@ -688,7 +689,7 @@ mod tests {
         file[0x200] = 0x7f;
         write_checksum(&mut file);
         let at = pe_offset(None) + 88;
-        let stored = u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+        let stored = Le::get_at::<u32>(&file, at);
         // Recompute independently, with the CheckSum field zeroed.
         let mut copy = file.clone();
         copy[at..at + 4].fill(0);
@@ -700,7 +701,7 @@ mod tests {
         assert_eq!(stored, sum + copy.len() as u32);
         // Re-running over the stored checksum gives the same value.
         write_checksum(&mut file);
-        assert_eq!(u32::from_le_bytes(file[at..at + 4].try_into().unwrap()), stored);
+        assert_eq!(Le::get_at::<u32>(&file, at), stored);
     }
 
     #[test]
@@ -722,8 +723,8 @@ mod tests {
             let mut file = vec![0u8; 0x200];
             write_headers(&mut file, &inputs(options, &sections, &[OutputSectionId::default()])).unwrap();
             let section_header = recorded_pe_offset(&file) + 24 + 240;
-            assert_eq!(u32::from_le_bytes(file[section_header + 16..section_header + 20].try_into().unwrap()), 0);
-            assert_eq!(u32::from_le_bytes(file[section_header + 20..section_header + 24].try_into().unwrap()), pointer);
+            assert_eq!(Le::get_at::<u32>(&file, section_header + 16), 0);
+            assert_eq!(Le::get_at::<u32>(&file, section_header + 20), pointer);
         }
     }
 

@@ -23,6 +23,7 @@ bald-resolve-types.workspace = true
 bald-resolve-extract-demand.workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-resolve-demand-state = { path = "../bald-resolve-demand-state" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-storage = { path = "../bald-input-storage" }

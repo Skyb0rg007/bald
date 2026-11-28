@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Rela;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::{CompactRela, Relocations};
@@ -48,7 +49,7 @@ pub(crate) fn profile<'link>(storage: &'link LinkStorage, bytes: &[u8], symbols:
 }
 pub(crate) fn profile_row(bytes: &[u8; 16], symbols: u32) -> Result<Rela> {
     let row = Rela {
-        r_offset: u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+        r_offset: Le::get_at::<u64>(bytes, 0),
         r_info: u64::from_le_bytes(bytes[8..].try_into().unwrap()),
         r_addend: 0,
     };

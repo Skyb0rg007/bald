@@ -18,6 +18,7 @@ bald-elf-ppc32.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 
 [[bench]]

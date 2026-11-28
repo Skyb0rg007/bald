@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_write_exports::{ExportOptions, plan};
 use bald_pe_write_plan::Placement;
@@ -5,27 +6,27 @@ use rustc_hash::FxHashMap;
 
 fn weak_object(code: bool) -> Vec<u8> {
     let mut bytes = vec![0u8; 119];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&61u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 1u16);
+    Le::put_at(&mut bytes, 8, 61u32);
+    Le::put_at(&mut bytes, 12, 3u32);
     bytes[20..25].copy_from_slice(if code { b".text" } else { b".data" });
-    bytes[36..40].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-    bytes[56..60].copy_from_slice(&(if code { 0x60000020u32 } else { 0xc0000040 }).to_le_bytes());
+    Le::put_at(&mut bytes, 36, 1u32);
+    Le::put_at(&mut bytes, 40, 60u32);
+    Le::put_at::<u32>(&mut bytes, 56, if code { 0x60000020u32 } else { 0xc0000040 });
     bytes[61] = b'f';
     bytes[77] = 105;
     bytes[78] = 1;
-    bytes[79..83].copy_from_slice(&2u32.to_le_bytes());
-    bytes[83..87].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at(&mut bytes, 79, 2u32);
+    Le::put_at(&mut bytes, 83, 3u32);
     // LLVM source weak definitions use a private matching codegen fallback;
     // an ordinary alias named `fallback` is deliberately not auto-exported.
-    bytes[101..105].copy_from_slice(&4u32.to_le_bytes());
-    bytes[109..111].copy_from_slice(&1i16.to_le_bytes());
-    bytes[111..113].copy_from_slice(&(if code { 0x20u16 } else { 0 }).to_le_bytes());
+    Le::put_at(&mut bytes, 101, 4u32);
+    Le::put_at(&mut bytes, 109, 1i16);
+    Le::put_at::<u16>(&mut bytes, 111, if code { 0x20u16 } else { 0 });
     bytes[113] = 3;
     let fallback = b".weak.f.default\0";
-    bytes[115..119].copy_from_slice(&(4u32 + fallback.len() as u32).to_le_bytes());
+    Le::put_at(&mut bytes, 115, 4u32 + fallback.len() as u32);
     bytes.extend_from_slice(fallback);
     bytes
 }

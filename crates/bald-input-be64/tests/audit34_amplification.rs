@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 use bald_input_storage::LinkStorage;
 
 const BLOB: usize = 64 << 10;
@@ -13,22 +14,22 @@ fn aliased_be64_library() -> Vec<u8> {
     let shoff = (names_at + names.len()).next_multiple_of(8);
     let mut d = vec![0u8; shoff + shnum * 64];
     d[..7].copy_from_slice(b"\x7fELF\x02\x02\x01");
-    d[16..18].copy_from_slice(&3u16.to_be_bytes()); // ET_DYN
-    d[18..20].copy_from_slice(&22u16.to_be_bytes()); // EM_S390
-    d[20..24].copy_from_slice(&1u32.to_be_bytes());
-    d[40..48].copy_from_slice(&(shoff as u64).to_be_bytes());
-    d[52..54].copy_from_slice(&64u16.to_be_bytes());
-    d[58..60].copy_from_slice(&64u16.to_be_bytes());
-    d[60..62].copy_from_slice(&(shnum as u16).to_be_bytes());
-    d[62..64].copy_from_slice(&((shnum - 1) as u16).to_be_bytes());
+    Be::put_at(&mut d, 16, 3u16); // ET_DYN
+    Be::put_at(&mut d, 18, 22u16); // EM_S390
+    Be::put_at(&mut d, 20, 1u32);
+    Be::put_at(&mut d, 40, shoff as u64);
+    Be::put_at(&mut d, 52, 64u16);
+    Be::put_at(&mut d, 58, 64u16);
+    Be::put_at(&mut d, 60, shnum as u16);
+    Be::put_at(&mut d, 62, (shnum - 1) as u16);
     d[names_at..names_at + names.len()].copy_from_slice(names);
     let header = |d: &mut Vec<u8>, i: usize, name: u32, ty: u32, off: usize, size: usize| {
         let h = shoff + i * 64;
-        d[h..h + 4].copy_from_slice(&name.to_be_bytes());
-        d[h + 4..h + 8].copy_from_slice(&ty.to_be_bytes());
-        d[h + 24..h + 32].copy_from_slice(&(off as u64).to_be_bytes());
-        d[h + 32..h + 40].copy_from_slice(&(size as u64).to_be_bytes());
-        d[h + 48..h + 56].copy_from_slice(&4u64.to_be_bytes());
+        Be::put_at::<u32>(d, h, name);
+        Be::put_at::<u32>(d, h + 4, ty);
+        Be::put_at(d, h + 24, off as u64);
+        Be::put_at(d, h + 32, size as u64);
+        Be::put_at(d, h + 48, 4u64);
     };
     for i in 1..=ALIASES {
         header(&mut d, i, 1, 7, blob_at, BLOB); // SHT_NOTE ".n"
@@ -56,33 +57,33 @@ fn aliased_library_sections_do_not_multiply_the_partial_image() {
 #[test]
 fn aliased_dynamic_tables_are_swapped_once() {
     let mut data = aliased_be64_library();
-    let shoff = u64::from_be_bytes(data[40..48].try_into().unwrap()) as usize;
+    let shoff = Be::get_at::<u64>(&data, 40) as usize;
     for i in 1..=ALIASES {
-        data[shoff + i * 64 + 4..shoff + i * 64 + 8].copy_from_slice(&6u32.to_be_bytes());
+        Be::put_at(&mut data, shoff + i * 64 + 4, 6u32);
     }
-    data[64..72].copy_from_slice(&1u64.to_be_bytes());
-    data[72..80].copy_from_slice(&0x12345678u64.to_be_bytes());
+    Be::put_at(&mut data, 64, 1u64);
+    Be::put_at::<u64>(&mut data, 72, 0x12345678u64);
     let storage = LinkStorage::new();
     let image = bald_input_be64::transcode(&storage, "aliased.so", &data).unwrap();
-    let shoff = u64::from_le_bytes(image[40..48].try_into().unwrap()) as usize;
-    let first = u64::from_le_bytes(image[shoff + 64 + 24..shoff + 64 + 32].try_into().unwrap());
+    let shoff = Le::get_at::<u64>(image, 40) as usize;
+    let first = Le::get_at::<u64>(image, shoff + 64 + 24);
     for i in 1..=ALIASES {
         let at = shoff + i * 64 + 24;
-        assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), first);
+        assert_eq!(Le::get_at::<u64>(image, at), first);
     }
     let at = first as usize + 8;
-    assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), 0x12345678);
+    assert_eq!(Le::get_at::<u64>(image, at), 0x12345678);
     assert!(image.len() <= 4 * data.len());
 }
 
 #[test]
 fn distinct_overlapping_sections_cannot_amplify_storage() {
     let mut data = aliased_be64_library();
-    let shoff = u64::from_be_bytes(data[40..48].try_into().unwrap()) as usize;
+    let shoff = Be::get_at::<u64>(&data, 40) as usize;
     for i in 1..=ALIASES {
         let at = shoff + i * 64;
-        data[at + 24..at + 32].copy_from_slice(&((64 + i) as u64).to_be_bytes());
-        data[at + 32..at + 40].copy_from_slice(&((BLOB - ALIASES) as u64).to_be_bytes());
+        Be::put_at(&mut data, at + 24, (64 + i) as u64);
+        Be::put_at(&mut data, at + 32, (BLOB - ALIASES) as u64);
     }
     let storage = LinkStorage::new();
     let error = bald_input_be64::transcode(&storage, "overlap.so", &data).unwrap_err();

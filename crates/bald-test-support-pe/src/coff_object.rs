@@ -1,6 +1,7 @@
 //! Hand-built COFF objects: sections with relocations, and symbols with
 //! whole auxiliary records.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 /// Code, read/execute, byte aligned.
 pub const TEXT: u32 = 0x6010_0020;
 pub const DATA: u32 = 0xc010_0040;
@@ -44,8 +45,8 @@ impl RawSymbol {
 /// A section definition's auxiliary record.
 pub fn section_aux(length: u32, number: u16, selection: u8) -> Vec<u8> {
     let mut aux = vec![0u8; 18];
-    aux[..4].copy_from_slice(&length.to_le_bytes());
-    aux[12..14].copy_from_slice(&number.to_le_bytes());
+    Le::put_at::<u32>(&mut aux, 0, length);
+    Le::put_at::<u16>(&mut aux, 12, number);
     aux[14] = selection;
     aux
 }
@@ -54,8 +55,8 @@ pub fn section_aux(length: u32, number: u16, selection: u8) -> Vec<u8> {
 /// kind.
 pub fn weak_aux(fallback: u32, search: u32) -> Vec<u8> {
     let mut aux = vec![0u8; 18];
-    aux[..4].copy_from_slice(&fallback.to_le_bytes());
-    aux[4..8].copy_from_slice(&search.to_le_bytes());
+    Le::put_at::<u32>(&mut aux, 0, fallback);
+    Le::put_at::<u32>(&mut aux, 4, search);
     aux
 }
 
@@ -63,8 +64,8 @@ pub fn weak_aux(fallback: u32, search: u32) -> Vec<u8> {
 /// names go to the string table, section names first.
 pub fn coff_object(sections: &[RawSection], symbols: &[RawSymbol], machine: u16) -> Vec<u8> {
     let mut data = vec![0u8; 20 + 40 * sections.len()];
-    data[..2].copy_from_slice(&machine.to_le_bytes());
-    data[2..4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+    Le::put_at::<u16>(&mut data, 0, machine);
+    Le::put_at(&mut data, 2, sections.len() as u16);
     let mut strings = vec![0u8; 4];
     let mut intern = |text: &str| {
         let offset = strings.len() as u32;
@@ -72,7 +73,7 @@ pub fn coff_object(sections: &[RawSection], symbols: &[RawSymbol], machine: u16)
         strings.push(0);
         offset
     };
-    let put = |data: &mut Vec<u8>, at: usize, value: u32| data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    let put = |data: &mut Vec<u8>, at: usize, value: u32| Le::put_at::<u32>(data, at, value);
     for (i, section) in sections.iter().enumerate() {
         let at = 20 + i * 40;
         let encoded =
@@ -84,7 +85,7 @@ pub fn coff_object(sections: &[RawSection], symbols: &[RawSymbol], machine: u16)
         data.extend(&section.body);
         let offset = data.len() as u32;
         put(&mut data, at + 24, offset);
-        data[at + 32..at + 34].copy_from_slice(&(section.relocations.len() as u16).to_le_bytes());
+        Le::put_at(&mut data, at + 32, section.relocations.len() as u16);
         put(&mut data, at + 36, section.chars);
         for &(offset, index, kind) in &section.relocations {
             data.extend(offset.to_le_bytes());
@@ -112,7 +113,7 @@ pub fn coff_object(sections: &[RawSection], symbols: &[RawSymbol], machine: u16)
     let count = ((data.len() - table) / 18) as u32;
     put(&mut data, 12, count);
     let length = strings.len() as u32;
-    strings[..4].copy_from_slice(&length.to_le_bytes());
+    Le::put_at::<u32>(&mut strings, 0, length);
     data.extend(strings);
     data
 }

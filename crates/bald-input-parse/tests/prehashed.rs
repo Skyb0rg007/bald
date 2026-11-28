@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_input_parse::{parse_object, parse_object_prehashed};
@@ -40,7 +41,7 @@ fn empty_symbol_string_tables_preserve_unnamed_symbols() {
         let mut bytes = lto_opts_object(false);
         put64(&mut bytes, 64 + 2 * 64 + 32, 0);
         let symbol_header = 64 + 3 * 64;
-        let symbols_at = u64::from_le_bytes(bytes[symbol_header + 24..symbol_header + 32].try_into().unwrap()) as usize;
+        let symbols_at = Le::get_at::<u64>(&bytes, symbol_header + 24) as usize;
         put32(&mut bytes, symbols_at + 24, 0);
         if !global {
             bytes[symbols_at + 28] = 3; // STB_LOCAL, STT_SECTION.

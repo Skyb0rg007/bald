@@ -426,10 +426,10 @@ mod tests {
         let block_size = 8192;
         let mut stream = vec![0xa5; 65 * 1024 * 1024 + 17];
         for (i, page) in stream.chunks_mut(block_size).enumerate() {
-            page[..4].copy_from_slice(&(i as u32).to_le_bytes());
+            Le::put_at(page, 0, i as u32);
         }
         let pdb = build_msf_with_block_size(&[stream.clone(), vec![]], block_size).unwrap();
-        let read = |at| u32::from_le_bytes(pdb[at..at + 4].try_into().unwrap()) as usize;
+        let read = |at| Le::get_at::<u32>(&pdb, at) as usize;
         assert_eq!(read(32), block_size);
         assert_eq!(read(40) * block_size, pdb.len());
         let mut directory = Vec::new();
@@ -438,7 +438,7 @@ mod tests {
             assert!(!matches!(page % block_size, 1 | 2));
             directory.extend_from_slice(&pdb[page * block_size..(page + 1) * block_size]);
         }
-        let dir = |at| u32::from_le_bytes(directory[at..at + 4].try_into().unwrap()) as usize;
+        let dir = |at| Le::get_at::<u32>(&directory, at) as usize;
         assert_eq!((dir(0), dir(4), dir(8)), (2, stream.len(), 0));
         for (i, expected) in stream.chunks(block_size).enumerate() {
             let page = dir(12 + i * 4);

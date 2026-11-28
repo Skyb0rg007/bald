@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_comdat::Comdat;
@@ -7,7 +8,7 @@ pub fn output_key(output: u32) -> u128 {
 }
 pub fn owner_key(owner: u32, output: u32) -> u128 {
     let mut bytes = [0; 8];
-    bytes[..4].copy_from_slice(&owner.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, 0, owner);
     bytes[4..].copy_from_slice(&output.to_le_bytes());
     twox_hash::XxHash3_128::oneshot_with_seed(0x5045_424f_574e_4552, &bytes)
 }

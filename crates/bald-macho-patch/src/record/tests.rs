@@ -1,4 +1,5 @@
 use super::record_after_link;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_env::CacheMode;
 use bald_input_cache_state::{CacheHandles, note_input_with_size, open_for_output};
 use bald_input_load::InputContext;
@@ -57,7 +58,7 @@ fn stable_snapshots_keep_linked_bytes_when_the_original_path_is_rewritten() {
         };
         record_after_link(&context, vec![input.clone()], vec![Some(0)], source, output, Some(uuid));
         let mut replacement = original.clone();
-        replacement[24..28].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut replacement, 24, 1u32);
         let file = std::fs::File::options().write(true).open(&input).unwrap();
         file.write_all_at(&replacement, 0).unwrap();
         file.set_modified(metadata.modified().unwrap() + std::time::Duration::from_secs(1)).unwrap();

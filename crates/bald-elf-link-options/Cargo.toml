@@ -48,3 +48,4 @@ workspace = true
 
 [dev-dependencies]
 bald-args = { path = "../bald-args" }
+bald-binary-read.workspace = true

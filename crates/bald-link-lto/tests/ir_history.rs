@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_input_parse::parse_object;
 use bald_input_scan::retain_summary;
@@ -11,11 +12,11 @@ use bald_test_support_elf_images::object_bytes;
 fn library_image() -> [u8; 64] {
     let mut image = [0u8; 64];
     image[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    image[16..18].copy_from_slice(&3u16.to_le_bytes());
-    image[18..20].copy_from_slice(&62u16.to_le_bytes());
-    image[20..24].copy_from_slice(&1u32.to_le_bytes());
-    image[52..54].copy_from_slice(&64u16.to_le_bytes());
-    image[58..60].copy_from_slice(&64u16.to_le_bytes());
+    Le::put_at(&mut image, 16, 3u16);
+    Le::put_at(&mut image, 18, 62u16);
+    Le::put_at(&mut image, 20, 1u32);
+    Le::put_at(&mut image, 52, 64u16);
+    Le::put_at(&mut image, 58, 64u16);
     image
 }
 

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::{Rela, Shdr};
 use bald_elf_types::{SHF_ALLOC, SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_SYMTAB};
 use bald_input_relocations::parse;
@@ -200,7 +201,7 @@ fn ordering_proof_covers_native_compact_and_unobserved_tables() {
                 let offsets = if ordered { [0, 4, 4] } else { [4, 0, 4] };
                 let rows = offsets.map(|r_offset| Rela { r_offset, r_info: 0, r_addend: 0 });
                 let mut data = vec![0; 32];
-                data[18..20].copy_from_slice(&machine.to_le_bytes());
+                Le::put_at::<u16>(&mut data, 18, machine);
                 if compact {
                     if ordered {
                         data.extend([24, 0, 16, 0]);
@@ -230,7 +231,7 @@ fn later_ordered_tables_cannot_erase_an_unordered_table() {
         let ordered = [Rela { r_offset: 0, r_info: 0, r_addend: 0 }, Rela { r_offset: 4, r_info: 0, r_addend: 0 }];
         let unordered = [ordered[1], ordered[0]];
         let mut data = vec![0; 32];
-        data[18..20].copy_from_slice(&bald_elf_types::EM_RISCV.to_le_bytes());
+        Le::put_at::<u16>(&mut data, 18, bald_elf_types::EM_RISCV);
         for rows in if reverse { [&ordered, &unordered] } else { [&unordered, &ordered] } {
             data.extend_from_slice(bytemuck::cast_slice(rows));
         }

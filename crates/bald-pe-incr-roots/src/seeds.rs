@@ -1,4 +1,5 @@
 use crate::{Bytes, Roots, key};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::Cursor;
 
 pub(super) fn zeros(rows: &[[u8; 40]], width: usize, accept: impl Fn(u8) -> bool) -> Box<[u8]> {
@@ -64,8 +65,8 @@ impl Roots<'_> {
         let mut boundaries = self.initial_boundaries.slice().to_vec();
         for row in boundaries.as_chunks_mut::<24>().0 {
             if let Some((symbol, offset)) = self.boundaries.get(&key(row)) {
-                row[16..20].copy_from_slice(&symbol.to_le_bytes());
-                row[20..24].copy_from_slice(&offset.to_le_bytes());
+                Le::put_at::<u32>(row, 16, *symbol);
+                Le::put_at::<u32>(row, 20, *offset);
             }
         }
         self.initial_boundaries = Bytes::Owned(boundaries.into_boxed_slice());
@@ -73,7 +74,7 @@ impl Roots<'_> {
         let mut sizes = self.initial_sizes.slice().to_vec();
         for row in sizes.as_chunks_mut::<20>().0 {
             if let Some(size) = self.private_sizes.get(&key(row)) {
-                row[16..20].copy_from_slice(&size.to_le_bytes());
+                Le::put_at::<u32>(row, 16, *size);
             }
         }
         self.initial_sizes = Bytes::Owned(sizes.into_boxed_slice());

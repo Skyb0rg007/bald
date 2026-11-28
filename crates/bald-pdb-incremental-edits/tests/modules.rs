@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_incremental_edits::{
     edits::{has_linker_module, module_count},
     modules::add_modules,
@@ -8,9 +9,9 @@ type Module<'a> = ((&'a str, &'a str), u16, u16);
 fn encode(((module, object), stream, files): Module<'_>) -> Vec<u8> {
     let name_end = 64 + module.len() + 1 + object.len() + 1;
     let mut bytes = vec![0; name_end.next_multiple_of(4)];
-    bytes[34..36].copy_from_slice(&stream.to_le_bytes());
-    bytes[36..40].copy_from_slice(&4u32.to_le_bytes());
-    bytes[48..50].copy_from_slice(&files.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 34, stream);
+    Le::put_at(&mut bytes, 36, 4u32);
+    Le::put_at::<u16>(&mut bytes, 48, files);
     bytes[64..64 + module.len()].copy_from_slice(module.as_bytes());
     let second = 65 + module.len();
     bytes[second..second + object.len()].copy_from_slice(object.as_bytes());
@@ -42,7 +43,7 @@ fn inserted_modules_match_wire_records_and_preserve_linker_and_tail() {
                     prefix.extend(encode((("old", "object"), 7, 3)));
                 }
                 let last = if linker { encode((("* Linker *", ""), 9, 0)) } else { vec![] };
-                dbi[24..28].copy_from_slice(&((prefix.len() + last.len()) as u32).to_le_bytes());
+                Le::put_at(&mut dbi, 24, (prefix.len() + last.len()) as u32);
                 dbi.extend_from_slice(&prefix);
                 dbi.extend_from_slice(&last);
                 let tail: Vec<_> = (0..259).map(|i| (i * 71) as u8).collect();
@@ -54,7 +55,7 @@ fn inserted_modules_match_wire_records_and_preserve_linker_and_tail() {
                 }
                 expected.extend_from_slice(&last);
                 let module_size = (expected.len() - 64) as u32;
-                expected[24..28].copy_from_slice(&module_size.to_le_bytes());
+                Le::put_at::<u32>(&mut expected, 24, module_size);
                 expected.extend_from_slice(&tail);
                 add_modules(&mut dbi, &new).unwrap();
                 assert_eq!(dbi, expected, "old={old_count} linker={linker} new={count}");
@@ -69,7 +70,7 @@ fn inserted_modules_match_wire_records_and_preserve_linker_and_tail() {
 fn malformed_existing_modules_fail_before_insertion() {
     for mut dbi in [vec![], vec![0; 27], {
         let mut bytes = vec![0x5a; 128];
-        bytes[24..28].copy_from_slice(&64u32.to_le_bytes());
+        Le::put_at(&mut bytes, 24, 64u32);
         bytes
     }] {
         let original = dbi.clone();

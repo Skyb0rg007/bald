@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_ordered_state::symbol_key;
 use bald_pe_incr_pseudo_patch::{Miss, Plan, Update, prepare};
@@ -120,7 +121,7 @@ fn changed_iat_locations_rewrite_runtime_words_without_new_source_rows() {
         into_plan(prepare(View::parse(&bytes).unwrap(), &BTreeMap::new(), true, |_| None, |_| Some(0x8000)).unwrap());
     assert_eq!(plan.ledger, bytes);
     assert_eq!(plan.bindings(false).len(), 4);
-    assert_eq!(u32::from_le_bytes(plan.bytes[12..16].try_into().unwrap()), 0x8000);
+    assert_eq!(Le::get_at::<u32>(&plan.bytes, 12), 0x8000);
     assert!(plan.clear.is_none());
 }
 #[test]

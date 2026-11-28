@@ -543,6 +543,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
 #[cfg(test)]
 mod just_symbols_tests {
     use super::parse_just_symbols;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_abi::{Ehdr, Shdr, Sym};
     use bald_elf_types::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHN_ABS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL};
     use bald_resolve_defsym::JustSymbol;
@@ -600,10 +601,10 @@ mod just_symbols_tests {
         use bald_input_storage::LinkStorage;
         let mut data = symbols_elf();
         data[5] = 2;
-        data[16..18].copy_from_slice(&1u16.to_le_bytes());
-        data[18..20].copy_from_slice(&183u16.to_le_bytes());
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[52..54].copy_from_slice(&64u16.to_le_bytes());
+        Le::put_at(&mut data, 16, 1u16);
+        Le::put_at(&mut data, 18, 183u16);
+        Le::put_at(&mut data, 20, 1u32);
+        Le::put_at(&mut data, 52, 64u16);
         for (at, width) in [(16, 2), (18, 2), (20, 4), (40, 8), (52, 2), (58, 2), (60, 2)] {
             data[at..at + width].reverse();
         }

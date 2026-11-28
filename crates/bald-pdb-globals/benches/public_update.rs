@@ -1,4 +1,6 @@
 //! Incremental public-symbol updates; fixture construction is untimed.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_globals::globals::replace_publics;
 use bald_pdb_index::index::{Entry, hash_stream, named_record_size};
 use bald_pdb_model::PublicSymbol;
@@ -34,17 +36,17 @@ fn main() {
         let size = named_record_size(name).unwrap();
         global.resize(global.len() + size, 0);
         let r = &mut global[offset as usize..];
-        r[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
-        r[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
-        r[8..12].copy_from_slice(&((i * 16) as u32).to_le_bytes());
-        r[12..14].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(r, 0, (size - 2) as u16);
+        Le::put_at::<u16>(r, 2, 0x110eu16);
+        Le::put_at(r, 8, (i * 16) as u32);
+        Le::put_at(r, 12, 1u16);
         r[14..14 + name.len()].copy_from_slice(name);
         entries.push(Entry { name, offset });
     }
     let hash = hash_stream(&entries).unwrap();
     let mut psi = vec![0u8; 28];
-    psi[..4].copy_from_slice(&(hash.len() as u32).to_le_bytes());
-    psi[4..8].copy_from_slice(&((count * 4) as u32).to_le_bytes());
+    Le::put_at(&mut psi, 0, hash.len() as u32);
+    Le::put_at(&mut psi, 4, (count * 4) as u32);
     psi.extend_from_slice(&hash);
     for entry in &entries {
         psi.extend_from_slice(&entry.offset.to_le_bytes());

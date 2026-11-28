@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod sections;
 
 use anyhow::{Context, Result};
@@ -68,9 +69,9 @@ pub fn inflate(ch_type: u32, size: u64, stream: &[u8]) -> Result<Vec<u8>> {
             let mut rest = stream;
             while !rest.is_empty() && out.len() as u64 <= size {
                 if let Some(header) = rest.get(..8)
-                    && u32::from_le_bytes(header[..4].try_into().unwrap()) & !0xf == 0x184d2a50
+                    && Le::get_at::<u32>(header, 0) & !0xf == 0x184d2a50
                 {
-                    let length = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
+                    let length = Le::get_at::<u32>(header, 4) as usize;
                     rest = rest
                         .get(8..)
                         .and_then(|bytes| bytes.get(length..))

@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-error.workspace = true
 bald-macho-atoms.workspace = true
 bald-macho-write-inputs.workspace = true

@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-binary-read.workspace = true
 bald-codeview-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

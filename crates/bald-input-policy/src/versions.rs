@@ -1,12 +1,13 @@
 use anyhow::{Context, Result, bail};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Shdr;
 use bald_elf_types::{SHT_DYNSYM, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_STRTAB};
 
 fn u16_at(data: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
+    Le::get_at::<u16>(data, at)
 }
 fn u32_at(data: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(data, at)
 }
 fn bytes<'a>(data: &'a [u8], section: &Shdr) -> Result<&'a [u8]> {
     let start = usize::try_from(section.sh_offset)?;

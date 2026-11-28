@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
@@ -43,7 +44,7 @@ fn settled_native_definitions_do_not_reopen_lazy_providers_after_codegen() {
                 let mut definition = object_bytes(&[(b"target", false)]);
                 definition[420] = binding << 4;
                 if common {
-                    definition[422..424].copy_from_slice(&0xfff2u16.to_le_bytes());
+                    Le::put_at::<u16>(&mut definition, 422, 0xfff2u16);
                 }
                 let object = parse_object(&storage, "first.a(first.o)", &definition).unwrap();
                 let mut native = bald_lto_resolution::NativeSymbols::default();

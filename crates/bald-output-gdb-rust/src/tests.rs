@@ -1,5 +1,5 @@
 use super::{Discovery, Strings, discover};
-use bald_binary_read::endian::Endian;
+use bald_binary_read::endian::{ByteOrder, Endian, Le};
 use bald_output_gdb_symbols::units::{EncodedUnits, Units};
 use bald_output_gdb_units::{DebugSections, units};
 use std::collections::BTreeMap;
@@ -130,7 +130,7 @@ fn unresolved_and_cyclic_origins_decline_the_whole_supplement() {
     for target in [u32::MAX, 0] {
         let (mut info, abbrev, reference) = fixture(4, false, endian);
         let target = if target == 0 { (reference - 1) as u32 } else { target };
-        info[reference..reference + 4].copy_from_slice(&target.to_le_bytes());
+        Le::put_at::<u32>(&mut info, reference, target);
         assert!(decoded(&info, &abbrev, endian).is_none());
     }
 }
@@ -140,7 +140,7 @@ fn other_languages_imports_and_split_units_remain_uncovered() {
     let endian = Endian::Little;
     let (info, abbrev, _) = fixture(4, false, endian);
     let mut other = info.clone();
-    other[12..14].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut other, 12, 4u16);
     assert!(decoded(&other, &abbrev, endian).is_none());
     let mut imported = abbrev.clone();
     imported[15] = 0x08;
@@ -163,7 +163,7 @@ fn deep_function_lexical_blocks_do_not_enter_the_global_name_index() {
     nested.extend(std::iter::repeat_n(0, 257)); // Blocks and function.
     info.splice(at..at, nested);
     let length = (info.len() - 4) as u32;
-    info[..4].copy_from_slice(&length.to_le_bytes());
+    Le::put_at::<u32>(&mut info, 0, length);
     let names = decoded(&info, &abbrev, Endian::Little).unwrap();
     assert!(names.contains_key(b"fixture::probe".as_slice()));
     assert!(names.contains_key(b"fixture::STATIC".as_slice()));
@@ -206,7 +206,7 @@ fn worker_counts_preserve_cu_order_scopes_origins_and_decline_order() {
         let mut unsupported = info.clone();
         for index in [3, 7] {
             let offset = missing[index].offset as usize;
-            unsupported[offset + 12..offset + 14].copy_from_slice(&4u16.to_le_bytes());
+            Le::put_at(&mut unsupported, offset + 12, 4u16);
         }
         let sections = DebugSections { info: &unsupported, abbrev: &abbrev, ..DebugSections::default() };
         let Discovery::Unsupported(reason) = pool.install(|| discover(&sections, &strings, &missing)).unwrap() else {
@@ -228,7 +228,7 @@ fn global_names_follow_needed_local_origins_without_analyzing_unrelated_locals()
         if needed {
             abbrev.extend([8, 0x2e, 0, 3, 8, 0x3f, 0x0c, 0x6e, 8, 0, 0, 0]);
             child.extend_from_slice(b"nested\0\x01_Rnested\0");
-            info[reference..reference + 4].copy_from_slice(&(at as u32).to_le_bytes());
+            Le::put_at(&mut info, reference, at as u32);
         } else {
             abbrev.extend([8, 0x2e, 0, 0x31, 0x13, 0, 0, 0]);
             child.extend_from_slice(&(at as u32).to_le_bytes()); // Unreachable self-origin.
@@ -236,7 +236,7 @@ fn global_names_follow_needed_local_origins_without_analyzing_unrelated_locals()
         child.push(0); // End function children.
         info.splice(at..at, child);
         let length = (info.len() - 4) as u32;
-        info[..4].copy_from_slice(&length.to_le_bytes());
+        Le::put_at::<u32>(&mut info, 0, length);
         let names = decoded(&info, &abbrev, Endian::Little).unwrap();
         assert!(names.contains_key(b"fixture::probe".as_slice()));
         assert!(names.contains_key(b"fixture::STATIC".as_slice()));
@@ -255,10 +255,10 @@ fn unnamed_namespaces_keep_gdb_scope_and_empty_names_fail_closed() {
         let shift = if attribute { 7 } else { 8 };
         info.drain(start..start + shift);
         let reference = reference - shift;
-        let target = u32::from_le_bytes(info[reference..reference + 4].try_into().unwrap());
-        info[reference..reference + 4].copy_from_slice(&(target - shift as u32).to_le_bytes());
+        let target = Le::get_at::<u32>(&info, reference);
+        Le::put_at(&mut info, reference, target - shift as u32);
         let length = (info.len() - 4) as u32;
-        info[..4].copy_from_slice(&length.to_le_bytes());
+        Le::put_at::<u32>(&mut info, 0, length);
         if !attribute {
             let at = abbrev.windows(7).position(|bytes| bytes == [2, 0x39, 1, 3, 8, 0, 0]).unwrap();
             abbrev.drain(at + 3..at + 5);

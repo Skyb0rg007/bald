@@ -1,5 +1,7 @@
 //! Each self-locating PPC32 stub temporarily saves LR in r0.
+
 use anyhow::Result;
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_error::implementation::missing;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_types::EhFrames;
@@ -42,12 +44,12 @@ pub(super) fn attach(eh: &mut EhFrames, plt: PltSections, sections: &[OutputSect
         let fde = usize::from(plan.fde);
         let distance = u32::try_from(plan.offset + fde as u64 + 4 - cie)
             .map_err(|_| missing("PPC32 glink CIE distance exceeds u32"))?;
-        plan.bytes[fde + 4..fde + 8].copy_from_slice(&distance.to_be_bytes());
+        Be::put_at::<u32>(&mut plan.bytes, fde + 4, distance);
         let at = plan.pc_offset() + 9;
         // After mflr r0, LR is in r0 until mtlr r0 completes at +16.
         plan.bytes[at..at + 7].copy_from_slice(&[0x41, 0x09, 65, 0, 0x43, 0x06, 65]);
         let len = (at + 7).next_multiple_of(4);
-        plan.bytes[fde..fde + 4].copy_from_slice(&((len - fde - 4) as u32).to_be_bytes());
+        Be::put_at(&mut plan.bytes, fde, (len - fde - 4) as u32);
         plan.len = len as u8;
         eh.size =
             plan.offset.checked_add(len as u64 + 4).ok_or_else(|| missing("PPC32 glink unwind size overflows"))?;

@@ -25,5 +25,6 @@ bald-layout-types.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-input-types = { path = "../bald-input-types" }
 bald-test-support-base = { path = "../bald-test-support-base" }

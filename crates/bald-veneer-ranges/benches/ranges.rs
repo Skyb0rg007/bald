@@ -1,6 +1,8 @@
 //! Full constructor; fixture construction and naive query validation are untimed.
+
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_veneer_ranges::AllocatedRanges;
@@ -21,9 +23,7 @@ fn main() {
         let bytes = std::fs::read(format!("target/component-veneer-ranges-2026-10-24/native-{count}.bin")).unwrap();
         let (rows, tail) = bytes.as_chunks::<24>();
         assert!(tail.is_empty());
-        rows.iter()
-            .map(|row| std::array::from_fn(|i| u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap())))
-            .collect()
+        rows.iter().map(|row| std::array::from_fn(|i| Le::get_at::<u64>(row, i * 8))).collect()
     } else {
         (0..count)
             .map(|i| {

@@ -8,6 +8,7 @@
 //! bytes, outside the relocated fields, copies the new bytes into place
 //! (`crates/bald-wasm/README.md`, "Relinks").
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_blob, write_u64, write_usize};
 
 pub mod record;
@@ -317,7 +318,7 @@ fn read_code(input: &mut Cursor<'_>) -> Option<Vec<CodeRecord>> {
     let mut result = Vec::with_capacity(count);
     for _ in 0..count {
         let head = input.take(40)?;
-        let word = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().unwrap());
+        let word = |at: usize| Le::get_at::<u64>(head, at);
         let place = match word(8) {
             DEAD => Place::Dead,
             FIXED => Place::Fixed,

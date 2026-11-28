@@ -1,15 +1,16 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_section_plan::{DefaultMerges, Discovered};
 
 /// An ARM64 object with one `.drectve` section holding `directives`.
 fn directive_object(directives: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0u8; 20 + 40];
-    bytes[..2].copy_from_slice(&0xaa64u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0xaa64u16);
+    Le::put_at(&mut bytes, 2, 1u16);
     bytes[20..28].copy_from_slice(b".drectve");
-    bytes[36..40].copy_from_slice(&(directives.len() as u32).to_le_bytes());
-    bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-    bytes[56..60].copy_from_slice(&0x100a00u32.to_le_bytes());
+    Le::put_at(&mut bytes, 36, directives.len() as u32);
+    Le::put_at(&mut bytes, 40, 60u32);
+    Le::put_at::<u32>(&mut bytes, 56, 0x100a00u32);
     bytes.extend_from_slice(directives);
     bytes
 }

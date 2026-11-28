@@ -1,15 +1,16 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_gnu_directives::{exports, settings};
 
 fn object(data: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; 60];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&(60 + data.len() as u32).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 1u16);
+    Le::put_at(&mut bytes, 8, 60 + data.len() as u32);
     bytes[20..28].copy_from_slice(b".drectve");
-    bytes[36..40].copy_from_slice(&(data.len() as u32).to_le_bytes());
-    bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-    bytes[56..60].copy_from_slice(&0x00100a00u32.to_le_bytes());
+    Le::put_at(&mut bytes, 36, data.len() as u32);
+    Le::put_at(&mut bytes, 40, 60u32);
+    Le::put_at::<u32>(&mut bytes, 56, 0x00100a00u32);
     bytes.extend_from_slice(data);
     bytes.extend_from_slice(&4u32.to_le_bytes());
     bytes
@@ -119,19 +120,19 @@ fn mixed_producer_directives_preserve_order_and_independent_grammars() {
 fn sections(parts: &[&[u8]]) -> Vec<u8> {
     let base = 20 + 40 * parts.len();
     let mut bytes = vec![0; base];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&(parts.len() as u16).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, parts.len() as u16);
     for (i, data) in parts.iter().enumerate() {
         let header = 20 + 40 * i;
         let offset = bytes.len() as u32;
         bytes[header..header + 8].copy_from_slice(b".drectve");
-        bytes[header + 16..header + 20].copy_from_slice(&(data.len() as u32).to_le_bytes());
-        bytes[header + 20..header + 24].copy_from_slice(&offset.to_le_bytes());
-        bytes[header + 36..header + 40].copy_from_slice(&0x00100a00u32.to_le_bytes());
+        Le::put_at(&mut bytes, header + 16, data.len() as u32);
+        Le::put_at::<u32>(&mut bytes, header + 20, offset);
+        Le::put_at::<u32>(&mut bytes, header + 36, 0x00100a00u32);
         bytes.extend_from_slice(data);
     }
     let end = bytes.len() as u32;
-    bytes[8..12].copy_from_slice(&end.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, 8, end);
     bytes.extend_from_slice(&4u32.to_le_bytes());
     bytes
 }
@@ -158,8 +159,8 @@ fn overlapping_raw_sections_do_not_truncate_each_others_exports() {
     let mut bytes = sections(&[raw, b""]);
     let offset = raw.windows(8).rposition(|part| part == b"-export:").unwrap();
     let header = 60;
-    bytes[header + 16..header + 20].copy_from_slice(&((raw.len() - offset) as u32).to_le_bytes());
-    bytes[header + 20..header + 24].copy_from_slice(&((100 + offset) as u32).to_le_bytes());
+    Le::put_at(&mut bytes, header + 16, (raw.len() - offset) as u32);
+    Le::put_at(&mut bytes, header + 20, (100 + offset) as u32);
     let object = CoffObject::parse("overlap.obj", &bytes).unwrap();
     let requests = exports(&object).unwrap();
     assert_eq!(requests.len(), 2);

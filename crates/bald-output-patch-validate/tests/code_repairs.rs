@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_patch::{BuildIdDescriptor, FieldWrite, PatchFile, PatchMode, PatchPlan, PatchSec};
 use bald_input_patch_relocs::{PatchReloc, RelocTransplant};
 use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
@@ -123,7 +124,7 @@ fn moved_fields_read_original_landing_pads_including_adjacent_bytes() {
         let original = FieldWrite {
             target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x200,
-            value: u64::from(u32::from_le_bytes(raw[..4].try_into().unwrap())),
+            value: u64::from(Le::get_at::<u32>(&raw, 0)),
             width: 4,
         };
         let copied = transplant(&map, &[original], PatchReloc::Abs(8));
@@ -218,7 +219,7 @@ fn untrusted_repairs_cannot_overlap_or_leave_executable_sections() {
 fn instruction_repairs_cannot_overwrite_any_byte_of_a_loader_field() {
     let mut map = image(false);
     map.resize(0x300, 0);
-    let mut put = |at: usize, value: u64| map[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    let mut put = |at: usize, value: u64| Le::put_at::<u64>(&mut map, at, value);
     put(144, 0x400200); // code's virtual address
     put(192 + 4, 6); // SHT_DYNAMIC; the high flags bytes are set separately
     put(192 + 8, 2);
@@ -231,7 +232,7 @@ fn instruction_repairs_cannot_overwrite_any_byte_of_a_loader_field() {
     put(0x280, 22); // DT_TEXTREL
     put(0x2a0, 0x400200); // the loader's eight-byte field starts before the repair
     put(0x2a8, 8); // R_X86_64_RELATIVE
-    map[60..62].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut map, 60, 4u16);
     let mut plan = PatchPlan {
         lld: false,
         originals: Vec::new(),
@@ -303,7 +304,7 @@ fn fixed_windows_preserve_instruction_bytes_and_original_repairs_in_both_byte_or
         let original = FieldWrite {
             target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x200,
-            value: u64::from(u32::from_le_bytes(raw[..4].try_into().unwrap())),
+            value: u64::from(Le::get_at::<u32>(&raw, 0)),
             width: 4,
         };
         assert_eq!(transplant_to(&map, &[original], PatchReloc::Fixed(8), 0), raw);
@@ -326,7 +327,7 @@ fn branch_transplants_independently_reject_wrong_machine_relaxation_and_movement
             let old = opcode | 17;
             map[0x200..0x204].copy_from_slice(&old.to_le_bytes());
             let mut input = vec![0; 16];
-            input[..4].copy_from_slice(&opcode.to_le_bytes());
+            Le::put_at::<u32>(&mut input, 0, opcode);
             assert_eq!(
                 transplant_from(&map, &[], PatchReloc::Branch26(call), 0, input.clone()).unwrap(),
                 old.to_le_bytes()
@@ -335,10 +336,10 @@ fn branch_transplants_independently_reject_wrong_machine_relaxation_and_movement
             relaxed[0x200..0x204].copy_from_slice(&0xd503201fu32.to_le_bytes());
             assert!(transplant_from(&relaxed, &[], PatchReloc::Branch26(call), 0, input.clone()).is_err());
             let mut wrong = input.clone();
-            wrong[..4].copy_from_slice(&(opcode ^ 0x80000000).to_le_bytes());
+            Le::put_at::<u32>(&mut wrong, 0, opcode ^ 0x80000000);
             assert!(transplant_from(&map, &[], PatchReloc::Branch26(call), 0, wrong).is_err());
             let mut moved = vec![0; 16];
-            moved[8..12].copy_from_slice(&opcode.to_le_bytes());
+            Le::put_at::<u32>(&mut moved, 8, opcode);
             assert!(transplant_from(&map, &[], PatchReloc::Branch26(call), 8, moved).is_err());
             map[18..20].fill(0);
             assert!(transplant_from(&map, &[], PatchReloc::Branch26(call), 0, input).is_err());

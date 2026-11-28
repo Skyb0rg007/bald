@@ -1,6 +1,8 @@
 //! Exact source ownership for MinGW runtime pseudo-relocation tables.
 //! Only auto-import links construct this ledger; unchanged owners remain borrowed.
 #![forbid(unsafe_code)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::collections::BTreeMap;
 
 pub mod aliases;
@@ -184,12 +186,12 @@ impl<'a> View<'a> {
         let rows = self.bytes.get(previous..)?;
         let mut out = Vec::with_capacity(payload.checked_add(rows.len())?);
         out.extend_from_slice(self.bytes.get(..directory)?);
-        out[24..28].copy_from_slice(&u32::from(self.owned).to_le_bytes());
-        out[88..96].copy_from_slice(&provider_len.to_le_bytes());
-        out[28..32].copy_from_slice(&u32::try_from(aliases.len()).ok()?.to_le_bytes());
+        Le::put_at(&mut out, 24, u32::from(self.owned));
+        Le::put_at::<u64>(&mut out, 88, provider_len);
+        Le::put_at(&mut out, 28, u32::try_from(aliases.len()).ok()?);
         for row in out[HEADER..].as_chunks_mut::<DIRECTORY>().0 {
             let offset = number(row, 8)?.checked_sub(previous)?.checked_add(payload)?;
-            row[8..16].copy_from_slice(&(offset as u64).to_le_bytes());
+            Le::put_at(row, 8, offset as u64);
         }
         out.extend_from_slice(&encoded);
         out.extend_from_slice(providers);
@@ -308,14 +310,14 @@ fn record_metadata(
     out.extend_from_slice(providers);
     out[..8].copy_from_slice(MAGIC);
     for (at, value) in [(8, table.output), (12, table.rva), (16, table.used), (20, table.capacity)] {
-        out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut out, at, value);
     }
-    out[24..28].copy_from_slice(&u32::from(owned).to_le_bytes());
-    out[88..96].copy_from_slice(&provider_len.to_le_bytes());
-    out[28..32].copy_from_slice(&u32::try_from(aliases.len()).ok()?.to_le_bytes());
+    Le::put_at(&mut out, 24, u32::from(owned));
+    Le::put_at::<u64>(&mut out, 88, provider_len);
+    Le::put_at(&mut out, 28, u32::try_from(aliases.len()).ok()?);
     out[32..48].copy_from_slice(&bounds[0].to_le_bytes());
     out[48..64].copy_from_slice(&bounds[1].to_le_bytes());
-    out[64..72].copy_from_slice(&(nonempty.len() as u64).to_le_bytes());
+    Le::put_at(&mut out, 64, nonempty.len() as u64);
     for (index, (&owner, rows)) in nonempty.into_iter().enumerate() {
         if rows.iter().any(|site| !site.valid()) {
             return None;
@@ -326,10 +328,10 @@ fn record_metadata(
         }
         let hash = checksum(&out[start..]);
         let at = HEADER + index * DIRECTORY;
-        out[at..at + 4].copy_from_slice(&owner.to_le_bytes());
-        out[at + 4..at + 8].copy_from_slice(&(rows.len() as u32).to_le_bytes());
-        out[at + 8..at + 16].copy_from_slice(&(start as u64).to_le_bytes());
-        out[at + 16..at + 24].copy_from_slice(&((rows.len() * ROW) as u64).to_le_bytes());
+        Le::put_at::<u32>(&mut out, at, owner);
+        Le::put_at(&mut out, at + 4, rows.len() as u32);
+        Le::put_at(&mut out, at + 8, start as u64);
+        Le::put_at(&mut out, at + 16, (rows.len() * ROW) as u64);
         out[at + 24..at + 40].copy_from_slice(&hash);
     }
     let hash =

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_ADDR64,
     IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_REL21,
@@ -82,9 +83,9 @@ fn arm64_adr_relocations_check_their_signed_immediate() {
 #[test]
 fn base_relocation_encoding_checks_compact_fields() {
     let bytes = build_reloc(&[(0x1234, IMAGE_REL_BASED_DIR64)]).unwrap();
-    assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 0x1000);
-    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 12);
-    assert_eq!(u16::from_le_bytes(bytes[8..10].try_into().unwrap()), (IMAGE_REL_BASED_DIR64 << 12) | 0x234);
+    assert_eq!(Le::get_at::<u32>(&bytes, 0), 0x1000);
+    assert_eq!(Le::get_at::<u32>(&bytes, 4), 12);
+    assert_eq!(Le::get_at::<u16>(&bytes, 8), (IMAGE_REL_BASED_DIR64 << 12) | 0x234);
 
     assert!(build_reloc(&[(0x1_0000_0000, IMAGE_REL_BASED_DIR64)]).is_err());
     assert!(build_reloc(&[(0x1000, 0x10)]).is_err());

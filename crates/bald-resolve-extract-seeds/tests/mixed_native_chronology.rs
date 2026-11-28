@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
@@ -11,24 +12,24 @@ fn reference_image() -> Vec<u8> {
     let mut bytes = vec![0; 312];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 3)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     bytes[256..262].copy_from_slice(b"\0hook\0");
     for (section, kind, offset, size, link, info, entry) in
         [(1, 3u32, 256u64, 6u64, 0u32, 0u32, 0u64), (2, 2, 264, 48, 1, 1, 24)]
     {
         let at = 64 + section * 64;
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        bytes[at + 44..at + 48].copy_from_slice(&info.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&1u64.to_le_bytes());
-        bytes[at + 56..at + 64].copy_from_slice(&entry.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u32>(&mut bytes, at + 40, link);
+        Le::put_at::<u32>(&mut bytes, at + 44, info);
+        Le::put_at(&mut bytes, at + 48, 1u64);
+        Le::put_at::<u64>(&mut bytes, at + 56, entry);
     }
-    bytes[288..292].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 288, 1u32);
     bytes[292] = 0x10;
     bytes
 }

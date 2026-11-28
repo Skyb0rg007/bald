@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_commands::{CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands};
 use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, OutputMode, SegOut};
@@ -806,8 +807,8 @@ pub fn data_in_code(objects: &[MachoObject], placements: &MachoPlacements, secti
     (entries.iter())
         .flat_map(|&(offset, length, kind)| {
             let mut entry = [0u8; 8];
-            entry[..4].copy_from_slice(&offset.to_le_bytes());
-            entry[4..6].copy_from_slice(&length.to_le_bytes());
+            Le::put_at::<u32>(&mut entry, 0, offset);
+            Le::put_at::<u16>(&mut entry, 4, length);
             entry[6..].copy_from_slice(&kind.to_le_bytes());
             entry
         })

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_pdb_msf::msf::Reader;
@@ -14,7 +15,7 @@ fn growth_preserves_absent_empty_and_unchanged_streams_when_adding_gaps() {
         let directory = word(&file, map) * block;
         // Stream 1 becomes absent, stream 2 remains present but empty. Neither
         // has pages, so replacing this size field preserves directory bounds.
-        file[directory + 8..directory + 12].copy_from_slice(&u32::MAX.to_le_bytes());
+        Le::put_at::<u32>(&mut file, directory + 8, u32::MAX);
         let reader = Reader::new(&file).unwrap();
         let updates = BTreeMap::from([(0, vec![3; block * 3 + 17]), (5, vec![9; block + 1])]);
         let (patch, length) = reader.grow_streams(&updates, None).unwrap().unwrap();

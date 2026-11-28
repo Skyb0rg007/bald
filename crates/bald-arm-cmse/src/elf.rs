@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Sym;
 
 pub(crate) struct File<'a> {
@@ -190,15 +191,15 @@ fn write(flags: u32, sections: &[Section<'_>]) -> Vec<u8> {
     let count = sections.len() as u16 + 2;
     let header = &mut out[..52];
     header[..16].copy_from_slice(b"\x7fELF\x01\x01\x01\0\0\0\0\0\0\0\0\0");
-    header[16..18].copy_from_slice(&1u16.to_le_bytes()); // ET_REL
-    header[18..20].copy_from_slice(&40u16.to_le_bytes()); // EM_ARM
-    header[20..24].copy_from_slice(&1u32.to_le_bytes());
-    header[32..36].copy_from_slice(&shoff.to_le_bytes());
-    header[36..40].copy_from_slice(&flags.to_le_bytes());
-    header[40..42].copy_from_slice(&52u16.to_le_bytes());
-    header[46..48].copy_from_slice(&40u16.to_le_bytes());
-    header[48..50].copy_from_slice(&count.to_le_bytes());
-    header[50..52].copy_from_slice(&(count - 1).to_le_bytes());
+    Le::put_at(header, 16, 1u16); // ET_REL
+    Le::put_at(header, 18, 40u16); // EM_ARM
+    Le::put_at(header, 20, 1u32);
+    Le::put_at::<u32>(header, 32, shoff);
+    Le::put_at::<u32>(header, 36, flags);
+    Le::put_at(header, 40, 52u16);
+    Le::put_at(header, 46, 40u16);
+    Le::put_at::<u16>(header, 48, count);
+    Le::put_at::<u16>(header, 50, count - 1);
     out
 }
 

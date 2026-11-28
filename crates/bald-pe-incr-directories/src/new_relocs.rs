@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_tables::headers::{DIRECTORY_BASERELOC, Headers};
 use bald_pe_incr_tables::tables;
@@ -56,7 +57,7 @@ pub(crate) fn create(headers: &Headers, image: &mut Image<'_>, added: &[(u64, u1
     let mut section = [0; 40];
     section[..8].copy_from_slice(b".reloc\0\0");
     for (offset, value) in [(8, size), (12, rva), (16, raw_size), (20, file_offset), (36, 0x4200_0040u32)] {
-        section[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut section, offset, value);
     }
     let old_len = image.len();
     image.resize(start.checked_add(raw_size as usize).ok_or("relocation file size overflows")?);

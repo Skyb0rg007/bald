@@ -1,8 +1,9 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_dll_import::import_library;
 use std::{hint::black_box, time::Instant};
 
 fn put(data: &mut [u8], at: usize, value: u32) {
-    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(data, at, value);
 }
 
 fn dll(count: usize, length: usize, machine: u16, shape: &str) -> Vec<u8> {
@@ -37,7 +38,7 @@ fn dll(count: usize, length: usize, machine: u16, shape: &str) -> Vec<u8> {
         let at = 0x3000 + data.len() as u32;
         put(&mut data, 40 + count * 4 + i * 4, at);
         let ordinal = 40 + count * 8 + i * 2;
-        data[ordinal..ordinal + 2].copy_from_slice(&(i as u16).to_le_bytes());
+        Le::put_at(&mut data, ordinal, i as u16);
         let name = format!("function_{i:08x}");
         if shape == "utf8" {
             data.extend("λ".as_bytes().iter().copied().cycle().take(length / 2 * 2));

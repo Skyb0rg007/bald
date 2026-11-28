@@ -1,9 +1,11 @@
 //! A precompiled resource tree must be a tree: a directory two entries reach
 //! would multiply the walk (and the resources) for each level that shares it.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 
 fn put32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(bytes, at, value);
 }
 
 /// One `.rsrc` section: a root whose types `types` all lead to one name
@@ -14,7 +16,7 @@ fn object(types: u32) -> Vec<u8> {
     let entry = languages + 24;
     let size = entry + 16;
     let mut tree = vec![0u8; size];
-    tree[14..16].copy_from_slice(&(types as u16).to_le_bytes());
+    Le::put_at(&mut tree, 14, types as u16);
     for i in 0..types as usize {
         put32(&mut tree, 16 + i * 8, i as u32 + 1);
         put32(&mut tree, 20 + i * 8, 0x8000_0000 | names as u32);
@@ -28,7 +30,7 @@ fn object(types: u32) -> Vec<u8> {
     let relocations = raw + size;
     let symbols = relocations + 10;
     let mut bytes = vec![0u8; symbols + 18 + 4];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
     bytes[2] = 1;
     put32(&mut bytes, 8, symbols as u32);
     put32(&mut bytes, 12, 1);

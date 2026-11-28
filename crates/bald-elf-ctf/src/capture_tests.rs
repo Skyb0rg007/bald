@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_ctf_types::{Binding, Container, Dictionary, Entry, Kind, Limits, Member, Type, TypeId};
 use bald_elf_replace_elf::Section;
 use bald_input_storage::LinkStorage;
@@ -34,14 +35,14 @@ fn object(dynamic: bool) -> Vec<u8> {
     let dynamic_at = names_at + names.len();
     let mut data = vec![0; dynamic_at + if dynamic { 4096 } else { 0 }];
     data[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
-    data[16..18].copy_from_slice(&1u16.to_le_bytes());
-    data[18..20].copy_from_slice(&62u16.to_le_bytes());
-    data[20..24].copy_from_slice(&1u32.to_le_bytes());
-    data[40..48].copy_from_slice(&64u64.to_le_bytes());
-    data[52..54].copy_from_slice(&64u16.to_le_bytes());
-    data[58..60].copy_from_slice(&64u16.to_le_bytes());
-    data[60..62].copy_from_slice(&(count as u16).to_le_bytes());
-    data[62..64].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut data, 16, 1u16);
+    Le::put_at(&mut data, 18, 62u16);
+    Le::put_at(&mut data, 20, 1u32);
+    Le::put_at(&mut data, 40, 64u64);
+    Le::put_at(&mut data, 52, 64u16);
+    Le::put_at(&mut data, 58, 64u16);
+    Le::put_at(&mut data, 60, count as u16);
+    Le::put_at(&mut data, 62, 4u16);
     let mut sections = vec![
         Section::default(),
         Section { name: 1, kind: 1, offset: ctf_at as u64, size: ctf.len() as u64, ..Section::default() },

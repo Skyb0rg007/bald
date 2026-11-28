@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_elf_types::Arch;
@@ -16,22 +17,22 @@ fn object(cie: &[u8]) -> Vec<u8> {
     let names = b"\0.eh_frame\0.shstrtab\0";
     let mut bytes = vec![0; 256];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&3u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&2u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at(&mut bytes, 18, 62u16);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 52, 64u16);
+    Le::put_at(&mut bytes, 58, 64u16);
+    Le::put_at(&mut bytes, 60, 3u16);
+    Le::put_at(&mut bytes, 62, 2u16);
     for (index, name, kind, offset, size) in [(1, 1u32, 1u32, 256, cie.len()), (2, 11, 3, 256 + cie.len(), names.len())]
     {
         let at = 64 + index * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&1u64.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at(&mut bytes, at + 24, offset as u64);
+        Le::put_at(&mut bytes, at + 32, size as u64);
+        Le::put_at(&mut bytes, at + 48, 1u64);
     }
     bytes.extend_from_slice(cie);
     bytes.extend_from_slice(names);
@@ -74,8 +75,8 @@ fn compact_near_reuses_the_actual_standard_cie_and_baseline_program() {
     let mut rows = Vec::new();
     bald_plt_unwind::write(&mut image, &eh, &output, &sections, &mut rows).unwrap();
     assert_eq!(rows, [(0x1000, 0x2030)]);
-    assert_eq!(u32::from_le_bytes(image[52..56].try_into().unwrap()), 52);
-    assert_eq!(i32::from_le_bytes(image[56..60].try_into().unwrap()) as i64, -0x1038);
+    assert_eq!(Le::get_at::<u32>(&image, 52), 52);
+    assert_eq!(Le::get_at::<i32>(&image, 56) as i64, -0x1038);
 }
 
 #[test]
@@ -101,8 +102,8 @@ fn far_or_large_ranges_promote_once_without_reusing_a_narrow_cie() {
         let mut rows = Vec::new();
         bald_plt_unwind::write(&mut image, &wide, &output, &sections, &mut rows).unwrap();
         let at = (plan.offset as usize) + plan.pc_offset();
-        assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), pc.wrapping_sub(eh_addr + at as u64));
-        assert_eq!(u64::from_le_bytes(image[at + 8..at + 16].try_into().unwrap()), span);
+        assert_eq!(Le::get_at::<u64>(&image, at), pc.wrapping_sub(eh_addr + at as u64));
+        assert_eq!(Le::get_at::<u64>(&image, at + 8), span);
     }
 }
 

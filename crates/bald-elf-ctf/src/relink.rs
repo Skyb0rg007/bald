@@ -416,6 +416,7 @@ pub fn replace(
 #[cfg(test)]
 mod tests {
     use super::{decode_sources, raw_metadata};
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_replace_elf::Section;
 
     #[cfg(unix)]
@@ -461,7 +462,7 @@ mod tests {
             assert!(decode_sources(&bytes[..len]).is_err());
         }
         for invalid in [key.len() + 1, 5] {
-            bytes[4..8].copy_from_slice(&(invalid as u32).to_le_bytes());
+            Le::put_at(&mut bytes, 4, invalid as u32);
             assert!(decode_sources(&bytes).is_err());
         }
     }
@@ -469,14 +470,14 @@ mod tests {
     fn object() -> Vec<u8> {
         let mut data = vec![0; 512];
         data[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
-        data[16..18].copy_from_slice(&1u16.to_le_bytes());
-        data[18..20].copy_from_slice(&62u16.to_le_bytes());
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[40..48].copy_from_slice(&64u64.to_le_bytes());
-        data[52..54].copy_from_slice(&64u16.to_le_bytes());
-        data[58..60].copy_from_slice(&64u16.to_le_bytes());
-        data[60..62].copy_from_slice(&5u16.to_le_bytes());
-        data[62..64].copy_from_slice(&4u16.to_le_bytes());
+        Le::put_at(&mut data, 16, 1u16);
+        Le::put_at(&mut data, 18, 62u16);
+        Le::put_at(&mut data, 20, 1u32);
+        Le::put_at(&mut data, 40, 64u64);
+        Le::put_at(&mut data, 52, 64u16);
+        Le::put_at(&mut data, 58, 64u16);
+        Le::put_at(&mut data, 60, 5u16);
+        Le::put_at(&mut data, 62, 4u16);
         let names = b"\0.ctf\0.symtab\0.strtab\0.shstrtab\0";
         let sections = [
             Section::default(),
@@ -500,13 +501,13 @@ mod tests {
         let raw = raw_metadata("x.o", &bytes).unwrap();
         assert_eq!(raw.ctf, Some(b"ctf!".as_slice()));
         assert_eq!(raw.elf_strings, b"\0gx\0");
-        bytes[136..144].copy_from_slice(&bald_elf_types::SHF_COMPRESSED.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, 136, bald_elf_types::SHF_COMPRESSED);
         assert!(raw_metadata("x.o", &bytes).is_none());
         bytes[136..144].fill(0);
-        bytes[232..236].copy_from_slice(&99u32.to_le_bytes());
+        Le::put_at(&mut bytes, 232, 99u32);
         assert!(raw_metadata("x.o", &bytes).is_none());
-        bytes[232..236].copy_from_slice(&3u32.to_le_bytes());
-        bytes[280..288].copy_from_slice(&u64::MAX.to_le_bytes());
+        Le::put_at(&mut bytes, 232, 3u32);
+        Le::put_at::<u64>(&mut bytes, 280, u64::MAX);
         assert!(raw_metadata("x.o", &bytes).is_none());
     }
 }

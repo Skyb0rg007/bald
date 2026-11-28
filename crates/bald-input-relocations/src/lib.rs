@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod decoded;
 mod implicit;
 pub mod lazy;
@@ -185,14 +186,8 @@ fn parse_impl<'link, const LLD: bool>(
             }
             if shdr.sh_type == SHT_REL {
                 if storage.lld_input_validation() && target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE {
-                    let rows = decoded::implicit(
-                        storage,
-                        data,
-                        shdr,
-                        target_header,
-                        nsyms,
-                        u16::from_le_bytes(data[18..20].try_into().unwrap()),
-                    )?;
+                    let rows =
+                        decoded::implicit(storage, data, shdr, target_header, nsyms, Le::get_at::<u16>(data, 18))?;
                     if graph_source {
                         alloc_rela_count += rows.len();
                     }

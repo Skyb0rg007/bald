@@ -20,6 +20,7 @@ bald-pe-incr-refs.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [[bench]]

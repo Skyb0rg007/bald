@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_names::names;
 use bald_pe_write_types::{InputSectionId, InputSectionRef};
 
@@ -344,7 +345,7 @@ fn merge_comdat(
                         && symbol.sym_type == 0)
                         .then(|| object.first_aux_record(i))
                         .flatten()
-                        .map(|aux| u32::from_le_bytes(aux[..4].try_into().unwrap()))
+                        .map(|aux| Le::get_at::<u32>(aux, 0))
                 })
             };
             if old.size_of_raw_data != new.size_of_raw_data
@@ -663,19 +664,19 @@ mod comdat_key_tests {
         let string_bytes = if leader.len() > 8 { leader.len() + 1 } else { 0 };
         let mut bytes = vec![0; strings + 4 + string_bytes];
         bytes[100..table].copy_from_slice(body);
-        bytes[36..40].copy_from_slice(&(body.len() as u32).to_le_bytes());
-        bytes[40..44].copy_from_slice(&100u32.to_le_bytes());
-        bytes[..2].copy_from_slice(&IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-        bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
-        bytes[8..12].copy_from_slice(&(table as u32).to_le_bytes());
-        bytes[12..16].copy_from_slice(&5u32.to_le_bytes());
+        Le::put_at(&mut bytes, 36, body.len() as u32);
+        Le::put_at(&mut bytes, 40, 100u32);
+        Le::put_at::<u16>(&mut bytes, 0, IMAGE_FILE_MACHINE_AMD64);
+        Le::put_at(&mut bytes, 2, 2u16);
+        Le::put_at(&mut bytes, 8, table as u32);
+        Le::put_at(&mut bytes, 12, 5u32);
         for (section, name) in [b".text$a".as_slice(), b".pdata$x"].iter().enumerate() {
             let header = 20 + section * 40;
             bytes[header..header + name.len()].copy_from_slice(name);
-            bytes[header + 36..header + 40].copy_from_slice(&IMAGE_SCN_LNK_COMDAT.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, header + 36, IMAGE_SCN_LNK_COMDAT);
             let record = table + (1 + section * 2) * 18;
             bytes[record..record + name.len()].copy_from_slice(name);
-            bytes[record + 12..record + 14].copy_from_slice(&((section + 1) as u16).to_le_bytes());
+            Le::put_at(&mut bytes, record + 12, (section + 1) as u16);
             bytes[record + 16] = IMAGE_SYM_CLASS_STATIC;
             bytes[record + 17] = 1;
             bytes[record + 18 + 14] = if section == 0 { selection } else { IMAGE_COMDAT_SELECT_ANY };
@@ -683,12 +684,12 @@ mod comdat_key_tests {
         if leader.len() <= 8 {
             bytes[table..table + leader.len()].copy_from_slice(leader);
         } else {
-            bytes[table + 4..table + 8].copy_from_slice(&4u32.to_le_bytes());
+            Le::put_at(&mut bytes, table + 4, 4u32);
             bytes[strings + 4..strings + 4 + leader.len()].copy_from_slice(leader);
         }
-        bytes[table + 12..table + 14].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut bytes, table + 12, 1u16);
         bytes[table + 16] = IMAGE_SYM_CLASS_EXTERNAL;
-        bytes[strings..strings + 4].copy_from_slice(&((4 + string_bytes) as u32).to_le_bytes());
+        Le::put_at(&mut bytes, strings, (4 + string_bytes) as u32);
         bytes
     }
 
@@ -709,7 +710,7 @@ mod comdat_key_tests {
     fn ordinary_coff_associative_parent_ignores_aux_padding() {
         let mut bytes = object_bytes(b"first", IMAGE_COMDAT_SELECT_ANY, &[]);
         let aux = 20 + 2 * 40 + 4 * 18;
-        bytes[aux + 12..aux + 14].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut bytes, aux + 12, 1u16);
         bytes[aux + 14] = IMAGE_COMDAT_SELECT_ASSOCIATIVE;
         bytes[aux + 16..aux + 18].copy_from_slice(&[0xff, 0xff]);
         let object = CoffObject::parse("object".to_string(), &bytes).unwrap();

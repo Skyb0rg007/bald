@@ -1,17 +1,18 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_section_discovery::{DiscoveryOptions, discover};
 
 #[test]
 fn gnu_mixed_data_is_one_initialized_output() {
     let mut bytes = vec![0u8; 100 + 8];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 2u16);
     for (i, (size, pointer, chars)) in [(64u32, 0u32, 0xc0300080u32), (8, 100, 0xc0300040)].into_iter().enumerate() {
         let at = 20 + i * 40;
         bytes[at..at + 5].copy_from_slice(b".data");
-        bytes[at + 16..at + 20].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 20..at + 24].copy_from_slice(&pointer.to_le_bytes());
-        bytes[at + 36..at + 40].copy_from_slice(&chars.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at + 16, size);
+        Le::put_at::<u32>(&mut bytes, at + 20, pointer);
+        Le::put_at::<u32>(&mut bytes, at + 36, chars);
     }
     let objects = [CoffObject::parse("mixed-data", &bytes).unwrap()];
     let result = discover(

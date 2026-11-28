@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_ids::{ObjectId, OutputSectionId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
@@ -474,9 +475,9 @@ pub fn rebuild(
     let all: Vec<&Nlist64> = locals.iter().chain(&defined).chain(&undefined).collect();
     let mut table = vec![0u8; all.len() * 16];
     (table.as_chunks_mut::<16>().0.par_iter_mut()).zip(&all).for_each(|(entry, symbol)| {
-        entry[..4].copy_from_slice(&symbol.n_strx.to_le_bytes());
+        Le::put_at::<u32>(entry, 0, symbol.n_strx);
         (entry[4], entry[5]) = (symbol.n_type, symbol.n_sect);
-        entry[6..8].copy_from_slice(&symbol.n_desc.to_le_bytes());
+        Le::put_at::<u16>(entry, 6, symbol.n_desc);
         entry[8..].copy_from_slice(&symbol.n_value.to_le_bytes());
     });
     // Flat weak bindings use ordinal -2, so their retained coalescing policy
@@ -601,8 +602,8 @@ pub fn rebuild(
         data_in_code.extend(added);
         data_in_code.as_chunks_mut::<8>().0.sort_unstable_by_key(|entry| {
             (
-                u32::from_le_bytes(entry[..4].try_into().unwrap()),
-                u16::from_le_bytes(entry[4..6].try_into().unwrap()),
+                Le::get_at::<u32>(entry, 0),
+                Le::get_at::<u16>(entry, 4),
                 u16::from_le_bytes(entry[6..].try_into().unwrap()),
             )
         });

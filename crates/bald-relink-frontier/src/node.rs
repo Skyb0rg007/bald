@@ -1,4 +1,5 @@
 use crate::{Id, empty};
+use bald_binary_read::endian::{ByteOrder, Le};
 pub(super) struct Page<'a> {
     rows: &'a [[u8; 24]],
     data: &'a [u8],
@@ -37,7 +38,7 @@ impl<'a> Node<'a> {
     pub(super) fn new(bytes: &'a [u8]) -> Option<Self> {
         match *bytes.first()? {
             1 => {
-                let count = u32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?) as usize;
+                let count = Le::read::<u32>(bytes, 1)? as usize;
                 if count == 0 {
                     return None;
                 }

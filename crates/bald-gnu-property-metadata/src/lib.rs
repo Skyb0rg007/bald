@@ -100,6 +100,7 @@ impl std::error::Error for ReadError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     fn note(elf32: bool, big: bool, stack: u64, no_copy: bool) -> Vec<u8> {
         let word = |v: u32| {
@@ -166,7 +167,7 @@ mod tests {
     #[test]
     fn rejects_malformed_sizes_and_truncated_notes() {
         let mut data = note(false, false, 8, true);
-        data[20..24].copy_from_slice(&4u32.to_le_bytes());
+        Le::put_at(&mut data, 20, 4u32);
         assert!(read(&data, false, false, 8, false, |_| false, false).is_err());
         let data = note(false, false, 8, true);
         assert!(read(&data[..data.len() - 1], false, false, 8, false, |_| false, false).is_err());

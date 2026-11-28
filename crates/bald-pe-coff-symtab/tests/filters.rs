@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_coff_symtab::{Inputs, append};
 use bald_pe_names::names::NameMap;
@@ -8,34 +9,34 @@ use rustc_hash::FxHashMap;
 // Real parsed records exercise named input symbols as well as synthetic ones.
 fn object_bytes(names: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = vec![0; 60];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&60u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&(names.len() as u32).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 1u16);
+    Le::put_at(&mut bytes, 8, 60u32);
+    Le::put_at(&mut bytes, 12, names.len() as u32);
     bytes[20..25].copy_from_slice(b".text");
-    bytes[56..60].copy_from_slice(&0x60000020u32.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, 56, 0x60000020u32);
     let mut strings = vec![0; 4];
     for (i, name) in names.iter().enumerate() {
         let mut record = [0; 18];
-        record[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        Le::put_at(&mut record, 4, strings.len() as u32);
         strings.extend_from_slice(name);
         strings.push(0);
         let section = if i % 3 == 0 { 0i16 } else { 1 };
-        record[12..14].copy_from_slice(&section.to_le_bytes());
-        record[14..16].copy_from_slice(&0x20u16.to_le_bytes());
+        Le::put_at(&mut record, 12, section);
+        Le::put_at::<u16>(&mut record, 14, 0x20u16);
         record[16] = [2, 3, 105, 2][i % 4];
         bytes.extend_from_slice(&record);
     }
     let size = strings.len() as u32;
-    strings[..4].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut strings, 0, size);
     bytes.extend_from_slice(&strings);
     bytes
 }
 
 fn records(bytes: &[u8]) -> Vec<(Vec<u8>, u32, i16, u16, u8)> {
-    let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
-    let at = u32::from_le_bytes(bytes[pe + 12..pe + 16].try_into().unwrap()) as usize;
-    let count = u32::from_le_bytes(bytes[pe + 16..pe + 20].try_into().unwrap()) as usize;
+    let pe = Le::get_at::<u32>(bytes, 60) as usize;
+    let at = Le::get_at::<u32>(bytes, pe + 12) as usize;
+    let count = Le::get_at::<u32>(bytes, pe + 16) as usize;
     let strings = at + count * 18;
     bytes[at..strings]
         .as_chunks::<18>()
@@ -44,7 +45,7 @@ fn records(bytes: &[u8]) -> Vec<(Vec<u8>, u32, i16, u16, u8)> {
         .take(20)
         .map(|record| {
             let name = if record[..4] == [0; 4] {
-                let offset = strings + u32::from_le_bytes(record[4..8].try_into().unwrap()) as usize;
+                let offset = strings + Le::get_at::<u32>(record, 4) as usize;
                 let tail = &bytes[offset..];
                 tail[..tail.iter().position(|b| *b == 0).unwrap()].to_vec()
             } else {
@@ -52,9 +53,9 @@ fn records(bytes: &[u8]) -> Vec<(Vec<u8>, u32, i16, u16, u8)> {
             };
             (
                 name,
-                u32::from_le_bytes(record[8..12].try_into().unwrap()),
-                i16::from_le_bytes(record[12..14].try_into().unwrap()),
-                u16::from_le_bytes(record[14..16].try_into().unwrap()),
+                Le::get_at::<u32>(record, 8),
+                Le::get_at::<i16>(record, 12),
+                Le::get_at::<u16>(record, 14),
                 record[16],
             )
         })
@@ -65,7 +66,7 @@ fn records(bytes: &[u8]) -> Vec<(Vec<u8>, u32, i16, u16, u8)> {
 /// section headers start at 0x98.
 fn base() -> Vec<u8> {
     let mut image = vec![0xab; 0x204];
-    image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+    Le::put_at::<u32>(&mut image, 60, 0x80u32);
     image[0x94..0x96].copy_from_slice(&0u16.to_le_bytes());
     image
 }

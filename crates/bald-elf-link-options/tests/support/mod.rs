@@ -1,4 +1,5 @@
 use bald_args_elf::{ElfArgs, LinkArgs};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_elf_link_options::{LinkOptionsInputs, build};
 use bald_layout_options::Options;
@@ -17,11 +18,11 @@ pub fn dso_link<T>(
     // Only normalized DSO target metadata participates in this selection.
     let mut header = Header([0; 64]);
     header.0[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    header.0[16..18].copy_from_slice(&bald_elf_types::ET_DYN.to_le_bytes());
-    header.0[18..20].copy_from_slice(&machine.to_le_bytes());
-    header.0[20..24].copy_from_slice(&1u32.to_le_bytes());
-    header.0[48..52].copy_from_slice(&flags.to_le_bytes());
-    header.0[52..54].copy_from_slice(&64u16.to_le_bytes());
+    Le::put_at::<u16>(&mut header.0, 16, bald_elf_types::ET_DYN);
+    Le::put_at::<u16>(&mut header.0, 18, machine);
+    Le::put_at(&mut header.0, 20, 1u32);
+    Le::put_at::<u32>(&mut header.0, 48, flags);
+    Le::put_at(&mut header.0, 52, 64u16);
     let storage = Default::default();
     let mut library = SharedObject::parse(&storage, name.into(), name, &header.0, false).unwrap();
     library.big_endian = big_endian;

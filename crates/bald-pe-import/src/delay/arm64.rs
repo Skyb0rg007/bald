@@ -1,6 +1,8 @@
 //! Windows ARM64 resolver: preserve x0-x8, q0-q7 and the caller's LR.
+
 use anyhow::{Result, ensure};
 use bald_aarch64_encoding::{patch_adr, patch_field};
+use bald_binary_read::endian::{ByteOrder, Le};
 
 pub(super) fn resolver() -> (Vec<u8>, usize, usize) {
     let words: [u32; 29] = [
@@ -17,8 +19,8 @@ pub(super) fn address(bytes: &mut [u8], at: usize, rva: u64, target: u64, regist
     ensure!((-(1 << 20)..1 << 20).contains(&page), "ARM64 delay import target exceeds ADRP range");
     let adrp = patch_adr(0x90000000 | register, page);
     let add = patch_field(0x91000000 | register << 5 | register, 10, 12, target as u32);
-    bytes[at..at + 4].copy_from_slice(&adrp.to_le_bytes());
-    bytes[at + 4..at + 8].copy_from_slice(&add.to_le_bytes());
+    Le::put_at::<u32>(bytes, at, adrp);
+    Le::put_at::<u32>(bytes, at + 4, add);
     Ok(())
 }
 
@@ -27,7 +29,7 @@ pub(super) fn thunk(bytes: &mut [u8], at: usize, rva: u64, slot: u64, resolver: 
     let delta = resolver as i64 - (rva + at as u64 + 8) as i64;
     ensure!(delta % 4 == 0 && (-(1 << 27)..1 << 27).contains(&delta), "ARM64 delay resolver exceeds branch range");
     let branch = patch_field(0x14000000, 0, 26, (delta >> 2) as u32);
-    bytes[at + 8..at + 12].copy_from_slice(&branch.to_le_bytes());
+    Le::put_at::<u32>(bytes, at + 8, branch);
     Ok(())
 }
 

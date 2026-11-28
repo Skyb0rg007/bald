@@ -9,6 +9,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+bald-binary-read.workspace = true
 rustc-hash.workspace = true
 bald-pe-section-plan.workspace = true
 bald-pe-write-plan.workspace = true

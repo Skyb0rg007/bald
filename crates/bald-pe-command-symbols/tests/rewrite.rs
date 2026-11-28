@@ -1,8 +1,9 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_command_symbols::{Renames, absolute_object, redirect, rewrite, wrap_renames};
 
 fn put32(bytes: &mut [u8], at: usize, value: usize) {
-    bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    Le::put_at(bytes, at, value as u32);
 }
 
 fn weak_reference(big: bool, search: usize) -> (Vec<u8>, usize, usize) {
@@ -14,7 +15,7 @@ fn weak_reference(big: bool, search: usize) -> (Vec<u8>, usize, usize) {
         put32(&mut bytes, 48, header);
         put32(&mut bytes, 52, 3);
     } else {
-        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
         put32(&mut bytes, 8, header);
         put32(&mut bytes, 12, 3);
     }
@@ -111,8 +112,8 @@ fn bigobj() -> Vec<u8> {
     for (at, value) in [(72, 4), (76, 96), (80, 100), (92, 0x60000020)] {
         put32(&mut bytes, at, value);
     }
-    bytes[88..90].copy_from_slice(&1u16.to_le_bytes());
-    bytes[108..110].copy_from_slice(&3u16.to_le_bytes());
+    Le::put_at(&mut bytes, 88, 1u16);
+    Le::put_at(&mut bytes, 108, 3u16);
     for at in [110, 130] {
         bytes[at] = b'f';
         bytes[at + 18] = 2;
@@ -148,7 +149,7 @@ fn wrap_keeps_raw_data_after_the_string_table_at_its_original_offset() {
     // Insert the section header before the existing tables.
     bytes.splice(20..20, [0; 40]);
     put32(&mut bytes, 8, 60);
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 2, 1u16);
     let raw = bytes.len();
     bytes.extend_from_slice(b"retained");
     bytes[20..25].copy_from_slice(b".data");
@@ -248,16 +249,16 @@ fn ranked_fixture(count: usize, width: usize, big: bool, trailing: bool, skipped
     out[raw..raw + 4].copy_from_slice(b"data");
     for i in 0..relocations {
         put32(&mut out, relocs + i * 10 + 4, i * 37 % names.len());
-        out[relocs + i * 10 + 8..relocs + i * 10 + 10].copy_from_slice(&4u16.to_le_bytes());
+        Le::put_at(&mut out, relocs + i * 10 + 8, 4u16);
     }
     if big {
         out[..56].copy_from_slice(&bigobj()[..56]);
-        out[6..8].copy_from_slice(&0x8664u16.to_le_bytes());
+        Le::put_at::<u16>(&mut out, 6, 0x8664u16);
         put32(&mut out, 48, table);
         put32(&mut out, 52, names.len());
     } else {
         out[..20].copy_from_slice(&absolute[..20]);
-        out[2..4].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut out, 2, 1u16);
         put32(&mut out, 8, table);
     }
     let name: &[u8] = if skipped == 1 {
@@ -271,7 +272,7 @@ fn ranked_fixture(count: usize, width: usize, big: bool, trailing: bool, skipped
     put32(&mut out, header + 16, 4);
     put32(&mut out, header + 20, raw);
     put32(&mut out, header + 24, relocs);
-    out[header + 32..header + 34].copy_from_slice(&(relocations as u16).to_le_bytes());
+    Le::put_at(&mut out, header + 32, relocations as u16);
     put32(&mut out, header + 36, 0x60000020 | if skipped == 2 { 0x02000000 } else { 0 });
     (out, names)
 }

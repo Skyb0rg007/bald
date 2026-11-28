@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod coverage;
 #[cfg(test)]
 mod tests;
@@ -110,7 +111,7 @@ pub fn prepare(
     {
         return None;
     }
-    let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
+    let index = |row: &[u8]| Le::read::<u32>(row, 12);
     let old_address = binding(member, index(old)?)?;
     let address = binding(member, index(new)?)?;
     let old_targets = if allocated { target(&headers.1, old_address, tree)? } else { Targets::from_slice(&[])? };
@@ -122,7 +123,7 @@ pub fn prepare(
         None if !old_targets.is_empty() => return None,
         _ => {}
     }
-    let addend = |row: &[u8]| Some(i64::from_le_bytes(row.get(16..24)?.try_into().ok()?));
+    let addend = |row: &[u8]| Le::read::<i64>(row, 16);
     let delta = i128::from(address)
         .checked_sub(i128::from(old_address))?
         .checked_add(i128::from(addend(new)?))?
@@ -259,7 +260,7 @@ pub fn prepare(
 }
 
 pub fn threaded(reference: &Reference, row: &[u8], tree: &Tree<'_>) -> Option<()> {
-    if reference.targets.len() != 1 || i64::from_le_bytes(row.get(16..24)?.try_into().ok()?) != -4 {
+    if reference.targets.len() != 1 || Le::read::<i64>(row, 16)? != -4 {
         return None;
     }
     let offset = *reference.targets.iter().next()?;

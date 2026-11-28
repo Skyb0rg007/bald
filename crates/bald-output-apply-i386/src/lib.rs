@@ -102,7 +102,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             if !check_range(v, 16, false, lld) {
                 return Err(err("out of range for R_386_16"));
             }
-            dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            Le::put_at(dst, off, v as u16);
         }
         // Wrapped within GNU ld's bitfield range, which lld also takes
         // (Y6-5), but refused outside it, as both do.
@@ -111,7 +111,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             if !(-0x1_0000..0x1_0000).contains(&v) {
                 return Err(err("out of range for R_386_PC16"));
             }
-            dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
+            Le::put_at(dst, off, v as i16);
         }
         R_386_8 => {
             let v = wrap32(s + a);

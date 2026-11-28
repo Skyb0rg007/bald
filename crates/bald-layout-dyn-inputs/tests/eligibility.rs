@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_folded_sections::FoldedSections;
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
@@ -7,13 +8,13 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, Placement};
 
 fn u16_at(bytes: &mut [u8], offset: usize, value: u16) {
-    bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u16>(bytes, offset, value);
 }
 fn u32_at(bytes: &mut [u8], offset: usize, value: u32) {
-    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(bytes, offset, value);
 }
 fn u64_at(bytes: &mut [u8], offset: usize, value: u64) {
-    bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u64>(bytes, offset, value);
 }
 
 const SHOFF: usize = 64;

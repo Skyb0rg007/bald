@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_incr_endbr_codec::{Head, Member, Targets, decode, encode};
 
 #[test]
@@ -118,7 +119,7 @@ fn compact_and_wide_coordinates_preserve_every_bit() {
             },
         ],
     }]);
-    bad[33..41].copy_from_slice(&u64::MAX.to_le_bytes());
+    Le::put_at::<u64>(&mut bad, 33, u64::MAX);
     assert!(decode(&bad).is_none());
     bad[32] = 4;
     assert!(decode(&bad).is_none());

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::collections::BTreeMap;
 const ROW: usize = 24;
 #[derive(Clone, Copy)]
@@ -65,13 +66,13 @@ fn encode_names<'a>(names: impl Iterator<Item = (u128, &'a [u8])>) -> Option<Vec
     }
     let mut out = Vec::with_capacity(total);
     out.resize(4usize.checked_add(sorted.len().checked_mul(ROW)?)?, 0);
-    out[..4].copy_from_slice(&u32::try_from(sorted.len()).ok()?.to_le_bytes());
+    Le::put_at(&mut out, 0, u32::try_from(sorted.len()).ok()?);
     for (i, (key, name)) in sorted.into_iter().enumerate() {
         let at = 4 + i * ROW;
         out[at..at + 16].copy_from_slice(&key.to_le_bytes());
         let start = u32::try_from(out.len()).ok()?;
-        out[at + 16..at + 20].copy_from_slice(&start.to_le_bytes());
-        out[at + 20..at + 24].copy_from_slice(&u32::try_from(name.len()).ok()?.to_le_bytes());
+        Le::put_at::<u32>(&mut out, at + 16, start);
+        Le::put_at(&mut out, at + 20, u32::try_from(name.len()).ok()?);
         out.extend_from_slice(name);
     }
     Names::parse(&out)?;

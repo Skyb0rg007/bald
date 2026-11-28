@@ -1,6 +1,7 @@
 use super::{PAGE, decode};
 #[cfg(unix)]
 use super::{Reuse, current};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_types::{CPU_TYPE_ARM64, LC_CODE_SIGNATURE, MH_EXECUTE, MH_MAGIC_64};
 use std::io::Write;
 
@@ -18,11 +19,11 @@ fn predecessor() -> (tempfile::NamedTempFile, Vec<u8>) {
         (36, 16),
         (40, limit as u32),
     ] {
-        image[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut image, at, value);
     }
     let count = limit.div_ceil(PAGE);
     let size = bald_macho_sign::signature_size("reuse-test", count).unwrap();
-    image[44..48].copy_from_slice(&(size as u32).to_le_bytes());
+    Le::put_at(&mut image, 44, size as u32);
     let hashes = bald_macho_sign::page_hashes(&image);
     let signature =
         bald_macho_sign::build_with_hashes("reuse-test", image.len(), limit as u64, 0, PAGE as u64, true, &hashes)

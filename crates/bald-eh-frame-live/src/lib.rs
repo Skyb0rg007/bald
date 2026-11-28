@@ -136,6 +136,7 @@ pub fn all_records_dead(bytes: &[u8], dead: &[Range<u64>]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{all_records_dead, ranges};
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_abi::Rela;
     use bald_reloc_records::Relocations;
 
@@ -161,7 +162,7 @@ mod tests {
         assert_eq!(ranges(&bytes, false, &view, |sym, _| sym == 1), vec![0..8, 8..24]);
         assert!(ranges(&bytes, false, &view, |_, _| false).is_empty());
         let mut malformed = bytes.clone();
-        malformed[28..32].copy_from_slice(&999u32.to_le_bytes());
+        Le::put_at(&mut malformed, 28, 999u32);
         assert!(ranges(&malformed, false, &view, |_, _| true).is_empty());
         assert!(ranges(&bytes[..bytes.len() - 1], false, &view, |_, _| true).is_empty());
     }
@@ -169,7 +170,7 @@ mod tests {
     #[test]
     fn shared_cie_is_live_and_unsorted_relocations_work() {
         let (mut bytes, mut relas) = frames();
-        bytes[36..40].copy_from_slice(&36u32.to_le_bytes());
+        Le::put_at(&mut bytes, 36, 36u32);
         relas.reverse();
         assert_eq!(ranges(&bytes, false, &Relocations::Full(&relas), |sym, _| sym == 1), vec![8..24, 24..32]);
     }

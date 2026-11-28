@@ -1,6 +1,6 @@
 use super::{DebugSections, Unit, decoded_ranges};
 use anyhow::Result;
-use bald_binary_read::endian::Endian;
+use bald_binary_read::endian::{ByteOrder, Endian, Le};
 use bald_relink_reuse::{Key, Session};
 
 const DEP: usize = 34;
@@ -16,8 +16,8 @@ fn decode(bytes: &[u8], s: &DebugSections<'_>) -> Option<Vec<(u64, u64)>> {
     if bytes.get(..4)? != b"GCUR" {
         return None;
     }
-    let count = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
-    let ranges = u32::from_le_bytes(bytes.get(8..12)?.try_into().ok()?) as usize;
+    let count = Le::read::<u32>(bytes, 4)? as usize;
+    let ranges = Le::read::<u32>(bytes, 8)? as usize;
     let end = 12usize.checked_add(count.checked_mul(DEP)?)?;
     if bytes.len() != end.checked_add(ranges.checked_mul(16)?)? {
         return None;

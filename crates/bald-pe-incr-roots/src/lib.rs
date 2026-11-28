@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_usize};
 use std::collections::{BTreeMap, BTreeSet};
 pub mod order;
@@ -96,7 +97,7 @@ fn key(row: &[u8]) -> u128 {
     u128::from_le_bytes(row[..16].try_into().unwrap())
 }
 fn index(row: &[u8]) -> u32 {
-    u32::from_le_bytes(row[16..20].try_into().unwrap())
+    Le::get_at::<u32>(row, 16)
 }
 fn root(row: &[u8]) -> Root {
     let value = u128::from_le_bytes(row[24..40].try_into().unwrap());
@@ -114,7 +115,7 @@ fn root(row: &[u8]) -> Root {
             7 => Action::PrivateSection { owner: owners::owner(row), section: value },
             10 => Action::Topology {
                 owner: owners::owner(row),
-                output: u16::from_le_bytes(row[21..23].try_into().unwrap()),
+                output: Le::get_at::<u16>(row, 21),
                 alignment: 1u32 << row[23],
                 shape: value,
             },
@@ -155,7 +156,7 @@ impl Roots<'static> {
                     Action::PrivateSection { owner, .. }
                     | Action::BoundarySource { owner, .. }
                     | Action::SectionBoundary { owner, .. }
-                    | Action::Topology { owner, .. } => row[17..21].copy_from_slice(&owner.to_le_bytes()),
+                    | Action::Topology { owner, .. } => Le::put_at::<u32>(&mut row, 17, owner),
                     _ => {}
                 }
                 if let Action::BoundarySource { symbol, .. } | Action::SectionBoundary { symbol, .. } = r.action
@@ -165,7 +166,7 @@ impl Roots<'static> {
                 }
                 if let Action::Topology { output, alignment, .. } = r.action {
                     assert!(alignment.is_power_of_two());
-                    row[21..23].copy_from_slice(&output.to_le_bytes());
+                    Le::put_at::<u16>(&mut row, 21, output);
                     row[23] = alignment.trailing_zeros() as u8;
                 }
                 row

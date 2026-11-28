@@ -1,5 +1,7 @@
 //! The re-placing patch's state, recorded by a full incremental link and
 //! rewritten by each patch: `<cache>.pe-incr`.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_pe_incr_model::{FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
 
@@ -165,7 +167,7 @@ impl<'proof> State<'proof> {
     pub fn recorded_revision(bytes: &[u8]) -> Option<[u8; 16]> {
         let (bytes, _) = bald_pe_incr_container::payload(bytes)?;
         bald_pe_incr_container::has_pseudo(bytes)?;
-        let len = usize::try_from(u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?)).ok()?;
+        let len = usize::try_from(Le::read::<u64>(bytes, 8)?).ok()?;
         let at = len.checked_add(48)?;
         bytes.get(at..at.checked_add(16)?)?.try_into().ok()
     }
@@ -475,7 +477,7 @@ impl<'proof> State<'proof> {
             }
         }
         let prefix = (fixed.len() - 16) as u64;
-        fixed[8..16].copy_from_slice(&prefix.to_le_bytes());
+        Le::put_at::<u64>(&mut fixed, 8, prefix);
         fixed.reserve(bald_pe_incr_model::tail_hint(&self.objects).min(fixed.capacity()));
         self.write_rest(&mut fixed);
         fixed
@@ -605,7 +607,7 @@ impl<'proof> State<'proof> {
         let (bytes, prefix) = bald_pe_incr_container::payload(bytes)?;
         let has_pseudo = bald_pe_incr_container::has_pseudo(bytes)?;
         let body = bytes.get(8..)?;
-        let len = usize::try_from(u64::from_le_bytes(body.get(..8)?.try_into().ok()?)).ok()?;
+        let len = usize::try_from(Le::read::<u64>(body, 0)?).ok()?;
         let mut fixed = Cursor::new(body.get(8..8usize.checked_add(len)?)?);
         let generation = fixed.array::<16>()?;
         let overflow_users = fixed.blob()?.to_vec();

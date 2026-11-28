@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_write_plan::PeOptions;
 use std::process::Command;
@@ -42,14 +43,14 @@ fn link(bytes: &[u8], opts: &PeOptions) -> anyhow::Result<Vec<u8>> {
     Ok(bald_pe_write_link::link_with_pdb_timed(&objects, &[], opts, &mut timer, None)?.image)
 }
 fn section(image: &[u8], name: &[u8]) -> (u64, usize, usize) {
-    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
-    let n = u16::from_le_bytes(image[pe + 6..pe + 8].try_into().unwrap()) as usize;
-    let optional = u16::from_le_bytes(image[pe + 20..pe + 22].try_into().unwrap()) as usize;
+    let pe = Le::get_at::<u32>(image, 60) as usize;
+    let n = Le::get_at::<u16>(image, pe + 6) as usize;
+    let optional = Le::get_at::<u16>(image, pe + 20) as usize;
     for i in 0..n {
         let h = pe + 24 + optional + i * 40;
         if image[h..h + 8].split(|&b| b == 0).next().unwrap() == name {
-            let rva = u32::from_le_bytes(image[h + 12..h + 16].try_into().unwrap());
-            let off = u32::from_le_bytes(image[h + 20..h + 24].try_into().unwrap());
+            let rva = Le::get_at::<u32>(image, h + 12);
+            let off = Le::get_at::<u32>(image, h + 20);
             return (u64::from(rva), off as usize, i);
         }
     }
@@ -76,7 +77,7 @@ fn insert_places_real_data_and_resolves_boundary_relocations() {
         assert_eq!(index < data_index, before);
         assert_eq!(&image[file..file + 8], &[11, 0, 0, 0, 22, 0, 0, 0]);
         for (i, delta) in [(0, 0), (8, 8)] {
-            let pointer = u64::from_le_bytes(image[data + i..data + i + 8].try_into().unwrap());
+            let pointer = Le::get_at::<u64>(&image, data + i);
             assert_eq!(pointer, opts.image_base + rva + delta);
         }
     }
@@ -124,7 +125,7 @@ fn real_insert_agrees_with_gnu_pe_reference() {
         assert_eq!(index, data_index + 1);
         assert_eq!(&image[file..file + 8], &[11, 0, 0, 0, 22, 0, 0, 0]);
         for (offset, delta) in [(0, 0), (8, 8)] {
-            let value = u64::from_le_bytes(image[data + offset..data + offset + 8].try_into().unwrap());
+            let value = Le::get_at::<u64>(image, data + offset);
             assert_eq!(value, opts.image_base + rva + delta);
         }
     }
@@ -151,8 +152,8 @@ fn gnu_default_replacement_script_generates_tables_and_bounds() {
     let (rva, file, _) = section(&image, b".mydata");
     let (_, data, _) = section(&image, b".data");
     assert_eq!(&image[file..file + 8], &[11, 0, 0, 0, 22, 0, 0, 0]);
-    assert_eq!(u64::from_le_bytes(image[data..data + 8].try_into().unwrap()), opts.image_base + rva);
-    assert_eq!(u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap()), opts.image_base + rva + 8);
+    assert_eq!(Le::get_at::<u64>(&image, data), opts.image_base + rva);
+    assert_eq!(Le::get_at::<u64>(&image, data + 8), opts.image_base + rva + 8);
     // The constructor list, then the destructor list, each empty.
     let lists = [[255; 8], [0; 8], [255; 8], [0; 8]].concat();
     let (_, contents) = raw(&image, ctor_section(default));
@@ -172,10 +173,10 @@ fn ctor_section(script: &str) -> &'static [u8] {
 #[cfg(target_os = "linux")]
 fn raw<'a>(image: &'a [u8], name: &[u8]) -> (u64, &'a [u8]) {
     let (rva, file, index) = section(image, name);
-    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
-    let optional = u16::from_le_bytes(image[pe + 20..pe + 22].try_into().unwrap()) as usize;
+    let pe = Le::get_at::<u32>(image, 60) as usize;
+    let optional = Le::get_at::<u16>(image, pe + 20) as usize;
     let h = pe + 24 + optional + index * 40;
-    let size = u32::from_le_bytes(image[h + 16..h + 20].try_into().unwrap()) as usize;
+    let size = Le::get_at::<u32>(image, h + 16) as usize;
     (rva, &image[file..file + size])
 }
 
@@ -216,12 +217,12 @@ fn replacement_renames_inputs_and_generates_aligned_expression_data() {
         let (_, data, _) = section(image, b".data");
         assert_eq!(&image[file..file + 4], &[0x44, 0x33, 0x22, 0x11]);
         assert_eq!(&image[file + 16..file + 24], &[11, 0, 0, 0, 22, 0, 0, 0]);
-        assert_eq!(u64::from_le_bytes(image[file + 24..file + 32].try_into().unwrap()), 24);
-        assert_eq!(u64::from_le_bytes(image[data..data + 8].try_into().unwrap()), opts.image_base + rva);
-        assert_eq!(u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap()), opts.image_base + rva + 24);
+        assert_eq!(Le::get_at::<u64>(image, file + 24), 24);
+        assert_eq!(Le::get_at::<u64>(image, data), opts.image_base + rva);
+        assert_eq!(Le::get_at::<u64>(image, data + 8), opts.image_base + rva + 24);
         assert_eq!(section(image, b".text").0, 0x2000);
         assert_eq!(&image[file + 40..file + 43], &[0x66, 0x55, 0x77]);
-        assert_eq!(u64::from_le_bytes(image[file + 32..file + 40].try_into().unwrap()), opts.image_base + rva);
+        assert_eq!(Le::get_at::<u64>(image, file + 32), opts.image_base + rva);
     }
 }
 #[test]
@@ -237,16 +238,16 @@ fn default_script_preserves_native_import_directory_and_iat() {
     let candidate = link(&bytes, &opts).unwrap();
     let reference = reference_image(&bytes, script, opts.image_base);
     for (label, image) in [("reference", &reference), ("candidate", &candidate)] {
-        let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+        let pe = Le::get_at::<u32>(image, 60) as usize;
         let directories = pe + 24 + 112;
-        let import = u32::from_le_bytes(image[directories + 8..directories + 12].try_into().unwrap()) as u64;
-        let iat = u32::from_le_bytes(image[directories + 96..directories + 100].try_into().unwrap()) as u64;
+        let import = Le::get_at::<u32>(image, directories + 8) as u64;
+        let iat = Le::get_at::<u32>(image, directories + 96) as u64;
         let (rva, file, _) = section(image, b".idata");
         assert_eq!(import, rva);
         assert!(iat > rva);
         assert_eq!(&image[file + 20..file + 40], &[0; 20]);
         let slot = file + (iat - rva) as usize;
-        let hint_rva = u64::from_le_bytes(image[slot..slot + 8].try_into().unwrap());
+        let hint_rva = Le::get_at::<u64>(image, slot);
         assert!(hint_rva >= rva, "{label}: IAT entry {hint_rva:#x} precedes import section {rva:#x}, slot {slot:#x}");
         let hint = file + (hint_rva - rva) as usize;
         assert_eq!(&image[hint + 2..hint + 10], b"example\0");
@@ -269,8 +270,7 @@ fn default_script_bounds_include_common_storage_and_runtime_lists() {
         let (bss, _, _) = section(image, b".bss");
         let (lists, contents) = raw(image, ctor_section(script));
         let (_, data, _) = section(image, b".data");
-        let pointers: Vec<_> =
-            (0..4).map(|i| u64::from_le_bytes(image[data + i * 8..data + i * 8 + 8].try_into().unwrap())).collect();
+        let pointers: Vec<_> = (0..4).map(|i| Le::get_at::<u64>(image, data + i * 8)).collect();
         assert_eq!(pointers[0], opts.image_base + bss);
         assert_eq!(pointers[1], opts.image_base + bss + 12);
         assert_eq!(pointers[2], opts.image_base + bss);
@@ -282,10 +282,10 @@ fn default_script_bounds_include_common_storage_and_runtime_lists() {
 
 #[cfg(target_os = "linux")]
 fn base_relocations(image: &[u8]) -> Vec<u64> {
-    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+    let pe = Le::get_at::<u32>(image, 60) as usize;
     let start = pe + 24 + 112 + 40;
-    let directory = u32::from_le_bytes(image[start..start + 4].try_into().unwrap()) as u64;
-    let size = u32::from_le_bytes(image[start + 4..start + 8].try_into().unwrap()) as usize;
+    let directory = Le::get_at::<u32>(image, start) as u64;
+    let size = Le::get_at::<u32>(image, start + 4) as usize;
     if directory == 0 {
         return Vec::new();
     }
@@ -294,8 +294,8 @@ fn base_relocations(image: &[u8]) -> Vec<u64> {
     let end = offset + size;
     let mut slots = Vec::new();
     while offset < end {
-        let page = u32::from_le_bytes(image[offset..offset + 4].try_into().unwrap()) as u64;
-        let size = u32::from_le_bytes(image[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        let page = Le::get_at::<u32>(image, offset) as u64;
+        let size = Le::get_at::<u32>(image, offset + 4) as usize;
         assert!(size >= 8);
         for item in image[offset + 8..offset + size].as_chunks::<2>().0 {
             let v = u16::from_le_bytes(*item);
@@ -324,10 +324,7 @@ fn replacement_can_select_common_into_a_named_output() {
         let (_, file, _) = section(image, b".data");
         let expected = [rva, rva + 12, rva];
         for (i, value) in expected.iter().enumerate() {
-            assert_eq!(
-                u64::from_le_bytes(image[file + i * 8..file + i * 8 + 8].try_into().unwrap()),
-                opts.image_base + value
-            );
+            assert_eq!(Le::get_at::<u64>(image, file + i * 8), opts.image_base + value);
         }
     }
 }
@@ -374,8 +371,8 @@ fn gnu_output_section_start_stop() {
         let (rva, _, _) = section(&image, b"myset");
         let (_, off, _) = section(&image, b".data");
         let end = if script.is_empty() { 8 } else { 12 };
-        assert_eq!(u64::from_le_bytes(image[off..off + 8].try_into().unwrap()), opts.image_base + rva);
-        assert_eq!(u64::from_le_bytes(image[off + 8..off + 16].try_into().unwrap()), opts.image_base + rva + end);
+        assert_eq!(Le::get_at::<u64>(&image, off), opts.image_base + rva);
+        assert_eq!(Le::get_at::<u64>(&image, off + 8), opts.image_base + rva + end);
     }
 }
 
@@ -390,13 +387,10 @@ fn generated_reloc_obeys_script_addresses_and_bounds() {
     assert_eq!(rva, 0x10000);
     let (_, data, _) = section(&image, b".data");
     let (_, after, _) = section(&image, b".after");
-    let size = u32::from_le_bytes(image[after..after + 4].try_into().unwrap()) as u64;
+    let size = Le::get_at::<u32>(&image, after) as u64;
     assert!(size >= 12);
     for (i, delta) in [(0, 0), (8, size), (16, size)] {
-        assert_eq!(
-            u64::from_le_bytes(image[data + i..data + i + 8].try_into().unwrap()),
-            opts.image_base + rva + delta
-        );
+        assert_eq!(Le::get_at::<u64>(&image, data + i), opts.image_base + rva + delta);
     }
 }
 
@@ -412,11 +406,11 @@ fn generated_exports_precede_script_data_and_define_bounds() {
     let (rva, off, _) = section(&image, b".exports");
     assert_eq!(rva, 0x10000);
     let (_, data, _) = section(&image, b".data");
-    let end = u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap());
+    let end = Le::get_at::<u64>(&image, data + 8);
     let size = (end - opts.image_base - rva) as usize;
     assert!(size > 40);
     assert_eq!(&image[off + size..off + size + 4], &0x12345678u32.to_le_bytes());
-    assert_eq!(u64::from_le_bytes(image[data..data + 8].try_into().unwrap()), opts.image_base + rva);
+    assert_eq!(Le::get_at::<u64>(&image, data), opts.image_base + rva);
 }
 
 #[test]
@@ -447,8 +441,8 @@ fn pseudo_reloc_input_brackets_table_and_precedes_following_inputs() {
     let mut timer = bald_timing::Timer::new(false, false, std::time::Instant::now(), None, None);
     let image = bald_pe_write_link::link_with_pdb_timed(&objects, &imports, &opts, &mut timer, None).unwrap().image;
     let (rva, off, _) = section(&image, b".rdata");
-    let start = u64::from_le_bytes(image[off..off + 8].try_into().unwrap());
-    let end = u64::from_le_bytes(image[off + 8..off + 16].try_into().unwrap());
+    let start = Le::get_at::<u64>(&image, off);
+    let end = Le::get_at::<u64>(&image, off + 8);
     assert_eq!(start, opts.image_base + rva + 16);
     assert_eq!(end - start, 24);
     assert_eq!(&image[off + 40..off + 44], &0x12345678u32.to_le_bytes());
@@ -473,9 +467,9 @@ fn i386_generated_reloc_and_identifier_bounds() {
     let (reloc, _, _) = section(&image, b".reloc");
     let (_, off, _) = section(&image, b".data");
     let (_, check, _) = section(&image, b".check");
-    let size = u32::from_le_bytes(image[check..check + 4].try_into().unwrap()) as u64;
+    let size = Le::get_at::<u32>(&image, check) as u64;
     for (i, rva) in [(0, set), (4, set + 8), (8, reloc), (12, reloc + size)] {
-        assert_eq!(u32::from_le_bytes(image[off + i..off + i + 4].try_into().unwrap()) as u64, opts.image_base + rva);
+        assert_eq!(Le::get_at::<u32>(&image, off + i) as u64, opts.image_base + rva);
     }
 }
 
@@ -518,7 +512,7 @@ fn import_dlls(image: &[u8]) -> Vec<String> {
     let (rva, file, _) = section(image, b".idata");
     let mut result = Vec::new();
     for descriptor in image[file..].as_chunks::<20>().0 {
-        let name = u32::from_le_bytes(descriptor[12..16].try_into().unwrap()) as u64;
+        let name = Le::get_at::<u32>(descriptor, 12) as u64;
         if name == 0 {
             break;
         }
@@ -558,10 +552,10 @@ fn scripted_mixed_imports_keep_native_and_synthetic_reservations() {
         let image = bald_pe_write_link::link_with_pdb_timed(&objects, &imports, &opts, &mut timer, None).unwrap().image;
         let (rva, file, _) = section(&image, b".idata");
         let shift = if padding.is_empty() { 0 } else { 4 };
-        let first = u32::from_le_bytes(image[file + shift + 12..file + shift + 16].try_into().unwrap()) as u64;
+        let first = Le::get_at::<u32>(&image, file + shift + 12) as u64;
         let at = file + (first - rva) as usize;
         assert_eq!(&image[at..at + 11], b"native.dll\0");
-        let second = u32::from_le_bytes(image[file + shift + 32..file + shift + 36].try_into().unwrap()) as u64;
+        let second = Le::get_at::<u32>(&image, file + shift + 32) as u64;
         let at = file + (second - rva) as usize;
         assert_eq!(&image[at..at + 8], b"lib.dll\0");
     }

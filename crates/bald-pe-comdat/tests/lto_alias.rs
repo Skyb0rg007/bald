@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_comdat::{Comdat, lto_roles, select_comdats};
 
@@ -6,32 +7,32 @@ fn object(probe: bool, selection: u8) -> Vec<u8> {
     let fallback = b".weak.public_vftable.default.function";
     let count = if probe { 5 } else { 3 };
     let mut bytes = vec![0u8; 84 + count * 18 + 4];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&84u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&(count as u32).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 1u16);
+    Le::put_at(&mut bytes, 8, 84u32);
+    Le::put_at(&mut bytes, 12, count as u32);
     bytes[20..26].copy_from_slice(b".rdata");
-    bytes[36..40].copy_from_slice(&24u32.to_le_bytes());
-    bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-    bytes[56..60].copy_from_slice(&0x40501040u32.to_le_bytes());
+    Le::put_at(&mut bytes, 36, 24u32);
+    Le::put_at(&mut bytes, 40, 60u32);
+    Le::put_at::<u32>(&mut bytes, 56, 0x40501040u32);
     bytes[84..90].copy_from_slice(b".rdata");
-    bytes[96..98].copy_from_slice(&1i16.to_le_bytes());
+    Le::put_at(&mut bytes, 96, 1i16);
     bytes[100..102].copy_from_slice(&[3, 1]);
-    bytes[102..106].copy_from_slice(&24u32.to_le_bytes());
-    bytes[114..116].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 102, 24u32);
+    Le::put_at(&mut bytes, 114, 1u16);
     bytes[116] = selection;
-    bytes[124..128].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut bytes, 124, 4u32);
     if probe {
         bytes[136..138].copy_from_slice(&[105, 1]);
-        bytes[138..142].copy_from_slice(&4u32.to_le_bytes());
-        bytes[142..146].copy_from_slice(&3u32.to_le_bytes());
-        bytes[160..164].copy_from_slice(&(public.len() as u32 + 5).to_le_bytes());
-        bytes[164..168].copy_from_slice(&8u32.to_le_bytes());
-        bytes[168..170].copy_from_slice(&1i16.to_le_bytes());
+        Le::put_at(&mut bytes, 138, 4u32);
+        Le::put_at(&mut bytes, 142, 3u32);
+        Le::put_at::<u32>(&mut bytes, 160, public.len() as u32 + 5);
+        Le::put_at(&mut bytes, 164, 8u32);
+        Le::put_at(&mut bytes, 168, 1i16);
         bytes[172] = 2;
     } else {
-        bytes[128..132].copy_from_slice(&8u32.to_le_bytes());
-        bytes[132..134].copy_from_slice(&1i16.to_le_bytes());
+        Le::put_at(&mut bytes, 128, 8u32);
+        Le::put_at(&mut bytes, 132, 1i16);
         bytes[136] = 2;
     }
     let strings = 84 + count * 18;
@@ -42,7 +43,7 @@ fn object(probe: bool, selection: u8) -> Vec<u8> {
         bytes.push(0);
     }
     let size = (bytes.len() - strings) as u32;
-    bytes[strings..strings + 4].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, strings, size);
     bytes
 }
 

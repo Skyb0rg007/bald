@@ -118,6 +118,7 @@ pub fn select_slice<'a>(
 #[cfg(test)]
 mod fat_tests {
     use super::*;
+    use bald_binary_read::endian::{Be, ByteOrder};
 
     const CPU_SUBTYPE_ARM64E: i32 = 2;
     const CPU_SUBTYPE_X86_64_H: i32 = 8;
@@ -243,12 +244,12 @@ mod fat_tests {
     fn a_lying_universal_header_errors_instead_of_panicking() {
         // Slice offset/size past the end of the file.
         let mut f = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])]);
-        f[8 + 8..8 + 12].copy_from_slice(&0xffff_0000u32.to_be_bytes());
+        Be::put_at::<u32>(&mut f, 8 + 8, 0xffff_0000u32);
         assert!(fat_slice("u", &f, CPU_TYPE_ARM64).is_err());
 
         // An index claiming more slices than any real file has.
         let mut f = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])]);
-        f[4..8].copy_from_slice(&0xffff_ffffu32.to_be_bytes());
+        Be::put_at::<u32>(&mut f, 4, 0xffff_ffffu32);
         assert!(fat_slice("u", &f, CPU_TYPE_ARM64).is_err());
 
         // Truncated to the magic alone, and to nothing.
@@ -264,9 +265,9 @@ mod fat_tests {
     #[test]
     fn selection_does_not_hide_a_truncated_architecture_table() {
         let mut image = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"apple")]);
-        image[4..8].copy_from_slice(&64u32.to_be_bytes());
+        Be::put_at(&mut image, 4, 64u32);
         image.truncate(28);
-        image[16..20].copy_from_slice(&0u32.to_be_bytes());
+        Be::put_at(&mut image, 16, 0u32);
         assert!(fat_slice("short-index", &image, CPU_TYPE_ARM64).is_err());
     }
 
@@ -281,7 +282,7 @@ mod fat_tests {
     fn slices_cannot_overlap_the_universal_header_or_index() {
         for offset in [0u32, 8, 27] {
             let mut image = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, b"apple")]);
-            image[16..20].copy_from_slice(&offset.to_be_bytes());
+            Be::put_at::<u32>(&mut image, 16, offset);
             assert!(fat_slice("overlap", &image, CPU_TYPE_ARM64).is_err());
         }
     }

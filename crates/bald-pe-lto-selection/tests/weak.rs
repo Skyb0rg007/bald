@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC};
 use bald_pe_lto_selection::weak::Selection;
@@ -5,28 +6,28 @@ use bald_pe_lto_support::symbols::Bindings;
 
 fn weak_object(fallback: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; 64 + 5 * 18 + 4];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&64u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&5u32.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 1u16);
+    Le::put_at(&mut bytes, 8, 64u32);
+    Le::put_at(&mut bytes, 12, 5u32);
     bytes[20..25].copy_from_slice(b".data");
-    bytes[36..40].copy_from_slice(&4u32.to_le_bytes());
-    bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-    bytes[56..60].copy_from_slice(&0xc0501040u32.to_le_bytes());
+    Le::put_at(&mut bytes, 36, 4u32);
+    Le::put_at(&mut bytes, 40, 60u32);
+    Le::put_at::<u32>(&mut bytes, 56, 0xc0501040u32);
     bytes[64..69].copy_from_slice(b".data");
-    bytes[76..78].copy_from_slice(&1i16.to_le_bytes());
+    Le::put_at(&mut bytes, 76, 1i16);
     bytes[80..82].copy_from_slice(&[3, 1]);
-    bytes[82..86].copy_from_slice(&4u32.to_le_bytes());
-    bytes[94..96].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 82, 4u32);
+    Le::put_at(&mut bytes, 94, 1u16);
     bytes[96] = 1;
     bytes[100..104].copy_from_slice(b"hook");
     bytes[116..118].copy_from_slice(&[105, 1]);
-    bytes[118..122].copy_from_slice(&4u32.to_le_bytes());
-    bytes[122..126].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at(&mut bytes, 118, 4u32);
+    Le::put_at(&mut bytes, 122, 3u32);
     bytes[136..136 + fallback.len()].copy_from_slice(fallback);
-    bytes[148..150].copy_from_slice(&1i16.to_le_bytes());
+    Le::put_at(&mut bytes, 148, 1i16);
     bytes[152] = 2;
-    bytes[154..158].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut bytes, 154, 4u32);
     bytes
 }
 
@@ -75,13 +76,13 @@ fn two_different_native_defaults_before_ir_still_report_the_duplicate() {
 #[test]
 fn real_ir_weak_definition_replaces_native_tentative_storage() {
     let mut bytes = vec![0; 20 + 18 + 4];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&20u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 8, 20u32);
+    Le::put_at(&mut bytes, 12, 1u32);
     bytes[20..24].copy_from_slice(b"hook");
-    bytes[28..32].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut bytes, 28, 4u32);
     bytes[36] = IMAGE_SYM_CLASS_EXTERNAL;
-    bytes[38..42].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut bytes, 38, 4u32);
     for position in [0, 2] {
         let mut object = CoffObject::parse("common.obj", &bytes).unwrap();
         let mut selection = Selection::default();

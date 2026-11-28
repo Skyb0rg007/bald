@@ -1,4 +1,6 @@
 //! Public producer inspection, including regular archives; setup is untimed.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_llvm_irsymtab::{HEADER_SIZE, archive_producer_major, producer_major};
 use bald_test_support_bitcode::{Writer, bitcode_with_symtab};
 use std::{hint::black_box, time::Instant};
@@ -49,9 +51,9 @@ fn main() {
             "fallback" => {
                 let version = b"23.1.4";
                 let mut table = vec![0; HEADER_SIZE];
-                table[..4].copy_from_slice(&3u32.to_le_bytes());
-                table[8..12].copy_from_slice(&(version.len() as u32).to_le_bytes());
-                table[16..20].copy_from_slice(&1u32.to_le_bytes());
+                Le::put_at(&mut table, 0, 3u32);
+                Le::put_at(&mut table, 8, version.len() as u32);
+                Le::put_at(&mut table, 16, 1u32);
                 bitcode_with_symtab(&table, version)
             }
             "apple" => include_bytes!("../tests/fixtures/apple-arm64-probe-stack.bc").to_vec(),

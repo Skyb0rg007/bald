@@ -7,6 +7,7 @@
 //! output. A later link whose inputs differ only in plain section bytes,
 //! outside those rewritten windows, can then copy the new bytes into place.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_blob, write_u64, write_usize};
 
 pub mod debug_names;
@@ -163,8 +164,8 @@ impl Snapshot {
             for member in &file.members {
                 write_blob(&mut out, member.name.as_bytes());
                 let mut header = [0u8; 25];
-                header[..8].copy_from_slice(&member.content.to_le_bytes());
-                header[8..16].copy_from_slice(&member.loading.fingerprint.to_le_bytes());
+                Le::put_at::<u64>(&mut header, 0, member.content);
+                Le::put_at::<u64>(&mut header, 8, member.loading.fingerprint);
                 header[16] = u8::from(member.loading.objc) | (u8::from(member.loading.autolink) << 1);
                 header[17..].copy_from_slice(&u64::from(matches!(member.kind, MemberKind::Linked(_))).to_le_bytes());
                 out.extend_from_slice(&header);

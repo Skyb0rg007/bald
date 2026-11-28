@@ -1,4 +1,5 @@
 use super::{replace_contributions, retire_definitions};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types as types;
 use bald_pdb_model::Contribution;
 use rustc_hash::FxHashSet;
@@ -19,7 +20,7 @@ fn structure2(count: &[u8]) -> Vec<u8> {
         record.push(0xf0 | (4 - record.len() % 4) as u8);
     }
     let len = (record.len() - 2) as u16;
-    record[..2].copy_from_slice(&len.to_le_bytes());
+    Le::put_at::<u16>(&mut record, 0, len);
     record
 }
 
@@ -40,7 +41,7 @@ fn superseded_definitions_with_wide_member_counts_are_retired() {
         assert_eq!(changed, vec![0..record.len()], "{count:?}");
         let retired = &records.bytes;
         assert_eq!(retired.len(), record.len());
-        assert_eq!(u32::from_le_bytes(retired[4..8].try_into().unwrap()), 0x280);
+        assert_eq!(Le::get_at::<u32>(retired, 4), 0x280);
         assert!(retired[8..20].iter().all(|&b| b == 0), "{count:?}");
         assert_eq!(&retired[20..20 + zero.len()], zero.as_slice(), "{count:?}");
         assert_eq!(retired[20 + zero.len()..], record[20 + count.len()..]);
@@ -73,11 +74,11 @@ fn replaced_contributions_move_kept_exception_records() {
     let new = [entry(0, 1, 0), entry(0, 4, 0), entry(0, 4, 12)];
     let moved = [(12, 24), (24, 36)];
     replace_contributions(&mut dbi, 64, end, &[(0, &new)], Some((4, &moved))).unwrap();
-    assert_eq!(u32::from_le_bytes(dbi[28..32].try_into().unwrap()), 4 + 6 * 28);
+    assert_eq!(Le::get_at::<u32>(&dbi, 28), 4 + 6 * 28);
     let list: Vec<(u16, u16, u32)> = dbi[68..68 + 6 * 28]
         .chunks(28)
         .map(|e| {
-            let at = |i: usize| u32::from_le_bytes(e[i..i + 4].try_into().unwrap());
+            let at = |i: usize| Le::get_at::<u32>(e, i);
             (u16::from_le_bytes([e[16], e[17]]), u16::from_le_bytes([e[0], e[1]]), at(4))
         })
         .collect();

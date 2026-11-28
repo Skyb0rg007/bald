@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
@@ -40,11 +41,11 @@ fn lld_weak_then_lazy_then_dso_uses_original_input_rank_after_repacking() {
     let keys = storage.name_hash().keys();
     let mut image = [0u8; 64];
     image[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    image[16..18].copy_from_slice(&3u16.to_le_bytes());
-    image[18..20].copy_from_slice(&62u16.to_le_bytes());
-    image[20..24].copy_from_slice(&1u32.to_le_bytes());
-    image[52..54].copy_from_slice(&64u16.to_le_bytes());
-    image[58..60].copy_from_slice(&64u16.to_le_bytes());
+    Le::put_at(&mut image, 16, 3u16);
+    Le::put_at(&mut image, 18, 62u16);
+    Le::put_at(&mut image, 20, 1u32);
+    Le::put_at(&mut image, 52, 64u16);
+    Le::put_at(&mut image, 58, 64u16);
     let mut library = SharedObject::parse(&storage, "library.so".into(), "library.so", &image, false).unwrap();
     library.refs.push(DsoRef {
         symbol_index: 0,

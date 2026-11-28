@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_incremental_linker::{LinkerEdits, NewThunk, modules::existing_thunks};
 use bald_pdb_model::ImportThunk;
 use bald_pdb_msf::msf::Reader;
@@ -7,8 +8,8 @@ use std::{collections::BTreeMap, hint::black_box, time::Instant};
 fn module(dbi: &mut Vec<u8>, name: &str, stream: u16) {
     let at = dbi.len();
     dbi.resize(at + 64, 0);
-    dbi[at + 34..at + 36].copy_from_slice(&stream.to_le_bytes());
-    dbi[at + 36..at + 40].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at::<u16>(dbi, at + 34, stream);
+    Le::put_at(dbi, at + 36, 4u32);
     dbi.extend_from_slice(name.as_bytes());
     dbi.extend_from_slice(b"\0lib.lib\0");
     dbi.resize(dbi.len().next_multiple_of(4), 0);
@@ -32,7 +33,7 @@ fn main() {
         }
     }
     let size = (dbi.len() - 64) as u32;
-    dbi[24..28].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut dbi, 24, size);
     let edits = LinkerEdits {
         machine: 0x8664,
         thunks: (0..count)

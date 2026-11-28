@@ -140,7 +140,7 @@ impl OutputDigest {
         let mut bytes = [0u8; 40];
         if let Some(digest) = digest {
             bytes[0] = 1 + digest.build_id_at.is_some() as u8;
-            bytes[8..16].copy_from_slice(&digest.build_id_at.unwrap_or(0).to_le_bytes());
+            Le::put_at::<u64>(&mut bytes, 8, digest.build_id_at.unwrap_or(0));
             bytes[16..36].copy_from_slice(&digest.bytes);
         }
         bytes
@@ -207,7 +207,7 @@ impl CacheOutputIdentity {
         let mut bytes = [0u8; OUTPUT_FIELD_LEN];
         bytes[40..].copy_from_slice(&OutputDigest::encode(self.digest));
         for (i, value) in [self.size, self.mtime_ns, self.ctime_ns, self.inode, self.device].into_iter().enumerate() {
-            bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u64>(&mut bytes, i * 8, value);
         }
         bytes
     }
@@ -365,7 +365,7 @@ impl CacheHeader {
     /// The output's mtime and ctime, which a null link's touch moves.
     pub fn output_times_patch(mtime_ns: u64, ctime_ns: u64) -> CacheHeaderPatch<16> {
         let mut bytes = [0u8; 16];
-        bytes[..8].copy_from_slice(&mtime_ns.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, 0, mtime_ns);
         bytes[8..].copy_from_slice(&ctime_ns.to_le_bytes());
         CacheHeaderPatch::new(HEADER_OUT_MTIME, bytes)
     }

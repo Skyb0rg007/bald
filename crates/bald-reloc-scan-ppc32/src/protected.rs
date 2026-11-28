@@ -1,4 +1,6 @@
 //! GNU protected-data addresses use a GOT load instead of split COPY storage.
+
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_dynamic::SharedObject;
 use bald_elf_ppc32::{R_PPC_ADDR16_HA, R_PPC_ADDR16_LO};
 use bald_elf_types::STT_OBJECT;
@@ -163,7 +165,7 @@ pub fn pair(bytes: &[u8], relas: &Relocations<'_>, index: usize) -> bool {
     let Some(words) = bytes.get(start..).and_then(|b| b.get(..8)) else {
         return false;
     };
-    let hi = u32::from_be_bytes(words[..4].try_into().unwrap());
+    let hi = Be::get_at::<u32>(words, 0);
     let lo = u32::from_be_bytes(words[4..].try_into().unwrap());
     hi >> 26 == 15
         && hi >> 16 & 31 == 0

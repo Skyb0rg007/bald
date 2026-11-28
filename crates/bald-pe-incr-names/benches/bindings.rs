@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::Cursor;
 use bald_pe_incr_names::dynamic::read_names;
 use std::{hint::black_box, time::Instant};
@@ -43,7 +44,7 @@ fn main() {
         bytes.pop();
     }
     if shape == "oversized" {
-        bytes[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, 0, u64::MAX);
     }
     let mut cursor = Cursor::new(&bytes);
     let result = read_names(&mut cursor);

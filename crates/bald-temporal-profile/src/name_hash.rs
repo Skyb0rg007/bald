@@ -1,5 +1,7 @@
 //! LLVM's on-disk NameRef is the low 64 bits of MD5, interpreted little-endian.
 //! This is a format identifier, not a security or content-integrity hash.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 const K: [u32; 64] = [
     0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8,
     0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340,
@@ -12,7 +14,7 @@ const K: [u32; 64] = [
 ];
 
 fn block(state: &mut [u32; 4], bytes: &[u8; 64]) {
-    let words: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
+    let words: [u32; 16] = std::array::from_fn(|i| Le::get_at::<u32>(bytes, i * 4));
     let [mut a, mut b, mut c, mut d] = *state;
     // A fixed MD5 schedule avoids selecting the Boolean function, message
     // word and variable rotate count in every round of every symbol name.

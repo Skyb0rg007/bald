@@ -1,4 +1,5 @@
 use super::*;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_fingerprint::{FileSpan, RelaRecords, SecFp};
 
 #[test]
@@ -44,7 +45,7 @@ fn patch_blob_header_round_trips_typed_fields() {
 #[test]
 fn patch_blob_decoder_rejects_overflowing_table_counts() {
     let mut blob = vec![0u8; 80];
-    blob[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    Le::put_at::<u32>(&mut blob, 0, u32::MAX);
     assert!(decode_patch_blob(&blob).is_none());
 }
 
@@ -106,7 +107,7 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
     // A corrupt job naming a section the object lacks is no cache.
     let job = plan.layout.jobs;
     let mut corrupt = exact.clone();
-    corrupt[job..job + 4].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut corrupt, job, 1u32);
     assert!(decode_patch_blob(&corrupt).is_none());
     assert_eq!(decoded.relocation_snapshot(SectionId::from_u32(0)).unwrap().bytes, &data[1..4]);
 

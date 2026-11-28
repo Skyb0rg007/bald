@@ -9,6 +9,7 @@
 //! no GOT entry and leaves the call's symbol alone) and the applier decide
 //! with the same function, so they cannot disagree.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_TLS_GD, R_386_TLS_LDM};
 use bald_reloc_records::Relocations;
 
@@ -104,7 +105,7 @@ pub fn gd_to_le(dst: &mut [u8], off: usize, call: Call, tp_offset: i32) {
     };
     dst[start..start + 6].copy_from_slice(&LOAD_TP);
     dst[start + 6..start + 8].copy_from_slice(&[0x81, 0xc0]); // add $imm32, %eax
-    dst[start + 8..start + 12].copy_from_slice(&tp_offset.to_le_bytes());
+    Le::put_at(dst, start + 8, tp_offset);
 }
 
 /// Rewrite a relaxable GD sequence for an executable's imported
@@ -119,7 +120,7 @@ pub fn gd_to_ie(dst: &mut [u8], off: usize, call: Call, got_offset: i32, positiv
     };
     dst[start..start + 6].copy_from_slice(&LOAD_TP);
     dst[start + 6..start + 8].copy_from_slice(&[if positive { 0x03 } else { 0x2b }, 0x80 | base]);
-    dst[start + 8..start + 12].copy_from_slice(&got_offset.to_le_bytes());
+    Le::put_at(dst, start + 8, got_offset);
 }
 
 #[cfg(test)]
@@ -137,12 +138,12 @@ pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
         // sub $imm32, %eax (short form): 11 bytes in all.
         Call::Direct | Call::DirectNop => {
             dst[start + 6] = 0x2d;
-            dst[start + 7..start + 11].copy_from_slice(&block_size.to_le_bytes());
+            Le::put_at::<u32>(dst, start + 7, block_size);
         }
         // sub $imm32, %eax (modrm form): 12 bytes, as the indirect call.
         Call::Indirect => {
             dst[start + 6..start + 8].copy_from_slice(&[0x81, 0xe8]);
-            dst[start + 8..start + 12].copy_from_slice(&block_size.to_le_bytes());
+            Le::put_at::<u32>(dst, start + 8, block_size);
         }
     }
 }

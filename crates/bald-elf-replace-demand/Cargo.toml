@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 bald-args-common.workspace = true
+bald-binary-read.workspace = true
 bald-elf-archive-patch.workspace = true
 bald-elf-replace.workspace = true
 bald-elf-replace-elf.workspace = true

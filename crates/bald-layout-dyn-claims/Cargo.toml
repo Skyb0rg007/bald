@@ -8,6 +8,7 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-elf-arch-dynamic.workspace = true
 bald-aarch64-memtag.workspace = true
 bald-layout-bin-script.workspace = true

@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
+bald-binary-read.workspace = true
 serde_json = "1"
 bald-macho-fat.workspace = true
 bald-macho-read.workspace = true

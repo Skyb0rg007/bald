@@ -1,10 +1,11 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use std::path::PathBuf;
 
 #[test]
 fn module_and_archive_object_names_resolve_parent_components() {
     let mut data = [0; 20];
-    data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    Le::put_at::<u16>(&mut data, 0, 0x8664u16);
     let paths = [PathBuf::from("../main.o"), PathBuf::from("../lib/kernel32.lib")];
     let objects = [
         CoffObject::parse("../main.o", &data).unwrap(),

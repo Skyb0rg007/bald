@@ -1,10 +1,11 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_incr_route::scalar_changes;
 use bald_elf_types::{Arch, R_X86_64_64, R_X86_64_GOTPCREL, R_X86_64_PC32, R_X86_64_PLT32};
 fn row(kind: u32, symbol: u32, addend: i64) -> [u8; 24] {
     let mut bytes = [0; 24];
-    bytes[..8].copy_from_slice(&4u64.to_le_bytes());
-    bytes[8..12].copy_from_slice(&kind.to_le_bytes());
-    bytes[12..16].copy_from_slice(&symbol.to_le_bytes());
+    Le::put_at(&mut bytes, 0, 4u64);
+    Le::put_at::<u32>(&mut bytes, 8, kind);
+    Le::put_at::<u32>(&mut bytes, 12, symbol);
     bytes[16..].copy_from_slice(&addend.to_le_bytes());
     bytes
 }

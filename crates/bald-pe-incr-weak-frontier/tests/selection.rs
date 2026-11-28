@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::SymbolId;
 use bald_pe_incr_weak_frontier::source::{Candidate, Source};
@@ -18,14 +19,14 @@ fn spelling(owner: u32) -> [u8; 8] {
 }
 fn object(row: Candidate, weak: bool) -> Vec<u8> {
     let mut bytes = vec![0; 20];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&20u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&(if weak { 2u32 } else { 1 }).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 8, 20u32);
+    Le::put_at::<u32>(&mut bytes, 12, if weak { 2u32 } else { 1 });
     let mut target = [0; 18];
     target[..8].copy_from_slice(&spelling(row.owner));
     let Source::Absolute(value) = row.source else { unreachable!() };
-    target[8..12].copy_from_slice(&value.to_le_bytes());
-    target[12..14].copy_from_slice(&(-1i16).to_le_bytes());
+    Le::put_at::<u32>(&mut target, 8, value);
+    Le::put_at(&mut target, 12, -1i16);
     target[16] = if row.public { 2 } else { 3 };
     bytes.extend_from_slice(&target);
     if weak {

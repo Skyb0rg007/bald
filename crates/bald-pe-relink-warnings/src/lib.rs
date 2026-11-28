@@ -1,6 +1,8 @@
 //! The warnings a full PE link printed, kept beside its relink cache
 //! (`<cache>.pe-warnings`), so that a relink that does not link in full
 //! prints them again, as the full link it stands for would.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_warning::{GuardField, LoadConfig, Warning};
@@ -163,7 +165,7 @@ pub fn refresh_metadata<'a>(
     let file = std::fs::File::open(output)?;
     let mut dos = [0; 64];
     bald_input_cache_io::read_exact_at(&file, &mut dos, 0)?;
-    let at = u64::from(u32::from_le_bytes(dos[60..64].try_into().unwrap()));
+    let at = u64::from(Le::get_at::<u32>(&dos, 60));
     let mut pe = [0; 26];
     bald_input_cache_io::read_exact_at(&file, &mut pe, at)?;
     let pe32 = match pe[24..26] {
@@ -176,7 +178,7 @@ pub fn refresh_metadata<'a>(
     }
     let mut directory = [0; 8];
     bald_input_cache_io::read_exact_at(&file, &mut directory, at + 24 + if pe32 { 96 } else { 112 } + 10 * 8)?;
-    let rva = u32::from_le_bytes(directory[..4].try_into().unwrap());
+    let rva = Le::get_at::<u32>(&directory, 0);
     let size = u32::from_le_bytes(directory[4..].try_into().unwrap());
     let mut warnings: Vec<_> = recorded
         .iter()

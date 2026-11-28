@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use bstr::{BString, ByteSlice};
 mod arm64;
@@ -275,13 +276,13 @@ pub fn write(
     Ok(Output { data, writable, text, pdata, xdata, base_relocations })
 }
 fn put32(bytes: &mut [u8], at: usize, value: u64) -> Result<()> {
-    bytes[at..at + 4].copy_from_slice(&u32::try_from(value)?.to_le_bytes());
+    Le::put_at(bytes, at, u32::try_from(value)?);
     Ok(())
 }
 fn rel32(bytes: &mut [u8], at: usize, rva: u64, target: u64) -> Result<()> {
     let displacement = i32::try_from(target as i64 - (rva + at as u64 + 4) as i64)
         .map_err(|e| int_context(e, "delay import thunk target is outside REL32 range"))?;
-    bytes[at..at + 4].copy_from_slice(&displacement.to_le_bytes());
+    Le::put_at(bytes, at, displacement);
     Ok(())
 }
 fn resolver_code() -> (Vec<u8>, usize, usize) {

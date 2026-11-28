@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_JUMP26, R_AARCH64_TSTBR14};
 use bald_output_apply_aarch64::{ApplyInput, apply, apply_with_mode};
 
@@ -29,7 +30,7 @@ fn branch_range_and_alignment_checks_precede_writes() {
                             got_addr: 0,
                         };
                         let mut bytes = [0xa5; 6];
-                        bytes[1..5].copy_from_slice(&opcode.to_le_bytes());
+                        Le::put_at::<u32>(&mut bytes, 1, opcode);
                         let before = bytes;
                         let err = |message: &str| anyhow::anyhow!("{message}");
                         let result = match (lld, big_endian) {
@@ -53,7 +54,7 @@ fn branch_range_and_alignment_checks_precede_writes() {
                         }
                         assert_eq!(bytes[0], 0xa5);
                         assert_eq!(bytes[5], 0xa5);
-                        let word = u32::from_le_bytes(bytes[1..5].try_into().unwrap());
+                        let word = Le::get_at::<u32>(&bytes, 1);
                         let modulus = 1u32 << bits;
                         let field = (word >> lsb) % modulus;
                         let signed =

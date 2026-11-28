@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 
 /// Write an ARM64 page-relative or AMD64 RIP-relative jump through an IAT slot.
@@ -21,9 +22,9 @@ pub fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva
         }
         let ldr_offset = u32::try_from(page_offset >> 3).expect("page offset fits u32");
         let ldr = bald_aarch64_encoding::patch_field(0xf940_0210, 10, 12, ldr_offset);
-        file[..4].copy_from_slice(&adrp.to_le_bytes());
-        file[4..8].copy_from_slice(&ldr.to_le_bytes());
-        file[8..12].copy_from_slice(&0xd61f_0200u32.to_le_bytes());
+        Le::put_at::<u32>(file, 0, adrp);
+        Le::put_at::<u32>(file, 4, ldr);
+        Le::put_at::<u32>(file, 8, 0xd61f_0200u32);
     } else {
         if file.len() < 6 {
             anyhow::bail!("AMD64 PE import thunk is shorter than six bytes");
@@ -34,7 +35,7 @@ pub fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva
             .map_err(|error| int_context(error, "PE AMD64 import thunk cannot reach its IAT slot"))?;
         file[0] = 0xff;
         file[1] = 0x25;
-        file[2..6].copy_from_slice(&displacement.to_le_bytes());
+        Le::put_at(file, 2, displacement);
     }
     Ok(())
 }

@@ -370,11 +370,11 @@ pub fn build(
         // SAFETY: the checked prefix sum above gives each record an exclusive
         // range, including its NUL and alignment padding in the zeroed output.
         let out = unsafe { shared.range(*at..*at + *size) };
-        out[..2].copy_from_slice(&((*size - 2) as u16).to_le_bytes());
-        out[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
+        Le::put_at(out, 0, (*size - 2) as u16);
+        Le::put_at::<u16>(out, 2, 0x110eu16);
         Le::put_at::<u32>(out, 4, if p.function { 2 } else { 0 });
         Le::put_at::<u32>(out, 8, p.offset);
-        out[12..14].copy_from_slice(&p.section.to_le_bytes());
+        Le::put_at::<u16>(out, 12, p.section);
         let name = record_name(p.name);
         out[14..14 + name.len()].copy_from_slice(name);
     });
@@ -384,11 +384,11 @@ pub fn build(
             // range within the allocation, after the public-record prefix.
             let out = unsafe { shared.range(*offset..*offset + *size) };
             if matches!(entry.kind, 0x110f | 0x1110) {
-                out[..2].copy_from_slice(&((*size - 2) as u16).to_le_bytes());
+                Le::put_at(out, 0, (*size - 2) as u16);
                 let kind: u16 = if entry.kind == 0x110f { 0x1127 } else { 0x1125 };
-                out[2..4].copy_from_slice(&kind.to_le_bytes());
-                out[8..12].copy_from_slice(&entry.offset.to_le_bytes());
-                out[12..14].copy_from_slice(&((module + 1) as u16).to_le_bytes());
+                Le::put_at::<u16>(out, 2, kind);
+                Le::put_at::<u32>(out, 8, entry.offset);
+                Le::put_at(out, 12, (module + 1) as u16);
                 let name = record_name(entry.name);
                 out[14..14 + name.len()].copy_from_slice(name);
             } else {
@@ -592,8 +592,8 @@ mod tests {
         let stream = [4u32.to_le_bytes().as_slice(), &proc, &end].concat();
         let size = stream.len() as u32;
         let mut global = fixture_record(0x1125, 10, record_name(&long));
-        global[8..12].copy_from_slice(&4u32.to_le_bytes());
-        global[12..14].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut global, 8, 4u32);
+        Le::put_at(&mut global, 12, 1u16);
         patch_procedures(&stream, size, &stream, size, 0, &mut global).unwrap();
     }
 

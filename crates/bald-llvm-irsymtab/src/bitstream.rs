@@ -1,5 +1,7 @@
 //! Extract only top-level LLVM bitcode tables; module bodies remain opaque.
+
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::{integer_context, literal, missing};
 use std::collections::BTreeMap;
 type Abbreviations = Vec<Vec<Op>>;
@@ -311,7 +313,7 @@ fn unwrap(mut bytes: &[u8]) -> Result<&[u8]> {
         if !(bytes.len() >= 16) {
             return Err(literal("truncated bitcode wrapper"));
         };
-        let word = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let word = |at| Le::get_at::<u32>(bytes, at) as usize;
         // Like LLVM, use the offset/size fields regardless of wrapper version.
         let start = word(8);
         if !(start >= 16) {

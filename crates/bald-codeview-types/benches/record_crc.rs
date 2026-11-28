@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{hash_value, record_crc};
 use std::{hint::black_box, time::Instant};
 
@@ -19,9 +20,9 @@ fn main() {
                 })
                 .collect();
             if mode == "hash" {
-                bytes[..2].copy_from_slice(&((length - 2) as u16).to_le_bytes());
-                bytes[2..4].copy_from_slice(&0x1201u16.to_le_bytes());
-                bytes[4..8].copy_from_slice(&((length - 8) as u32 / 4).to_le_bytes()); // LF_ARGLIST uses record CRC.
+                Le::put_at(&mut bytes, 0, (length - 2) as u16);
+                Le::put_at::<u16>(&mut bytes, 2, 0x1201u16);
+                Le::put_at::<u32>(&mut bytes, 4, (length - 8) as u32 / 4); // LF_ARGLIST uses record CRC.
             }
             bytes
         })

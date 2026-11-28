@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_eh_frame::decode_pc_begin_in;
 use bald_eh_frame_read::augmentation::{AugmentationScan, fde_encoding};
 
@@ -12,7 +13,7 @@ fn signed_native_personality_uses_the_target_word() {
         cie.extend(std::iter::repeat_n(0xff, word));
         cie.push(0x1b);
         let length = (cie.len() - 4) as u32;
-        cie[..4].copy_from_slice(&length.to_le_bytes());
+        Le::put_at::<u32>(&mut cie, 0, length);
         assert_eq!(fde_encoding(&cie, word, AugmentationScan::All).unwrap(), 0x1b);
         cie.truncate(cie.len() - 2);
         assert!(fde_encoding(&cie, word, AugmentationScan::All).is_err());

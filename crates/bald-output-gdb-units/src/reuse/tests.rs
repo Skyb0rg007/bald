@@ -1,4 +1,5 @@
 use super::*;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dwarf_read::{
     DW_AT_ADDR_BASE, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE, DW_FORM_ADDR, DW_FORM_RNGLISTX,
     DW_FORM_SEC_OFFSET,
@@ -105,7 +106,7 @@ fn indexed_tables_prove_the_consumed_offset_entries_and_address_values() {
     let bytes = record(&s);
     assert_eq!(decode(&bytes, &s), Some(vec![(0x100, 0x200)]));
     // Adjacent reads become one address span, without broadening over gaps.
-    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 3);
+    assert_eq!(Le::get_at::<u32>(&bytes, 4), 3);
     addr[0] ^= 1;
     let s = DebugSections { info: &info, abbrev: &abbrev, rnglists: &lists, addr: &addr, ..DebugSections::default() };
     assert!(decode(&bytes, &s).is_some());

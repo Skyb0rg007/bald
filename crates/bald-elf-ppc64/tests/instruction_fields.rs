@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_ppc64::{
     R_PPC64_ADDR16_LO, R_PPC64_PCREL34, R_PPC64_REL24, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TOC16, V2, ha,
     halfword_field, lo, local_entry_offset, patch34, preserves_r2, relocation_end, tls_d_form, uses_toc,
@@ -49,7 +50,7 @@ fn prefixed_displacements_split_across_both_words() {
     // pld r12, 0(0), 1 with stale displacement bits in both words.
     let mut pair = [0xff, 0xff, 0x13, 0x04, 0xff, 0xff, 0x80, 0xe5];
     patch34::<V2>(&mut pair, 0x2_1234_5678);
-    assert_eq!(u32::from_le_bytes(pair[..4].try_into().unwrap()), 0x0412_1234);
+    assert_eq!(Le::get_at::<u32>(&pair, 0), 0x0412_1234);
     assert_eq!(u32::from_le_bytes(pair[4..].try_into().unwrap()), 0xe580_5678);
 }
 

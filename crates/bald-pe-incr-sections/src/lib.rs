@@ -1,5 +1,7 @@
 //! Materialize a previously absent standard output section on first use.
 //! Existing sections and section numbers keep their addresses and positions.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod backing;
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE;
@@ -172,7 +174,7 @@ fn create(
     let mut record = [0u8; 40];
     record[..name.len()].copy_from_slice(name);
     for (offset, value) in [(8, size), (12, rva), (16, raw_size), (20, raw_offset), (36, chars)] {
-        record[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut record, offset, value);
     }
     if !bss {
         image.resize(raw_offset as usize + raw_size as usize);

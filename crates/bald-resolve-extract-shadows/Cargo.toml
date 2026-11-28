@@ -18,6 +18,7 @@ bald-resolve-extract-queue.workspace = true
 bald-resolve-scan-order.workspace = true
 rustc-hash.workspace = true
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-resolve-types = { path = "../bald-resolve-types" }

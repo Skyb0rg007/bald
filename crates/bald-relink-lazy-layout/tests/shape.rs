@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf64_view::Elf64View;
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_types::SectionId;
@@ -61,7 +63,7 @@ fn duplicate_placements_and_out_of_bounds_relocations_cannot_create_a_patch() {
     let section = view.sections().find(|s| view.section_name(*s) == Some(b".rela.data")).unwrap();
     let mut changed = data.clone();
     let at = section.file_range(data.len()).unwrap().start;
-    changed[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    Le::put_at::<u64>(&mut changed, at, u64::MAX);
     assert!(build(&changed, &jobs).is_none());
 }
 
@@ -78,14 +80,14 @@ fn data_aliasing_tables_and_compressed_data_are_not_eligible() {
         .file_range(original.len())
         .unwrap();
     let mut alias = original.clone();
-    alias[header + 24..header + 32].copy_from_slice(&(symtab.start as u64).to_le_bytes());
+    Le::put_at(&mut alias, header + 24, symtab.start as u64);
     assert!(build(&alias, &jobs).is_none());
     let mut headers = original.clone();
-    headers[header + 24..header + 32].copy_from_slice(&(view.section_table_offset() as u64).to_le_bytes());
+    Le::put_at(&mut headers, header + 24, view.section_table_offset() as u64);
     assert!(build(&headers, &jobs).is_none());
     let mut compressed = original.clone();
     let flags = view.section(jobs[0].section.index()).unwrap().flags() | bald_elf_types::SHF_COMPRESSED;
-    compressed[header + 8..header + 16].copy_from_slice(&flags.to_le_bytes());
+    Le::put_at::<u64>(&mut compressed, header + 8, flags);
     assert!(build(&compressed, &jobs).unwrap().copies.is_empty());
 }
 

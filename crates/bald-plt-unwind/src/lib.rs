@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod ppc32;
 mod ppc64;
 pub mod ppc64_stubs;
@@ -149,7 +150,7 @@ fn attach_one(
         .checked_add(fde as u64 + 4)
         .and_then(|end| end.checked_sub(plan.cie))
         .ok_or_else(|| missing("generated PLT unwind size overflows"))?;
-    plan.bytes[fde + 4..fde + 8].copy_from_slice(&(cie_pointer as u32).to_le_bytes());
+    Le::put_at(&mut plan.bytes, fde + 4, cie_pointer as u32);
     let width = if wide { 8 } else { 4 };
     let mut at = plan.pc_offset() + 2 * width + 1; // zero-length augmentation
     let mut emit = |bytes: &[u8]| {
@@ -201,7 +202,7 @@ fn attach_one(
         plan.mask = mask;
     }
     let len = at.next_multiple_of(if x64 && wide { 8 } else { 4 });
-    plan.bytes[fde..fde + 4].copy_from_slice(&((len - fde - 4) as u32).to_le_bytes());
+    Le::put_at(&mut plan.bytes, fde, (len - fde - 4) as u32);
     plan.len = len as u8;
     eh.size = plan
         .offset

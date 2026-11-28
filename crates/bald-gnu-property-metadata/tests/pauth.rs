@@ -1,5 +1,6 @@
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::CetReport;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_gnu_property_metadata::pauth::{self, CoreInfo};
 
 fn note(payload: &[u8], big: bool) -> Vec<u8> {
@@ -48,7 +49,7 @@ fn malformed_and_duplicate_marks_are_fatal_and_target_scoped() {
     let error = bald_gnu_property_metadata::read(&duplicate, false, false, 8, true, |_| false, true).err().unwrap();
     assert!(error.fatal && error.message.contains("multiple GNU_PROPERTY_AARCH64_FEATURE_PAUTH"));
     let mut truncated = one;
-    truncated[20..24].copy_from_slice(&32u32.to_le_bytes());
+    Le::put_at(&mut truncated, 20, 32u32);
     let error = bald_gnu_property_metadata::read(&truncated, false, false, 8, true, |_| false, true).err().unwrap();
     assert!(error.fatal);
 }

@@ -1,5 +1,7 @@
 //! lld-link-style import libraries against the archives LLD 23's lld-link
 //! `/implib` writes.
+
+use bald_binary_read::endian::{Be, ByteOrder};
 mod support;
 
 use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
@@ -15,7 +17,7 @@ fn first_linker_member(archive: &[u8]) -> Vec<(u32, String)> {
     let header = &archive[8..68];
     assert_eq!(&header[..2], b"/ ");
     let body = &archive[68..];
-    let count = u32::from_be_bytes(body[..4].try_into().unwrap()) as usize;
+    let count = Be::get_at::<u32>(body, 0) as usize;
     let offsets = (0..count).map(|i| u32::from_be_bytes(body[4 + 4 * i..8 + 4 * i].try_into().unwrap()));
     let names = body[4 + 4 * count..].split(|&b| b == 0).map(|name| String::from_utf8_lossy(name).into_owned());
     offsets.zip(names).collect()

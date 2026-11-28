@@ -1,9 +1,10 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_msf::msf::Reader;
 use bald_pdb_msf_write::write::build_msf_with_block_size;
 use std::{hint::black_box, time::Instant};
 
 fn word(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+    Le::get_at::<u32>(bytes, at) as usize
 }
 
 fn scatter(file: &mut [u8], block: usize) {

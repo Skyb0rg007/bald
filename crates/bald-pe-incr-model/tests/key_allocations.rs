@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_COMDAT_SELECT_ANY;
 use bald_pe_comdat::Comdat;
@@ -61,8 +62,8 @@ fn main() {
     // counting, and no test-runner threads affect the counters.
     for count in [0, 1, 16, 4096] {
         let mut data = vec![0; 20 + count * 40];
-        data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-        data[2..4].copy_from_slice(&(count as u16).to_le_bytes());
+        Le::put_at::<u16>(&mut data, 0, 0x8664u16);
+        Le::put_at(&mut data, 2, count as u16);
         for i in 0..count {
             data[20 + i * 40..26 + i * 40].copy_from_slice(b".rdata");
         }

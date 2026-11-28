@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-input-fingerprint.workspace = true
 bald-elf64-view.workspace = true
 bald-elf-types.workspace = true

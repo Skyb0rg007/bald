@@ -1,4 +1,6 @@
 //! Stable import-record indices while a chained-fixup patch adds bindings.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_macho_chain_encoding::{DYLD_CHAINED_IMPORT, DYLD_CHAINED_IMPORT_ADDEND, DYLD_CHAINED_IMPORT_ADDEND64};
 use rustc_hash::FxHashMap;
@@ -194,9 +196,9 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
     blob.splice(imports..symbols, bytes);
     blob.extend_from_slice(&appended);
     blob.resize(blob.len().next_multiple_of(8), 0);
-    blob[12..16].copy_from_slice(&new_symbols.to_le_bytes());
-    blob[16..20].copy_from_slice(&new_count.to_le_bytes());
-    blob[20..24].copy_from_slice(&format.to_le_bytes());
+    Le::put_at::<u32>(blob, 12, new_symbols);
+    Le::put_at::<u32>(blob, 16, new_count);
+    Le::put_at::<u32>(blob, 20, format);
     Ok(result)
 }
 

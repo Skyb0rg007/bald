@@ -1,4 +1,5 @@
 use crate::globals::GlobalsHash;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_index::index::{Entry, hash_stream};
 
 #[test]
@@ -22,7 +23,7 @@ fn malformed_bucket_coordinates_are_rejected() {
     mutations.push((starts + 4, u32::MAX));
     for (at, value) in mutations {
         let mut bad = original.clone();
-        bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut bad, at, value);
         assert!(GlobalsHash::parse(&bad).is_err(), "accepted mutation at {at} = {value}");
     }
     for len in 0..original.len() {
@@ -38,7 +39,7 @@ fn malformed_bucket_coordinates_are_rejected() {
 
 // Decode the wire bitmap and 12-byte coordinates without using GlobalsHash.
 fn lookup(stream: &[u8], bucket: usize) -> Vec<u32> {
-    let word = |at| u32::from_le_bytes(stream[at..at + 4].try_into().unwrap()) as usize;
+    let word = |at| Le::get_at::<u32>(stream, at) as usize;
     let records = word(8) / 8;
     let bitmap = 16 + records * 8;
     let occupied: Vec<_> = (0..4096).filter(|b| word(bitmap + b / 32 * 4) & (1 << (b % 32)) != 0).collect();
@@ -96,8 +97,8 @@ fn partial_public_address_map_requires_safe_fallback() {
     use crate::globals::replace_publics;
     let hash = hash_stream(&[]).unwrap();
     let mut psi = vec![0u8; 28];
-    psi[..4].copy_from_slice(&(hash.len() as u32).to_le_bytes());
-    psi[4..8].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut psi, 0, hash.len() as u32);
+    Le::put_at(&mut psi, 4, 1u32);
     psi.extend(hash);
     psi.push(0);
     let mut records = vec![];

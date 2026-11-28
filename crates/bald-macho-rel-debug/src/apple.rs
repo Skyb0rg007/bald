@@ -1,5 +1,6 @@
 use crate::{base, patch, u32_at};
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_core::MachoPlacements;
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
@@ -121,7 +122,7 @@ pub(super) fn merge(objects: &[MachoObject<'_>], place: &MachoPlacements, out: &
         bytes.resize(offsets + names.len() * 4, 0);
         for (index, entries) in names.values().enumerate() {
             let offset = u32::try_from(bytes.len())?;
-            bytes[offsets + index * 4..offsets + index * 4 + 4].copy_from_slice(&offset.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, offsets + index * 4, offset);
             for (string, records) in entries.values() {
                 word(&mut bytes, *string);
                 word(&mut bytes, u32::try_from(records.len())?);

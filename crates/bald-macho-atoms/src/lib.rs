@@ -562,6 +562,7 @@ fn weak_function_cuts(
 #[cfg(test)]
 mod tests {
     use super::find_piece;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     #[test]
     fn relocation_distribution_preserves_pairs_order_and_range_boundaries() {
@@ -622,10 +623,10 @@ mod tests {
         use bald_macho_types::{CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo};
 
         let mut data = [0u8; 48];
-        data[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
-        data[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-        data[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
-        data[24..28].copy_from_slice(&MH_SUBSECTIONS_VIA_SYMBOLS.to_le_bytes());
+        Le::put_at::<u32>(&mut data, 0, MH_MAGIC_64);
+        Le::put_at(&mut data, 4, CPU_TYPE_ARM64);
+        Le::put_at::<u32>(&mut data, 12, MH_OBJECT);
+        Le::put_at::<u32>(&mut data, 24, MH_SUBSECTIONS_VIA_SYMBOLS);
         let object = |values: [u64; 2]| {
             let mut obj = parse_bytes("atoms.o".into(), &data).unwrap();
             obj.sections.push(MachoSection {

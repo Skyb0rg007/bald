@@ -3,6 +3,7 @@
 //! its collision chains depend on first-occurrence insertion order.
 
 use anyhow::{Context, Result};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use bald_output_gdb_cu_vector::CuVector;
 use bald_output_gdb_hash::symbol_hash;
@@ -208,7 +209,7 @@ pub fn write(plan: &Plan, symbols: &[(&[u8], CuVector)], table: &mut [u8], pool:
     table.par_chunks_mut(8 * CHUNK).zip(slots.par_chunks(CHUNK)).for_each(|(out, slots)| {
         for (entry, &slot) in out.as_chunks_mut::<8>().0.iter_mut().zip(slots) {
             if let Some(i) = (slot as usize).checked_sub(1) {
-                entry[..4].copy_from_slice(&name_offset(i).to_le_bytes());
+                Le::put_at::<u32>(entry, 0, name_offset(i));
                 entry[4..].copy_from_slice(&vector_offsets[i].to_le_bytes());
             } else {
                 *entry = [0; 8];
@@ -225,7 +226,7 @@ pub fn write(plan: &Plan, symbols: &[(&[u8], CuVector)], table: &mut [u8], pool:
                     }
                     let values = symbols[i].1.as_slice();
                     let (entry, rest) = out.split_at_mut(4 * (values.len() + 1));
-                    entry[..4].copy_from_slice(&(values.len() as u32).to_le_bytes());
+                    Le::put_at(entry, 0, values.len() as u32);
                     for (field, value) in entry[4..].as_chunks_mut::<4>().0.iter_mut().zip(values) {
                         field.copy_from_slice(&value.to_le_bytes());
                     }

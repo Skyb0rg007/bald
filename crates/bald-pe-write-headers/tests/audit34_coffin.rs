@@ -1,5 +1,7 @@
 //! Optional-header aggregates for unusual COFF section flags, against
 //! lld-link 23.1.1.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_write_headers::{
     CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, pe_offset_for, write_headers,
 };
@@ -67,7 +69,7 @@ fn code_and_initialized_sizes(sections: &[OutSec]) -> (u32, u32) {
     };
     write_headers(&mut file, &inputs).unwrap();
     let optional = pe_offset_for(None, false) + 24;
-    let field = |at: usize| u32::from_le_bytes(file[optional + at..optional + at + 4].try_into().unwrap());
+    let field = |at: usize| Le::get_at::<u32>(&file, optional + at);
     (field(4), field(8))
 }
 

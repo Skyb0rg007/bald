@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-output-apply-util.workspace = true
 bald-elf-incr-loader.workspace = true
 bald-elf-incr-endbr-scalar.workspace = true

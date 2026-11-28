@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_u64};
 
 // Original ranges implementation, using the unchanged checked scalar API.
@@ -62,7 +63,7 @@ fn many_records_and_corrupt_counts_match_original() {
                 check(&bytes, 0, limit);
             }
             for bad_count in [count as u64 + 3, u64::from(u32::MAX) + 1, u64::MAX] {
-                bytes[..8].copy_from_slice(&bad_count.to_le_bytes());
+                Le::put_at::<u64>(&mut bytes, 0, bad_count);
                 check(&bytes, 0, usize::MAX);
             }
         }

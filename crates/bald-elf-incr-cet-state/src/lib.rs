@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, empty};
 use std::collections::BTreeMap;
@@ -82,7 +84,7 @@ impl Record {
             1 => (Target::decode(bytes.get(10..19)?)?, 19),
             _ => return None,
         };
-        let count = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+        let count = Le::read::<u32>(bytes, at)? as usize;
         let body = bytes.get(at + 4..)?;
         if body.len() != count.checked_mul(4)? {
             return None;

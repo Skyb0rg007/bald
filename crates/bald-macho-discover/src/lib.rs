@@ -596,6 +596,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_macho_input::{MachoSection, parse_bytes};
     use bald_macho_types::{
         ARM64_RELOC_BRANCH26, CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, RelocationInfo, S_ATTR_NO_DEAD_STRIP,
@@ -608,9 +609,9 @@ mod tests {
         };
 
         let mut header = [0u8; 32];
-        header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
-        header[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-        header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        Le::put_at::<u32>(&mut header, 0, MH_MAGIC_64);
+        Le::put_at(&mut header, 4, CPU_TYPE_ARM64);
+        Le::put_at::<u32>(&mut header, 12, MH_OBJECT);
         let mut names = NameTable::default();
         let name = names.intern_unchecked(b"_local_got");
         let mut object_names = ObjectNames::default();
@@ -696,9 +697,9 @@ mod tests {
         use bald_macho_types::{ARM64_RELOC_POINTER_TO_GOT, N_EXT, N_UNDF, Nlist64};
 
         let mut header = [0u8; 32];
-        header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
-        header[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-        header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        Le::put_at::<u32>(&mut header, 0, MH_MAGIC_64);
+        Le::put_at(&mut header, 4, CPU_TYPE_ARM64);
+        Le::put_at::<u32>(&mut header, 12, MH_OBJECT);
         let mut object = parse_bytes("import-kinds.o".into(), &header).unwrap();
         let mut names = NameTable::default();
         let ids = ["_foreign", "_objc_msgSend$selector", "_defined", "_common", "_objc_msgSend"]
@@ -772,9 +773,9 @@ mod tests {
     #[test]
     fn compact_unwind_counts_follow_function_liveness() {
         let mut header = [0u8; 32];
-        header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
-        header[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-        header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+        Le::put_at::<u32>(&mut header, 0, MH_MAGIC_64);
+        Le::put_at(&mut header, 4, CPU_TYPE_ARM64);
+        Le::put_at::<u32>(&mut header, 12, MH_OBJECT);
         let mut object = parse_bytes("unwind-counts.o".into(), &header).unwrap();
         let section = |name: &str, size, flags, relocs| MachoSection {
             alignment_offset: 0,

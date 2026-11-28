@@ -1,8 +1,10 @@
 //! Preserve dyld coalescing metadata when incremental imports change.
+
 use crate::{
     classic::{decode_binds, decode_weak_binds},
     relocate::Fixup,
 };
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_dyld::WeakBind;
 use bald_macho_ids::OutputSegmentId;
 use bald_macho_incr_image::{image::OutputImage, overlay::Overlay, ranges::Ranges};
@@ -81,7 +83,7 @@ pub fn restream(
 }
 
 pub fn mark_header(image: &OutputImage, overlay: &mut Overlay<'_, '_>, needed: bool) -> Result<(), String> {
-    let mut flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap());
+    let mut flags = Le::get_at::<u32>(&image.head, 24);
     flags = (flags & !0x10000) | if needed { 0x10000 } else { 0 };
     overlay.write(24, &flags.to_le_bytes()).ok_or_else(|| "the weak-binding header cannot be updated".into())
 }

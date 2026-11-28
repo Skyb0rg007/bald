@@ -1,4 +1,5 @@
 //! Preserve original wrapped IR definitions when an LLVM backend emits weak aliases.
+
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -95,30 +96,31 @@ impl GeneratedAliases<'_> {
 #[cfg(test)]
 mod tests {
     use super::{GeneratedAliases, StrongAliases};
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_coff::CoffObject;
     use rustc_hash::FxHashSet;
     use std::sync::Arc;
 
     fn object(kind: u16, section: i16) -> Vec<u8> {
         let mut bytes = vec![0u8; 119];
-        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-        bytes[8..12].copy_from_slice(&61u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&3u32.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+        Le::put_at(&mut bytes, 2, 1u16);
+        Le::put_at(&mut bytes, 8, 61u32);
+        Le::put_at(&mut bytes, 12, 3u32);
         bytes[20..25].copy_from_slice(b".text");
-        bytes[36..40].copy_from_slice(&1u32.to_le_bytes());
-        bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-        bytes[56..60].copy_from_slice(&0x60000020u32.to_le_bytes());
+        Le::put_at(&mut bytes, 36, 1u32);
+        Le::put_at(&mut bytes, 40, 60u32);
+        Le::put_at::<u32>(&mut bytes, 56, 0x60000020u32);
         bytes[61] = b'f';
         bytes[77] = 105;
         bytes[78] = 1;
-        bytes[79..83].copy_from_slice(&2u32.to_le_bytes());
-        bytes[83..87].copy_from_slice(&3u32.to_le_bytes());
+        Le::put_at(&mut bytes, 79, 2u32);
+        Le::put_at(&mut bytes, 83, 3u32);
         bytes[97..105].copy_from_slice(b"fallback");
-        bytes[109..111].copy_from_slice(&section.to_le_bytes());
-        bytes[111..113].copy_from_slice(&kind.to_le_bytes());
+        Le::put_at(&mut bytes, 109, section);
+        Le::put_at::<u16>(&mut bytes, 111, kind);
         bytes[113] = 2;
-        bytes[115..119].copy_from_slice(&4u32.to_le_bytes());
+        Le::put_at(&mut bytes, 115, 4u32);
         bytes
     }
 

@@ -1,16 +1,17 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_link_lto_generated::lazy_version_definitions;
 
 fn put16(bytes: &mut [u8], at: usize, value: u16) {
-    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u16>(bytes, at, value);
 }
 fn put32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(bytes, at, value);
 }
 fn put64(bytes: &mut [u8], at: usize, value: u64) {
-    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u64>(bytes, at, value);
 }
 
 fn object() -> Vec<u8> {

@@ -1,8 +1,10 @@
 //! Adapt COFF symbol-index profiles to the same clustering used for ELF.
+
 use super::{
     CoffObject, Context, Contribution, FxHashMap, IMAGE_SYM_CLASS_EXTERNAL, InputSectionRef, Placement, Result,
 };
 use anyhow::ensure;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_call_graph_sort::{Edge, NodeId};
 use bald_call_graph_types::NamedCallGraphEdge;
 use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, Symbol};
@@ -85,8 +87,8 @@ pub(super) fn order(
         ensure!(data.len().is_multiple_of(16), "{}: malformed COFF call-graph profile", objects[oi].name);
         for record in data.as_chunks::<16>().0 {
             add(
-                target(oi, u32::from_le_bytes(record[..4].try_into().unwrap()))?,
-                target(oi, u32::from_le_bytes(record[4..8].try_into().unwrap()))?,
+                target(oi, Le::get_at::<u32>(record, 0))?,
+                target(oi, Le::get_at::<u32>(record, 4))?,
                 u64::from_le_bytes(record[8..].try_into().unwrap()),
             );
         }
@@ -165,16 +167,16 @@ mod tests {
     /// `a` and `b` in `.text`, `c` in another executable output section.
     fn object() -> Vec<u8> {
         let mut bytes = vec![0u8; 140 + 12 + 3 * 18 + 4];
-        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
         bytes[2] = 3;
-        bytes[8..12].copy_from_slice(&152u32.to_le_bytes());
+        Le::put_at(&mut bytes, 8, 152u32);
         bytes[12] = 3;
         for (i, name) in [&b".text"[..], b".text", b".mytext"].into_iter().enumerate() {
             let header = 20 + i * 40;
             bytes[header..header + name.len()].copy_from_slice(name);
             bytes[header + 16] = 4;
-            bytes[header + 20..header + 24].copy_from_slice(&(140 + 4 * i as u32).to_le_bytes());
-            bytes[header + 36..header + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+            Le::put_at(&mut bytes, header + 20, 140 + 4 * i as u32);
+            Le::put_at::<u32>(&mut bytes, header + 36, 0x6000_0020u32);
             let symbol = 152 + i * 18;
             bytes[symbol] = b'a' + i as u8;
             bytes[symbol + 12] = i as u8 + 1;

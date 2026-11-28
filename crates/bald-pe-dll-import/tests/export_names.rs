@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod fixture;
 
 use bald_pe_dll_import::{import_library, is_dll};
@@ -24,7 +25,7 @@ fn unterminated_names_are_errors_and_non_utf8_names_remain_exact() {
         let mut image = fixture::dll(&[&"n".repeat(length)], &[0x1000]);
         // Keep the DLL name readable while bounding the export name's section.
         image[0x1c0..0x1c6].copy_from_slice(b"t.dll\0");
-        image[0x200 + 12..0x200 + 16].copy_from_slice(&0x1c0u32.to_le_bytes());
+        Le::put_at::<u32>(&mut image, 0x200 + 12, 0x1c0u32);
         let names = u32::from_le_bytes(image[0x220..0x224].try_into().unwrap()) as usize;
         let name =
             u32::from_le_bytes(image[0x200 + names - 0x3000..0x204 + names - 0x3000].try_into().unwrap()) as usize;
@@ -32,7 +33,7 @@ fn unterminated_names_are_errors_and_non_utf8_names_remain_exact() {
         let section = 0x58 + 240 + 2 * 40;
         let mut bounded = image.clone();
         let size = (start + length - 0x200) as u32;
-        bounded[section + 16..section + 20].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u32>(&mut bounded, section + 16, size);
         let error = format!("{:#}", import_library(&bounded).err().unwrap());
         assert!(error.contains("cannot read a PE export name"));
         assert!(error.contains("malformed PE image"));

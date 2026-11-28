@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::{Rela, Shdr};
 use bald_elf_types::{EM_LOONGARCH, EM_RISCV, SHF_ALLOC, SHT_CREL, SHT_PROGBITS, SHT_RELA, SHT_SYMTAB};
 use bald_input_relocations::parse;
@@ -18,7 +19,7 @@ fn leb(bytes: &mut Vec<u8>, mut value: u64, signed: bool) {
 
 fn checked(rows: &[Rela], compact: bool, machine: u16, symbols: usize) -> Result<(), String> {
     let mut bytes = vec![0; 32];
-    bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 18, machine);
     if compact {
         leb(&mut bytes, (rows.len() as u64) << 3 | 4, false);
         let (mut offset, mut symbol) = (0u64, 0u32);

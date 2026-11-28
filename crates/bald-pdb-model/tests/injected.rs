@@ -1,9 +1,10 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_model::hash_string_v1;
 use bald_pdb_model::injected::{add, virtual_name};
 use rustc_hash::FxHashMap;
 
 fn word(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(bytes, at)
 }
 
 /// The bitwise definition of PDB's reflected CRC-32 with zero initial and

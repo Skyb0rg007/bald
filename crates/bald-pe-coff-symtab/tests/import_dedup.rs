@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_coff_symtab::{Inputs, append};
 use bald_pe_names::names::NameMap;
@@ -7,19 +8,19 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[test]
 fn resolved_import_is_written_at_its_first_input_name_once() {
     let mut raw = vec![0u8; 100];
-    raw[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    raw[2..4].copy_from_slice(&1u16.to_le_bytes());
-    raw[8..12].copy_from_slice(&60u32.to_le_bytes());
-    raw[12..16].copy_from_slice(&2u32.to_le_bytes());
+    Le::put_at::<u16>(&mut raw, 0, 0x8664u16);
+    Le::put_at(&mut raw, 2, 1u16);
+    Le::put_at(&mut raw, 8, 60u32);
+    Le::put_at(&mut raw, 12, 2u32);
     raw[20..25].copy_from_slice(b".text");
-    raw[56..60].copy_from_slice(&0x60300020u32.to_le_bytes());
+    Le::put_at::<u32>(&mut raw, 56, 0x60300020u32);
     raw[60..64].copy_from_slice(b"main");
-    raw[72..74].copy_from_slice(&1i16.to_le_bytes());
-    raw[74..76].copy_from_slice(&0x20u16.to_le_bytes());
+    Le::put_at(&mut raw, 72, 1i16);
+    Le::put_at::<u16>(&mut raw, 74, 0x20u16);
     raw[76] = 2;
     raw[78..81].copy_from_slice(b"foo");
     raw[94] = 2;
-    raw[96..100].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut raw, 96, 4u32);
     let objects = [CoffObject::parse("main.obj", &raw).unwrap()];
     let text = OutputSectionId::from_usize_unchecked(0);
     let data = OutputSectionId::from_usize_unchecked(1);
@@ -64,7 +65,7 @@ fn resolved_import_is_written_at_its_first_input_name_once() {
         retain: None,
     };
     let mut f = vec![0; 0x204];
-    f[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+    Le::put_at::<u32>(&mut f, 60, 0x80u32);
     append(&mut f, &inputs, &mut Vec::new());
     let at = u32::from_le_bytes(f[0x8c..0x90].try_into().unwrap()) as usize;
     let n = u32::from_le_bytes(f[0x90..0x94].try_into().unwrap()) as usize;
@@ -73,7 +74,7 @@ fn resolved_import_is_written_at_its_first_input_name_once() {
         .chunks(18)
         .map(|r| {
             if r[..4] == [0; 4] {
-                let start = strings + u32::from_le_bytes(r[4..8].try_into().unwrap()) as usize;
+                let start = strings + Le::get_at::<u32>(r, 4) as usize;
                 let tail = &f[start..];
                 tail[..tail.iter().position(|&b| b == 0).unwrap()].to_vec()
             } else {

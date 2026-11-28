@@ -38,9 +38,9 @@ fn slow(records: &mut Vec<Vec<u8>>, group: &CoffGroup) {
 }
 fn section(number: u16) -> Vec<u8> {
     let mut record = vec![0; 20];
-    record[..2].copy_from_slice(&18u16.to_le_bytes());
-    record[2..4].copy_from_slice(&S_SECTION.to_le_bytes());
-    record[4..6].copy_from_slice(&number.to_le_bytes());
+    Le::put_at(&mut record, 0, 18u16);
+    Le::put_at::<u16>(&mut record, 2, S_SECTION);
+    Le::put_at::<u16>(&mut record, 4, number);
     record
 }
 #[test]

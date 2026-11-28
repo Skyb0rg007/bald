@@ -1,4 +1,5 @@
 use super::*;
+use bald_binary_read::endian::{ByteOrder, Le};
 
 #[test]
 fn failed_cache_replacement_removes_its_temporary() {
@@ -40,8 +41,8 @@ fn encoded_blob_records_the_offset_table_width() {
         assert!(plan.encode_into(&mut short).is_none());
         let mut blob = vec![0; plan.encoded_len()];
         plan.encode_into(&mut blob).unwrap();
-        assert_eq!(u32::from_le_bytes(blob[0..4].try_into().unwrap()), 1);
+        assert_eq!(Le::get_at::<u32>(&blob, 0), 1);
         let flag = if hashed2 { MERGE_SCAN_HASHED2 } else { 0 };
-        assert_eq!(u32::from_le_bytes(blob[4..8].try_into().unwrap()), OFFSETS.len() as u32 | flag);
+        assert_eq!(Le::get_at::<u32>(&blob, 4), OFFSETS.len() as u32 | flag);
     }
 }

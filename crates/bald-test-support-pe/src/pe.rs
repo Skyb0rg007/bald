@@ -463,7 +463,7 @@ fn le_u32(bytes: &[u8], at: usize) -> usize {
 }
 
 fn section_header(file: &[u8], wanted: &[u8]) -> Option<usize> {
-    let le_u16 = |at: usize| u16::from_le_bytes(file[at..at + 2].try_into().unwrap()) as usize;
+    let le_u16 = |at: usize| Le::get_at::<u16>(file, at) as usize;
     let coff = le_u32(file, 0x3c) + 4;
     let headers = coff + 20 + le_u16(coff + 16);
     (0..le_u16(coff + 2)).map(|index| headers + index * 40).find(|&header| {
@@ -528,11 +528,11 @@ pub fn coff_relocation_offset(object: &Path, kind: &str, symbol: &str) -> usize 
 }
 
 pub fn arm64_veneer_target(text_rva: u64, text: &[u8], veneer: usize) -> u64 {
-    let adrp = u32::from_le_bytes(text[veneer..veneer + 4].try_into().unwrap());
+    let adrp = Le::get_at::<u32>(text, veneer);
     let encoded = (((adrp >> 29) & 0x3) | ((adrp >> 3) & 0x1f_fffc)) as i64;
     let page_delta = (encoded << 43) >> 43;
     let page = (((text_rva + veneer as u64) as i64 >> 12) + page_delta) << 12;
-    let add = u32::from_le_bytes(text[veneer + 4..veneer + 8].try_into().unwrap());
+    let add = Le::get_at::<u32>(text, veneer + 4);
     (page as u64) + u64::from((add >> 10) & 0xfff)
 }
 
@@ -548,11 +548,11 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
     let image = std::fs::read(exe).unwrap();
     let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
     let coff = pe + 4;
-    let nsec = u16::from_le_bytes(image[coff + 2..coff + 4].try_into().unwrap()) as usize;
-    let opt_size = u16::from_le_bytes(image[coff + 16..coff + 18].try_into().unwrap()) as usize;
+    let nsec = Le::get_at::<u16>(&image, coff + 2) as usize;
+    let opt_size = Le::get_at::<u16>(&image, coff + 16) as usize;
     let opt = coff + 20;
-    let entry_rva = u32::from_le_bytes(image[opt + 16..opt + 20].try_into().unwrap()) as u64;
-    let image_base = u64::from_le_bytes(image[opt + 24..opt + 32].try_into().unwrap());
+    let entry_rva = Le::get_at::<u32>(&image, opt + 16) as u64;
+    let image_base = Le::get_at::<u64>(&image, opt + 24);
     let iat_rva = u32::from_le_bytes(image[opt + 112 + 12 * 8..opt + 116 + 12 * 8].try_into().unwrap()) as u64;
 
     let wrapper = t.path("arm64_payload_start.s");
@@ -579,10 +579,10 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
     let mut payload_objects = Vec::new();
     for i in 0..nsec {
         let at = sh + i * 40;
-        let rva = u32::from_le_bytes(image[at + 12..at + 16].try_into().unwrap()) as u64;
-        let raw_size = u32::from_le_bytes(image[at + 16..at + 20].try_into().unwrap()) as usize;
-        let raw = u32::from_le_bytes(image[at + 20..at + 24].try_into().unwrap()) as usize;
-        let characteristics = u32::from_le_bytes(image[at + 36..at + 40].try_into().unwrap());
+        let rva = Le::get_at::<u32>(&image, at + 12) as u64;
+        let raw_size = Le::get_at::<u32>(&image, at + 16) as usize;
+        let raw = Le::get_at::<u32>(&image, at + 20) as usize;
+        let characteristics = Le::get_at::<u32>(&image, at + 36);
         if raw_size == 0 {
             continue;
         }
@@ -640,11 +640,11 @@ pub fn run_arm64_pe_payload_on_macos(t: &P, exe: &Path) -> Option<i32> {
         return None;
     }
     let bytes = std::fs::read(exe).unwrap();
-    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
-    let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let u16_at = |at| Le::get_at::<u16>(&bytes, at) as usize;
+    let u32_at = |at| Le::get_at::<u32>(&bytes, at) as usize;
     let pe = u32_at(0x3c);
     let opt = pe + 24;
-    let base = u64::from_le_bytes(bytes[opt + 24..opt + 32].try_into().unwrap());
+    let base = Le::get_at::<u64>(&bytes, opt + 24);
     let size = u32_at(opt + 56);
     let mut image = vec![0u8; size];
     let headers = u32_at(opt + 60);

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff_archive::{Archive, Member};
 use bald_pe_implib::{GnuExtras, gnu_import_library};
 use bald_pe_write_types::ExportSymbol;
@@ -5,14 +6,14 @@ use bald_pe_write_types::ExportSymbol;
 fn object(machine: u16, name: &[u8; 8]) -> Vec<u8> {
     let code = if machine == 0xaa64 { &[0xc0, 0x03, 0x5f, 0xd6][..] } else { &[0xc3][..] };
     let mut out = vec![0; 60];
-    out[..2].copy_from_slice(&machine.to_le_bytes());
-    out[2..4].copy_from_slice(&1u16.to_le_bytes());
-    out[8..12].copy_from_slice(&(60u32 + code.len() as u32).to_le_bytes());
-    out[12..16].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at::<u16>(&mut out, 0, machine);
+    Le::put_at(&mut out, 2, 1u16);
+    Le::put_at(&mut out, 8, 60u32 + code.len() as u32);
+    Le::put_at(&mut out, 12, 1u32);
     out[20..25].copy_from_slice(b".text");
-    out[36..40].copy_from_slice(&(code.len() as u32).to_le_bytes());
-    out[40..44].copy_from_slice(&60u32.to_le_bytes());
-    out[56..60].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+    Le::put_at(&mut out, 36, code.len() as u32);
+    Le::put_at(&mut out, 40, 60u32);
+    Le::put_at::<u32>(&mut out, 56, 0x6000_0020u32);
     out.extend_from_slice(code);
     out.extend_from_slice(name);
     out.extend_from_slice(&0u32.to_le_bytes());

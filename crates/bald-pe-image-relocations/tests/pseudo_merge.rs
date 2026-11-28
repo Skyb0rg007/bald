@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32, IMAGE_REL_ARM64_ADDR32,
@@ -42,26 +43,26 @@ fn fixture() -> Prepared<'static> {
 
 fn object(machine: u16, kind: u16) -> Vec<u8> {
     let mut bytes = vec![0u8; 20 + 2 * 40];
-    bytes[..2].copy_from_slice(&machine.to_le_bytes());
-    bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, machine);
+    Le::put_at(&mut bytes, 2, 2u16);
     for (index, (name, chars)) in [(b".data$A\0", 0xc0300040u32), (b".data$B\0", 0xc0700040)].into_iter().enumerate() {
         let header = 20 + index * 40;
         bytes[header..header + 8].copy_from_slice(name);
-        bytes[header + 16..header + 20].copy_from_slice(&12u32.to_le_bytes());
+        Le::put_at(&mut bytes, header + 16, 12u32);
         let raw = bytes.len() as u32;
-        bytes[header + 20..header + 24].copy_from_slice(&raw.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, header + 20, raw);
         bytes.resize(bytes.len() + 12, 0);
         let reloc = bytes.len() as u32;
-        bytes[header + 24..header + 28].copy_from_slice(&reloc.to_le_bytes());
-        bytes[header + 32..header + 34].copy_from_slice(&1u16.to_le_bytes());
-        bytes[header + 36..header + 40].copy_from_slice(&chars.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, header + 24, reloc);
+        Le::put_at(&mut bytes, header + 32, 1u16);
+        Le::put_at::<u32>(&mut bytes, header + 36, chars);
         bytes.extend_from_slice(&8u32.to_le_bytes());
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&kind.to_le_bytes());
     }
     let symbols = bytes.len() as u32;
-    bytes[8..12].copy_from_slice(&symbols.to_le_bytes());
-    bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, 8, symbols);
+    Le::put_at(&mut bytes, 12, 1u32);
     bytes.extend_from_slice(b"values\0\0");
     bytes.extend_from_slice(&[0; 8]);
     bytes.extend_from_slice(&[2, 0]);
@@ -117,9 +118,7 @@ fn runtime_table_and_snapshot_follow_individually_repacked_native_contributions(
             .as_chunks::<12>()
             .0
             .iter()
-            .map(|row| {
-                std::array::from_fn::<_, 3, _>(|i| u32::from_le_bytes(row[4 * i..4 * i + 4].try_into().unwrap()))
-            })
+            .map(|row| std::array::from_fn::<_, 3, _>(|i| Le::get_at::<u32>(row, 4 * i)))
             .collect();
         assert_eq!(records, [[0x3080, 0x2044, 32], [0x3080, 0x2088, 32]]);
         let encoded = table.snapshot(&prepared, Some(15)).unwrap().unwrap();

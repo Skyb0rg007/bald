@@ -1,5 +1,7 @@
 //! Symbol-free ownership anchors for groups whose IR members disappeared.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB};
 use bald_error::implementation::integer_context as int_context;
@@ -121,18 +123,18 @@ pub fn holder<'link>(storage: &'link LinkStorage, keys: &[&[u8]]) -> Result<File
 pub fn visibility_holder<'link>(storage: &'link LinkStorage, symbols: &[(&[u8], u8)]) -> Result<FileRef<'link>> {
     let names: Vec<_> = symbols.iter().map(|&(name, _)| name).collect();
     let mut data = bytes(&names)?;
-    let headers = u64::from_le_bytes(data[40..48].try_into().unwrap()) as usize;
+    let headers = Le::get_at::<u64>(&data, 40) as usize;
     let symtab = headers + (names.len() + 3) * 64;
-    let table = u64::from_le_bytes(data[symtab + 24..symtab + 32].try_into().unwrap()) as usize;
+    let table = Le::get_at::<u64>(&data, symtab + 24) as usize;
     // The null record is the only local symbol.
-    data[symtab + 44..symtab + 48].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut data, symtab + 44, 1u32);
     for (index, &(_, visibility)) in symbols.iter().enumerate() {
         let symbol = table + (index + 1) * 24;
         data[symbol + 4] = 2 << 4; // STB_WEAK, STT_NOTYPE
         data[symbol + 5] = visibility;
         // This holder carries constraints, not COMDAT ownership.
         let group = headers + (index + 1) * 64;
-        data[group + 4..group + 8].copy_from_slice(&0u32.to_le_bytes());
+        Le::put_at(&mut data, group + 4, 0u32);
     }
     let data = storage.retain(data);
     Ok(parse_object(storage, "<bald IR visibility>", data.as_slice())?)

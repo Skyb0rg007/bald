@@ -25,6 +25,7 @@ bald-output-apply-types.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-parse = { path = "../bald-input-parse" }

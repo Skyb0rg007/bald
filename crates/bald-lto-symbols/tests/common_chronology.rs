@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
@@ -10,24 +11,24 @@ fn image(weak: bool) -> Vec<u8> {
     let mut bytes = vec![0u8; 352];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 3u16), (18, 62), (52, 64), (58, 64), (60, 4)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     for (index, kind, offset, size, link, width) in [(1, 3u32, 320u64, 3u64, 0u32, 0u64), (2, 11, 328, 48, 1, 24)] {
         let at = 64 + index * 64;
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        bytes[at + 56..at + 64].copy_from_slice(&width.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u32>(&mut bytes, at + 40, link);
+        Le::put_at::<u64>(&mut bytes, at + 56, width);
     }
     bytes.resize(376, 0);
     bytes[320..323].copy_from_slice(b"\0f\0");
-    bytes[352..356].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 352, 1u32);
     bytes[356] = if weak { 0x21 } else { 0x11 };
-    bytes[358..360].copy_from_slice(&0xfff1u16.to_le_bytes());
-    bytes[368..376].copy_from_slice(&4u64.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 358, 0xfff1u16);
+    Le::put_at(&mut bytes, 368, 4u64);
     bytes
 }
 fn claim(kind: u8, position: usize) -> ClaimedFile<'static> {
@@ -109,9 +110,9 @@ fn local_and_copy_sensitive_histories_keep_existing_native_policy() {
 fn hidden_ir_weak_replaces_common_inheriting_earlier_shared_bss() {
     let storage = LinkStorage::new();
     let mut data = image(false);
-    data[260..264].copy_from_slice(&8u32.to_le_bytes());
-    data[288..296].copy_from_slice(&4u64.to_le_bytes());
-    data[358..360].copy_from_slice(&3u16.to_le_bytes());
+    Le::put_at(&mut data, 260, 8u32);
+    Le::put_at(&mut data, 288, 4u64);
+    Le::put_at(&mut data, 358, 3u16);
     for visibility in [0, 2] {
         let dso = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &data, false).unwrap();
         let inputs = [RawInput::Dso(Box::new(dso))];
@@ -153,12 +154,12 @@ fn direct_ir_common_preserves_earlier_weak_storage_provenance() {
         if !absolute {
             // A real initialized data section, rather than the absolute alias
             // used by the surrounding chronology fixtures.
-            data[260..264].copy_from_slice(&1u32.to_le_bytes());
-            data[264..272].copy_from_slice(&3u64.to_le_bytes());
-            data[280..288].copy_from_slice(&376u64.to_le_bytes());
-            data[288..296].copy_from_slice(&4u64.to_le_bytes());
-            data[304..312].copy_from_slice(&4u64.to_le_bytes());
-            data[358..360].copy_from_slice(&3u16.to_le_bytes());
+            Le::put_at(&mut data, 260, 1u32);
+            Le::put_at(&mut data, 264, 3u64);
+            Le::put_at(&mut data, 280, 376u64);
+            Le::put_at(&mut data, 288, 4u64);
+            Le::put_at(&mut data, 304, 4u64);
+            Le::put_at(&mut data, 358, 3u16);
             data.extend_from_slice(&12u32.to_le_bytes());
         }
         let dso = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &data, false).unwrap();
@@ -246,12 +247,12 @@ fn a_later_weak_definition_cannot_erase_the_preceding_ir_common() {
             for common_first in [false, true] {
                 let mut data = image(true);
                 if !absolute {
-                    data[260..264].copy_from_slice(&1u32.to_le_bytes());
-                    data[264..272].copy_from_slice(&3u64.to_le_bytes());
-                    data[280..288].copy_from_slice(&376u64.to_le_bytes());
-                    data[288..296].copy_from_slice(&4u64.to_le_bytes());
-                    data[304..312].copy_from_slice(&4u64.to_le_bytes());
-                    data[358..360].copy_from_slice(&3u16.to_le_bytes());
+                    Le::put_at(&mut data, 260, 1u32);
+                    Le::put_at(&mut data, 264, 3u64);
+                    Le::put_at(&mut data, 280, 376u64);
+                    Le::put_at(&mut data, 288, 4u64);
+                    Le::put_at(&mut data, 304, 4u64);
+                    Le::put_at(&mut data, 358, 3u16);
                     data.extend_from_slice(&12u32.to_le_bytes());
                 }
                 let dso = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &data, false).unwrap();

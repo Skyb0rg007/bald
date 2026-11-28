@@ -1,11 +1,12 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_dbi::{DbiExtra, DbiModule, dbi_stream};
 use bald_pdb_incremental_edits::modules::{add_file_info, add_modules, replace_file_info};
 
 fn u32_at(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+    Le::get_at::<u32>(bytes, at) as usize
 }
 fn put32(bytes: &mut [u8], at: usize, value: usize) {
-    bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    Le::put_at(bytes, at, value as u32);
 }
 fn info_start(dbi: &[u8]) -> usize {
     64 + u32_at(dbi, 24) + u32_at(dbi, 28) + u32_at(dbi, 32)
@@ -106,7 +107,7 @@ fn file_updates_preserve_last_duplicate_offsets_and_raw_names() {
                         } else {
                             counts[0] = 2;
                             offsets.splice(..3, [selected, added_offset]);
-                            expected[64 + 48..64 + 50].copy_from_slice(&2u16.to_le_bytes());
+                            Le::put_at(&mut expected, 64 + 48, 2u16);
                             replace_file_info(&mut dbi, &[(0, changed.as_slice())]).unwrap();
                         }
                         replace_table(&mut expected, table(&counts, &offsets, &pool, 3));

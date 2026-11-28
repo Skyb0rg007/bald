@@ -27,4 +27,5 @@ bald-script-sort-kind.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-script = { path = "../bald-script" }

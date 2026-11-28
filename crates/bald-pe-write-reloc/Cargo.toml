@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-coff-types.workspace = true
 bald-aarch64-encoding.workspace = true
 anyhow.workspace = true

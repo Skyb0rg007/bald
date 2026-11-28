@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_elf64_view::Elf64View;
@@ -18,7 +19,7 @@ fn rejects_invalid_identification_version() {
 fn rejects_invalid_header_version() {
     for version in [0u32, 2, u32::MAX] {
         let mut bytes = image();
-        bytes[20..24].copy_from_slice(&version.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, 20, version);
         assert!(Elf64View::parse(&bytes).is_err());
     }
 }
@@ -26,7 +27,7 @@ fn rejects_invalid_header_version() {
 fn rejects_wrong_declared_header_size() {
     for size in [0u16, 52, 63, 65] {
         let mut bytes = image();
-        bytes[52..54].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 52, size);
         assert!(Elf64View::parse(&bytes).is_err());
     }
 }

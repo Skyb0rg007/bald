@@ -72,6 +72,7 @@ pub(crate) fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::fat_lto_bitcode;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     #[test]
     fn embedded_ir_lookup_checks_long_names_bigobj_and_payload_bounds() {
@@ -83,26 +84,26 @@ mod tests {
                 let mut data = vec![0u8; strings + 14];
                 if big {
                     data[..6].copy_from_slice(&[0, 0, 0xff, 0xff, 2, 0]);
-                    data[44..48].copy_from_slice(&1u32.to_le_bytes());
-                    data[48..52].copy_from_slice(&(strings as u32).to_le_bytes());
+                    Le::put_at(&mut data, 44, 1u32);
+                    Le::put_at(&mut data, 48, strings as u32);
                 } else {
                     data[..4].copy_from_slice(&[0x64, 0x86, 1, 0]);
-                    data[8..12].copy_from_slice(&(strings as u32).to_le_bytes());
+                    Le::put_at(&mut data, 8, strings as u32);
                 }
                 if encoded {
                     data[start..start + 8].copy_from_slice(b"//AAAAAE");
                 } else {
                     data[start..start + 2].copy_from_slice(b"/4");
                 }
-                data[start + 16..start + 20].copy_from_slice(&8u32.to_le_bytes());
-                data[start + 20..start + 24].copy_from_slice(&(payload as u32).to_le_bytes());
+                Le::put_at(&mut data, start + 16, 8u32);
+                Le::put_at(&mut data, start + 20, payload as u32);
                 data[payload..payload + 4].copy_from_slice(b"BC\xc0\xde");
-                data[strings..strings + 4].copy_from_slice(&14u32.to_le_bytes());
+                Le::put_at(&mut data, strings, 14u32);
                 data[strings + 4..].copy_from_slice(b".llvm.lto\0");
                 assert_eq!(fat_lto_bitcode(&data), Some(&data[payload..payload + 8]));
-                data[start + 16..start + 20].copy_from_slice(&u32::MAX.to_le_bytes());
+                Le::put_at::<u32>(&mut data, start + 16, u32::MAX);
                 assert_eq!(fat_lto_bitcode(&data), None);
-                data[start + 16..start + 20].copy_from_slice(&8u32.to_le_bytes());
+                Le::put_at(&mut data, start + 16, 8u32);
                 data[payload] = 0;
                 assert_eq!(fat_lto_bitcode(&data), None);
             }

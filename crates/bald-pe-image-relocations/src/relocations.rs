@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::SharedMut;
@@ -566,8 +567,8 @@ pub fn entry_rva(
 pub fn finish_absolute_sections(file: &mut [u8], sites: &[usize], has_reloc: bool) {
     if has_reloc {
         for &at in sites {
-            let value = u16::from_le_bytes(file[at..at + 2].try_into().unwrap());
-            file[at..at + 2].copy_from_slice(&value.wrapping_add(1).to_le_bytes());
+            let value = Le::get_at::<u16>(file, at);
+            Le::put_at::<u16>(file, at, value.wrapping_add(1));
         }
     }
 }

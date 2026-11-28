@@ -1,5 +1,7 @@
 //! Paired saved-GSI parsing control.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::u32_at;
 use bald_pdb_globals::globals::GlobalsHash;
 use bald_pdb_index::index::{Entry, hash_stream};
@@ -13,9 +15,7 @@ fn baseline(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
         .as_chunks::<8>()
         .0
         .iter()
-        .map(|entry| {
-            u32::from_le_bytes(entry[..4].try_into().unwrap()).checked_sub(1).context("invalid globals hash entry")
-        })
+        .map(|entry| Le::get_at::<u32>(entry, 0).checked_sub(1).context("invalid globals hash entry"))
         .collect::<Result<_>>()?;
     let bitmap = 16 + size;
     let mut starts = bitmap + 516;

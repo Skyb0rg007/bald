@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{
     Arch, R_X86_64_64, R_X86_64_PC32, R_X86_64_SIZE32, R_X86_64_SIZE64, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE,
 };
@@ -124,8 +125,7 @@ fn size_dependencies_are_recorded_from_every_relocation_not_the_window_count() {
     for width in [4, 8] {
         let mut fixture = Fixture::with_width(64, width);
         let at = fixture.records.len() - 16;
-        fixture.records[at..at + 4]
-            .copy_from_slice(&(if width == 4 { R_X86_64_SIZE32 } else { R_X86_64_SIZE64 }).to_le_bytes());
+        Le::put_at::<u32>(&mut fixture.records, at, if width == 4 { R_X86_64_SIZE32 } else { R_X86_64_SIZE64 });
         let bytes = fixture.encode(0);
         let (_, proofs) = WindowProofs::split(&bytes, 1).unwrap();
         assert!(
@@ -172,11 +172,11 @@ fn malformed_counts_overlaps_and_indices_are_rejected_without_allocating_windows
         }
         for (at, value) in [(0, 1), (4, 0), (8, u32::MAX), (12, width as u32), (16, 0), (16, u32::MAX), (20, 0)] {
             let mut bad = encoded.clone();
-            bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u32>(&mut bad, at, value);
             assert!(WindowProofs::split(&bad, 1).is_none(), "offset={at}, value={value}");
         }
         let mut bad = encoded.clone();
-        bad[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
+        Le::put_at::<u64>(&mut bad, 64, u64::MAX);
         assert!(WindowProofs::split(&bad, 1).is_none());
         let mut duplicates = encoded[..64].to_vec();
         duplicates.extend_from_slice(&encoded[..64]);

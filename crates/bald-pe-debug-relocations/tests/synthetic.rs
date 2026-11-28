@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_debug_relocations::{Context, relocate};
 use bald_pe_names::names::NameMap;
@@ -5,29 +6,29 @@ use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement, RelocTarget};
 use bald_pe_write_types::OutputSectionId;
 
 fn word(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(bytes, at)
 }
 
 fn fixture(machine: u16, kinds: [u16; 3]) -> Vec<u8> {
     let mut bytes = vec![0; 122];
-    bytes[..2].copy_from_slice(&machine.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&100u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, machine);
+    Le::put_at(&mut bytes, 2, 1u16);
+    Le::put_at(&mut bytes, 8, 100u32);
+    Le::put_at(&mut bytes, 12, 1u32);
     bytes[20..28].copy_from_slice(b".debug$S");
-    bytes[36..40].copy_from_slice(&10u32.to_le_bytes());
-    bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-    bytes[44..48].copy_from_slice(&70u32.to_le_bytes());
-    bytes[52..54].copy_from_slice(&3u16.to_le_bytes());
-    bytes[56..60].copy_from_slice(&0x42000040u32.to_le_bytes());
+    Le::put_at(&mut bytes, 36, 10u32);
+    Le::put_at(&mut bytes, 40, 60u32);
+    Le::put_at(&mut bytes, 44, 70u32);
+    Le::put_at(&mut bytes, 52, 3u16);
+    Le::put_at::<u32>(&mut bytes, 56, 0x42000040u32);
     for (i, (offset, kind)) in [0u32, 4, 6].into_iter().zip(kinds).enumerate() {
         let at = 70 + i * 10;
-        bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 8..at + 10].copy_from_slice(&kind.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, offset);
+        Le::put_at::<u16>(&mut bytes, at + 8, kind);
     }
     bytes[100..106].copy_from_slice(b"target");
     bytes[116] = 2;
-    bytes[118..122].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut bytes, 118, 4u32);
     bytes
 }
 
@@ -69,13 +70,13 @@ fn section_secrel_and_image_relative_fields_share_effective_target_coordinates()
                 pe_section_numbers: &[3],
             };
             let mut fields = [0u8; 10];
-            fields[..4].copy_from_slice(&7u32.to_le_bytes());
-            fields[4..6].copy_from_slice(&2u16.to_le_bytes());
+            Le::put_at(&mut fields, 0, 7u32);
+            Le::put_at(&mut fields, 4, 2u16);
             fields[6..].copy_from_slice(&7u32.to_le_bytes());
             relocate(&object, 0, &mut fields, 0, &context).unwrap();
             let mapped = !target.absolute && target.rva >= 0x3000;
             assert_eq!(word(&fields, 0), if mapped { (target.rva - 0x3000) as u32 + 7 } else { 7 });
-            assert_eq!(u16::from_le_bytes(fields[4..6].try_into().unwrap()), if mapped { 5 } else { 6 });
+            assert_eq!(Le::get_at::<u16>(&fields, 4), if mapped { 5 } else { 6 });
             assert_eq!(
                 word(&fields, 6),
                 if target.absolute {

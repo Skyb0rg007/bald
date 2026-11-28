@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_index::index::{global_records, scope_free_records};
 
 #[test]
@@ -7,7 +8,7 @@ fn genuine_real16_constants_keep_their_name_and_payload_in_global_indices() {
     constant.extend(b"half\0");
     constant.resize(constant.len().next_multiple_of(4), 0);
     let length = (constant.len() - 2) as u16;
-    constant[..2].copy_from_slice(&length.to_le_bytes());
+    Le::put_at::<u16>(&mut constant, 0, length);
     let mut stream = 4u32.to_le_bytes().to_vec();
     stream.extend(&constant);
     for records in [global_records(&stream, stream.len() as u32).unwrap(), scope_free_records(&constant).unwrap()] {
@@ -30,7 +31,7 @@ fn truncated_constants_cannot_use_a_neighboring_records_terminator() {
         let mut good = vec![0, 0, 0x07, 0x11, 0x74, 0, 0, 0, 8, 0];
         good.extend(b"neighbor\0");
         let size = (good.len() - 2) as u16;
-        good[..2].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u16>(&mut good, 0, size);
         bytes.extend(&good);
         assert!(scope_free_records(&bytes).is_err());
         let stream = [4u32.to_le_bytes().as_slice(), &bytes].concat();

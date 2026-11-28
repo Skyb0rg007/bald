@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 /// The base relocations in `table`: (site RVA, IMAGE_REL_BASED_* kind),
 /// without the ABSOLUTE padding entries.
 pub fn parse_relocs(table: &[u8]) -> Option<Vec<(u64, u16)>> {
@@ -41,7 +42,7 @@ pub fn rebuild_pdata(old: &[u8], width: usize, removed: &[(u64, u64)], added: &[
     if !old.len().is_multiple_of(width) || !added.len().is_multiple_of(width) {
         return None;
     }
-    let begin = |record: &[u8]| u64::from(u32::from_le_bytes(record[..4].try_into().unwrap()));
+    let begin = |record: &[u8]| u64::from(Le::get_at::<u32>(record, 0));
     let mut records: Vec<&[u8]> = old
         .chunks_exact(width)
         .filter(|record| !in_ranges(removed, begin(record)))

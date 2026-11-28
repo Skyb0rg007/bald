@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_drift::Facts;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_RELA, SHT_STRTAB, SHT_SYMTAB};
 use bald_input_types::SectionId;
@@ -6,21 +7,21 @@ fn object(name: &str, kind: u32, flags: u64) -> Vec<u8> {
     let names = format!("\0{name}\0.shstrtab\0");
     let mut data = vec![0; 64 + 3 * 64];
     data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    data[16..18].copy_from_slice(&1u16.to_le_bytes());
-    data[18..20].copy_from_slice(&62u16.to_le_bytes());
-    data[20..24].copy_from_slice(&1u32.to_le_bytes());
-    data[40..48].copy_from_slice(&64u64.to_le_bytes());
-    data[52..54].copy_from_slice(&64u16.to_le_bytes());
-    data[58..60].copy_from_slice(&64u16.to_le_bytes());
-    data[60..62].copy_from_slice(&3u16.to_le_bytes());
-    data[62..64].copy_from_slice(&2u16.to_le_bytes());
-    data[128..132].copy_from_slice(&1u32.to_le_bytes());
-    data[132..136].copy_from_slice(&kind.to_le_bytes());
-    data[136..144].copy_from_slice(&flags.to_le_bytes());
-    data[192..196].copy_from_slice(&(name.len() as u32 + 2).to_le_bytes());
-    data[196..200].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-    data[216..224].copy_from_slice(&256u64.to_le_bytes());
-    data[224..232].copy_from_slice(&(names.len() as u64).to_le_bytes());
+    Le::put_at(&mut data, 16, 1u16);
+    Le::put_at(&mut data, 18, 62u16);
+    Le::put_at(&mut data, 20, 1u32);
+    Le::put_at(&mut data, 40, 64u64);
+    Le::put_at(&mut data, 52, 64u16);
+    Le::put_at(&mut data, 58, 64u16);
+    Le::put_at(&mut data, 60, 3u16);
+    Le::put_at(&mut data, 62, 2u16);
+    Le::put_at(&mut data, 128, 1u32);
+    Le::put_at::<u32>(&mut data, 132, kind);
+    Le::put_at::<u64>(&mut data, 136, flags);
+    Le::put_at::<u32>(&mut data, 192, name.len() as u32 + 2);
+    Le::put_at::<u32>(&mut data, 196, SHT_STRTAB);
+    Le::put_at(&mut data, 216, 256u64);
+    Le::put_at(&mut data, 224, names.len() as u64);
     data.extend_from_slice(names.as_bytes());
     data
 }

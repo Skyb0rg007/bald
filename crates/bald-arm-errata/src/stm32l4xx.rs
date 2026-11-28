@@ -279,10 +279,11 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::{scan, write};
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     fn thumb(out: &mut [u8], at: usize, insn: u32) {
-        out[at..at + 2].copy_from_slice(&((insn >> 16) as u16).to_le_bytes());
-        out[at + 2..at + 4].copy_from_slice(&(insn as u16).to_le_bytes());
+        Le::put_at(out, at, (insn >> 16) as u16);
+        Le::put_at(out, at + 2, insn as u16);
     }
 
     fn read(out: &[u8], at: usize) -> u32 {
@@ -307,7 +308,7 @@ mod tests {
         assert_eq!(scan(&code, (0, 8), true, false, |_| n += 1), Ok(()));
         assert_eq!(n, 2);
         // itt eq; ldmeq (long); ...: the load is not last in the block.
-        code[..2].copy_from_slice(&0xbf04u16.to_le_bytes());
+        Le::put_at::<u16>(&mut code, 0, 0xbf04u16);
         thumb(&mut code, 2, 0xe890_1ffe);
         assert_eq!(scan(&code, (0, 6), false, false, |_| ()), Err(2));
     }

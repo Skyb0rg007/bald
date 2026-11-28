@@ -1,6 +1,8 @@
 //! Edits a PDB patch makes to whole tables: a module's DBI section
 //! contributions, and records of a type stream.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types as types;
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::Contribution;
@@ -37,7 +39,7 @@ pub fn replace_contributions(
         let offset = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
         let at = list.binary_search_by_key(&offset, |m| m.0).ok()?;
         let mut e = *e;
-        e[4..8].copy_from_slice(&list[at].1.to_le_bytes());
+        Le::put_at::<u32>(&mut e, 4, list[at].1);
         Some(e)
     };
     let mut added: Vec<[u8; 28]> =
@@ -75,7 +77,7 @@ pub fn replace_contributions(
     out.extend_from_slice(&dbi[contribution_end..]);
     *dbi = out;
     let size = u32::try_from(size + 4).map_err(|e| int_context(e, "DBI contributions overflow"))?;
-    dbi[28..32].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(dbi, 28, size);
     Ok(())
 }
 
@@ -240,7 +242,7 @@ pub fn retire_definitions(
         let bytes = &mut records.bytes[start..end];
         let value = if count_len == 2 { count } else { count + 2 };
         (bytes.get_mut(value..count + count_len)).context("a superseded type's member count is cut short")?.fill(0);
-        bytes[property..property + 2].copy_from_slice(&(options | 0x80).to_le_bytes());
+        Le::put_at::<u16>(bytes, property, options | 0x80);
         for &at in fields {
             bytes[at..at + 4].fill(0);
         }
@@ -270,7 +272,7 @@ pub fn retire_source_lines(
         if !matches!(types::u16_at(record, 2).ok()?, 0x1606 | 0x1607) {
             return None;
         }
-        Some(u32::from_le_bytes(record.get(4..8)?.try_into().ok()?)).filter(|&udt| udt != 0)
+        Some(Le::read::<u32>(record, 4)?).filter(|&udt| udt != 0)
     };
     let named: FxHashSet<u32> = appended.clone().filter_map(|i| records.get(i).and_then(udt)).collect();
     let mut changed = Vec::new();

@@ -470,7 +470,7 @@ pub fn apply_section<'link>(
             }
             R_LARCH_64 => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
-                dst[off..off + 8].copy_from_slice(&sa.to_le_bytes());
+                Le::put_at::<u64>(dst, off, sa);
             }
             R_LARCH_ABS_LO12 => patch32(dst, off, |w| k12(w, sa)),
             // `lu12i.w` sign-extends: without `lu32i.d`/`lu52i.d` after
@@ -659,7 +659,7 @@ pub fn apply_section<'link>(
             R_LARCH_ADD16 | R_LARCH_SUB16 => {
                 let cur = u16::from_le_bytes([dst[off], dst[off + 1]]);
                 let v = if rtype == R_LARCH_ADD16 { cur.wrapping_add(sa as u16) } else { cur.wrapping_sub(sa as u16) };
-                dst[off..off + 2].copy_from_slice(&v.to_le_bytes());
+                Le::put_at::<u16>(dst, off, v);
             }
             R_LARCH_ADD32 | R_LARCH_SUB32 => patch32(dst, off, |w| {
                 if rtype == R_LARCH_ADD32 { w.wrapping_add(sa as u32) } else { w.wrapping_sub(sa as u32) }
@@ -667,7 +667,7 @@ pub fn apply_section<'link>(
             R_LARCH_ADD64 | R_LARCH_SUB64 => {
                 let cur = u64::from_le_bytes(dst[off..off + 8].try_into()?);
                 let v = if rtype == R_LARCH_ADD64 { cur.wrapping_add(sa) } else { cur.wrapping_sub(sa) };
-                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                Le::put_at::<u64>(dst, off, v);
             }
             R_LARCH_ADD_ULEB128 | R_LARCH_SUB_ULEB128 => {
                 let (cur, len) = read_uleb128(dst, off)?;
@@ -682,7 +682,7 @@ pub fn apply_section<'link>(
                 }
                 Le::put_at::<u32>(dst, off, d as u32);
             }
-            R_LARCH_64_PCREL => dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(p).to_le_bytes()),
+            R_LARCH_64_PCREL => Le::put_at::<u64>(dst, off, sa.wrapping_sub(p)),
             // TLS descriptors: `pcalau12i`/`addi.d` build the descriptor's
             // address, `ld.d`/`jirl` call its resolver. Mold's rewrites, in
             // the slots the planner left: a kept descriptor may lose its
@@ -815,7 +815,7 @@ pub fn apply_section<'link>(
                 if rtype == R_LARCH_TLS_DTPREL32 {
                     Le::put_at::<u32>(dst, off, v as u32);
                 } else {
-                    dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                    Le::put_at::<u64>(dst, off, v);
                 }
             }
             _ => {

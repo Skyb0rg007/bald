@@ -216,6 +216,7 @@ mod tests {
 #[cfg(test)]
 mod adr_tests {
     use super::adr_pair;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_abi::Rela;
     use bald_elf_types::{
         R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC,
@@ -232,7 +233,7 @@ mod adr_tests {
 
     fn bytes(high: u32, low: u32) -> [u8; 8] {
         let mut bytes = [0u8; 8];
-        bytes[..4].copy_from_slice(&high.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, 0, high);
         bytes[4..].copy_from_slice(&low.to_le_bytes());
         bytes
     }

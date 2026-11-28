@@ -1,4 +1,5 @@
 use super::{native_order_independent, parse};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use std::process::Command;
 fn object(source: &str) -> Option<Vec<u8>> {
@@ -153,7 +154,7 @@ fn dense_namespace_order_is_canonical_and_duplicate_public_names_still_fail() {
         .iter()
         .position(|symbol| symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && symbol.value == 4)
         .unwrap();
-    let table = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let table = Le::get_at::<u32>(&bytes, 8) as usize;
     let at = table + two * 18;
     assert_eq!(&bytes[at..at + 8], b"two\0\0\0\0\0");
     bytes[at..at + 8].copy_from_slice(b"one\0\0\0\0\0");
@@ -184,9 +185,9 @@ fn packed_dependencies_distinguish_definition_kinds_and_every_type_bit() {
         .iter()
         .position(|symbol| symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL)
         .unwrap();
-    let table = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let table = Le::get_at::<u32>(&bytes, 8) as usize;
     for bit in 0..16 {
-        bytes[table + symbol * 18 + 14..table + symbol * 18 + 16].copy_from_slice(&(1u16 << bit).to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, table + symbol * 18 + 14, 1u16 << bit);
         assert_ne!(dependencies(&CoffObject::parse("input", &bytes).unwrap()), baseline, "lost symbol type bit {bit}");
     }
 }

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 use bald_coff_archive::{Archive, Member, parse_short_import};
 
 use bald_test_support_codecs::fixtures::archive_member as member;
@@ -38,12 +39,12 @@ fn bsd_ranlib_indices_support_both_widths_and_byte_orders() {
 #[test]
 fn short_imports_require_their_signature() {
     let mut bytes = vec![0u8; 20];
-    bytes[6..8].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[12..16].copy_from_slice(&10u32.to_le_bytes());
-    bytes[18..20].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 6, 0x8664u16);
+    Le::put_at(&mut bytes, 12, 10u32);
+    Le::put_at(&mut bytes, 18, 4u16);
     bytes.extend_from_slice(b"foo\0a.dll\0");
     assert!(parse_short_import(&bytes).is_err());
-    bytes[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 2, 0xffffu16);
     let mut import = parse_short_import(&bytes).unwrap();
     assert_eq!(import.name, "foo");
     assert_eq!(import.identity_name_type().to_le_bytes(), [1, 0]);
@@ -118,7 +119,7 @@ fn arm64x_libraries_keep_their_native_imports() {
     member(&mut bytes, "k32.dll/", &short_import(0xA641));
     let native = bytes.len() as u32;
     member(&mut bytes, "k32.dll/", &short_import(0xAA64));
-    bytes[72..76].copy_from_slice(&native.to_be_bytes());
+    Be::put_at::<u32>(&mut bytes, 72, native);
     let archive = Archive::parse(&bytes).unwrap();
     let machines: Vec<_> = archive
         .members

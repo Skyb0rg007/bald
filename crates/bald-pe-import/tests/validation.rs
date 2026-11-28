@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_import::{Needed, plan, plan_mixed, write, write_into};
 fn imports() -> Vec<Needed> {
     vec![Needed {
@@ -51,7 +52,7 @@ fn dll_aliases_merge_without_alphabetizing_descriptors() {
     let bytes = write(&plan, 0).unwrap();
     let names: Vec<_> = [12, 32]
         .map(|at| {
-            let offset = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            let offset = Le::get_at::<u32>(&bytes, at) as usize;
             let name = &bytes[offset..];
             &name[..name.iter().position(|&byte| byte == 0).unwrap()]
         })
@@ -71,7 +72,7 @@ fn dll_names_are_byte_aligned_while_hint_names_remain_word_aligned() {
         needed.push(second);
         let plan = bald_pe_import::plan(&needed, width).unwrap();
         let bytes = bald_pe_import::write(&plan, 0x1000).unwrap();
-        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let word = |at: usize| Le::get_at::<u32>(&bytes, at) as usize;
         let first_name = word(12) - 0x1000;
         let second_name = word(32) - 0x1000;
         assert_eq!(second_name, first_name + 7);

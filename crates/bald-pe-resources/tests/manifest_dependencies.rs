@@ -1,16 +1,17 @@
 use bald_args_pe::PeArgs;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRecorder;
 use bald_pe_resources::resources::{build, default_manifest};
 
 fn directive_object(text: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; 60];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 1u16);
     bytes[20..28].copy_from_slice(b".drectve");
-    bytes[36..40].copy_from_slice(&(text.len() as u32).to_le_bytes());
-    bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-    bytes[56..60].copy_from_slice(&0x00100a00u32.to_le_bytes());
+    Le::put_at(&mut bytes, 36, text.len() as u32);
+    Le::put_at(&mut bytes, 40, 60u32);
+    Le::put_at::<u32>(&mut bytes, 56, 0x00100a00u32);
     bytes.extend_from_slice(text);
     bytes
 }

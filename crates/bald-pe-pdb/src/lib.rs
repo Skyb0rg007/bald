@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_index::index;
 use bald_pdb_model::{
@@ -299,7 +300,7 @@ pub fn write_pdb_with_prepared_types_timed(
     for (frame, program) in modules.iter().flat_map(|module| &module.frame_data) {
         let id = name_ids.get(program.as_str()).context("FPO program not in /names")?;
         let mut frame = *frame;
-        frame[20..24].copy_from_slice(&id.to_le_bytes());
+        Le::put_at::<u32>(&mut frame, 20, *id);
         frames.push(frame);
     }
     frames.sort_by_key(|frame| u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]));
@@ -595,10 +596,10 @@ mod tests {
         // capacity of one FPM page (128 MiB). Every payload page is distinct.
         let mut stream = vec![0xa5; 129 * 1024 * 1024 + 17];
         for (i, page) in stream.chunks_mut(BLOCK).enumerate() {
-            page[..4].copy_from_slice(&(i as u32).to_le_bytes());
+            Le::put_at(page, 0, i as u32);
         }
         let pdb = build_msf(&[stream.clone()]).unwrap();
-        let read = |at| u32::from_le_bytes(pdb[at..at + 4].try_into().unwrap()) as usize;
+        let read = |at| Le::get_at::<u32>(&pdb, at) as usize;
         let count = read(40);
         let directory_size = read(44);
         let mut directory = Vec::new();
@@ -607,7 +608,7 @@ mod tests {
             assert!(!matches!(block % BLOCK, 1 | 2));
             directory.extend_from_slice(&pdb[block * BLOCK..(block + 1) * BLOCK]);
         }
-        let dir = |at| u32::from_le_bytes(directory[at..at + 4].try_into().unwrap()) as usize;
+        let dir = |at| Le::get_at::<u32>(&directory, at) as usize;
         assert_eq!(dir(0), 1);
         assert_eq!(dir(4), stream.len());
         for (i, expected) in stream.chunks(BLOCK).enumerate() {
@@ -630,7 +631,7 @@ mod tests {
         let pdb = build_pdb([0x5a; 16], 0x8664, &mut []).expect("empty PDB");
         assert!(pdb.starts_with(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"));
         assert!(pdb.len().is_multiple_of(BLOCK));
-        assert_eq!(u32::from_le_bytes(pdb[32..36].try_into().unwrap()), u32::try_from(BLOCK).unwrap());
+        assert_eq!(Le::get_at::<u32>(&pdb, 32), u32::try_from(BLOCK).unwrap());
     }
 
     #[test]

@@ -1,20 +1,21 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_TYPE_CODE, IMPORT_TYPE_DATA, ShortImport};
 use bald_pe_weak::Selection;
 
 fn weak() -> Vec<u8> {
     let mut bytes = vec![0; 20 + 3 * 18 + 4];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&20u32.to_le_bytes());
-    bytes[12..16].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 8, 20u32);
+    Le::put_at(&mut bytes, 12, 3u32);
     bytes[20..24].copy_from_slice(b"hook");
     bytes[36..38].copy_from_slice(&[105, 1]);
-    bytes[38..42].copy_from_slice(&2u32.to_le_bytes());
-    bytes[42..46].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at(&mut bytes, 38, 2u32);
+    Le::put_at(&mut bytes, 42, 3u32);
     bytes[56..60].copy_from_slice(b"zero");
-    bytes[68..70].copy_from_slice(&(-1i16).to_le_bytes());
+    Le::put_at(&mut bytes, 68, -1i16);
     bytes[72] = 3;
-    bytes[74..78].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut bytes, 74, 4u32);
     bytes
 }
 
@@ -53,10 +54,10 @@ fn gnu_auto_import_alias_supplants_an_existing_optional_default() {
     let old_bytes = weak();
     let mut imported_bytes = weak();
     imported_bytes[56..64].fill(0);
-    imported_bytes[60..64].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut imported_bytes, 60, 4u32);
     imported_bytes[68..70].fill(0);
     imported_bytes[72] = 2;
-    imported_bytes[74..78].copy_from_slice(&15u32.to_le_bytes());
+    Le::put_at(&mut imported_bytes, 74, 15u32);
     imported_bytes.extend_from_slice(b"__imp_hook\0");
     let objects = [
         CoffObject::parse("optional.obj", &old_bytes).unwrap(),

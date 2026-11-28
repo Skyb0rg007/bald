@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 rustc-hash.workspace = true
 bald-got-types.workspace = true
 bald-reloc-records.workspace = true

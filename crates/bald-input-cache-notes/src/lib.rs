@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn notes_decoder_rejects_impossible_counts_before_allocating() {
         let mut data = [0u8; NOTES_HEADER_LEN];
-        data[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        Le::put_at::<u32>(&mut data, 0, u32::MAX);
         assert!(DecodedCacheNotes::decode(&data, 0).is_none());
     }
 }

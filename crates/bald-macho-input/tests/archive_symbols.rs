@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_input::{archive::scan_archive_symbols, parse_bytes};
 use bald_macho_types::{
     CPU_TYPE_ARM64, LC_LINKER_OPTION, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_UNDF,
@@ -66,7 +67,7 @@ fn summary_matches_full_parser_and_borrows_names() {
 fn summary_checks_untrusted_counts_offsets_and_terminators() {
     for offset in [40, 44, 48, 52, 56] {
         let mut data = object();
-        data[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        Le::put_at::<u32>(&mut data, offset, u32::MAX);
         assert!(scan_archive_symbols("bad", &data).is_err(), "offset {offset}");
     }
     let mut data = object();
@@ -77,6 +78,6 @@ fn summary_checks_untrusted_counts_offsets_and_terminators() {
 #[test]
 fn autolink_uses_the_full_parser() {
     let mut data = object();
-    data[32..36].copy_from_slice(&LC_LINKER_OPTION.to_le_bytes());
+    Le::put_at::<u32>(&mut data, 32, LC_LINKER_OPTION);
     assert!(scan_archive_symbols("options", &data).unwrap().is_none());
 }

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_elf_types::{SHF_EXCLUDE, SHT_GNU_OBJECT_ONLY};
@@ -157,7 +158,7 @@ fn native_subset_owns_weak_selection_without_outer_archive_arrival_ranks() {
     let storage = LinkStorage::new();
     let mut native_bytes = object("choice", false, None);
     let symbol_header = 64 + 3 * 64;
-    let symbols = u64::from_le_bytes(native_bytes[symbol_header + 24..symbol_header + 32].try_into().unwrap()) as usize;
+    let symbols = Le::get_at::<u64>(&native_bytes, symbol_header + 24) as usize;
     native_bytes[symbols + 28] = 0x22; // STB_WEAK, STT_FUNC.
     let ir_bytes = object("fat", true, None);
     let archived = parse_object(&storage, "lib.a(member.o)", &native_bytes).unwrap();

@@ -1,4 +1,6 @@
 //! Cold GNU TLSDESC planning. Normal GOT lookups keep their existing offsets.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::Arch;
 use bald_got_types::{GotEntry, GotTable};
 use bald_layout_merge_types::OutputSection;
@@ -101,7 +103,7 @@ pub fn write_code(
         let jump = i32::try_from(i128::from(resolver) - i128::from(address + 16))?;
         let bytes = out.get_mut(at..at + 16).ok_or_else(|| anyhow::anyhow!("TLS resolver PLT exceeds output"))?;
         bytes[..6].copy_from_slice(&[0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x35]);
-        bytes[6..10].copy_from_slice(&push.to_le_bytes());
+        Le::put_at(bytes, 6, push);
         bytes[10..12].copy_from_slice(&[0xff, 0x25]);
         bytes[12..].copy_from_slice(&jump.to_le_bytes());
     } else if arch.is_aarch64() {
@@ -113,7 +115,7 @@ pub fn write_code(
         }
         let mut index = 0;
         if lazy.pads {
-            bytes[..4].copy_from_slice(&0xd503245fu32.to_le_bytes());
+            Le::put_at::<u32>(bytes, 0, 0xd503245fu32);
             index = 1;
         }
         let pc = address + index as u64 * 4;

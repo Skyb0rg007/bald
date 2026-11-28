@@ -1,19 +1,20 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 
 fn object(kind: u32, alignment: u64) -> Vec<u8> {
     let mut bytes = vec![0; 192];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&2u16.to_le_bytes());
-    bytes[132..136].copy_from_slice(&kind.to_le_bytes());
-    bytes[152..160].copy_from_slice(&192u64.to_le_bytes());
-    bytes[176..184].copy_from_slice(&alignment.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at(&mut bytes, 18, 62u16);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 52, 64u16);
+    Le::put_at(&mut bytes, 58, 64u16);
+    Le::put_at(&mut bytes, 60, 2u16);
+    Le::put_at::<u32>(&mut bytes, 132, kind);
+    Le::put_at(&mut bytes, 152, 192u64);
+    Le::put_at::<u64>(&mut bytes, 176, alignment);
     bytes
 }
 #[test]

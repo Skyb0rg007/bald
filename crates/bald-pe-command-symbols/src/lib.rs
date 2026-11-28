@@ -1,7 +1,9 @@
 //! GNU ld's `--wrap` and `--defsym name=value` for PE links, as COFF bytes:
 //! `--wrap` renames the undefined references of each object before it is
 //! read, and the absolute `--defsym` values become one object's symbols.
+
 use anyhow::{Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use rustc_hash::FxHashMap;
 
 pub mod absolute;
@@ -85,7 +87,7 @@ pub fn wrap_renames(wrap: &[String], i386: bool) -> FxHashMap<Vec<u8>, Vec<u8>> 
 }
 
 fn u32_at(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+    Le::read::<u32>(data, at)
 }
 
 /// `data` (a COFF or bigobj object) with its undefined external references
@@ -157,7 +159,7 @@ fn rewrite_with_weak<const WEAK: bool>(
             out[record..record + name.len()].copy_from_slice(name);
         } else {
             let offset = out.len() - strings;
-            out[record + 4..record + 8].copy_from_slice(&u32::try_from(offset).ok()?.to_le_bytes());
+            Le::put_at(&mut out, record + 4, u32::try_from(offset).ok()?);
             out.extend_from_slice(name);
             out.push(0);
         }
@@ -167,7 +169,7 @@ fn rewrite_with_weak<const WEAK: bool>(
         }
     }
     let total = u32::try_from(out.len() - strings).ok()?;
-    out[strings..strings + 4].copy_from_slice(&total.to_le_bytes());
+    Le::put_at::<u32>(&mut out, strings, total);
     if trailing {
         // COFF permits raw data after the tables. Append replacement tables
         // instead of shifting those bytes out from under their header pointers.
@@ -175,7 +177,7 @@ fn rewrite_with_weak<const WEAK: bool>(
         out = data.to_vec();
         let offset = u32::try_from(out.len()).ok()?;
         let header = if bigobj { 48 } else { 8 };
-        out[header..header + 4].copy_from_slice(&offset.to_le_bytes());
+        Le::put_at::<u32>(&mut out, header, offset);
         out.extend_from_slice(&replacement);
     }
     Some(out)
@@ -186,9 +188,9 @@ fn rewrite_with_weak<const WEAK: bool>(
 /// the writer retains their full values separately from the COFF records.
 pub fn absolute_object(machine: u16, symbols: &[(String, u64)]) -> Result<Vec<u8>> {
     let mut out = vec![0; 20];
-    out[0..2].copy_from_slice(&machine.to_le_bytes());
-    out[8..12].copy_from_slice(&20u32.to_le_bytes());
-    out[12..16].copy_from_slice(&u32::try_from(symbols.len())?.to_le_bytes());
+    Le::put_at::<u16>(&mut out, 0, machine);
+    Le::put_at(&mut out, 8, 20u32);
+    Le::put_at(&mut out, 12, u32::try_from(symbols.len())?);
     let mut strings = 4u32.to_le_bytes().to_vec();
     for (name, value) in symbols {
         ensure!(
@@ -201,17 +203,17 @@ pub fn absolute_object(machine: u16, symbols: &[(String, u64)]) -> Result<Vec<u8
         if name.len() <= 8 {
             record[..name.len()].copy_from_slice(name.as_bytes());
         } else {
-            record[4..8].copy_from_slice(&u32::try_from(strings.len())?.to_le_bytes());
+            Le::put_at(&mut record, 4, u32::try_from(strings.len())?);
             strings.extend_from_slice(name.as_bytes());
             strings.push(0);
         }
-        record[8..12].copy_from_slice(&(*value as u32).to_le_bytes());
-        record[12..14].copy_from_slice(&(-1i16).to_le_bytes());
+        Le::put_at(&mut record, 8, *value as u32);
+        Le::put_at(&mut record, 12, -1i16);
         record[16] = IMAGE_SYM_CLASS_EXTERNAL;
         out.extend_from_slice(&record);
     }
     let size = u32::try_from(strings.len())?;
-    strings[..4].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut strings, 0, size);
     out.extend_from_slice(&strings);
     Ok(out)
 }
@@ -231,14 +233,14 @@ mod tests {
         assert!(rewrite(&bytes, &renames).is_none());
         // Append two undefined symbols by hand.
         let strings = bytes.split_off(20 + 18);
-        bytes[12..16].copy_from_slice(&3u32.to_le_bytes());
+        Le::put_at(&mut bytes, 12, 3u32);
         let mut strings = strings;
         for name in ["malloc", "__real_malloc"] {
             let mut record = [0u8; 18];
             if name.len() <= 8 {
                 record[..name.len()].copy_from_slice(name.as_bytes());
             } else {
-                record[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+                Le::put_at(&mut record, 4, strings.len() as u32);
                 strings.extend_from_slice(name.as_bytes());
                 strings.push(0);
             }
@@ -246,7 +248,7 @@ mod tests {
             bytes.extend_from_slice(&record);
         }
         let size = strings.len() as u32;
-        strings[..4].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u32>(&mut strings, 0, size);
         bytes.extend_from_slice(&strings);
         let rewritten = rewrite(&bytes, &renames).unwrap();
         let parsed = bald_coff::CoffObject::parse("x", &rewritten).unwrap();
@@ -263,8 +265,8 @@ mod tests {
     fn short_string_table_sizes_are_left_to_the_parser() {
         let renames = wrap_renames(&["f".into()], false);
         let mut bytes = vec![0u8; 20];
-        bytes[8..12].copy_from_slice(&20u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut bytes, 8, 20u32);
+        Le::put_at(&mut bytes, 12, 1u32);
         let mut record = [0u8; 18];
         record[0] = b'f';
         record[16] = IMAGE_SYM_CLASS_EXTERNAL;

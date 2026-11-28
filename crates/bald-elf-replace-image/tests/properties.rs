@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_replace_elf::{SECTION_SIZE, Section};
 use bald_elf_replace_image::{Image, notes};
 use bald_elf_replace_notes::{merges_into, properties};
@@ -28,11 +29,11 @@ fn property_image(kind: u32, bits: u32) -> Vec<u8> {
     let sections = 64 + SEGMENT_SIZE;
     let mut bytes = vec![0; sections + 4 * SECTION_SIZE];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[32..40].copy_from_slice(&64u64.to_le_bytes());
-    bytes[40..48].copy_from_slice(&(sections as u64).to_le_bytes());
-    bytes[56..58].copy_from_slice(&1u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&4u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 32, 64u64);
+    Le::put_at(&mut bytes, 40, sections as u64);
+    Le::put_at(&mut bytes, 56, 1u16);
+    Le::put_at(&mut bytes, 60, 4u16);
+    Le::put_at(&mut bytes, 62, 1u16);
     bytes[64..sections]
         .copy_from_slice(&Segment { kind: PT_GNU_STACK, flags: PF_R | PF_W, ..Segment::default() }.encode());
     let names = b"\0.shstrtab\0.note.gnu.property\0.note.GNU-stack\0";

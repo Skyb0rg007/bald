@@ -17,6 +17,7 @@ bald-layout-merge-types.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 

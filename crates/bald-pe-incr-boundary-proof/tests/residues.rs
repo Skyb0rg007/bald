@@ -1,10 +1,11 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_incr_boundary_proof::shape;
 
 fn fixture() -> Vec<u8> {
     let mut bytes = vec![0; 100];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 2u16);
     bytes[20..25].copy_from_slice(b".data");
     bytes[60..65].copy_from_slice(b".text");
     bytes

@@ -1,6 +1,6 @@
 use bald_aarch64_errata_types::PatchKind;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_binary_read::endian::{ByteOrder, Le};
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
 use bald_elf_arch_dynamic::r_irelative;
 use bald_elf_byteorder::swap_records;
@@ -363,7 +363,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             let larl = (slot_addr.wrapping_sub(stub_addr) as i64 >> 1) as u32;
             out[stub..stub + 16]
                 .copy_from_slice(&[0xc0, 0x10, 0, 0, 0, 0, 0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, 0x07, 0xf1, 0x00, 0x00]);
-            out[stub + 2..stub + 6].copy_from_slice(&larl.to_be_bytes());
+            Be::put_at::<u32>(out, stub + 2, larl);
         } else if layout.arch == Arch::Sparc64 {
             // A 16-byte canonical stub that calls a body past all the stubs;
             // see `bald_elf_sparc64::iplt_stub`.
@@ -372,7 +372,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             let mut put = |at: u64, words: &[u32]| {
                 for (k, word) in words.iter().enumerate() {
                     let o = (iplt.offset + at).get() as usize + k * 4;
-                    out[o..o + 4].copy_from_slice(&word.to_be_bytes());
+                    Be::put_at::<u32>(out, o, *word);
                 }
             };
             put(at, &stub_words);

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_core::{MachoPlacements, Placement};
 use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_patch_snapshot::MemberKind;
@@ -21,14 +22,14 @@ fn snapshots_hash_derived_and_folded_bytes_and_retain_incremental_member_digests
         (152, 264),
         (232, (264 + size) as u32),
     ] {
-        bytes[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, word);
     }
     bytes[104..110].copy_from_slice(b"__data");
     bytes[120..126].copy_from_slice(b"__DATA");
-    bytes[144..152].copy_from_slice(&(size as u64).to_le_bytes());
+    Le::put_at(&mut bytes, 144, size as u64);
     bytes[184..196].copy_from_slice(b"__debug_info");
     bytes[200..207].copy_from_slice(b"__DWARF");
-    bytes[224..232].copy_from_slice(&4u64.to_le_bytes());
+    Le::put_at(&mut bytes, 224, 4u64);
     for archive in [false, true] {
         for incremental in [false, true] {
             for folded in [false, true] {

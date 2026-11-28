@@ -8,7 +8,9 @@
 //! points each such relocation at a new undefined `__wrap_` symbol and keeps
 //! the definition's name. Debug sections and `.pdata` keep describing the
 //! definition itself.
+
 use super::{IMAGE_SYM_CLASS_EXTERNAL, u32_at};
+use bald_binary_read::endian::{ByteOrder, Le};
 use rustc_hash::FxHashMap;
 
 const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
@@ -32,8 +34,8 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     let (sections, table, count, size, headers) = if bigobj {
         (u32_at(data, 44)?, u32_at(data, 48)?, u32_at(data, 52)?, 20, 56)
     } else {
-        let optional = usize::from(u16::from_le_bytes(data.get(16..18)?.try_into().ok()?));
-        let sections = u32::from(u16::from_le_bytes(data.get(2..4)?.try_into().ok()?));
+        let optional = usize::from(Le::read::<u16>(data, 16)?);
+        let sections = u32::from(Le::read::<u16>(data, 2)?);
         (sections, u32_at(data, 8)?, u32_at(data, 12)?, 18, 20 + optional)
     };
     let table = table as usize;
@@ -96,7 +98,7 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
         if name.len() <= 8 {
             record[..name.len()].copy_from_slice(name);
         } else {
-            record[4..8].copy_from_slice(&u32::try_from(string_table.len()).ok()?.to_le_bytes());
+            Le::put_at(&mut record, 4, u32::try_from(string_table.len()).ok()?);
             string_table.extend_from_slice(name);
             string_table.push(0);
         }
@@ -104,11 +106,11 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
         out.extend_from_slice(&record);
     }
     let total = u32::try_from(string_table.len()).ok()?;
-    string_table[..4].copy_from_slice(&total.to_le_bytes());
+    Le::put_at::<u32>(&mut string_table, 0, total);
     out.extend_from_slice(&string_table);
     let new_count = count.checked_add(u32::try_from(added.len()).ok()?)?;
     let at = if bigobj { 52 } else { 12 };
-    out[at..at + 4].copy_from_slice(&new_count.to_le_bytes());
+    Le::put_at::<u32>(&mut out, at, new_count);
     if strings_end < data.len() {
         // Keep original section/relocation offsets valid when raw payload follows
         // the tables. Only the replacement tables move, to the end of the file.
@@ -116,8 +118,8 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
         out = data.to_vec();
         let offset = u32::try_from(out.len()).ok()?;
         let header = if bigobj { 48 } else { 8 };
-        out[header..header + 4].copy_from_slice(&offset.to_le_bytes());
-        out[at..at + 4].copy_from_slice(&new_count.to_le_bytes());
+        Le::put_at::<u32>(&mut out, header, offset);
+        Le::put_at::<u32>(&mut out, at, new_count);
         out.extend_from_slice(&replacement);
     }
     for section in 0..sections as usize {
@@ -138,7 +140,7 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
                 return None;
             }
             if let Some(name) = targets.get(&u32_at(data, at)?) {
-                out[at..at + 4].copy_from_slice(&new_index(name).to_le_bytes());
+                Le::put_at::<u32>(&mut out, at, new_index(name));
             }
         }
     }

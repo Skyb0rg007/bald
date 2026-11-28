@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_input::parse_bytes;
 use bald_macho_names::NameTable;
 use bald_macho_types::{CPU_TYPE_ARM64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, N_EXT};
@@ -23,11 +24,11 @@ fn parsed_hashes_match_raw_names_and_the_interner() {
         (48, string_start as u32),
         (52, strings.len() as u32),
     ] {
-        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, offset, value);
     }
     for (i, name) in [0u32, 1, 8, 1].into_iter().enumerate() {
         let offset = 56 + i * 16;
-        bytes[offset..offset + 4].copy_from_slice(&name.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, offset, name);
         bytes[offset + 4] = N_EXT;
     }
     bytes[string_start..].copy_from_slice(strings);

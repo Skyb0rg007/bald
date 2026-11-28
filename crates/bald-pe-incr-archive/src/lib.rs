@@ -2,6 +2,7 @@
 //! symbol index by member, so a patch can tell index changes its own
 //! changed members make from ones that could select differently, and the
 //! names a full link would bind to imports.
+
 pub mod selection;
 use bald_pe_incr_state::state::name_key;
 
@@ -308,6 +309,7 @@ fn import_candidates(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     /// The selection as defined: every name gathered, then hashed.
     fn selection_of(archive: &bald_coff_archive::Archive<'_>) -> Option<Selection> {
@@ -421,12 +423,12 @@ mod tests {
         use bald_coff_archive::{Archive, Member};
         let mut body = vec![0; 86];
         body[..4].copy_from_slice(&[0x64, 0x86, 1, 0]);
-        body[8..12].copy_from_slice(&72u32.to_le_bytes());
+        Le::put_at(&mut body, 8, 72u32);
         body[20..22].copy_from_slice(b"/4");
-        body[36..40].copy_from_slice(&12u32.to_le_bytes());
-        body[40..44].copy_from_slice(&60u32.to_le_bytes());
+        Le::put_at(&mut body, 36, 12u32);
+        Le::put_at(&mut body, 40, 60u32);
         body[60..64].copy_from_slice(b"BC\xc0\xde");
-        body[72..76].copy_from_slice(&14u32.to_le_bytes());
+        Le::put_at(&mut body, 72, 14u32);
         body[76..].copy_from_slice(b".llvm.lto\0");
         let prove = |bytes: &[u8]| {
             let archive = Archive {

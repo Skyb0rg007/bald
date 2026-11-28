@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_linker::thunk_symbols;
 use bald_pdb_model::ImportThunk;
 
@@ -14,8 +15,8 @@ fn thunk_record_preserves_non_utf8_symbol_identity() {
     let mut at = 0;
     let mut names = Vec::new();
     while at < records.len() {
-        let size = u16::from_le_bytes(records[at..at + 2].try_into().unwrap()) as usize;
-        let kind = u16::from_le_bytes(records[at + 2..at + 4].try_into().unwrap());
+        let size = Le::get_at::<u16>(&records, at) as usize;
+        let kind = Le::get_at::<u16>(&records, at + 2);
         if kind == 0x1102 {
             let name = &records[at + 25..at + 2 + size];
             names.push(name.split(|&byte| byte == 0).next().unwrap());

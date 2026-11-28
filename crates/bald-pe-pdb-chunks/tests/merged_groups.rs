@@ -1,14 +1,15 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_pdb_chunks::{Chunk, Group, Image, contributions, groups};
 
 fn merged_image() -> Vec<u8> {
     let mut data = vec![0u8; 1024];
     data[0x3c..0x40].copy_from_slice(&64u32.to_le_bytes());
     data[64..68].copy_from_slice(b"PE\0\0");
-    data[70..72].copy_from_slice(&1u16.to_le_bytes());
-    data[84..86].copy_from_slice(&240u16.to_le_bytes());
-    data[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+    Le::put_at(&mut data, 70, 1u16);
+    Le::put_at(&mut data, 84, 240u16);
+    Le::put_at::<u16>(&mut data, 88, 0x20bu16);
     for (at, value) in [(336, 512u32), (340, 0x1000), (344, 512), (348, 512), (364, 0xe000_0040)] {
-        data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut data, at, value);
     }
     data
 }

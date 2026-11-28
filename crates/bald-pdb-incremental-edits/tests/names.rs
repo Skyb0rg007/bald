@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_incremental_edits::modules::extend_names;
 use bald_pdb_model::hash_string_v1;
 use std::collections::HashMap;
@@ -14,7 +15,7 @@ fn stream(buffer: &[u8]) -> Vec<u8> {
 }
 
 fn word(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(bytes, at)
 }
 
 /// New names are appended once each; the table is rebuilt as an open-addressed
@@ -128,7 +129,7 @@ fn truncated_and_malformed_names_are_rejected() {
         (8, 32, "truncated names"),
     ] {
         let mut wrong = valid.clone();
-        wrong[field..field + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut wrong, field, value);
         assert_eq!(error(&wrong), message);
     }
 }

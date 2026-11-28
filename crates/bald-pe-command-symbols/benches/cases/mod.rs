@@ -1,10 +1,11 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_command_symbols::redirect::redirect_definitions;
 use rustc_hash::FxHashMap;
 use std::{hint::black_box, time::Instant};
 
 fn put32(bytes: &mut [u8], at: usize, value: usize) {
-    bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    Le::put_at(bytes, at, value as u32);
 }
 
 pub fn run() {
@@ -65,7 +66,7 @@ pub fn run() {
     put32(&mut bytes, header + 20, raw);
     put32(&mut bytes, header + 24, relocs);
     let count_field = if overflow { 65535 } else { relocations as u16 };
-    bytes[header + 32..header + 34].copy_from_slice(&count_field.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, header + 32, count_field);
     put32(&mut bytes, header + 36, 0x60000020 | if overflow { 0x01000000 } else { 0 });
     if overflow {
         put32(&mut bytes, relocs, relocations + 1);
@@ -82,7 +83,7 @@ pub fn run() {
     for i in 0..relocations {
         let at = relocs + (i + usize::from(overflow)) * 10;
         put32(&mut bytes, at + 4, target(i));
-        bytes[at + 8..at + 10].copy_from_slice(&4u16.to_le_bytes());
+        Le::put_at(&mut bytes, at + 8, 4u16);
     }
     let mut strings = 4u32.to_le_bytes().to_vec();
     for (i, name) in names.iter().enumerate() {

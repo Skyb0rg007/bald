@@ -1,4 +1,5 @@
 use bald_address_domains::FileOffset;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Elf32RangeError;
 use bald_elf_types::Arch;
 use bald_input_types::{DynamicSymbolId, GlobalId};
@@ -123,9 +124,9 @@ fn i386_ibt_bound_and_lazy_paths_preserve_argument_registers() {
             assert_eq!(lazy, 0x2000 + 16 + i as u32 * 32 + 10);
             assert_eq!(&bytes[entry + 10..entry + 14], &[0xf3, 0x0f, 0x1e, 0xfb]);
             assert_eq!(bytes[entry + 14], 0x68); // push relocation offset
-            assert_eq!(u32::from_le_bytes(bytes[entry + 15..entry + 19].try_into().unwrap()), i as u32 * 8);
+            assert_eq!(Le::get_at::<u32>(&bytes, entry + 15), i as u32 * 8);
             assert_eq!(bytes[entry + 19], 0xe9); // direct jump PLT0
-            let disp = i32::from_le_bytes(bytes[entry + 20..entry + 24].try_into().unwrap());
+            let disp = Le::get_at::<i32>(&bytes, entry + 20);
             assert_eq!(entry as i64 + 24 + i64::from(disp), 16);
         }
     }

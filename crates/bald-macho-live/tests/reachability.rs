@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_ids::AtomId;
 use bald_macho_ids::InputSectionId;
 use bald_macho_input::{MachoSection, parse_bytes};
@@ -8,9 +9,9 @@ use bald_macho_types::{CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nl
 #[test]
 fn reached_names_expand_once_without_consuming_unreached_names() {
     let mut data = [0u8; 64];
-    data[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
-    data[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-    data[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+    Le::put_at::<u32>(&mut data, 0, MH_MAGIC_64);
+    Le::put_at(&mut data, 4, CPU_TYPE_ARM64);
+    Le::put_at::<u32>(&mut data, 12, MH_OBJECT);
     let strings = b"\0shared\0unused\0entry\0";
     data[32..32 + strings.len()].copy_from_slice(strings);
     let mut object = parse_bytes("shared-definitions.o".into(), &data).unwrap();

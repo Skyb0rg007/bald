@@ -8,6 +8,7 @@
 //! keeps its identity, and a patch writes through to the uplifted copy cargo
 //! is about to replace with the same bytes anyway.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod digest;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -103,7 +104,7 @@ fn stamp(path: &Path) -> Option<[u8; 40]> {
             .into_iter()
             .enumerate()
     {
-        bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, i * 8, value);
     }
     Some(bytes)
 }

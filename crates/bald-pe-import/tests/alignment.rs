@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_import::{Needed, plan, write};
 
 #[test]
@@ -19,7 +20,7 @@ fn merged_directory_keeps_ilt_iat_and_named_entries_consistent() {
             assert_eq!(bytes.len() as u64, table.size);
             for (index, import) in needed.iter().enumerate() {
                 let descriptor = index * 20;
-                let get32 = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as u64;
+                let get32 = |offset| Le::get_at::<u32>(&bytes, offset) as u64;
                 let ilt = get32(descriptor);
                 let iat = get32(descriptor + 16);
                 assert_eq!((ilt % 8, iat % 8), (0, 0));

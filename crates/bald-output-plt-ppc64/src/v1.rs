@@ -9,6 +9,7 @@
 //! mold's resolver loads `_dl_runtime_resolve`'s descriptor and the link
 //! map from the reserved first slot.
 
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_elf_ppc64::{
     BCTR, MTCTR_R12, PLT_GLINK, PLT_TAIL, STD_R2_40_R1, TOC_BIAS, V1_DESCRIPTOR, V1_PLT_RESOLVER, ha, lo,
     r12_from_toc64, thunk_is_far, v1_glink_offset,
@@ -20,7 +21,7 @@ use bald_layout_types::DynsymMap;
 use crate::{PltSections, TRAP, branch, write_jump_slot};
 
 fn put(out: &mut [u8], at: usize, insn: u32) {
-    out[at..at + 4].copy_from_slice(&insn.to_be_bytes());
+    Be::put_at::<u32>(out, at, insn);
 }
 
 fn put_all(out: &mut [u8], at: usize, code: &[u32]) {

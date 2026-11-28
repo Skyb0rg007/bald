@@ -1,4 +1,6 @@
 //! Bounded native data bodies whose exact copy may supply an input digest.
+
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_macho_types::{
     CPU_TYPE_ARM64, LC_BUILD_VERSION, LC_DYSYMTAB, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT,
 };
@@ -151,7 +153,7 @@ fn sole_object(data: &[u8]) -> Option<(usize, &[u8])> {
                 }
             }
         } else if header.name_field().starts_with(b"/ ") {
-            let count = u32::from_be_bytes(member.data.get(..4)?.try_into().ok()?) as usize;
+            let count = Be::read::<u32>(member.data, 0)? as usize;
             if member.data.len() > 64 << 10 {
                 return None;
             }

@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
 use bald_input_cache_types::patch_header::{PATCH_BLOB_HEADER_LEN, PATCH_MODE_OFFSET, PATCH_WINDOW_PROOFS};
 use bald_input_fingerprint::{Fingerprint, fingerprint, fingerprint_for_cache, fingerprint_for_patch_reusing};
@@ -52,9 +54,9 @@ fn compare(actual: &Fingerprint, expected: &Fingerprint) {
 // symbol and relocation references along with each other header.
 fn reordered(mut bytes: Vec<u8>, order: u8) -> Vec<u8> {
     let original = bytes.clone();
-    let u16_at = |at| u16::from_le_bytes(original[at..at + 2].try_into().unwrap()) as usize;
-    let u32_at = |at| u32::from_le_bytes(original[at..at + 4].try_into().unwrap()) as usize;
-    let u64_at = |at| u64::from_le_bytes(original[at..at + 8].try_into().unwrap()) as usize;
+    let u16_at = |at| Le::get_at::<u16>(&original, at) as usize;
+    let u32_at = |at| Le::get_at::<u32>(&original, at) as usize;
+    let u64_at = |at| Le::get_at::<u64>(&original, at) as usize;
     let (table, count) = (u64_at(40), u16_at(60));
     let mut old_indices: Vec<_> = (0..count).collect();
     if order == 1 {
@@ -66,24 +68,24 @@ fn reordered(mut bytes: Vec<u8>, order: u8) -> Vec<u8> {
     for (new, &old) in old_indices.iter().enumerate() {
         new_indices[old] = new;
     }
-    bytes[62..64].copy_from_slice(&(new_indices[u16_at(62)] as u16).to_le_bytes());
+    Le::put_at(&mut bytes, 62, new_indices[u16_at(62)] as u16);
     for (new, &old) in old_indices.iter().enumerate() {
         let (from, to) = (table + old * 64, table + new * 64);
         bytes[to..to + 64].copy_from_slice(&original[from..from + 64]);
         let link = u32_at(from + 40);
         if link != 0 {
-            bytes[to + 40..to + 44].copy_from_slice(&(new_indices[link] as u32).to_le_bytes());
+            Le::put_at(&mut bytes, to + 40, new_indices[link] as u32);
         }
         let kind = u32_at(from + 4);
         if kind == 4 {
             let target = new_indices[u32_at(from + 44)];
-            bytes[to + 44..to + 48].copy_from_slice(&(target as u32).to_le_bytes());
+            Le::put_at(&mut bytes, to + 44, target as u32);
         } else if kind == 2 {
             let (offset, len) = (u64_at(from + 24), u64_at(from + 32));
             for at in (offset..offset + len).step_by(24) {
                 let index = u16_at(at + 6);
                 if index != 0 && index < count {
-                    bytes[at + 6..at + 8].copy_from_slice(&(new_indices[index] as u16).to_le_bytes());
+                    Le::put_at(&mut bytes, at + 6, new_indices[index] as u16);
                 }
             }
         }
@@ -170,7 +172,7 @@ fn cached_table_proofs_keep_exact_hashes_and_immutable_original_window_values() 
             let offset =
                 pb.hash_field_offsets(SectionId::from_usize_unchecked(section)).unwrap().relocation_window.unwrap();
             let mut refreshed = blob.clone();
-            refreshed[offset..offset + 8].copy_from_slice(&changed_hash.to_le_bytes());
+            Le::put_at::<u64>(&mut refreshed, offset, changed_hash);
             let refreshed = decode_patch_blob(&refreshed).unwrap();
             let reverted = fingerprint_for_patch_reusing(&bytes, &|_| false, &refreshed.window_proofs).unwrap();
             assert_eq!(reverted.secs[section].winhash, reference.secs[section].winhash);
@@ -219,7 +221,7 @@ fn suffix_presence_bounds_and_unflagged_blob_boundaries_are_checked() {
             + hashed * 8
             + relocated * 8;
         let mut bad = blob.clone();
-        bad[ro + section * 4..ro + section * 4 + 4].copy_from_slice(&((blob.len() - 80) as u32).to_le_bytes());
+        Le::put_at(&mut bad, ro + section * 4, (blob.len() - 80) as u32);
         assert!(decode_patch_blob(&bad).is_none(), "snapshots must not read proof bytes");
         let mut bad = blob;
         let last = bad.len() - 1;

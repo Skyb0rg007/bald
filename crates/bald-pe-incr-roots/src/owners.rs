@@ -1,14 +1,15 @@
 use crate::{Root, root};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::Cursor;
 
 pub(super) fn owner(row: &[u8]) -> u32 {
-    u32::from_le_bytes(row[17..21].try_into().unwrap())
+    Le::get_at::<u32>(row, 17)
 }
 pub(super) fn symbol(row: &[u8]) -> Option<u32> {
     u32::from_le_bytes([row[21], row[22], row[23], 0]).checked_sub(1)
 }
 fn number(row: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(row[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(row, at)
 }
 pub(super) fn record(rows: &[[u8; 40]], kind: u8) -> Box<[u8]> {
     let mut entries: Vec<_> = rows
@@ -22,7 +23,7 @@ pub(super) fn record(rows: &[[u8; 40]], kind: u8) -> Box<[u8]> {
         .into_iter()
         .flat_map(|(owner, index)| {
             let mut bytes = [0; 8];
-            bytes[..4].copy_from_slice(&owner.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, 0, owner);
             bytes[4..].copy_from_slice(&index.to_le_bytes());
             bytes
         })

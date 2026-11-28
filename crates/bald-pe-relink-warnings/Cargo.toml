@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-pe-warning.workspace = true
 bald-pe-write-headers.workspace = true
 bald-atomic-write.workspace = true

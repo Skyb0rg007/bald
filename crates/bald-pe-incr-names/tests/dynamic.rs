@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::Cursor;
 use bald_pe_incr_names::dynamic::{put_names, read_names};
 
@@ -35,7 +36,7 @@ fn well_formed(bytes: &[u8]) -> bool {
         return false;
     };
     let rows: Vec<_> = rows.chunks(32).collect();
-    rows.iter().all(|row| valid_tag(u64::from_le_bytes(row[16..24].try_into().unwrap())))
+    rows.iter().all(|row| valid_tag(Le::get_at::<u64>(row, 16)))
         && rows.windows(2).all(|pair| pair[0][..16].iter().rev().lt(pair[1][..16].iter().rev()))
 }
 
@@ -76,7 +77,7 @@ fn tag_and_key_rules_decide_acceptance() {
             for row in 0..3 {
                 let mut bytes = wire(3);
                 let at = 8 + row * 32 + 16;
-                bytes[at..at + 8].copy_from_slice(&((section << 8) | flags).to_le_bytes());
+                Le::put_at::<u64>(&mut bytes, at, (section << 8) | flags);
                 compare(&bytes);
             }
         }
@@ -101,7 +102,7 @@ fn every_truncation_and_oversized_count_is_rejected() {
     }
     for count in [0, 1, 17, 18, u32::MAX as u64, u64::MAX] {
         let mut bytes = bytes.clone();
-        bytes[..8].copy_from_slice(&count.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, 0, count);
         compare(&bytes);
     }
 }

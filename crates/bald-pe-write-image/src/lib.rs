@@ -161,7 +161,7 @@ pub fn write_imports(
                     .map_err(|error| int_context(error, "a 32-bit import slot's address exceeds u32"))?;
                 let thunk = &mut file[range];
                 thunk[..2].copy_from_slice(&[0xff, 0x25]);
-                thunk[2..6].copy_from_slice(&slot.to_le_bytes());
+                Le::put_at::<u32>(thunk, 2, slot);
                 base_relocations.push((thunk_rva + 2, bald_pe_write_plan::IMAGE_REL_BASED_HIGHLOW));
                 continue;
             }

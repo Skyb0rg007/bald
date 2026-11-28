@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod gc;
 
 use anyhow::{Context, Result, bail};
@@ -320,7 +321,7 @@ fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut Module<'_>, sec
             for record in records.as_chunks::<32>().0 {
                 let mut frame = *record;
                 let rva = u32::from_le_bytes(frame[..4].try_into()?).wrapping_add(base);
-                frame[..4].copy_from_slice(&rva.to_le_bytes());
+                Le::put_at::<u32>(&mut frame, 0, rva);
                 let program = u32::from_le_bytes(frame[20..24].try_into()?) as usize;
                 let program = String::from_utf8_lossy(c13_string(strings, program)).into_owned();
                 module.frame_data.push((frame, program));
@@ -473,10 +474,10 @@ mod tests {
     #[test]
     fn resolved_public_indices_match_the_original_collector() {
         let mut bytes = vec![0u8; 60];
-        bytes[..2].copy_from_slice(&IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-        bytes[8..12].copy_from_slice(&60u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&4u32.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, IMAGE_FILE_MACHINE_AMD64);
+        Le::put_at(&mut bytes, 2, 1u16);
+        Le::put_at(&mut bytes, 8, 60u32);
+        Le::put_at(&mut bytes, 12, 4u32);
         bytes[20..25].copy_from_slice(b".text");
         // `keep` has the function type; `dup`, code without it, does not.
         for (name, class, section, kind) in [
@@ -488,8 +489,8 @@ mod tests {
             let start = bytes.len();
             bytes.resize(start + 18, 0);
             bytes[start..start + name.len()].copy_from_slice(name);
-            bytes[start + 12..start + 14].copy_from_slice(&section.to_le_bytes());
-            bytes[start + 14..start + 16].copy_from_slice(&kind.to_le_bytes());
+            Le::put_at(&mut bytes, start + 12, section);
+            Le::put_at::<u16>(&mut bytes, start + 14, kind);
             bytes[start + 16] = class;
         }
         bytes.extend_from_slice(&4u32.to_le_bytes());

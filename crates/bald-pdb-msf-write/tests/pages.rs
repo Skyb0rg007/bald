@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_msf_write::write::{allocate_blocks, build_msf_with_block_size};
 
 #[test]
@@ -53,7 +54,7 @@ fn page_runs_are_consecutive_free_pages_and_overflow_is_an_error() {
 }
 
 fn word(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+    Le::get_at::<u32>(bytes, at) as usize
 }
 
 /// Read the streams back through the superblock, block map and directory.

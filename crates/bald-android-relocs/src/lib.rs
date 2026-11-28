@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_write::write_sleb128 as sleb;
 
 pub const SHT_REL: u32 = 0x6000_0001;
@@ -63,8 +64,8 @@ fn skip_long_sleb(bytes: &[u8], cursor: &mut usize) -> Result<()> {
 
 fn word(bytes: &[u8], at: usize, width: usize) -> u64 {
     match width {
-        4 => u64::from(u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())),
-        8 => u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()),
+        4 => u64::from(Le::get_at::<u32>(bytes, at)),
+        8 => Le::get_at::<u64>(bytes, at),
         _ => unreachable!("APS2 input words are four or eight bytes"),
     }
 }

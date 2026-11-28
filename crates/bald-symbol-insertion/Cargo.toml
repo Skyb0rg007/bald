@@ -17,6 +17,7 @@ bald-symbol-insertion-names.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-input-name = { path = "../bald-input-name" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-test-support-elf-images = { path = "../bald-test-support-elf-images" }

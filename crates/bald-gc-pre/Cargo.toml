@@ -23,6 +23,7 @@ bald-input-types.workspace = true
 bald-script-sections.workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-input-parse = { path = "../bald-input-parse" }
 
 [lints]

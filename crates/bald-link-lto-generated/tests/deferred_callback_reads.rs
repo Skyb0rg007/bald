@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
@@ -22,28 +23,28 @@ fn library(provider: &[u8], references: &[&[u8]]) -> Vec<u8> {
     let mut bytes = vec![0; symbols_at + symbols_size];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 3u16), (18, 62), (52, 64), (58, 64), (60, 3)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     for (index, kind, flags, at, size, link, align, width) in
         [(1, 3u32, 0u64, strings_at, strings.len(), 0u32, 1u64, 0u64), (2, 11, 2, symbols_at, symbols_size, 1, 8, 24)]
     {
         let header = 64 + index * 64;
-        bytes[header + 4..header + 8].copy_from_slice(&kind.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, header + 4, kind);
         for (field, value) in [(8, flags), (24, at as u64), (32, size as u64), (48, align), (56, width)] {
-            bytes[header + field..header + field + 8].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u64>(&mut bytes, header + field, value);
         }
-        bytes[header + 40..header + 44].copy_from_slice(&link.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, header + 40, link);
     }
     bytes[strings_at..strings_at + strings.len()].copy_from_slice(&strings);
     for (index, offset) in offsets.iter().enumerate() {
         let at = symbols_at + (index + 1) * 24;
-        bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, *offset);
         bytes[at + 4] = 0x12;
         if index == 0 {
-            bytes[at + 6..at + 8].copy_from_slice(&0xfff1u16.to_le_bytes());
-            bytes[at + 8..at + 16].copy_from_slice(&0x1000u64.to_le_bytes());
+            Le::put_at::<u16>(&mut bytes, at + 6, 0xfff1u16);
+            Le::put_at::<u64>(&mut bytes, at + 8, 0x1000u64);
         }
     }
     bytes

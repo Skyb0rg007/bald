@@ -10,6 +10,7 @@
 //! bytes between the fields it relocates: a patch of an object that an
 //! earlier patch laid out again writes those bytes where the object is,
 //! and nothing else of the image.
+
 use bald_elf_replace_elf::Elf;
 use bald_elf_types::{
     Arch, EM_AARCH64, EM_X86_64, SHF_ALLOC, SHF_COMPRESSED, SHF_MERGE, SHF_STRINGS, SHF_TLS, SHT_CREL, SHT_NOBITS,
@@ -104,6 +105,7 @@ pub fn signature(data: &[u8]) -> Option<Signature> {
 #[cfg(test)]
 mod tests {
     use super::signature;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     /// A relocatable x86-64 object: `.text` with one `R_X86_64_PC32` at
     /// offset 2, `.comment`, and the tables.
@@ -126,7 +128,7 @@ mod tests {
         add(18, 1, 0x30, comment, 0, &mut data);
         add(27, 3, 0, names, 0, &mut data);
         let at = data.len() as u64;
-        data[40..48].copy_from_slice(&at.to_le_bytes());
+        Le::put_at::<u64>(&mut data, 40, at);
         data[58..64].copy_from_slice(&[64, 0, 5, 0, 4, 0]);
         for header in headers {
             // (Name and type, and link and info, are half words of one.)

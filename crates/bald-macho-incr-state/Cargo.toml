@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-id.workspace = true
 bald-input-cache-io.workspace = true
 bald-atomic-write.workspace = true

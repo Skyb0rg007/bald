@@ -1,4 +1,5 @@
 use bald_args_pe::PeArgs;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRecorder;
 use bald_pe_resources::resources::build;
@@ -7,8 +8,8 @@ use std::path::PathBuf;
 fn stream(entries: &[(&[u16], u16, &[u8])]) -> Vec<u8> {
     let mut bytes = vec![0; 32];
     bytes[4] = 32;
-    bytes[8..10].copy_from_slice(&0xffffu16.to_le_bytes());
-    bytes[12..14].copy_from_slice(&0xffffu16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 8, 0xffffu16);
+    Le::put_at::<u16>(&mut bytes, 12, 0xffffu16);
     for &(name, language, data) in entries {
         let mut header = vec![0; 8];
         header.extend_from_slice(&0xffffu16.to_le_bytes());
@@ -21,8 +22,8 @@ fn stream(entries: &[(&[u16], u16, &[u8])]) -> Vec<u8> {
         header.extend_from_slice(&language.to_le_bytes());
         header.extend_from_slice(&[0; 8]);
         let len = header.len() as u32;
-        header[..4].copy_from_slice(&(data.len() as u32).to_le_bytes());
-        header[4..8].copy_from_slice(&len.to_le_bytes());
+        Le::put_at(&mut header, 0, data.len() as u32);
+        Le::put_at::<u32>(&mut header, 4, len);
         bytes.extend(header);
         bytes.extend(data);
         bytes.resize(bytes.len().next_multiple_of(4), 0);
@@ -40,8 +41,8 @@ fn emit(files: &[PathBuf], machine: u16) -> (Vec<u8>, Vec<String>) {
 fn leaves(bytes: &[u8]) -> Vec<(Vec<u16>, u16, Vec<u8>)> {
     let object = CoffObject::parse("r.obj", bytes).unwrap();
     let tree = object.section_data(&object.sections[0]);
-    let word = |at| u32::from_le_bytes(tree[at..at + 4].try_into().unwrap()) as usize;
-    let half = |at| u16::from_le_bytes(tree[at..at + 2].try_into().unwrap());
+    let word = |at| Le::get_at::<u32>(tree, at) as usize;
+    let half = |at| Le::get_at::<u16>(tree, at);
     assert_eq!(word(16), 10);
     let names = word(20) & 0x7fff_ffff;
     (0..usize::from(half(names + 12)) + usize::from(half(names + 14)))
@@ -103,8 +104,8 @@ fn unicode_case_languages_and_machine_fields_remain_intact() {
     for machine in [0x8664, 0xaa64, 0x14c] {
         let (bytes, warnings) = emit(&files, machine);
         assert!(warnings.is_empty());
-        assert_eq!(u16::from_le_bytes(bytes[..2].try_into().unwrap()), machine);
-        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 0x12345678);
+        assert_eq!(Le::get_at::<u16>(&bytes, 0), machine);
+        assert_eq!(Le::get_at::<u32>(&bytes, 4), 0x12345678);
         assert_eq!(leaves(&bytes), expected);
     }
 }
@@ -128,11 +129,11 @@ fn numeric_type_boundaries_and_numeric_names_keep_their_labels() {
     for &(typ, _) in &types {
         let mut record = [0u8; 32];
         record[4] = 32;
-        record[8..10].copy_from_slice(&0xffffu16.to_le_bytes());
-        record[10..12].copy_from_slice(&typ.to_le_bytes());
-        record[12..14].copy_from_slice(&0xffffu16.to_le_bytes());
-        record[14..16].copy_from_slice(&65535u16.to_le_bytes());
-        record[22..24].copy_from_slice(&0x409u16.to_le_bytes());
+        Le::put_at::<u16>(&mut record, 8, 0xffffu16);
+        Le::put_at::<u16>(&mut record, 10, typ);
+        Le::put_at::<u16>(&mut record, 12, 0xffffu16);
+        Le::put_at(&mut record, 14, 65535u16);
+        Le::put_at::<u16>(&mut record, 22, 0x409u16);
         bytes.extend(record);
     }
     let dir = tempfile::tempdir().unwrap();
@@ -181,10 +182,10 @@ fn res_version_and_characteristics_do_not_require_an_external_converter() {
     std::fs::write(&file, &plain).unwrap();
     let (expected, _) = emit(std::slice::from_ref(&file), 0x8664);
     let mut metadata = plain;
-    let header_size = u32::from_le_bytes(metadata[36..40].try_into().unwrap()) as usize;
+    let header_size = Le::get_at::<u32>(&metadata, 36) as usize;
     let fields = 32 + header_size - 16;
     for offset in [8, 12] {
-        metadata[fields + offset..fields + offset + 4].copy_from_slice(&123u32.to_le_bytes());
+        Le::put_at(&mut metadata, fields + offset, 123u32);
     }
     std::fs::write(&file, metadata).unwrap();
     let mut objects = [CoffObject::parse("plain.obj", &expected).unwrap()];

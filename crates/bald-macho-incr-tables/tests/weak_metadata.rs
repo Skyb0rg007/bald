@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_dyld::WeakBind;
 use bald_macho_ids::OutputSegmentId;
 use bald_macho_incr_image::{image::OutputImage, overlay::Overlay};
@@ -10,22 +11,22 @@ use std::io::Write;
 fn fixture() -> (File, OutputImage) {
     let mut bytes = vec![0u8; 32];
     for (at, value) in [(0, 0xfeed_facfu32), (4, 0x0100_0007), (12, 6), (16, 6), (24, 0x8080)] {
-        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, value);
     }
     for (cmd, size) in [(0x19u32, 72usize), (0x1b, 24), (2, 24), (0xb, 80), (0x8000_0022, 48), (0x1d, 16)] {
         let start = bytes.len();
         bytes.resize(start + size, 0);
-        bytes[start..start + 4].copy_from_slice(&cmd.to_le_bytes());
-        bytes[start + 4..start + 8].copy_from_slice(&(size as u32).to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, start, cmd);
+        Le::put_at(&mut bytes, start + 4, size as u32);
         if cmd == 0x19 {
             bytes[start + 8..start + 14].copy_from_slice(b"__DATA");
             for (offset, value) in [(24, 0x1000u64), (32, 0x1000), (48, 4096)] {
-                bytes[start + offset..start + offset + 8].copy_from_slice(&value.to_le_bytes());
+                Le::put_at::<u64>(&mut bytes, start + offset, value);
             }
         }
     }
     let command_size = (bytes.len() - 32) as u32;
-    bytes[20..24].copy_from_slice(&command_size.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, 20, command_size);
     bytes.resize(4096, 0);
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&bytes).unwrap();
@@ -74,12 +75,12 @@ fn rebuild_drops_freed_sites_preserves_definition_markers_and_never_duplicates_r
 fn weak_binding_flag_updates_preserve_weak_definitions_and_namespace_flags() {
     let (file, mut image) = fixture();
     for before in [0x8080u32, 0x18080] {
-        image.head[24..28].copy_from_slice(&before.to_le_bytes());
+        Le::put_at::<u32>(&mut image.head, 24, before);
         for needed in [false, true] {
             let mut overlay = Overlay::new(&file, 4096);
             mark_header(&image, &mut overlay, needed).unwrap();
             let page = overlay.loaded_mut(0).unwrap();
-            let flags = u32::from_le_bytes(page[24..28].try_into().unwrap());
+            let flags = Le::get_at::<u32>(page, 24);
             assert_eq!(flags, 0x8080 | if needed { 0x10000 } else { 0 });
         }
     }

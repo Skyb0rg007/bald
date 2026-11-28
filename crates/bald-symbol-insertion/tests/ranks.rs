@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_name::{NameHashContext, NameHashKeys};
 use bald_input_parse::parse_object;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
@@ -20,14 +21,14 @@ fn member() -> Vec<u8> {
     let names = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
     let mut bytes = vec![0; 480 + names.len()];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&5u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at(&mut bytes, 18, 62u16);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 52, 64u16);
+    Le::put_at(&mut bytes, 58, 64u16);
+    Le::put_at(&mut bytes, 60, 5u16);
+    Le::put_at(&mut bytes, 62, 4u16);
     for (index, name, kind, offset, size, align) in [
         (1, 1u32, 1u32, 384u64, 4u64, 4u64),
         (2, 7, 2, 392, 72, 8),
@@ -35,21 +36,21 @@ fn member() -> Vec<u8> {
         (4, 23, 3, 480, names.len() as u64, 1),
     ] {
         let at = 64 + index * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u64>(&mut bytes, at + 48, align);
     }
-    bytes[136..144].copy_from_slice(&6u64.to_le_bytes());
-    bytes[232..236].copy_from_slice(&3u32.to_le_bytes());
-    bytes[236..240].copy_from_slice(&1u32.to_le_bytes());
-    bytes[248..256].copy_from_slice(&24u64.to_le_bytes());
-    bytes[416..420].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 136, 6u64);
+    Le::put_at(&mut bytes, 232, 3u32);
+    Le::put_at(&mut bytes, 236, 1u32);
+    Le::put_at(&mut bytes, 248, 24u64);
+    Le::put_at(&mut bytes, 416, 1u32);
     bytes[420] = 0x10;
-    bytes[422..424].copy_from_slice(&1u16.to_le_bytes());
-    bytes[432..440].copy_from_slice(&4u64.to_le_bytes());
-    bytes[440..444].copy_from_slice(&5u32.to_le_bytes());
+    Le::put_at(&mut bytes, 422, 1u16);
+    Le::put_at(&mut bytes, 432, 4u64);
+    Le::put_at(&mut bytes, 440, 5u32);
     bytes[444] = 0x10;
     bytes[464..478].copy_from_slice(b"\0foo\0external\0");
     bytes[480..].copy_from_slice(names);
@@ -202,7 +203,7 @@ fn resolved_reference_uses_its_default_version_global() {
     // Resolution has folded the earlier plain reference into the later
     // default-version definition. Its original hash no longer names a row.
     let mut bytes = member();
-    bytes[422..424].copy_from_slice(&0u16.to_le_bytes());
+    Le::put_at(&mut bytes, 422, 0u16);
     let file = parse_object(&storage, "reference.o", &bytes).unwrap();
     let mut globals = vec![versioned, external];
     resolution.file_globals.push(&mut globals);
@@ -297,8 +298,8 @@ fn direct_object_keys_match_bulk_with_wrapping_versions_and_partial_metadata() {
                 let mut bytes =
                     object_bytes(&[(first, false), (b"__real_foo", true), (b"__wrap_foo", false), (b"other", false)]);
                 bytes[392 + 3 * 24 + 4] = 0x20; // Weak definition.
-                bytes[392 + 4 * 24 + 6..392 + 4 * 24 + 8].copy_from_slice(&0xfff2u16.to_le_bytes());
-                bytes[392 + 4 * 24 + 8..392 + 4 * 24 + 16].copy_from_slice(&8u64.to_le_bytes()); // COMMON alignment.
+                Le::put_at::<u16>(&mut bytes, 392 + 4 * 24 + 6, 0xfff2u16);
+                Le::put_at(&mut bytes, 392 + 4 * 24 + 8, 8u64); // COMMON alignment.
                 let file = parse_object(&storage, "keys.o", &bytes).unwrap();
                 if mode == "missing-metadata" {
                     file.gsym_meta = &[];

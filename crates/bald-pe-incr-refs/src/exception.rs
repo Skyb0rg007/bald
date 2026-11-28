@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_ARM64_ADDR32NB, IMAGE_SCN_CNT_CODE,
@@ -38,7 +39,7 @@ pub(crate) fn opaque(object: &CoffObject<'_>, section: usize) -> bool {
         else {
             return true;
         };
-        let addend = u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
+        let addend = Le::get_at::<u32>(bytes, start);
         if target.characteristics & IMAGE_SCN_CNT_CODE == 0
             || u64::from(symbol.value) + u64::from(addend) >= u64::from(target.size_of_raw_data)
         {

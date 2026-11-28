@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_incr_state::state::name_key;
 use bald_pe_incr_weak_users::{record, referenced, update, users};
@@ -11,22 +12,22 @@ fn session(dir: &Path) -> Arc<Session> {
 }
 fn object(section: &[u8], metadata: u32, reloc: Option<u32>) -> Vec<u8> {
     let mut out = vec![0; 64];
-    out[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    out[2..4].copy_from_slice(&1u16.to_le_bytes());
-    out[12..16].copy_from_slice(&2u32.to_le_bytes());
+    Le::put_at::<u16>(&mut out, 0, 0x8664u16);
+    Le::put_at(&mut out, 2, 1u16);
+    Le::put_at(&mut out, 12, 2u32);
     out[20..20 + section.len()].copy_from_slice(section);
-    out[36..40].copy_from_slice(&4u32.to_le_bytes());
-    out[40..44].copy_from_slice(&60u32.to_le_bytes());
-    out[60..64].copy_from_slice(&metadata.to_le_bytes());
+    Le::put_at(&mut out, 36, 4u32);
+    Le::put_at(&mut out, 40, 60u32);
+    Le::put_at::<u32>(&mut out, 60, metadata);
     if let Some(index) = reloc {
-        out[44..48].copy_from_slice(&64u32.to_le_bytes());
-        out[52..54].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut out, 44, 64u32);
+        Le::put_at(&mut out, 52, 1u16);
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&index.to_le_bytes());
         out.extend_from_slice(&2u16.to_le_bytes());
     }
     let at = out.len() as u32;
-    out[8..12].copy_from_slice(&at.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 8, at);
     for name in [b"one", b"two"] {
         let mut symbol = [0; 18];
         symbol[..3].copy_from_slice(name);
@@ -41,8 +42,8 @@ fn declarations_and_local_same_spelled_symbols_do_not_materialize_uses() {
     let bytes = object(b".data", 0, None);
     assert!(referenced(&CoffObject::parse("decl", &bytes).unwrap()).unwrap().is_empty());
     let mut bytes = object(b".data", 0, Some(0));
-    let at = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    bytes[at + 12..at + 14].copy_from_slice(&(-1i16).to_le_bytes());
+    let at = Le::get_at::<u32>(&bytes, 8) as usize;
+    Le::put_at(&mut bytes, at + 12, -1i16);
     bytes[at + 16] = 3;
     assert!(referenced(&CoffObject::parse("private", &bytes).unwrap()).unwrap().is_empty());
 }
@@ -65,7 +66,7 @@ fn relocations_debug_and_all_implicit_symbol_index_tables_are_covered() {
             referenced(&CoffObject::parse("metadata", &bytes).unwrap()),
             Some(BTreeSet::from([name_key(b"one")]))
         );
-        bytes[60..64].copy_from_slice(&9u32.to_le_bytes());
+        Le::put_at(&mut bytes, 60, 9u32);
         assert!(referenced(&CoffObject::parse("bad", &bytes).unwrap()).is_none());
     }
 }

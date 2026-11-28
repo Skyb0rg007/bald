@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_coff_symtab::{Inputs, append};
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec};
@@ -76,9 +77,9 @@ fn public_symtab_preserves_distinct_thunk_addresses_and_symbol_policy() {
                                 retain: retain.as_deref(),
                             };
                             let mut image = vec![0; 0x204];
-                            image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+                            Le::put_at::<u32>(&mut image, 60, 0x80u32);
                             append(&mut image, &inputs, &mut Vec::new());
-                            let read32 = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize;
+                            let read32 = |at| Le::get_at::<u32>(&image, at) as usize;
                             let (start, count) = (read32(0x8c), read32(0x90));
                             let strings = start + count * 18;
                             let mut found = Vec::new();
@@ -94,8 +95,8 @@ fn public_symtab_preserves_distinct_thunk_addresses_and_symbol_policy() {
                                 if name == b"range_extension_thunk" {
                                     found.push((
                                         read32(at + 8),
-                                        i16::from_le_bytes(image[at + 12..at + 14].try_into().unwrap()),
-                                        u16::from_le_bytes(image[at + 14..at + 16].try_into().unwrap()),
+                                        Le::get_at::<i16>(&image, at + 12),
+                                        Le::get_at::<u16>(&image, at + 14),
                                         image[at + 16],
                                     ));
                                 }

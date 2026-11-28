@@ -15,6 +15,7 @@
 
 use bald_aarch64_encoding::{adr_immediate, patch_adr, patch_field};
 use bald_aarch64_errata_types::Patch;
+use bald_binary_read::endian::{ByteOrder, Le};
 
 /// Bytes of one stub: the moved instruction and the branch back.
 pub const STUB_SIZE: u64 = 8;
@@ -29,18 +30,18 @@ fn branch(from: u64, to: u64) -> u32 {
 
 #[inline]
 fn word(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(bytes, at)
 }
 
 /// Rewrite relocated output: `site` and `stub` are the file offsets of
 /// `patch.site` and `patch.stub`.
 pub fn write(out: &mut [u8], site: usize, stub: usize, patch: Patch) {
     let moved = word(out, site);
-    out[stub..stub + 4].copy_from_slice(&moved.to_le_bytes());
+    Le::put_at::<u32>(out, stub, moved);
     let back = branch(patch.stub + 4, patch.site + 4);
-    out[stub + 4..stub + 8].copy_from_slice(&back.to_le_bytes());
+    Le::put_at::<u32>(out, stub + 4, back);
     let to_stub = branch(patch.site, patch.stub);
-    out[site..site + 4].copy_from_slice(&to_stub.to_le_bytes());
+    Le::put_at::<u32>(out, site, to_stub);
 }
 
 /// GNU ld's ADR fix for erratum 843419: when the instruction at `site`
@@ -64,7 +65,7 @@ pub fn adr_fix(out: &mut [u8], site: usize, address: u64) -> bool {
             return false;
         }
         let adr = patch_adr(0x1000_0000 | (adrp & 0x1f), distance);
-        out[at..at + 4].copy_from_slice(&adr.to_le_bytes());
+        Le::put_at::<u32>(out, at, adr);
         return true;
     }
     false
@@ -378,7 +379,7 @@ mod tests {
     fn code(words: &[u32], at: usize) -> [u8; 0x2000] {
         let mut bytes = [0u8; 0x2000];
         for (i, word) in words.iter().enumerate() {
-            bytes[at + i * 4..at + i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, at + i * 4, *word);
         }
         bytes
     }
@@ -462,7 +463,7 @@ mod tests {
     #[test]
     fn stub_moves_the_instruction_and_branches_both_ways() {
         let mut out = [0u8; 32];
-        out[4..8].copy_from_slice(&LDR_X2_X0.to_le_bytes());
+        Le::put_at::<u32>(&mut out, 4, LDR_X2_X0);
         write(
             &mut out,
             4,

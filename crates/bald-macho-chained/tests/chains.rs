@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_chain_encoding::{
     DYLD_CHAINED_IMPORT, DYLD_CHAINED_IMPORT_ADDEND, DYLD_CHAINED_IMPORT_ADDEND64, DYLD_CHAINED_PTR_START_NONE, Fixup,
     FixupKind, Import, ImportId, SegmentSpan,
@@ -33,15 +34,15 @@ fn import(name: &[u8]) -> Vec<Import> {
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap())
+    Le::get_at::<u16>(bytes, at)
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(bytes, at)
 }
 
 fn u64_at(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
+    Le::get_at::<u64>(bytes, at)
 }
 
 fn hdr(b: &[u8]) -> (u32, u32, u32, u32, u32, u32, u32) {
@@ -301,9 +302,9 @@ fn old_target_uses_absolute_rebases_and_legacy_pointer_format() {
         bald_macho_chained::build_for_target(&mut image, &segs, &mut fx, &[], 0x4000, false, Some(0x1_0000_0000))
             .unwrap();
     assert_eq!(u64::from_le_bytes(image[0x4000..0x4008].try_into().unwrap()) & 0xf_ffff_ffff, 0x1_0000_1234);
-    let starts = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
-    let segment = starts + u32::from_le_bytes(blob[starts + 4..starts + 8].try_into().unwrap()) as usize;
-    assert_eq!(u16::from_le_bytes(blob[segment + 6..segment + 8].try_into().unwrap()), 2);
+    let starts = Le::get_at::<u32>(&blob, 4) as usize;
+    let segment = starts + Le::get_at::<u32>(&blob, starts + 4) as usize;
+    assert_eq!(Le::get_at::<u16>(&blob, segment + 6), 2);
 }
 
 /// Page bounds near the top of the address space must not overflow, and

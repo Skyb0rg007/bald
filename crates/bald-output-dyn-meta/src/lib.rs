@@ -73,7 +73,7 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             }
             for i in (0..words).rev() {
                 let value = bald_binary_read::read_u32_le(out, h0 + i * 4).unwrap_or(0);
-                out[h0 + i * 8..h0 + i * 8 + 8].copy_from_slice(&u64::from(value).to_le_bytes());
+                Le::put_at(out, h0 + i * 8, u64::from(value));
             }
         }
     }
@@ -206,7 +206,7 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
         let required = layout.versym.len().checked_mul(2).context(".gnu.version size overflows usize")?;
         let off = section_start(out, layout.outsecs, vs, required, ".gnu.version")?;
         for (i, &v) in layout.versym.iter().enumerate() {
-            out[off + i * 2..off + i * 2 + 2].copy_from_slice(&v.to_le_bytes());
+            Le::put_at::<u16>(out, off + i * 2, v);
         }
     }
     // .gnu.version_r: Verneed + Vernaux chains, one Verneed per DSO.

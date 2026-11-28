@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_scan::scan_member_retained;
 use bald_input_storage::LinkStorage;
 use bald_input_types::LazySym;
@@ -30,24 +31,24 @@ fn fixture(tables: usize, length: usize, comdat: usize, count: usize) -> Vec<u8>
     let shnum = 2 + tables;
     let mut bytes = vec![0; 64 + shnum * 64];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&(shnum as u16).to_le_bytes());
-    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at(&mut bytes, 18, 62u16);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 52, 64u16);
+    Le::put_at(&mut bytes, 58, 64u16);
+    Le::put_at(&mut bytes, 60, shnum as u16);
+    Le::put_at(&mut bytes, 62, 1u16);
     for (i, (name, kind, payload)) in std::iter::once((1, 3u32, names))
         .chain(offsets.into_iter().zip(payloads).map(|(name, payload)| (name, 1, payload)))
         .enumerate()
     {
         let at = 64 + (i + 1) * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
         let offset = bytes.len() as u64;
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at(&mut bytes, at + 32, payload.len() as u64);
         bytes.extend_from_slice(&payload);
     }
     bytes

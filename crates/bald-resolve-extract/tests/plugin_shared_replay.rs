@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod script_opening_fixture;
 use bald_dynamic::SharedObject;
 use bald_input_materialize::materialize_raw;
@@ -44,8 +45,8 @@ fn relocated_ir_shared_history_still_obeys_archive_order_and_surviving_codegen_d
                     })
                     .collect();
                 let mut shared = script_opening_fixture::image(&definition);
-                shared[16..18].copy_from_slice(&3u16.to_le_bytes());
-                shared[64 + 3 * 64 + 4..64 + 3 * 64 + 8].copy_from_slice(&11u32.to_le_bytes());
+                Le::put_at(&mut shared, 16, 3u16);
+                Le::put_at(&mut shared, 64 + 3 * 64 + 4, 11u32);
                 let mut dso = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &shared, false).unwrap();
                 dso.rank = provider as u32 * 2 + 2;
                 let mut raw = vec![RawInput::Lto(&units[0]), RawInput::Lto(&units[1])];

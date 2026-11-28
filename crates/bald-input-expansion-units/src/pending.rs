@@ -1,4 +1,5 @@
 //! Private parallel scans; no member unit is published until GNU names certify.
+
 use anyhow::Result;
 use bald_input_archive::{Member, index::Index};
 use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
@@ -206,6 +207,7 @@ mod tests {
 #[cfg(test)]
 mod native_tests {
     use super::{Pending, certify};
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_input_archive::{Member, index::Index};
     use bald_input_scan::scan_member_retained;
     use bald_input_storage::LinkStorage;
@@ -219,21 +221,21 @@ mod native_tests {
         let group = (shstr + names.len() + 3) & !3;
         let mut data = vec![0; group + 8];
         data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        data[16..18].copy_from_slice(&1u16.to_le_bytes());
-        data[18..20].copy_from_slice(&62u16.to_le_bytes());
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[40..48].copy_from_slice(&64u64.to_le_bytes());
+        Le::put_at(&mut data, 16, 1u16);
+        Le::put_at(&mut data, 18, 62u16);
+        Le::put_at(&mut data, 20, 1u32);
+        Le::put_at(&mut data, 40, 64u64);
         for (at, value) in [(52, 64u16), (58, 64), (60, 6), (62, 4)] {
-            data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u16>(&mut data, at, value);
         }
         data[text] = 0xc3;
         data[strings + 1..strings + 1 + name.len()].copy_from_slice(name);
-        data[symbols + 24..symbols + 28].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut data, symbols + 24, 1u32);
         data[symbols + 28] = info;
-        data[symbols + 30..symbols + 32].copy_from_slice(&section.to_le_bytes());
+        Le::put_at::<u16>(&mut data, symbols + 30, section);
         data[shstr..shstr + names.len()].copy_from_slice(names);
-        data[group..group + 4].copy_from_slice(&1u32.to_le_bytes());
-        data[group + 4..group + 8].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut data, group, 1u32);
+        Le::put_at(&mut data, group + 4, 1u32);
         let grouped = info >> 4 == 2;
         for (i, nm, kind, flags, at, size, link, first, entry) in [
             (1, 1u32, 1u32, if grouped { 518u64 } else { 6 }, text, 1, 0u32, 0u32, 0u64),
@@ -243,14 +245,14 @@ mod native_tests {
             (5, 33, if grouped { 17 } else { 0 }, 0, group, 8, 3, 1, 4),
         ] {
             let h = 64 + i * 64;
-            data[h..h + 4].copy_from_slice(&nm.to_le_bytes());
-            data[h + 4..h + 8].copy_from_slice(&kind.to_le_bytes());
-            data[h + 8..h + 16].copy_from_slice(&flags.to_le_bytes());
-            data[h + 24..h + 32].copy_from_slice(&(at as u64).to_le_bytes());
-            data[h + 32..h + 40].copy_from_slice(&(size as u64).to_le_bytes());
-            data[h + 40..h + 44].copy_from_slice(&link.to_le_bytes());
-            data[h + 44..h + 48].copy_from_slice(&first.to_le_bytes());
-            data[h + 56..h + 64].copy_from_slice(&entry.to_le_bytes());
+            Le::put_at::<u32>(&mut data, h, nm);
+            Le::put_at::<u32>(&mut data, h + 4, kind);
+            Le::put_at::<u64>(&mut data, h + 8, flags);
+            Le::put_at(&mut data, h + 24, at as u64);
+            Le::put_at(&mut data, h + 32, size as u64);
+            Le::put_at::<u32>(&mut data, h + 40, link);
+            Le::put_at::<u32>(&mut data, h + 44, first);
+            Le::put_at::<u64>(&mut data, h + 56, entry);
         }
         data
     }

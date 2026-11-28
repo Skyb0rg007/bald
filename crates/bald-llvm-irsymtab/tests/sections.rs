@@ -1,18 +1,19 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_llvm_irsymtab::{bitstream, sections};
 use bald_test_support_bitcode::bitcode_with_symtab;
 
 fn table(version: u32) -> (Vec<u8>, Vec<u8>) {
     let names = ["entries", "unused_handlers", ".ordinary", "9not_identifier", "name-with-dash"];
     let mut table = vec![0; 76 + names.len() * 24];
-    table[..4].copy_from_slice(&version.to_le_bytes());
-    table[16..20].copy_from_slice(&1u32.to_le_bytes());
-    table[36..40].copy_from_slice(&76u32.to_le_bytes());
-    table[40..44].copy_from_slice(&(names.len() as u32).to_le_bytes());
+    Le::put_at::<u32>(&mut table, 0, version);
+    Le::put_at(&mut table, 16, 1u32);
+    Le::put_at(&mut table, 36, 76u32);
+    Le::put_at(&mut table, 40, names.len() as u32);
     let mut strings = Vec::new();
     for (index, name) in names.iter().enumerate() {
         let at = 76 + index * 24 + 16;
-        table[at..at + 4].copy_from_slice(&(strings.len() as u32).to_le_bytes());
-        table[at + 4..at + 8].copy_from_slice(&(name.len() as u32).to_le_bytes());
+        Le::put_at(&mut table, at, strings.len() as u32);
+        Le::put_at(&mut table, at + 4, name.len() as u32);
         strings.extend_from_slice(name.as_bytes());
     }
     (table, strings)
@@ -60,8 +61,8 @@ fn regenerated_tables_replace_hidden_tables_without_adding_modules() {
 #[test]
 fn malformed_metadata_is_bounded_and_unknown_layouts_request_reconstruction() {
     let (mut table, strings) = table(3);
-    table[96..100].copy_from_slice(&u32::MAX.to_le_bytes());
+    Le::put_at::<u32>(&mut table, 96, u32::MAX);
     assert!(sections::mask_unreferenced(&bitcode_with_symtab(&table, &strings), |_| false).is_err());
-    table[..4].copy_from_slice(&99u32.to_le_bytes());
+    Le::put_at(&mut table, 0, 99u32);
     assert_eq!(sections::has_c_identifier(&table, &strings).unwrap(), None);
 }

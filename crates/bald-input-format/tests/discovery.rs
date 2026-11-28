@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_format::{Detection, InputFormat, detect_with_elf_arch};
 use std::path::PathBuf;
 
@@ -31,9 +32,9 @@ fn weak_evidence_never_overrides_concrete_loose_or_archive_headers() {
     let dir = tempfile::tempdir().unwrap();
     let mut elf = vec![0u8; 64];
     elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+    Le::put_at(&mut elf, 18, 62u16);
     let mut coff = vec![0u8; 20];
-    coff[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    Le::put_at::<u16>(&mut coff, 0, 0x8664u16);
     let macho = 0xfeed_facfu32.to_le_bytes().to_vec();
     let mut weak = vec![b"SECTIONS {}\n".to_vec(), b"BC\xc0\xde".to_vec(), b"\xde\xc0\x17\x0b".to_vec()];
     for size in [0, 1, 2, 4, 19, 20, 21, 64, 127, 4096] {

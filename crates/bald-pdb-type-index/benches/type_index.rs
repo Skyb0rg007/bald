@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::Records;
 use bald_pdb_type_index::records;
 use rayon::ThreadPoolBuilder;
@@ -21,9 +22,9 @@ fn main() {
     for i in 0..count {
         let len = if shape == "long" { 1024 } else { 12 + 4 * (i % 9) };
         let mut record = vec![0; len];
-        record[..2].copy_from_slice(&((len - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&0x1002u16.to_le_bytes());
-        record[4..8].copy_from_slice(&(0x74 + i as u32 % 7).to_le_bytes());
+        Le::put_at(&mut record, 0, (len - 2) as u16);
+        Le::put_at::<u16>(&mut record, 2, 0x1002u16);
+        Le::put_at::<u32>(&mut record, 4, 0x74 + i as u32 % 7);
         built.push(&record).unwrap();
     }
     let (bytes, mut hashes) = bald_codeview_types::stream(built, 9).unwrap();

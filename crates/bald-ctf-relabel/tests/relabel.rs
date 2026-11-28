@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_ctf_link::{Input, merge, merge_with_usage};
 use bald_ctf_read::read_with_usage;
 use bald_ctf_relabel::{Changed, Outcome, Source, apply, finish, prepare};
@@ -71,7 +72,7 @@ fn captured(containers: &[Container]) -> Option<Captured> {
 fn label(raw: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
     assert_eq!(old.len(), new.len());
     let mut output = raw.to_vec();
-    let start = 52 + u32::from_le_bytes(raw[44..48].try_into().unwrap()) as usize;
+    let start = 52 + Le::get_at::<u32>(raw, 44) as usize;
     let mut at = start;
     while at < raw.len() {
         let end = at + raw[at..].iter().position(|&byte| byte == 0).unwrap();
@@ -324,12 +325,12 @@ fn duplicate_program_slots_and_malformed_current_name_offsets_are_rejected() {
     let original = vec![unit(b"gx", b"a", b"f"), unit(b"other", b"b", b"g")];
     let (plan, raw, output) = captured(&original).unwrap();
     let edit = label(&raw[0], b"a", b"q");
-    let number = |at| u32::from_le_bytes(plan[at..at + 4].try_into().unwrap()) as usize;
+    let number = |at| Le::get_at::<u32>(&plan, at) as usize;
     let slots = 72 + number(48) + number(56) + number(60) * 16;
     let mut duplicate = plan.clone();
     duplicate[slots + 8..slots + 12].copy_from_slice(&plan[slots..slots + 4]);
     assert!(apply(&duplicate, &output, &[changed("unit-0.o", &edit)], Limits::default()).is_err());
-    let slot = u32::from_le_bytes(plan[slots..slots + 4].try_into().unwrap()) as usize;
+    let slot = Le::get_at::<u32>(&plan, slots) as usize;
     let mut malformed = output;
     malformed[slot..slot + 4].fill(0xff);
     assert!(apply(&plan, &malformed, &[changed("unit-0.o", &edit)], Limits::default()).unwrap().is_none());
@@ -339,7 +340,7 @@ fn duplicate_program_slots_and_malformed_current_name_offsets_are_rejected() {
 fn short_nested_source_blobs_and_unindexed_symbol_tables_decline_without_panics() {
     let original = vec![unit(b"gx", b"a", b"f"), unit(b"other", b"b", b"g")];
     let (plan, raw, output) = captured(&original).unwrap();
-    let number = |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let number = |bytes: &[u8], at| Le::get_at::<u32>(bytes, at) as usize;
     let mut at = 72 + number(&plan, 48) + number(&plan, 56) + number(&plan, 60) * 16 + number(&plan, 64) * 8;
     at += 4 + number(&plan, at); // Forbidden-name pool.
     at += 4 + number(&plan, at) * 8; // Forbidden-name entry offsets.
@@ -360,7 +361,7 @@ fn short_nested_source_blobs_and_unindexed_symbol_tables_decline_without_panics(
     unindexed.drain(52 + start..52 + end);
     for at in [32, 36, 40, 44] {
         let shifted = number(&unindexed, at) - size;
-        unindexed[at..at + 4].copy_from_slice(&(shifted as u32).to_le_bytes());
+        Le::put_at(&mut unindexed, at, shifted as u32);
     }
     let make = |ctf| Source {
         key: "unit-0.o",
@@ -407,15 +408,15 @@ fn external_and_suffix_member_references_cannot_be_hidden_by_unused_internal_str
     let limits = Limits::default();
     let model = unit(b"gxa", b"a", b"f");
     let raw = write(&model, limits).unwrap();
-    let number = |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let number = |bytes: &[u8], at| Le::get_at::<u32>(bytes, at) as usize;
     let structure = 52 + number(&raw, 40) + 16;
     let member = structure + 12;
     let mut external = raw.clone();
-    external[member..member + 4].copy_from_slice(&0x8000_0001u32.to_le_bytes());
+    Le::put_at::<u32>(&mut external, member, 0x8000_0001u32);
     assert!(captured_raw(&external, b"\0a\0f\0").is_none());
     let mut suffix = raw;
     let reference = number(&suffix, structure) + 2; // The 'a' suffix of gxa.
-    suffix[member..member + 4].copy_from_slice(&(reference as u32).to_le_bytes());
+    Le::put_at(&mut suffix, member, reference as u32);
     assert!(captured_raw(&suffix, b"\0f\0").is_none());
 }
 
@@ -433,12 +434,12 @@ fn mutable_members_cannot_host_nonmember_or_other_member_suffix_references() {
             model.entries[0].dictionary.types[0].name = b"bar".to_vec();
         }
         let mut raw = write(&model, limits).unwrap();
-        let number = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
+        let number = |at| Le::get_at::<u32>(&raw, at) as usize;
         let type_start = 52 + number(40);
         let strings = 52 + number(44);
         let whole = raw[strings..].windows(7).position(|bytes| bytes == b"foobar\0").unwrap();
         let reference = if member_suffix { type_start + 16 + 12 + 12 } else { type_start };
-        raw[reference..reference + 4].copy_from_slice(&((whole + 3) as u32).to_le_bytes());
+        Le::put_at(&mut raw, reference, (whole + 3) as u32);
         // The writer's standalone unused 'bar' entry remains present. Its
         // presence cannot conceal the reference into mutable 'foobar'.
         let (original, _) = read_with_usage(&raw, ReadContext::default(), limits).unwrap();
@@ -464,8 +465,8 @@ fn mutable_members_cannot_host_nonmember_or_other_member_suffix_references() {
 #[test]
 fn unused_duplicate_internal_names_cannot_change_output_members() {
     let mut raw = write(&unit(b"gx", b"a", b"f"), Limits::default()).unwrap();
-    let size = u32::from_le_bytes(raw[48..52].try_into().unwrap()) + 2;
-    raw[48..52].copy_from_slice(&size.to_le_bytes());
+    let size = Le::get_at::<u32>(&raw, 48) + 2;
+    Le::put_at::<u32>(&mut raw, 48, size);
     raw.extend_from_slice(b"a\0");
     let (plan, output) = captured_raw(&raw, b"\0f\0").unwrap();
     let mut edit = raw.clone();
@@ -489,8 +490,8 @@ fn unused_duplicate_internal_names_cannot_change_output_members() {
 fn unused_input_names_of_reachable_lengths_remain_forbidden() {
     let mut raw = write(&unit(b"gx", b"a", b"f"), Limits::default()).unwrap();
     let extra = b"q\0long-unused-input-name\0";
-    let size = u32::from_le_bytes(raw[48..52].try_into().unwrap()) + extra.len() as u32;
-    raw[48..52].copy_from_slice(&size.to_le_bytes());
+    let size = Le::get_at::<u32>(&raw, 48) + extra.len() as u32;
+    Le::put_at::<u32>(&mut raw, 48, size);
     raw.extend_from_slice(extra);
     let (plan, mut output) = captured_raw(&raw, b"\0f\0").unwrap();
     for replacement in [b"z", b"a"] {
@@ -569,7 +570,7 @@ fn optional_proof_work_is_bounded_and_numeric_words_do_not_scan_unused_strings()
     let model = make(b"a", 1000);
     let (mut raw, projection) = write_recording_names(&model, limits).unwrap();
     let projection = projection.unwrap();
-    let start = 52 + u32::from_le_bytes(raw[44..48].try_into().unwrap()) as usize;
+    let start = 52 + Le::get_at::<u32>(&raw, 44) as usize;
     // Numeric type ID1 now points at a long unused string. It is not a name
     // reference and must never trigger a repeated string scan.
     let mut unused = vec![b'z'; 2048];
@@ -577,13 +578,13 @@ fn optional_proof_work_is_bounded_and_numeric_words_do_not_scan_unused_strings()
     let shift = unused.len() as u32;
     for at in projection.slots {
         let at = at as usize;
-        let value = u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+        let value = Le::get_at::<u32>(&raw, at);
         if value != 0 {
-            raw[at..at + 4].copy_from_slice(&(value + shift).to_le_bytes());
+            Le::put_at::<u32>(&mut raw, at, value + shift);
         }
     }
-    let size = u32::from_le_bytes(raw[48..52].try_into().unwrap()) + shift;
-    raw[48..52].copy_from_slice(&size.to_le_bytes());
+    let size = Le::get_at::<u32>(&raw, 48) + shift;
+    Le::put_at::<u32>(&mut raw, 48, size);
     raw.splice(start + 1..start + 1, unused);
     let read_usage = read_with_usage(&raw, ReadContext::default(), limits).unwrap().1;
     assert!(

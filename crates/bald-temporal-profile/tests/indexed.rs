@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_temporal_profile::read;
 
 // IndexedInstrProf::Header and OnDiskChainedHashTable layout from LLVM 23.
@@ -22,7 +23,7 @@ fn fixture(version: u64) -> Vec<u8> {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
     for (offset, word) in [(0, 0x8169666f72706cffu64), (8, version | (1 << 63)), (32, table), (56, traces)] {
-        bytes[offset..offset + 8].copy_from_slice(&word.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, offset, word);
     }
     bytes
 }

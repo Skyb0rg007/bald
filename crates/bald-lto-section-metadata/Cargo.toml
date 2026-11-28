@@ -7,6 +7,7 @@ include.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
+bald-binary-read.workspace = true
 bald-lto-control.workspace = true
 bald-lto-abi.workspace = true
 anyhow.workspace = true

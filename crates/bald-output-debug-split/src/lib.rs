@@ -577,6 +577,7 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_section_table::{EHDR_SIZE, SHDR_SIZE};
     use bald_elf_types::SHT_STRTAB;
 
@@ -602,9 +603,9 @@ mod tests {
     fn malformed_tables_are_errors_not_panics() {
         let mut elf = vec![0u8; EHDR_SIZE];
         elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
-        elf[40..48].copy_from_slice(&u64::MAX.to_le_bytes());
-        elf[58..60].copy_from_slice(&u16::try_from(SHDR_SIZE).unwrap().to_le_bytes());
-        elf[60..62].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at::<u64>(&mut elf, 40, u64::MAX);
+        Le::put_at(&mut elf, 58, u16::try_from(SHDR_SIZE).unwrap());
+        Le::put_at(&mut elf, 60, 1u16);
         assert!(parse(&elf).is_err());
     }
 
@@ -613,18 +614,18 @@ mod tests {
         let shstrtab = shoff + SHDR_SIZE * 2;
         let mut elf = vec![0u8; shstrtab + 11];
         elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
-        elf[40..48].copy_from_slice(&u64::try_from(shoff).unwrap().to_le_bytes());
-        elf[58..60].copy_from_slice(&u16::try_from(SHDR_SIZE).unwrap().to_le_bytes());
-        elf[60..62].copy_from_slice(&2u16.to_le_bytes());
-        elf[62..64].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut elf, 40, u64::try_from(shoff).unwrap());
+        Le::put_at(&mut elf, 58, u16::try_from(SHDR_SIZE).unwrap());
+        Le::put_at(&mut elf, 60, 2u16);
+        Le::put_at(&mut elf, 62, 1u16);
 
         let sh = shoff + SHDR_SIZE;
-        elf[sh..sh + 4].copy_from_slice(&1u32.to_le_bytes());
-        elf[sh + 4..sh + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-        elf[sh + 24..sh + 32].copy_from_slice(&u64::try_from(shstrtab).unwrap().to_le_bytes());
-        elf[sh + 32..sh + 40].copy_from_slice(&11u64.to_le_bytes());
-        elf[sh + 40..sh + 44].copy_from_slice(&section_link.to_le_bytes());
-        elf[sh + 48..sh + 56].copy_from_slice(&section_alignment.to_le_bytes());
+        Le::put_at(&mut elf, sh, 1u32);
+        Le::put_at::<u32>(&mut elf, sh + 4, SHT_STRTAB);
+        Le::put_at(&mut elf, sh + 24, u64::try_from(shstrtab).unwrap());
+        Le::put_at(&mut elf, sh + 32, 11u64);
+        Le::put_at::<u32>(&mut elf, sh + 40, section_link);
+        Le::put_at::<u64>(&mut elf, sh + 48, section_alignment);
         elf[shstrtab..].copy_from_slice(b"\0.shstrtab\0");
         elf
     }
@@ -651,26 +652,26 @@ mod tests {
         let shstrtab = shoff + SHDR_SIZE * 2;
         let mut elf = vec![0u8; shstrtab + 11];
         elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
-        elf[32..40].copy_from_slice(&(phoff as u64).to_le_bytes());
-        elf[40..48].copy_from_slice(&(shoff as u64).to_le_bytes());
-        elf[54..56].copy_from_slice(&56u16.to_le_bytes());
-        elf[56..58].copy_from_slice(&2u16.to_le_bytes());
-        elf[58..60].copy_from_slice(&u16::try_from(SHDR_SIZE).unwrap().to_le_bytes());
-        elf[60..62].copy_from_slice(&2u16.to_le_bytes());
-        elf[62..64].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut elf, 32, phoff as u64);
+        Le::put_at(&mut elf, 40, shoff as u64);
+        Le::put_at(&mut elf, 54, 56u16);
+        Le::put_at(&mut elf, 56, 2u16);
+        Le::put_at(&mut elf, 58, u16::try_from(SHDR_SIZE).unwrap());
+        Le::put_at(&mut elf, 60, 2u16);
+        Le::put_at(&mut elf, 62, 1u16);
         for (i, (p_type, offset, size)) in [(6u32, phoff, phdrs), (1, 0, shoff)].into_iter().enumerate() {
             let ph = phoff + i * 56;
-            elf[ph..ph + 4].copy_from_slice(&p_type.to_le_bytes());
-            elf[ph + 8..ph + 16].copy_from_slice(&(offset as u64).to_le_bytes());
-            elf[ph + 32..ph + 40].copy_from_slice(&(size as u64).to_le_bytes());
-            elf[ph + 40..ph + 48].copy_from_slice(&(size as u64).to_le_bytes());
+            Le::put_at::<u32>(&mut elf, ph, p_type);
+            Le::put_at(&mut elf, ph + 8, offset as u64);
+            Le::put_at(&mut elf, ph + 32, size as u64);
+            Le::put_at(&mut elf, ph + 40, size as u64);
         }
         let sh = shoff + SHDR_SIZE;
-        elf[sh..sh + 4].copy_from_slice(&1u32.to_le_bytes());
-        elf[sh + 4..sh + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-        elf[sh + 24..sh + 32].copy_from_slice(&(shstrtab as u64).to_le_bytes());
-        elf[sh + 32..sh + 40].copy_from_slice(&11u64.to_le_bytes());
-        elf[sh + 48..sh + 56].copy_from_slice(&1u64.to_le_bytes());
+        Le::put_at(&mut elf, sh, 1u32);
+        Le::put_at::<u32>(&mut elf, sh + 4, SHT_STRTAB);
+        Le::put_at(&mut elf, sh + 24, shstrtab as u64);
+        Le::put_at(&mut elf, sh + 32, 11u64);
+        Le::put_at(&mut elf, sh + 48, 1u64);
         elf[shstrtab..].copy_from_slice(b"\0.shstrtab\0");
         let rewritten = add_section(&elf, &[], b".extra", b"payload").unwrap();
         let sizes: Vec<u64> = parse(&rewritten).unwrap().phdrs.iter().map(|ph| ph.p_filesz).collect();
@@ -684,9 +685,9 @@ mod tests {
         elf.extend_from_slice(&tail.head);
         elf.extend_from_slice(body);
         elf.extend_from_slice(&tail.rest);
-        elf[40..48].copy_from_slice(&tail.section_headers.to_le_bytes());
-        elf[60..62].copy_from_slice(&tail.section_count.to_le_bytes());
-        elf[62..64].copy_from_slice(&tail.section_names.to_le_bytes());
+        Le::put_at::<u64>(&mut elf, 40, tail.section_headers);
+        Le::put_at::<u16>(&mut elf, 60, tail.section_count);
+        Le::put_at::<u16>(&mut elf, 62, tail.section_names);
         elf
     }
 

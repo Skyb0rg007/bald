@@ -387,6 +387,7 @@ pub fn select_symtab_companion(primary: Option<usize>, current: Option<usize>, c
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     const SHOFF: usize = ELF64_HEADER_SIZE;
 
@@ -396,20 +397,20 @@ mod tests {
         let name_offset = SHOFF + count * ELF64_SECTION_HEADER_SIZE;
         let mut data = vec![0; name_offset + names.len()];
         data[..6].copy_from_slice(b"\x7fELF\x02\x01");
-        data[16..18].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut data, 16, 1u16);
         data[6] = 1;
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[52..54].copy_from_slice(&64u16.to_le_bytes());
-        data[18..20].copy_from_slice(&62u16.to_le_bytes());
+        Le::put_at(&mut data, 20, 1u32);
+        Le::put_at(&mut data, 52, 64u16);
+        Le::put_at(&mut data, 18, 62u16);
         data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
         data[0x3a..0x3c].copy_from_slice(&(ELF64_SECTION_HEADER_SIZE as u16).to_le_bytes());
         data[0x3c..0x3e].copy_from_slice(&section_count.to_le_bytes());
         data[0x3e..0x40].copy_from_slice(&name_index.to_le_bytes());
         let names_header = SHOFF + usize::from(name_index) * ELF64_SECTION_HEADER_SIZE;
-        data[names_header..names_header + 4].copy_from_slice(&7u32.to_le_bytes());
-        data[names_header + 4..names_header + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-        data[names_header + 24..names_header + 32].copy_from_slice(&(name_offset as u64).to_le_bytes());
-        data[names_header + 32..names_header + 40].copy_from_slice(&(names.len() as u64).to_le_bytes());
+        Le::put_at(&mut data, names_header, 7u32);
+        Le::put_at::<u32>(&mut data, names_header + 4, SHT_STRTAB);
+        Le::put_at(&mut data, names_header + 24, name_offset as u64);
+        Le::put_at(&mut data, names_header + 32, names.len() as u64);
         data[name_offset..].copy_from_slice(names);
         data
     }
@@ -418,8 +419,8 @@ mod tests {
     fn exposes_checked_headers_and_names() {
         let mut data = elf(3, 2);
         let text = SHOFF + ELF64_SECTION_HEADER_SIZE;
-        data[text..text + 4].copy_from_slice(&1u32.to_le_bytes());
-        data[text + 4..text + 8].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut data, text, 1u32);
+        Le::put_at(&mut data, text + 4, 1u32);
         let view = Elf64View::parse(&data).unwrap();
         assert_eq!(view.object_type(), 1);
         assert_eq!(view.machine(), 62);
@@ -432,8 +433,8 @@ mod tests {
         let mut data = elf(3, 2);
         data[0x3c..0x3e].copy_from_slice(&0u16.to_le_bytes());
         data[0x3e..0x40].copy_from_slice(&SHN_XINDEX.to_le_bytes());
-        data[SHOFF + 32..SHOFF + 40].copy_from_slice(&3u64.to_le_bytes());
-        data[SHOFF + 40..SHOFF + 44].copy_from_slice(&2u32.to_le_bytes());
+        Le::put_at(&mut data, SHOFF + 32, 3u64);
+        Le::put_at(&mut data, SHOFF + 40, 2u32);
         let view = Elf64View::parse(&data).unwrap();
         assert_eq!(view.section_count(), 3);
         assert_eq!(view.section_name_table(), b"\0.text\0.shstrtab\0");
@@ -447,7 +448,7 @@ mod tests {
 
         let mut data = elf(2, 1);
         let names_header = SHOFF + ELF64_SECTION_HEADER_SIZE;
-        data[names_header + 32..names_header + 40].copy_from_slice(&u64::MAX.to_le_bytes());
+        Le::put_at::<u64>(&mut data, names_header + 32, u64::MAX);
         assert_eq!(Elf64View::parse(&data).err(), Some(Error::SectionNameTableOutOfBounds));
     }
 }

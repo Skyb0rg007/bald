@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 pub mod injected;
 pub mod scope;
@@ -192,18 +193,18 @@ pub fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
     }
     let len =
         u16::try_from(out.len() - start - 2).map_err(|e| int_context(e, "CodeView symbol record is too large"))?;
-    out[start..start + 2].copy_from_slice(&len.to_le_bytes());
+    Le::put_at::<u16>(out, start, len);
     Ok(())
 }
 
 pub fn hash_string_v1(mut bytes: &[u8]) -> u32 {
     let mut hash = 0u32;
     while bytes.len() >= 4 {
-        hash ^= u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        hash ^= Le::get_at::<u32>(bytes, 0);
         bytes = &bytes[4..];
     }
     if bytes.len() >= 2 {
-        hash ^= u16::from_le_bytes(bytes[..2].try_into().unwrap()) as u32;
+        hash ^= Le::get_at::<u16>(bytes, 0) as u32;
         bytes = &bytes[2..];
     }
     if let Some(&byte) = bytes.first() {

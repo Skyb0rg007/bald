@@ -5,6 +5,7 @@
 //! only for discardable sections and cuts the rest, which are mapped at
 //! run time, to their first 8 bytes.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_LABEL, IMAGE_SYM_CLASS_STATIC,
@@ -93,13 +94,13 @@ impl Table<'_> {
         if name.len() <= 8 {
             record[..name.len()].copy_from_slice(name);
         } else {
-            record[4..8].copy_from_slice(&(self.strings.len() as u32).to_le_bytes());
+            Le::put_at(&mut record, 4, self.strings.len() as u32);
             self.strings.extend_from_slice(name);
             self.strings.push(0);
         }
-        record[8..12].copy_from_slice(&(value as u32).to_le_bytes());
-        record[12..14].copy_from_slice(&section.to_le_bytes());
-        record[14..16].copy_from_slice(&kind.to_le_bytes());
+        Le::put_at(&mut record, 8, value as u32);
+        Le::put_at(&mut record, 12, section);
+        Le::put_at::<u16>(&mut record, 14, kind);
         record[16] = class;
         self.records.extend_from_slice(&record);
         self.count += 1;
@@ -170,7 +171,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<bald_p
         let mut symbol = long_names.len();
         for record in table.records.as_chunks_mut::<18>().0 {
             if record[..4] == [0; 4] {
-                record[4..8].copy_from_slice(&offsets[symbol].to_le_bytes());
+                Le::put_at::<u32>(record, 4, offsets[symbol]);
                 symbol += 1;
             }
         }
@@ -188,10 +189,10 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<bald_p
         return;
     }
     let size = strings.len() as u32;
-    strings[..4].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut strings, 0, size);
     let at = file.len() as u32;
-    file[coff + 8..coff + 12].copy_from_slice(&at.to_le_bytes());
-    file[coff + 12..coff + 16].copy_from_slice(&count.to_le_bytes());
+    Le::put_at::<u32>(file, coff + 8, at);
+    Le::put_at::<u32>(file, coff + 12, count);
     file.extend_from_slice(&records);
     file.extend_from_slice(&strings);
 }
@@ -901,7 +902,7 @@ mod tests {
             let generic = Inputs { retain: inputs.retain.or(Some(&all_names)), ..inputs };
             let run = |inputs: &Inputs<'_>| {
                 let mut image = vec![0; 0x204];
-                image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+                Le::put_at::<u32>(&mut image, 60, 0x80u32);
                 let mut warnings = Vec::new();
                 append(&mut image, inputs, &mut warnings);
                 (image, warnings)
@@ -988,7 +989,7 @@ mod tests {
             retain: None,
         };
         let mut image = vec![0; 0x204];
-        image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+        Le::put_at::<u32>(&mut image, 60, 0x80u32);
         image[0xc8..0xcc].copy_from_slice(&4u32.to_le_bytes()); // VirtualSize
         append(&mut image, &inputs, &mut Vec::new());
         assert!(image[0xc0..0xc8].starts_with(b"//"));

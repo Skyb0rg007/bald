@@ -1,5 +1,6 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_copy_hash::{Digest, Plans};
 use bald_input_fingerprint::{archive, probe_hash};
 use bald_macho_copy_shape::body;
@@ -24,17 +25,17 @@ fn object(size: usize) -> Vec<u8> {
         (200, (224 + size) as u32),
         (204, 32),
     ] {
-        data[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        Le::put_at::<u32>(&mut data, at, word);
     }
     data[40..46].copy_from_slice(b"__DATA");
     data[104..110].copy_from_slice(b"__data");
     data[120..126].copy_from_slice(b"__DATA");
-    data[144..152].copy_from_slice(&(size as u64).to_le_bytes());
+    Le::put_at(&mut data, 144, size as u64);
     for (index, byte) in data[208..208 + size].iter_mut().enumerate() {
         *byte = index.wrapping_mul(37).rotate_left(3) as u8;
     }
     let symbol = 208 + size;
-    data[symbol..symbol + 4].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut data, symbol, 1u32);
     data[symbol + 4] = 0xf;
     data[symbol + 5] = 1;
     data[symbol + 17..symbol + 26].copy_from_slice(b"_payload\0");

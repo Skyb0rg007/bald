@@ -1,6 +1,8 @@
 //! GNU linker-created `.rel[a].got` inputs, separate from object inputs.
+
 use anyhow::{Result, bail};
 use bald_address_domains::FileOffset;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{Arch, SHF_ALLOC, SHT_REL, SHT_RELA};
 use bald_input_types::FileRef;
 use bald_layout_dynamic_inputs::{Group, Groups, Source};
@@ -143,15 +145,16 @@ pub(super) fn emit<'link>(
 fn fields(record: &[u8], arch: Arch) -> (u64, u32) {
     // Records are in host order here; target byte swapping follows emission.
     if arch.is_32bit() {
-        (u32::from_le_bytes(record[..4].try_into().unwrap()) as u64, u32::from(record[4]))
+        (Le::get_at::<u32>(record, 0) as u64, u32::from(record[4]))
     } else {
-        (u64::from_le_bytes(record[..8].try_into().unwrap()), u32::from_le_bytes(record[8..12].try_into().unwrap()))
+        (Le::get_at::<u64>(record, 0), Le::get_at::<u32>(record, 8))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::fields;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_types::Arch;
     #[test]
     fn generated_record_fields_follow_elf_class_before_target_byte_swapping() {
@@ -159,11 +162,11 @@ mod tests {
             let mut bytes = vec![0; arch.reloc_entry_size() as usize];
             let kind = bald_elf_arch_dynamic::r_copy(arch);
             if arch.is_32bit() {
-                bytes[..4].copy_from_slice(&0xfedc_ba98_u32.to_le_bytes());
-                bytes[4..8].copy_from_slice(&((123 << 8) | kind).to_le_bytes());
+                Le::put_at::<u32>(&mut bytes, 0, 0xfedc_ba98_u32);
+                Le::put_at::<u32>(&mut bytes, 4, (123 << 8) | kind);
             } else {
-                bytes[..8].copy_from_slice(&0xfedc_ba98_u64.to_le_bytes());
-                bytes[8..16].copy_from_slice(&((123_u64 << 32) | u64::from(kind)).to_le_bytes());
+                Le::put_at::<u64>(&mut bytes, 0, 0xfedc_ba98_u64);
+                Le::put_at::<u64>(&mut bytes, 8, (123_u64 << 32) | u64::from(kind));
             }
             assert_eq!(fields(&bytes, arch), (0xfedc_ba98, kind));
         }

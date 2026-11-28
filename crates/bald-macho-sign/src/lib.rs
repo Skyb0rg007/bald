@@ -5,6 +5,7 @@
 //! No CMS / identity is involved (`CS_ADHOC`): the CodeDirectory's own hash is
 //! the code's identity. All fields in this format are big-endian.
 
+use bald_binary_read::endian::{Be, ByteOrder};
 pub mod pages;
 
 use anyhow::{Context, Result, bail};
@@ -171,12 +172,12 @@ pub fn build_with_hashes(
     debug_assert_eq!(out.len(), total);
 
     // Seal the outer SuperBlob header without copying the CodeDirectory.
-    out[..4].copy_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
+    Be::put_at::<u32>(&mut out, 0, CSMAGIC_EMBEDDED_SIGNATURE);
     out[4..8].copy_from_slice(
         &u32::try_from(total).map_err(|e| int_context(e, "Mach-O embedded signature exceeds u32"))?.to_be_bytes(),
     );
-    out[8..12].copy_from_slice(&1u32.to_be_bytes()); // one blob
-    out[12..16].copy_from_slice(&CSSLOT_CODEDIRECTORY.to_be_bytes());
+    Be::put_at(&mut out, 8, 1u32); // one blob
+    Be::put_at::<u32>(&mut out, 12, CSSLOT_CODEDIRECTORY);
     out[16..20].copy_from_slice(
         &u32::try_from(SUPERBLOB_HEADER + BLOB_INDEX).expect("fixed SuperBlob headers fit u32").to_be_bytes(),
     );

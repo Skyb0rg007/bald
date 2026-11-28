@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-dynamic.workspace = true
 bald-input-types.workspace = true
 bald-resolve-types.workspace = true

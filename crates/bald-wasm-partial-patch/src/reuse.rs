@@ -1,6 +1,8 @@
 //! A partial transform includes both body bytes and rewritten relocation
 //! metadata. Index/binding changes invalidate only dependent entries.
+
 use super::Patcher;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_relink_reuse::Key;
 use bald_wasm_object::object::{Chunk, Reloc};
 impl Patcher<'_, '_> {
@@ -129,7 +131,7 @@ pub(super) fn encode(body: &[u8], relocs: &[Reloc]) -> Vec<u8> {
     bytes
 }
 pub(super) fn decode(bytes: &[u8]) -> Option<(Vec<u8>, Vec<Reloc>)> {
-    let len = usize::try_from(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?)).ok()?;
+    let len = usize::try_from(Le::read::<u64>(bytes, 0)?).ok()?;
     let end = 8usize.checked_add(len)?;
     let body = bytes.get(8..end)?.to_vec();
     let count = usize::try_from(u64::from_le_bytes(bytes.get(end..end.checked_add(8)?)?.try_into().ok()?)).ok()?;

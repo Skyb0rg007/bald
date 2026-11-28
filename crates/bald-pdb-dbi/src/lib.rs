@@ -233,7 +233,7 @@ mod tests {
             })
             .collect();
         let table = build_file_info(&modules).unwrap();
-        let read16 = |at| u16::from_le_bytes(table[at..at + 2].try_into().unwrap());
+        let read16 = |at| Le::get_at::<u16>(&table, at);
         assert_eq!(read16(0), 2);
         assert_eq!(read16(2), 40_000);
         assert_eq!((read16(4), read16(6)), (0, 1));
@@ -241,7 +241,7 @@ mod tests {
         let names_at = 12 + 80_000 * 4;
         for i in 0..40_000 {
             let at = 12 + i * 4;
-            let offset = u32::from_le_bytes(table[at..at + 4].try_into().unwrap()) as usize;
+            let offset = Le::get_at::<u32>(&table, at) as usize;
             assert_eq!(&table[at..at + 4], &table[at + 160_000..at + 160_004]);
             assert!(table[names_at + offset..].starts_with(format!("{i}.h\0").as_bytes()));
         }

@@ -1,4 +1,5 @@
 //! Share a small source's final identity check between its fingerprint and hash.
+
 use bald_input_fingerprint::probe_hash;
 use bald_input_note::Note;
 use std::collections::BTreeMap;
@@ -82,6 +83,7 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
 #[cfg(test)]
 mod tests {
     use super::HashMemo;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_input_name::NoteTime;
     use bald_input_note::Note;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -97,19 +99,19 @@ mod tests {
         let mut bytes = vec![0; table + 192];
         bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
         for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 3), (62, 2)] {
-            bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u16>(&mut bytes, at, value);
         }
-        bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-        bytes[40..48].copy_from_slice(&(table as u64).to_le_bytes());
+        Le::put_at(&mut bytes, 20, 1u32);
+        Le::put_at(&mut bytes, 40, table as u64);
         for (i, name, kind, flags, offset, len) in
             [(1, 1u32, 1u32, 3u64, 64, size), (2, 7, 3, 0, names_at, names.len())]
         {
             let at = table + i * 64;
-            bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-            bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-            bytes[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
-            bytes[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-            bytes[at + 32..at + 40].copy_from_slice(&(len as u64).to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, at, name);
+            Le::put_at::<u32>(&mut bytes, at + 4, kind);
+            Le::put_at::<u64>(&mut bytes, at + 8, flags);
+            Le::put_at(&mut bytes, at + 24, offset as u64);
+            Le::put_at(&mut bytes, at + 32, len as u64);
         }
         bytes[names_at..names_at + names.len()].copy_from_slice(names);
         bytes[64..64 + size].fill(37);

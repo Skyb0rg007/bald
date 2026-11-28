@@ -1,5 +1,7 @@
 //! LLD's dllimport wrapping: a local pointer, or the wrapper's own IAT slot.
+
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_FILE_MACHINE_I386, IMAGE_SYM_CLASS_EXTERNAL};
 use rustc_hash::FxHashSet;
@@ -75,11 +77,11 @@ fn symbol(out: &mut Vec<u8>, strings: &mut Vec<u8>, name: &[u8], section: i16, c
     if name.len() <= 8 {
         record[..name.len()].copy_from_slice(name);
     } else {
-        record[4..8].copy_from_slice(&u32::try_from(strings.len())?.to_le_bytes());
+        Le::put_at(&mut record, 4, u32::try_from(strings.len())?);
         strings.extend_from_slice(name);
         strings.push(0);
     }
-    record[12..14].copy_from_slice(&section.to_le_bytes());
+    Le::put_at(&mut record, 12, section);
     record[16] = class;
     record[17] = aux;
     out.extend_from_slice(&record);
@@ -87,25 +89,25 @@ fn symbol(out: &mut Vec<u8>, strings: &mut Vec<u8>, name: &[u8], section: i16, c
 }
 fn finish(mut out: Vec<u8>, mut strings: Vec<u8>) -> Result<Vec<u8>> {
     let size = u32::try_from(strings.len())?;
-    strings[..4].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut strings, 0, size);
     out.extend_from_slice(&strings);
     Ok(out)
 }
 fn pointer(machine: u16, slot: &[u8], target: &[u8]) -> Result<Vec<u8>> {
     let word = if machine == IMAGE_FILE_MACHINE_I386 { 4u32 } else { 8 };
     let mut out = vec![0; 60 + word as usize + 10];
-    out[..2].copy_from_slice(&machine.to_le_bytes());
-    out[2..4].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at::<u16>(&mut out, 0, machine);
+    Le::put_at(&mut out, 2, 1u16);
     let symbols = u32::try_from(out.len())?;
-    out[8..12].copy_from_slice(&symbols.to_le_bytes());
-    out[12..16].copy_from_slice(&2u32.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 8, symbols);
+    Le::put_at(&mut out, 12, 2u32);
     out[20..26].copy_from_slice(b".rdata");
-    out[36..40].copy_from_slice(&word.to_le_bytes());
-    out[40..44].copy_from_slice(&60u32.to_le_bytes());
-    out[44..48].copy_from_slice(&(60 + word).to_le_bytes());
-    out[52..54].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 36, word);
+    Le::put_at(&mut out, 40, 60u32);
+    Le::put_at::<u32>(&mut out, 44, 60 + word);
+    Le::put_at(&mut out, 52, 1u16);
     let flags = if word == 4 { 0x40300040u32 } else { 0x40400040 };
-    out[56..60].copy_from_slice(&flags.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 56, flags);
     let kind: u16 = if word == 4 {
         6
     } else if machine == 0xaa64 {

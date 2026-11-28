@@ -1,4 +1,5 @@
 use crate::Added;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::read_u32_le;
 use bald_macho_core::Arch;
 use bald_macho_incr_image::image::OutputImage;
@@ -65,9 +66,9 @@ pub fn geometry(mini: &Mini, image: &OutputImage) -> Result<Vec<(u64, Vec<u8>)>,
                 let mut updated = bytes.to_vec();
                 updated[..16].fill(0);
                 updated[..section.sectname.len()].copy_from_slice(section.sectname.as_bytes());
-                updated[32..40].copy_from_slice(&section.addr.to_le_bytes());
-                updated[40..48].copy_from_slice(&section.size.to_le_bytes());
-                updated[48..52].copy_from_slice(&section.offset.to_le_bytes());
+                Le::put_at::<u64>(&mut updated, 32, section.addr);
+                Le::put_at::<u64>(&mut updated, 40, section.size);
+                Le::put_at::<u32>(&mut updated, 48, section.offset);
                 if updated != bytes {
                     writes.push((field as u64, updated));
                     if name == "__const_objcinfo" {

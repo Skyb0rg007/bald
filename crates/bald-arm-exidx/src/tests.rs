@@ -1,4 +1,5 @@
 use super::{Description, table_references, unwind_kind};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_arm::EXIDX_CANTUNWIND;
 
 #[test]
@@ -22,7 +23,7 @@ fn rewriting_unwind_inputs_preserves_adjacent_output_contents() {
     .unwrap();
     assert_eq!(&image[..8], &[0xa5; 8]);
     assert_eq!(&image[24..], &[0xa5; 16]);
-    let first = u32::from_le_bytes(image[8..12].try_into().unwrap());
+    let first = Le::get_at::<u32>(&image, 8);
     assert_eq!(super::prel31(first, 0x2008), 0x1000);
 }
 
@@ -133,7 +134,7 @@ fn unused_leading_slots_repeat_real_coverage_without_changing_lookup() {
             .enumerate()
             .map(|(i, row)| {
                 (
-                    super::prel31(u32::from_le_bytes(row[..4].try_into().unwrap()), 0x4000 + i as u64 * 8),
+                    super::prel31(Le::get_at::<u32>(row, 0), 0x4000 + i as u64 * 8),
                     u32::from_le_bytes(row[4..].try_into().unwrap()),
                 )
             })
@@ -172,10 +173,7 @@ fn used_leading_thunk_and_real_cantunwind_remain_required() {
     )
     .unwrap();
     for (i, address) in [0x1000, 0x1100, 0x1200, 0x1300].into_iter().enumerate() {
-        assert_eq!(
-            super::prel31(u32::from_le_bytes(image[i * 8..i * 8 + 4].try_into().unwrap()), 0x4000 + i as u64 * 8),
-            address
-        );
+        assert_eq!(super::prel31(Le::get_at::<u32>(&image, i * 8), 0x4000 + i as u64 * 8), address);
     }
 }
 
@@ -217,7 +215,7 @@ fn spare_slots_use_later_boundaries_before_repeating_leading_coverage() {
             .enumerate()
             .map(|(i, row)| {
                 (
-                    super::prel31(u32::from_le_bytes(row[..4].try_into().unwrap()), 0x4000 + i as u64 * 8),
+                    super::prel31(Le::get_at::<u32>(row, 0), 0x4000 + i as u64 * 8),
                     u32::from_le_bytes(row[4..].try_into().unwrap()),
                 )
             })

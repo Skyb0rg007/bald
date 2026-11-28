@@ -1,4 +1,5 @@
 use bald_args_common::{Input, InputKind, ScriptFile};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::Arch;
 use bald_input_format::{Detection, InputFormat, detect_with_elf_metadata};
 use std::path::Path;
@@ -18,7 +19,7 @@ fn elf(class: u8, machine: u16) -> [u8; 64] {
     let mut bytes = [0; 64];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     bytes[4] = class;
-    bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 18, machine);
     bytes
 }
 

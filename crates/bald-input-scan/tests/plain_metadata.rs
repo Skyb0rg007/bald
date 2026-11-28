@@ -1,4 +1,6 @@
 //! Native-summary certificate bits remain independent of symbol semantics/cache wire bytes.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheOutputIdentity, load, seal_notes};
 use bald_input_name::NameHashContext;
 use bald_input_scan::scan_member_retained;
@@ -25,19 +27,19 @@ fn object(name: &[u8], info: u8, shndx: u16, section: &[u8], kind: u32, flags: u
     let shstr = symtab + 48;
     let mut data = vec![0; shstr + names.len()];
     data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    data[16..18].copy_from_slice(&1u16.to_le_bytes());
-    data[18..20].copy_from_slice(&62u16.to_le_bytes());
-    data[20..24].copy_from_slice(&1u32.to_le_bytes());
-    data[40..48].copy_from_slice(&64u64.to_le_bytes());
-    data[52..54].copy_from_slice(&64u16.to_le_bytes());
-    data[58..60].copy_from_slice(&64u16.to_le_bytes());
-    data[60..62].copy_from_slice(&5u16.to_le_bytes());
-    data[62..64].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut data, 16, 1u16);
+    Le::put_at(&mut data, 18, 62u16);
+    Le::put_at(&mut data, 20, 1u32);
+    Le::put_at(&mut data, 40, 64u64);
+    Le::put_at(&mut data, 52, 64u16);
+    Le::put_at(&mut data, 58, 64u16);
+    Le::put_at(&mut data, 60, 5u16);
+    Le::put_at(&mut data, 62, 4u16);
     data[text] = 0xc3;
     data[strings + 1..strings + 1 + name.len()].copy_from_slice(name);
-    data[symtab + 24..symtab + 28].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut data, symtab + 24, 1u32);
     data[symtab + 28] = info;
-    data[symtab + 30..symtab + 32].copy_from_slice(&shndx.to_le_bytes());
+    Le::put_at::<u16>(&mut data, symtab + 30, shndx);
     data[shstr..].copy_from_slice(&names);
     for (index, section_kind, section_flags, at, size, link, first, entry) in [
         (1, kind, flags, text, 1, 0u32, 0u32, 0u64),
@@ -46,14 +48,14 @@ fn object(name: &[u8], info: u8, shndx: u16, section: &[u8], kind: u32, flags: u
         (4, 3, 0, shstr, names.len(), 0, 0, 0),
     ] {
         let header = 64 + index * 64;
-        data[header..header + 4].copy_from_slice(&offsets[index - 1].to_le_bytes());
-        data[header + 4..header + 8].copy_from_slice(&section_kind.to_le_bytes());
-        data[header + 8..header + 16].copy_from_slice(&section_flags.to_le_bytes());
-        data[header + 24..header + 32].copy_from_slice(&(at as u64).to_le_bytes());
-        data[header + 32..header + 40].copy_from_slice(&(size as u64).to_le_bytes());
-        data[header + 40..header + 44].copy_from_slice(&link.to_le_bytes());
-        data[header + 44..header + 48].copy_from_slice(&first.to_le_bytes());
-        data[header + 56..header + 64].copy_from_slice(&entry.to_le_bytes());
+        Le::put_at::<u32>(&mut data, header, offsets[index - 1]);
+        Le::put_at::<u32>(&mut data, header + 4, section_kind);
+        Le::put_at::<u64>(&mut data, header + 8, section_flags);
+        Le::put_at(&mut data, header + 24, at as u64);
+        Le::put_at(&mut data, header + 32, size as u64);
+        Le::put_at::<u32>(&mut data, header + 40, link);
+        Le::put_at::<u32>(&mut data, header + 44, first);
+        Le::put_at::<u64>(&mut data, header + 56, entry);
     }
     data
 }
@@ -84,12 +86,12 @@ fn only_the_first_of_multiple_global_rows_carries_the_certificate() {
     let mut bytes = object(b"f", 0x12, 1, b".text", 1, 6);
     let symtab_header = 64 + 3 * 64;
     let names_header = 64 + 4 * 64;
-    let table = u64::from_le_bytes(bytes[symtab_header + 24..symtab_header + 32].try_into().unwrap()) as usize;
-    let names = u64::from_le_bytes(bytes[names_header + 24..names_header + 32].try_into().unwrap()) as usize;
+    let table = Le::get_at::<u64>(&bytes, symtab_header + 24) as usize;
+    let names = Le::get_at::<u64>(&bytes, names_header + 24) as usize;
     let second = bytes[table + 24..table + 48].to_vec();
     bytes.splice(names..names, second);
-    bytes[symtab_header + 32..symtab_header + 40].copy_from_slice(&72u64.to_le_bytes());
-    bytes[names_header + 24..names_header + 32].copy_from_slice(&((names + 24) as u64).to_le_bytes());
+    Le::put_at(&mut bytes, symtab_header + 32, 72u64);
+    Le::put_at(&mut bytes, names_header + 24, (names + 24) as u64);
     let storage = LinkStorage::new();
     let scan = scan_member_retained(&storage, "two.o", &bytes).unwrap();
     assert_eq!(scan.metadata.len(), 2);

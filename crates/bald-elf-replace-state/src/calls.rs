@@ -1,4 +1,6 @@
 //! Sparse source identities and contributor counts for GNU PIE call binding.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 pub type Identity = (u32, u64, u64);
@@ -121,8 +123,8 @@ impl Proof {
     }
     fn decode(bytes: &[u8], generation: &[u8; 16]) -> Option<Self> {
         let end = bytes.len().checked_sub(4)?;
-        let u32_at = |at| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
-        let u64_at = |at| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
+        let u32_at = |at| Le::read::<u32>(bytes, at);
+        let u64_at = |at| Le::read::<u64>(bytes, at);
         if bytes.get(..8)? != MAGIC
             || bytes.get(8..24)? != generation
             || bald_input_cache_check::blob_check(bytes.get(..end)?) != u32_at(end)?

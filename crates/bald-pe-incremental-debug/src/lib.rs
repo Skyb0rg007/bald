@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_coff::CoffObject;
 use bald_coff_types::{
@@ -459,7 +460,7 @@ pub fn record(
         if !all.len().is_multiple_of(width) {
             return None;
         }
-        let key = |record: &[u8]| u32::from_le_bytes(record[..4].try_into().unwrap());
+        let key = |record: &[u8]| Le::get_at::<u32>(record, 0);
         let count = all.len() / width;
         let mut chunks = Vec::new();
         for (i, record) in raw.chunks_exact(width).enumerate() {

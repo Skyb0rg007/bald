@@ -1,4 +1,5 @@
 use bald_args_pe::PeArgs;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_state::CacheRecorder;
 use bald_pe_resources::resources::build;
 use std::{hint::black_box, path::PathBuf, time::Instant};
@@ -31,8 +32,8 @@ fn resource(i: usize, shape: &str) -> Vec<u8> {
     bytes.extend_from_slice(&(if shape == "languages" { 0x400 + (i % 16) as u16 } else { 0x409 }).to_le_bytes());
     bytes.extend_from_slice(&[0; 8]);
     let header = bytes.len() as u32;
-    bytes[..4].copy_from_slice(&32u32.to_le_bytes());
-    bytes[4..8].copy_from_slice(&header.to_le_bytes());
+    Le::put_at(&mut bytes, 0, 32u32);
+    Le::put_at::<u32>(&mut bytes, 4, header);
     for _ in 0..4 {
         bytes.extend_from_slice(&(i as u64).wrapping_mul(7919).to_le_bytes());
     }
@@ -48,8 +49,8 @@ fn inputs(root: &std::path::Path, count: usize, shape: &str, case: &str) -> Vec<
         .map(|source| {
             let mut bytes = vec![0; 32];
             bytes[4] = 32;
-            bytes[8..10].copy_from_slice(&0xffffu16.to_le_bytes());
-            bytes[12..14].copy_from_slice(&0xffffu16.to_le_bytes());
+            Le::put_at::<u16>(&mut bytes, 8, 0xffffu16);
+            Le::put_at::<u16>(&mut bytes, 12, 0xffffu16);
             for i in 0..count {
                 if shape != "sources" || i % sources == source {
                     bytes.extend(resource(i, shape));

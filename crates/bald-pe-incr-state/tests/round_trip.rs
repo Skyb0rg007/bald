@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_model::{ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
 use bald_pe_incr_state::state::{PATCHED, State, name_key};
 
@@ -207,7 +208,7 @@ fn compact_section_keys_preserve_fixed_position_in_state_and_patch_tails() {
     let key = &state.objects[0].detail.as_ref().unwrap().sections[0].key;
     let at = encoded.windows(key.len()).position(|bytes| bytes == key).unwrap() + key.len();
     let mut malformed = encoded.clone();
-    malformed[at..at + 8].copy_from_slice(&(1u64 << 32).to_le_bytes());
+    Le::put_at::<u64>(&mut malformed, at, 1u64 << 32);
     assert!(State::decode(&malformed).is_none());
     let mut decoded = State::decode(&encoded).unwrap();
     assert!(bald_pe_incr_model::keys::fixed_position(&decoded.objects[0].detail.as_ref().unwrap().sections[0].key));

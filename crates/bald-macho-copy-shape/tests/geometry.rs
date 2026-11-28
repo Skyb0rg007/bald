@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 use bald_macho_copy_shape::body;
 use bald_macho_types::{CPU_TYPE_ARM64, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT};
 
@@ -20,15 +21,15 @@ fn object(size: usize) -> Vec<u8> {
         (200, (224 + size) as u32),
         (204, 32),
     ] {
-        data[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        Le::put_at::<u32>(&mut data, at, word);
     }
     data[40..46].copy_from_slice(b"__DATA");
     data[104..110].copy_from_slice(b"__data");
     data[120..126].copy_from_slice(b"__DATA");
-    data[144..152].copy_from_slice(&(size as u64).to_le_bytes());
+    Le::put_at(&mut data, 144, size as u64);
     data[208..208 + size].fill(37);
     let symbol = 208 + size;
-    data[symbol..symbol + 4].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut data, symbol, 1u32);
     data[symbol + 4] = 0xf;
     data[symbol + 5] = 1;
     data[symbol + 17..symbol + 26].copy_from_slice(b"_payload\0");
@@ -59,12 +60,12 @@ fn plain_body_has_start_aliases_and_disjoint_metadata() {
     assert_eq!(body(&bytes), Some(208..bytes.len() - 48));
     for (at, value) in [(192, 216u32), (200, 216), (164, 1), (196, 2), (32, 0x29)] {
         let mut invalid = bytes.clone();
-        invalid[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut invalid, at, value);
         assert!(body(&invalid).is_none(), "field={at}");
     }
     let mut shifted = bytes.clone();
     let symbol = shifted.len() - 48;
-    shifted[symbol + 8..symbol + 16].copy_from_slice(&1u64.to_le_bytes());
+    Le::put_at(&mut shifted, symbol + 8, 1u64);
     assert!(body(&shifted).is_none());
 }
 #[test]
@@ -72,12 +73,12 @@ fn bsd_archives_require_one_payload_and_real_index_offsets() {
     let object = object((4 << 20) + 13);
     for bsd in [false, true] {
         let mut index = [0; 25];
-        index[..4].copy_from_slice(&8u32.to_le_bytes());
-        index[12..16].copy_from_slice(&9u32.to_le_bytes());
+        Le::put_at(&mut index, 0, 8u32);
+        Le::put_at(&mut index, 12, 9u32);
         index[16..].copy_from_slice(b"_payload\0");
         let first = entry("__.SYMDEF", &index, true);
         let header = 8 + first.len();
-        index[8..12].copy_from_slice(&(header as u32).to_le_bytes());
+        Le::put_at(&mut index, 8, header as u32);
         let assemble = |index: &[u8]| {
             let mut archive = b"!<arch>\n".to_vec();
             archive.extend(entry("__.SYMDEF", index, true));
@@ -89,7 +90,7 @@ fn bsd_archives_require_one_payload_and_real_index_offsets() {
         assert_eq!(body(&archive), Some(expected..expected + (4 << 20) + 13));
         archive.extend(entry("second.o", &object, bsd));
         assert!(body(&archive).is_none());
-        index[8..12].copy_from_slice(&((expected + 100) as u32).to_le_bytes());
+        Le::put_at(&mut index, 8, (expected + 100) as u32);
         assert!(body(&assemble(&index)).is_none());
     }
 }
@@ -98,10 +99,10 @@ fn bsd_archives_require_one_payload_and_real_index_offsets() {
 fn gnu_indexes_cannot_interpret_data_bytes_as_member_headers() {
     let object = object((4 << 20) + 13);
     let mut index = [0; 17];
-    index[..4].copy_from_slice(&1u32.to_be_bytes());
+    Be::put_at(&mut index, 0, 1u32);
     index[8..].copy_from_slice(b"_payload\0");
     let header = 8 + entry("/", &index, false).len();
-    index[4..8].copy_from_slice(&(header as u32).to_be_bytes());
+    Be::put_at(&mut index, 4, header as u32);
     let assemble = |index: &[u8]| {
         let mut archive = b"!<arch>\n".to_vec();
         archive.extend(entry("/", index, false));
@@ -109,6 +110,6 @@ fn gnu_indexes_cannot_interpret_data_bytes_as_member_headers() {
         archive
     };
     assert!(body(&assemble(&index)).is_some());
-    index[4..8].copy_from_slice(&((header + 512) as u32).to_be_bytes());
+    Be::put_at(&mut index, 4, (header + 512) as u32);
     assert!(body(&assemble(&index)).is_none());
 }

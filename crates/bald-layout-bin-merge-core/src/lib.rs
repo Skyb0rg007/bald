@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod long_table;
 pub mod merge_index;
 pub mod sketch;
@@ -133,8 +134,8 @@ pub fn hash2_block(u: u64, x: u64, y: u64) -> u64 {
 /// the last 1..=16 bytes) went through `hash2_block`, alternating lanes.
 #[inline]
 pub fn hash2_finish(data: &[u8], len: usize, mut u0: u64, mut u1: u64) -> u64 {
-    let word = |at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
-    let half = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as u64;
+    let word = |at: usize| Le::get_at::<u64>(data, at);
+    let half = |at: usize| Le::get_at::<u32>(data, at) as u64;
     if len <= 16 {
         u0 = HASH2_SEED1;
         u1 = HASH2_SEED2;
@@ -160,8 +161,8 @@ pub fn merge_hash2(data: &[u8]) -> u64 {
     let (mut u0, mut u1) = (HASH2_SEED1, HASH2_SEED2);
     let mut pos = 0;
     while data.len() - pos > 16 {
-        let x = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap());
-        let y = u64::from_le_bytes(data[pos + 8..pos + 16].try_into().unwrap());
+        let x = Le::get_at::<u64>(data, pos);
+        let y = Le::get_at::<u64>(data, pos + 8);
         let t = hash2_block(u0, x, y);
         u0 = u1;
         u1 = t;

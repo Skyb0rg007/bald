@@ -1,4 +1,6 @@
 //! GNU import groups follow their provider archives, without moving IAT slots.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::{headers::Headers, imports::Directory};
@@ -14,7 +16,7 @@ pub fn reorder(
     let rows = directory.size as usize / 20 - 1;
     let mut names = Vec::with_capacity(rows);
     for (index, row) in directory.bytes[..rows * 20].as_chunks::<20>().0.iter().enumerate() {
-        let rva = u64::from(u32::from_le_bytes(row[12..16].try_into().unwrap()));
+        let rva = u64::from(Le::get_at::<u32>(row, 12));
         let name = if index < old_count {
             crate::retire::string(image, headers, rva)?
         } else {

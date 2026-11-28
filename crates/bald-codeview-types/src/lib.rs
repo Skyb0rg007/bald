@@ -615,11 +615,7 @@ pub fn stream_after(records: Records, hash_stream: u16, kept: usize, old_hashes:
     let reusable = kept <= records.len()
         && old_hashes.len() >= kept * 4
         && old_offsets.len().is_multiple_of(8)
-        && old_offsets
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .all(|pair| u32::from_le_bytes(pair[..4].try_into().unwrap()) < FIRST + kept as u32);
+        && old_offsets.as_chunks::<8>().0.iter().all(|pair| Le::get_at::<u32>(pair, 0) < FIRST + kept as u32);
     let kept = if reusable { kept } else { 0 };
     let mut hashes = vec![0; records.len().checked_mul(4).context("PDB type hash stream overflow")?];
     hashes[..kept * 4].copy_from_slice(&old_hashes[..kept * 4]);

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{OutSec, Placement};
@@ -5,15 +6,15 @@ use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
 fn bytes(names: &[&[u8]]) -> Vec<u8> {
     let mut b = vec![0u8; 20 + 40 * names.len()];
-    b[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    b[2..4].copy_from_slice(&(names.len() as u16).to_le_bytes());
+    Le::put_at::<u16>(&mut b, 0, 0x8664u16);
+    Le::put_at(&mut b, 2, names.len() as u16);
     for (i, name) in names.iter().enumerate() {
         let at = 20 + i * 40;
         b[at..at + name.len()].copy_from_slice(name);
-        b[at + 36..at + 40].copy_from_slice(&0x40100040u32.to_le_bytes());
-        b[at + 16..at + 20].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at::<u32>(&mut b, at + 36, 0x40100040u32);
+        Le::put_at(&mut b, at + 16, 1u32);
         let off = b.len() as u32;
-        b[at + 20..at + 24].copy_from_slice(&off.to_le_bytes());
+        Le::put_at::<u32>(&mut b, at + 20, off);
         b.push(i as u8);
     }
     b

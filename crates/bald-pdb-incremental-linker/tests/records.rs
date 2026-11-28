@@ -1,20 +1,21 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_incremental_edits::sections::Sections;
 use bald_pdb_incremental_linker::linker_stream;
 use bald_pdb_model::CoffGroup;
 
 fn put32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(bytes, at, value);
 }
 fn record(kind: u16, length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length.next_multiple_of(4)];
     let size = (bytes.len() - 2) as u16;
-    bytes[..2].copy_from_slice(&size.to_le_bytes());
-    bytes[2..4].copy_from_slice(&kind.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, size);
+    Le::put_at::<u16>(&mut bytes, 2, kind);
     bytes
 }
 fn section(number: u16, updated: bool) -> Vec<u8> {
     let mut bytes = record(0x1136, 24);
-    bytes[4..6].copy_from_slice(&number.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 4, number);
     bytes[6] = 12;
     let n = u32::from(number);
     put32(&mut bytes, 8, if updated { 0x8000 + n * 0x1000 } else { n * 0x1000 });
@@ -28,7 +29,7 @@ fn group(section: u16, name: &[u8], offset: u32, size: u32) -> Vec<u8> {
     put32(&mut bytes, 4, size);
     put32(&mut bytes, 8, 9);
     put32(&mut bytes, 12, offset);
-    bytes[16..18].copy_from_slice(&section.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 16, section);
     bytes[18..18 + name.len()].copy_from_slice(name);
     bytes
 }

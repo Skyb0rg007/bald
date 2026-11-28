@@ -1,6 +1,8 @@
 //! GNU zero-addend auto-imports without a CRT pseudo-relocator. Each pointer
 //! becomes an extra IAT entry, filled by the Windows loader from its own ILT.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_prepare::Prepared;
@@ -106,8 +108,8 @@ impl<'a> Plan<'a> {
                 .context("auto-import has no IAT slot")?;
             let mut found = None;
             for descriptor in descriptors.as_chunks::<20>().0 {
-                let lookup = u32::from_le_bytes(descriptor[..4].try_into().unwrap()) as u64;
-                let iat = u32::from_le_bytes(descriptor[16..20].try_into().unwrap()) as u64;
+                let lookup = Le::get_at::<u32>(descriptor, 0) as u64;
+                let iat = Le::get_at::<u32>(descriptor, 16) as u64;
                 if lookup == 0 || slot < iat || !(slot - iat).is_multiple_of(width as u64) {
                     continue;
                 }
@@ -150,9 +152,9 @@ impl<'a> Plan<'a> {
             file[at..at + 20].fill(0);
             let ilt = table_at + lookup_offset + i * width * 2;
             let ilt_rva = table_rva + lookup_offset as u64 + i as u64 * width as u64 * 2;
-            file[at..at + 4].copy_from_slice(&u32::try_from(ilt_rva)?.to_le_bytes());
+            Le::put_at(file, at, u32::try_from(ilt_rva)?);
             file[at + 12..at + 16].copy_from_slice(&dll);
-            file[at + 16..at + 20].copy_from_slice(&u32::try_from(site)?.to_le_bytes());
+            Le::put_at(file, at + 16, u32::try_from(site)?);
             file[ilt..ilt + width * 2].fill(0);
             file[ilt..ilt + width].copy_from_slice(&entry[..width]);
         }

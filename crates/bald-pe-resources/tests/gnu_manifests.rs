@@ -1,20 +1,21 @@
 use bald_args_pe::PeArgs;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_state::CacheRecorder;
 use bald_pe_resources::resources::build;
 fn put16(data: &mut [u8], at: usize, value: u16) {
-    data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u16>(data, at, value);
 }
 fn u32_at(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+    Le::read::<u32>(data, at)
 }
 fn manifest(payload: u8) -> Vec<u8> {
     let mut bytes = vec![0; 68];
     for at in [0, 32] {
-        bytes[at + 4..at + 8].copy_from_slice(&32u32.to_le_bytes());
+        Le::put_at(&mut bytes, at + 4, 32u32);
         put16(&mut bytes, at + 8, 0xffff);
         put16(&mut bytes, at + 12, 0xffff);
     }
-    bytes[32..36].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 32, 1u32);
     put16(&mut bytes, 42, 24);
     put16(&mut bytes, 46, 1);
     put16(&mut bytes, 52, 0x30);

@@ -14,6 +14,7 @@ bald-relink-frontier.workspace = true
 bald-relink-state-map.workspace = true
 bald-relink-reuse.workspace = true
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
 bald-env = { path = "../bald-env" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

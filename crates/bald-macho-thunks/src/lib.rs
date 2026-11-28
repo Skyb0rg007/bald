@@ -278,6 +278,7 @@ pub fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     #[test]
     fn owned_thunks_and_shared_routes_have_distinct_replay_dependencies() {
@@ -314,7 +315,7 @@ mod tests {
     #[test]
     fn thunks_branch_directly_or_through_x16() {
         let near = code(0x1000, 0x2000).unwrap();
-        assert_eq!(u32::from_le_bytes(near[..4].try_into().unwrap()), 0x1400_0400);
+        assert_eq!(Le::get_at::<u32>(&near, 0), 0x1400_0400);
         let far = code(0x1_0000_1000, 0x1_2000_2abc).unwrap();
         let word = |index: usize| u32::from_le_bytes(far[index * 4..][..4].try_into().unwrap());
         assert_eq!(word(0) & 0x9f00_001f, 0x9000_0010);
@@ -363,7 +364,7 @@ mod tests {
         let target = 0x1_0000_1000;
         assert!(at - target > 1 << 32);
         let bytes = routed_thunk(at, target).unwrap();
-        let adrp = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        let adrp = Le::get_at::<u32>(&bytes, 0);
         assert_eq!(bald_aarch64_encoding::adr_immediate(adrp), -(1 << 20));
     }
 }

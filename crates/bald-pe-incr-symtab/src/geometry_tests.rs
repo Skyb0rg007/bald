@@ -1,4 +1,5 @@
 use super::geometry_fixed;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_CLASS_STATIC;
 use bald_pe_incr_model::{ObjectDetail, SectionState};
@@ -9,10 +10,10 @@ fn data(sections: usize, repeats: usize, interleaved: bool) -> Vec<u8> {
     let count = sections * repeats;
     let at = 20 + 40 * sections;
     let mut bytes = vec![0; at + count * 18 + 4];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&(sections as u16).to_le_bytes());
-    bytes[8..12].copy_from_slice(&(at as u32).to_le_bytes());
-    bytes[12..16].copy_from_slice(&(count as u32).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, sections as u16);
+    Le::put_at(&mut bytes, 8, at as u32);
+    Le::put_at(&mut bytes, 12, count as u32);
     bytes[at + count * 18..].copy_from_slice(&4u32.to_le_bytes());
     for i in 0..sections {
         bytes[20 + i * 40..25 + i * 40].copy_from_slice(b".text");
@@ -21,7 +22,7 @@ fn data(sections: usize, repeats: usize, interleaved: bool) -> Vec<u8> {
         let record = &mut bytes[at + i * 18..at + (i + 1) * 18];
         record[..8].copy_from_slice(b"function");
         let section = if interleaved { i % sections } else { i / repeats };
-        record[12..14].copy_from_slice(&((section + 1) as i16).to_le_bytes());
+        Le::put_at(record, 12, (section + 1) as i16);
         record[16] = 2;
     }
     bytes

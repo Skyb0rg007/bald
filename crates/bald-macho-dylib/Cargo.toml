@@ -24,3 +24,6 @@ serde_json = "1"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-binary-read.workspace = true

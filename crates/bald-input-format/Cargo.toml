@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-performance-policy.workspace = true
 bald-execution.workspace = true
 bald-chroot.workspace = true

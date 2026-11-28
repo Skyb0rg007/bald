@@ -19,4 +19,5 @@ name = "chains"
 harness = false
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-macho-ids = { path = "../bald-macho-ids" }

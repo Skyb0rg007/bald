@@ -616,21 +616,22 @@ impl Bindings<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     #[test]
     fn shared_definitions_preserve_order_after_gc() {
         fn object(section: i16, value: u32) -> Vec<u8> {
             let mut bytes = vec![0u8; 60 + 18 + 4];
-            bytes[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-            bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-            bytes[8..12].copy_from_slice(&60u32.to_le_bytes());
-            bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+            Le::put_at::<u16>(&mut bytes, 0, bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
+            Le::put_at(&mut bytes, 2, 1u16);
+            Le::put_at(&mut bytes, 8, 60u32);
+            Le::put_at(&mut bytes, 12, 1u32);
             bytes[20..25].copy_from_slice(b".data");
             bytes[60..66].copy_from_slice(b"target");
-            bytes[68..72].copy_from_slice(&value.to_le_bytes());
-            bytes[72..74].copy_from_slice(&section.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, 68, value);
+            Le::put_at(&mut bytes, 72, section);
             bytes[76] = IMAGE_SYM_CLASS_EXTERNAL;
-            bytes[78..82].copy_from_slice(&4u32.to_le_bytes());
+            Le::put_at(&mut bytes, 78, 4u32);
             bytes
         }
         for cases in [
@@ -713,20 +714,20 @@ mod tests {
     #[test]
     fn graph_records_invalid_targets_without_failing_unvisited_sections() {
         let mut bytes = vec![0; 96];
-        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-        bytes[8..12].copy_from_slice(&74u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+        Le::put_at(&mut bytes, 2, 1u16);
+        Le::put_at(&mut bytes, 8, 74u32);
+        Le::put_at(&mut bytes, 12, 1u32);
         bytes[20..25].copy_from_slice(b".text");
         for (at, value) in [(36, 4u32), (40, 60), (44, 64), (56, 0x60000020)] {
-            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, at, value);
         }
-        bytes[52..54].copy_from_slice(&1u16.to_le_bytes());
-        bytes[72..74].copy_from_slice(&3u16.to_le_bytes());
+        Le::put_at(&mut bytes, 52, 1u16);
+        Le::put_at(&mut bytes, 72, 3u16);
         bytes[74..79].copy_from_slice(b"local");
-        bytes[86..88].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut bytes, 86, 1u16);
         bytes[90] = 3;
-        bytes[92..96].copy_from_slice(&4u32.to_le_bytes());
+        Le::put_at(&mut bytes, 92, 4u32);
         let bindings = Bindings {
             definitions: Definitions::from_groups(&[]),
             weak: FxHashMap::default(),
@@ -734,7 +735,7 @@ mod tests {
             imports: FxHashSet::default(),
         };
         for (symbol_index, error) in [(0u32, 1), (1, 2)] {
-            bytes[68..72].copy_from_slice(&symbol_index.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, 68, symbol_index);
             let mut object = CoffObject::parse("invalid.obj", &bytes).unwrap();
             // Parsing rejects this on disk; exercise defensive graph handling
             // on an inconsistent in-memory object instead.

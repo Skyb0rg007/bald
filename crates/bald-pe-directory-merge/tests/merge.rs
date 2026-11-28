@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_write_plan::Placement;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
@@ -5,8 +6,8 @@ use bald_test_support_pe_prepared::{MergeShape, merge_fixture};
 
 fn native_idata_object() -> Vec<u8> {
     let mut data = vec![0; 20 + 4 * 40];
-    data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    data[2..4].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at::<u16>(&mut data, 0, 0x8664u16);
+    Le::put_at(&mut data, 2, 4u16);
     for (i, (name, size, chars)) in [
         (b".idata$2", 20u32, 0xc0300040u32),
         (b".idata$4", 16, 0xc0600040),
@@ -19,12 +20,12 @@ fn native_idata_object() -> Vec<u8> {
         let at = 20 + i * 40;
         let offset = data.len() as u32;
         data[at..at + 8].copy_from_slice(name);
-        data[at + 16..at + 20].copy_from_slice(&size.to_le_bytes());
-        data[at + 20..at + 24].copy_from_slice(&offset.to_le_bytes());
-        data[at + 36..at + 40].copy_from_slice(&chars.to_le_bytes());
+        Le::put_at::<u32>(&mut data, at + 16, size);
+        Le::put_at::<u32>(&mut data, at + 20, offset);
+        Le::put_at::<u32>(&mut data, at + 36, chars);
         data.resize(data.len() + size as usize, 0);
         if i == 1 || i == 2 {
-            data[offset as usize..offset as usize + 8].copy_from_slice(&0x8000000000000001u64.to_le_bytes());
+            Le::put_at::<u64>(&mut data, offset as usize, 0x8000000000000001u64);
         }
     }
     data

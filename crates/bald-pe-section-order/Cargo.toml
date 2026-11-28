@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bstr.workspace = true
 bald-call-graph-sort.workspace = true
 bald-call-graph-types.workspace = true

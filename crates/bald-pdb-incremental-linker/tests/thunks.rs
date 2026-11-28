@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_incremental_edits::modules::add_modules;
 use bald_pdb_incremental_linker::{LinkerEdits, NewThunk, append_thunks, import_stream, modules::existing_thunks};
 use bald_pdb_model::ImportThunk;
@@ -8,8 +9,8 @@ use std::collections::BTreeMap;
 fn module(dbi: &mut Vec<u8>, name: &str, stream: u16) {
     let at = dbi.len();
     dbi.resize(at + 64, 0);
-    dbi[at + 34..at + 36].copy_from_slice(&stream.to_le_bytes());
-    dbi[at + 36..at + 40].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at::<u16>(dbi, at + 34, stream);
+    Le::put_at(dbi, at + 36, 4u32);
     dbi.extend_from_slice(name.as_bytes());
     dbi.extend_from_slice(b"\0library.lib\0");
     dbi.resize(dbi.len().next_multiple_of(4), 0);
@@ -39,7 +40,7 @@ fn thunks_join_existing_modules_or_group_into_new_ones_by_ascii_case() {
             streams.insert(i + 1, vec![4, 0, 0, 0, 0xde, 0xad, i as u8, 0xef]);
         }
         let size = (dbi.len() - 64) as u32;
-        dbi[24..28].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u32>(&mut dbi, 24, size);
         let original = streams.clone();
         let dlls = ["module_0000.dll", "ä.dll", "Ä.dll", "New.dll", "NEW.DLL", "MODULE_0000.DLL", "other.dll"];
         let edits = LinkerEdits {

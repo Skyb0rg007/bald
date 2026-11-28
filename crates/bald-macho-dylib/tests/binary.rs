@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_dylib::parse_dylib_bytes;
 use bald_macho_types::{
     CPU_TYPE_ARM64, CPU_TYPE_X86_64, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_SYMTAB,
@@ -102,7 +103,7 @@ fn empty_export_commands_are_authoritative_over_the_symbol_table() {
             let symbol_at = 64 + command_size + 24;
             let trie_at = symbol_at + 16 + 7;
             let mut bytes = header(command_size + 24);
-            bytes[16..20].copy_from_slice(&3u32.to_le_bytes());
+            Le::put_at(&mut bytes, 16, 3u32);
             let mut words = vec![command, command_size];
             if command != LC_DYLD_EXPORTS_TRIE {
                 words.extend_from_slice(&[0; 8]);
@@ -139,7 +140,7 @@ fn empty_export_commands_are_authoritative_over_the_symbol_table() {
 fn declared_load_command_regions_are_checked_for_dylibs() {
     for size in [0u32, 8, u32::MAX] {
         let mut bytes = image(&trie(&[0, 42]));
-        bytes[20..24].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, 20, size);
         assert!(parse_dylib_bytes("bad", &bytes, CPU_TYPE_ARM64, None).is_err(), "sizeofcmds={size}");
     }
 }
@@ -177,7 +178,7 @@ fn deep_export_tries_do_not_use_the_call_stack() {
 fn fixed_command_payloads_cannot_read_the_next_command() {
     for command in [LC_ID_DYLIB, LC_SYMTAB, LC_DYLD_EXPORTS_TRIE] {
         let mut bytes = header(16);
-        bytes[16..20].copy_from_slice(&2u32.to_le_bytes());
+        Le::put_at(&mut bytes, 16, 2u32);
         for word in [command, 8, 0, 8] {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
@@ -189,6 +190,6 @@ fn fixed_command_payloads_cannot_read_the_next_command() {
 #[test]
 fn trailing_load_command_padding_is_permitted() {
     let mut bytes = image(&trie(&[0, 42]));
-    bytes[20..24].copy_from_slice(&56u32.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 56u32);
     assert!(parse_dylib_bytes("padded", &bytes, CPU_TYPE_ARM64, None).is_ok());
 }

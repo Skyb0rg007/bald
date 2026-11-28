@@ -7,10 +7,12 @@
 //! BL and BLX can be rewritten into each other, B and B.W cannot. A Thumb
 //! `b.w` to a PLT entry never needs one, because every entry opens with a
 //! Thumb stub.
+
 use crate::{
     R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19,
     R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL,
 };
+use bald_binary_read::endian::{ByteOrder, Le};
 /// Branch reach used to plan thunks: the Thumb range, less mold's margin,
 /// for both instruction sets.
 pub const THUNK_RANGE: i64 = (1 << 24) - 32;
@@ -329,8 +331,8 @@ pub fn thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -> 
     // In ARM state an ALU write to pc interworks, so the low bit of the
     // loaded offset picks the target's state.
     code[..4].copy_from_slice(&[0x78, 0x47, 0xc0, 0x46]);
-    code[4..8].copy_from_slice(&0xe59f_c000u32.to_le_bytes());
-    code[8..12].copy_from_slice(&0xe08c_f00fu32.to_le_bytes());
+    Le::put_at::<u32>(&mut code, 4, 0xe59f_c000u32);
+    Le::put_at::<u32>(&mut code, 8, 0xe08c_f00fu32);
     let delta = target.wrapping_sub(at + 16) as u32;
     let delta = if big_endian { delta.to_be_bytes() } else { delta.to_le_bytes() };
     code[12..16].copy_from_slice(&delta);

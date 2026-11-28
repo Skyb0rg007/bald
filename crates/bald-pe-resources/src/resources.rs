@@ -117,7 +117,7 @@ pub fn build(
     // MSVC cvtres has no /TIMESTAMP switch. Normalize its COFF timestamp;
     // resource directory timestamps come from the .res records (normally zero).
     ensure!(object.len() >= 20, "resource converter produced a truncated COFF object");
-    object[4..8].copy_from_slice(&opts.timestamp.to_le_bytes());
+    Le::put_at::<u32>(&mut object, 4, opts.timestamp);
     strip_converter_debug(&mut object)?;
     Ok(Some(object))
 }
@@ -261,7 +261,7 @@ fn strip_converter_debug(bytes: &mut Vec<u8>) -> Result<()> {
     let size = section.size_of_raw_data as usize;
     let end = start.checked_add(size).context("resource debug range overflow")?;
     ensure!(start >= 20 + count * 40 && end <= bytes.len(), "invalid converter debug range");
-    let read32 = |data: &[u8], at| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+    let read32 = |data: &[u8], at| Le::get_at::<u32>(data, at);
     let symbols = read32(bytes, 8) as usize;
     let symbol_count = read32(bytes, 12) as usize;
     // Keep section and symbol indices stable. Only payload file offsets move.
@@ -269,7 +269,7 @@ fn strip_converter_debug(bytes: &mut Vec<u8>) -> Result<()> {
     let mut symbol = 0;
     while symbol < symbol_count {
         let at = symbols + symbol * 18;
-        let section = i16::from_le_bytes(bytes[at + 12..at + 14].try_into().unwrap());
+        let section = Le::get_at::<i16>(bytes, at + 12);
         let auxiliary = bytes[at + 17] as usize;
         if section == index as i16 + 1 && bytes[at + 16] == 3 && auxiliary > 0 {
             bytes[at + 18..at + 22].fill(0);
@@ -283,7 +283,7 @@ fn strip_converter_debug(bytes: &mut Vec<u8>) -> Result<()> {
     {
         let offset = read32(bytes, at) as usize;
         if offset >= end {
-            bytes[at..at + 4].copy_from_slice(&u32::try_from(offset - size)?.to_le_bytes());
+            Le::put_at(bytes, at, u32::try_from(offset - size)?);
         } else {
             ensure!(offset == 0 || offset < start, "converter file offset points inside debug data");
         }

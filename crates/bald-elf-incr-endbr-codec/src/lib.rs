@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod references;
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use bald_elf_incr_cet_state::Target;
@@ -128,13 +130,13 @@ fn rows<const N: usize, const WIDE: bool, const VALUES: bool>(out: &mut Vec<u8>,
     for (slot, head) in out[start..].as_chunks_mut::<N>().0.iter_mut().zip(heads) {
         let word = if WIDE { 8 } else { 4 };
         if WIDE {
-            slot[..8].copy_from_slice(&head.offset.to_le_bytes());
+            Le::put_at::<u64>(slot, 0, head.offset);
         } else {
-            slot[..4].copy_from_slice(&u32::try_from(head.offset - base).expect("narrow coordinate").to_le_bytes());
+            Le::put_at(slot, 0, u32::try_from(head.offset - base).expect("narrow coordinate"));
         }
-        slot[word..word + 4].copy_from_slice(&head.section.to_le_bytes());
+        Le::put_at::<u32>(slot, word, head.section);
         if VALUES {
-            slot[word + 4..word + 12].copy_from_slice(&head.value.to_le_bytes());
+            Le::put_at::<u64>(slot, word + 4, head.value);
         }
         slot[N - 1] = u8::from(head.rewritten)
             | (u8::from(head.complete) << 1)

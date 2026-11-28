@@ -1,5 +1,7 @@
 //! GNU hash batches; construction and reference checks are outside the timer.
+
 use bald_args_elf::HashStyle;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 use std::{hint::black_box, time::Instant};
 
@@ -21,7 +23,7 @@ fn main() {
         let mut rest = bytes.as_slice();
         let mut out = Vec::new();
         while !rest.is_empty() {
-            let len = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+            let len = Le::get_at::<u32>(rest, 0) as usize;
             out.push(rest[4..4 + len].to_vec());
             rest = &rest[4 + len..];
         }

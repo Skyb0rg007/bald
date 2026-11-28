@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+
 use bald_coff::CoffObject;
 use bald_pe_incr_state::state::State;
 use std::collections::BTreeMap;
@@ -166,9 +167,10 @@ fn objects_match<'a>(
 #[cfg(test)]
 mod tests {
     use super::{Selected, names_match, objects_match};
+    use bald_binary_read::endian::{ByteOrder, Le};
     fn data(value: u8) -> Vec<u8> {
         let mut bytes = vec![0; 20];
-        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
         bytes.push(value);
         bytes
     }

@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-env.workspace = true
 bald-lto-runtime-symbols.workspace = true
 bald-llvm-lto-core.workspace = true

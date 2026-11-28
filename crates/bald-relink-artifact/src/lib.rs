@@ -1,6 +1,8 @@
 //! Retain a layout-derived map for null or strictly in-place relinks. The
 //! shared output proof runs first; this sealed record binds the map to that
 //! exact output generation. Resizing/re-placement must regenerate the map.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_state::CacheRead;
 use std::path::{Path, PathBuf};
 
@@ -69,7 +71,7 @@ pub fn load(cache: CacheRead<'_>) -> Option<Vec<u8>> {
     if bytes.get(..8)? != b"BRLMAPAR" {
         return None;
     }
-    let stored = u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?);
+    let stored = Le::read::<u64>(&bytes, 8)?;
     if stored != bald_input_fingerprint::probe_hash(bytes.get(16..)?) {
         return None;
     }

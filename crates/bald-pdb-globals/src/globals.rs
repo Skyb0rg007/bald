@@ -1,6 +1,8 @@
 //! Edits a re-placing PDB patch makes to the globals: the GSI hash, edited
 //! by bucket, and the global records whose references change.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{numeric_end, u16_at, u32_at};
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_index::index::{
@@ -76,11 +78,7 @@ impl GlobalsHash {
             // offset vector and copying every offset a second time.
             let mut offsets = Vec::with_capacity(last - first);
             for entry in source.as_chunks::<8>().0 {
-                offsets.push(
-                    u32::from_le_bytes(entry[..4].try_into().unwrap())
-                        .checked_sub(1)
-                        .context("invalid globals hash entry")?,
-                );
+                offsets.push(Le::get_at::<u32>(entry, 0).checked_sub(1).context("invalid globals hash entry")?);
             }
             buckets[b] = offsets;
         }
@@ -241,11 +239,11 @@ pub fn replace_procedures(
         let start = global.len();
         global.resize(start + size, 0);
         let record = &mut global[start..];
-        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
+        Le::put_at(record, 0, (size - 2) as u16);
         let kind: u16 = if r.kind == 0x110f { 0x1127 } else { 0x1125 };
-        record[2..4].copy_from_slice(&kind.to_le_bytes());
-        record[8..12].copy_from_slice(&r.offset.to_le_bytes());
-        record[12..14].copy_from_slice(&imod.to_le_bytes());
+        Le::put_at::<u16>(record, 2, kind);
+        Le::put_at::<u32>(record, 8, r.offset);
+        Le::put_at::<u16>(record, 12, imod);
         let name = record_name(r.name);
         record[14..14 + name.len()].copy_from_slice(name);
         added.push((r.name, offset));
@@ -373,11 +371,11 @@ pub fn replace_publics(
         let start = global.len();
         global.resize(start + size, 0);
         let record = &mut global[start..];
-        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
-        record[4..8].copy_from_slice(&u32::from(if public.function { 2u8 } else { 0 }).to_le_bytes());
-        record[8..12].copy_from_slice(&public.offset.to_le_bytes());
-        record[12..14].copy_from_slice(&public.section.to_le_bytes());
+        Le::put_at(record, 0, (size - 2) as u16);
+        Le::put_at::<u16>(record, 2, 0x110eu16);
+        Le::put_at(record, 4, u32::from(if public.function { 2u8 } else { 0 }));
+        Le::put_at::<u32>(record, 8, public.offset);
+        Le::put_at::<u16>(record, 12, public.section);
         let name = record_name(public.name);
         record[14..14 + name.len()].copy_from_slice(name);
         added.push((public.name, offset));
@@ -404,8 +402,8 @@ pub fn replace_publics(
     keyed.extend(next.map(|new| new.3));
     let hash = hash.encode()?;
     let mut out = vec![0u8; 28];
-    out[..4].copy_from_slice(&u32::try_from(hash.len())?.to_le_bytes());
-    out[4..8].copy_from_slice(&u32::try_from(keyed.len() * 4)?.to_le_bytes());
+    Le::put_at(&mut out, 0, u32::try_from(hash.len())?);
+    Le::put_at(&mut out, 4, u32::try_from(keyed.len() * 4)?);
     out.extend_from_slice(&hash);
     for offset in keyed {
         push32(&mut out, offset);
@@ -421,9 +419,9 @@ mod globals_hash_tests {
     fn procref(name: &str, module: u16) -> Vec<u8> {
         let size = named_record_size(name.as_bytes()).unwrap();
         let mut record = vec![0; size];
-        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&0x1125u16.to_le_bytes());
-        record[12..14].copy_from_slice(&module.to_le_bytes());
+        Le::put_at(&mut record, 0, (size - 2) as u16);
+        Le::put_at::<u16>(&mut record, 2, 0x1125u16);
+        Le::put_at::<u16>(&mut record, 12, module);
         record[14..14 + name.len()].copy_from_slice(name.as_bytes());
         record
     }
@@ -531,10 +529,10 @@ mod globals_hash_tests {
     fn public(name: &str, section: u16, offset: u32) -> Vec<u8> {
         let size = named_record_size(name.as_bytes()).unwrap();
         let mut record = vec![0; size];
-        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&0x110eu16.to_le_bytes());
-        record[8..12].copy_from_slice(&offset.to_le_bytes());
-        record[12..14].copy_from_slice(&section.to_le_bytes());
+        Le::put_at(&mut record, 0, (size - 2) as u16);
+        Le::put_at::<u16>(&mut record, 2, 0x110eu16);
+        Le::put_at::<u32>(&mut record, 8, offset);
+        Le::put_at::<u16>(&mut record, 12, section);
         record[14..14 + name.len()].copy_from_slice(name.as_bytes());
         record
     }
@@ -552,8 +550,8 @@ mod globals_hash_tests {
             (at, name(record, 14).unwrap().to_vec(), offset)
         });
         let mut out = vec![0u8; 28];
-        out[..4].copy_from_slice(&(hash.len() as u32).to_le_bytes());
-        out[4..8].copy_from_slice(&(map.len() as u32 * 4).to_le_bytes());
+        Le::put_at(&mut out, 0, hash.len() as u32);
+        Le::put_at::<u32>(&mut out, 4, map.len() as u32 * 4);
         out.extend_from_slice(&hash);
         for offset in map {
             push32(&mut out, offset);
@@ -591,8 +589,8 @@ mod globals_hash_tests {
     #[test]
     fn dropped_data_records_leave_other_modules_copies() {
         let mut gdata = vec![0u8; 16];
-        gdata[..2].copy_from_slice(&14u16.to_le_bytes());
-        gdata[2..4].copy_from_slice(&0x110du16.to_le_bytes());
+        Le::put_at(&mut gdata, 0, 14u16);
+        Le::put_at::<u16>(&mut gdata, 2, 0x110du16);
         gdata[14..16].copy_from_slice(b"v\0");
         let global = [gdata.clone(), gdata.clone()].concat();
         let entries = [(b"v".as_slice(), 0u32), (b"v".as_slice(), 16)].map(|(name, offset)| Entry { name, offset });

@@ -1,16 +1,17 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_ABSOLUTE;
 use bald_pe_incr_refs::policy::{invariants_digest, invariants_keeping};
 fn bytes(symbols: &[(i16, u32)], directives: &[u8]) -> Vec<u8> {
     let at = 60 + directives.len();
     let mut b = vec![0; at];
-    b[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    b[2..4].copy_from_slice(&1u16.to_le_bytes());
-    b[8..12].copy_from_slice(&(at as u32).to_le_bytes());
-    b[12..16].copy_from_slice(&(symbols.len() as u32).to_le_bytes());
+    Le::put_at::<u16>(&mut b, 0, 0x8664u16);
+    Le::put_at(&mut b, 2, 1u16);
+    Le::put_at(&mut b, 8, at as u32);
+    Le::put_at(&mut b, 12, symbols.len() as u32);
     b[20..28].copy_from_slice(b".drectve");
-    b[36..40].copy_from_slice(&(directives.len() as u32).to_le_bytes());
-    b[40..44].copy_from_slice(&60u32.to_le_bytes());
+    Le::put_at(&mut b, 36, directives.len() as u32);
+    Le::put_at(&mut b, 40, 60u32);
     b[60..].copy_from_slice(directives);
     for &(section, value) in symbols {
         b.extend_from_slice(b"bound\0\0\0");

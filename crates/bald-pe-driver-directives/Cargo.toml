@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-coff-directive-option.workspace = true
 bald-coff-types.workspace = true
 bald-args-pe.workspace = true

@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-reloc.workspace = true
 bald-layout-dyn-claims.workspace = true
 bald-output-dyn-records.workspace = true

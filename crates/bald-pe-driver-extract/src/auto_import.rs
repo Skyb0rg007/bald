@@ -1,5 +1,7 @@
 //! Use ordinary weak aliases to select IAT providers and retain their sections.
+
 use anyhow::{Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
@@ -105,11 +107,11 @@ impl Aliases {
 /// Encode generated aliases as weak externals, without directive name grammar.
 pub fn object(machine: u16, aliases: &[Alias]) -> Result<Vec<u8>> {
     let mut out = vec![0; 20];
-    out[..2].copy_from_slice(&machine.to_le_bytes());
-    out[8..12].copy_from_slice(&20u32.to_le_bytes());
+    Le::put_at::<u16>(&mut out, 0, machine);
+    Le::put_at(&mut out, 8, 20u32);
     let count =
         u32::try_from(aliases.len())?.checked_mul(3).ok_or_else(|| anyhow::anyhow!("too many auto-import aliases"))?;
-    out[12..16].copy_from_slice(&count.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 12, count);
     let mut strings = vec![0; 4];
     for (index, (from, to)) in aliases.iter().enumerate() {
         for (name, weak) in [(to, false), (from, true)] {
@@ -118,7 +120,7 @@ pub fn object(machine: u16, aliases: &[Alias]) -> Result<Vec<u8>> {
             if name.len() <= 8 {
                 record[..name.len()].copy_from_slice(name);
             } else {
-                record[4..8].copy_from_slice(&u32::try_from(strings.len())?.to_le_bytes());
+                Le::put_at(&mut record, 4, u32::try_from(strings.len())?);
                 strings.extend_from_slice(name);
                 strings.push(0);
             }
@@ -127,12 +129,12 @@ pub fn object(machine: u16, aliases: &[Alias]) -> Result<Vec<u8>> {
             out.extend_from_slice(&record);
         }
         let mut aux = [0; 18];
-        aux[..4].copy_from_slice(&u32::try_from(index * 3)?.to_le_bytes());
-        aux[4..8].copy_from_slice(&3u32.to_le_bytes()); // IMAGE_WEAK_EXTERN_SEARCH_ALIAS
+        Le::put_at(&mut aux, 0, u32::try_from(index * 3)?);
+        Le::put_at(&mut aux, 4, 3u32); // IMAGE_WEAK_EXTERN_SEARCH_ALIAS
         out.extend_from_slice(&aux);
     }
     let size = u32::try_from(strings.len())?;
-    strings[..4].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut strings, 0, size);
     out.extend_from_slice(&strings);
     Ok(out)
 }

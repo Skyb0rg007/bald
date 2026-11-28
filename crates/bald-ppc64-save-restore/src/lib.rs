@@ -518,6 +518,7 @@ pub fn append_member<'link>(storage: &'link LinkStorage, raw: &mut Vec<RawInput<
 
 #[cfg(test)]
 mod tests {
+    use bald_binary_read::endian::{ByteOrder, Le};
     #[test]
     fn every_label_is_defined_once_and_the_code_ends_in_a_return() {
         assert_eq!(super::ROUTINES.last().unwrap().2, 0x4e80_0020);
@@ -547,7 +548,7 @@ mod tests {
     fn the_big_endian_object_is_abi_neutral_with_big_endian_code() {
         let data = super::object(true);
         assert_eq!(data[bald_elf_types::EI_TRANSCODED_MSB], bald_elf_types::ELFDATA2MSB);
-        assert_eq!(u32::from_le_bytes(data[48..52].try_into().unwrap()), 0);
+        assert_eq!(Le::get_at::<u32>(&data, 48), 0);
         // `.text` starts right after the header: `std r14,-144(r1)`.
         assert_eq!(&data[64..68], &0xf9c1_ff70u32.to_be_bytes());
     }

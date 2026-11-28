@@ -1,5 +1,7 @@
 //! GNU x86-64's descriptor resolver uses one protected GOT word.
+
 use anyhow::{Context as _, Result};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::PltSections;
 
@@ -29,8 +31,8 @@ pub(super) fn write(
     let displacement = |target: u64, next: u64| {
         i32::try_from(target.wrapping_sub(next) as i64).context("TLS resolver RIP-relative operand is out of range")
     };
-    stub[6..10].copy_from_slice(&displacement(link_map, address + 10)?.to_le_bytes());
-    stub[12..16].copy_from_slice(&displacement(slot, address + 16)?.to_le_bytes());
+    Le::put_at(&mut stub, 6, displacement(link_map, address + 10)?);
+    Le::put_at(&mut stub, 12, displacement(slot, address + 16)?);
     let start = usize::try_from((code.offset + offset).get()).context("TLS resolver offset exceeds usize")?;
     out.get_mut(start..start + 16).context("TLS resolver exceeds output file")?.copy_from_slice(&stub);
     Ok(())

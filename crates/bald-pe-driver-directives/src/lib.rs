@@ -1,5 +1,7 @@
 //! Feed command-line directives through the same extraction/resolution path as COFF .drectve.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 
 /// Do not silently discard behavior-changing compiler directives. Report all
 /// unsupported kinds together so a large application does not require one
@@ -253,17 +255,17 @@ pub fn object_bytes<'a>(machine: u16, directives: impl IntoIterator<Item = &'a [
 fn directive_object(machine: u16, data: &[u8]) -> Result<Vec<u8>> {
     let size = u32::try_from(data.len())?;
     let mut out = vec![0; 60];
-    out[0..2].copy_from_slice(&machine.to_le_bytes());
-    out[2..4].copy_from_slice(&1u16.to_le_bytes());
-    out[8..12].copy_from_slice(&(60 + size).to_le_bytes());
+    Le::put_at::<u16>(&mut out, 0, machine);
+    Le::put_at(&mut out, 2, 1u16);
+    Le::put_at::<u32>(&mut out, 8, 60 + size);
     out[20..28].copy_from_slice(b".drectve");
-    out[36..40].copy_from_slice(&size.to_le_bytes());
-    out[40..44].copy_from_slice(&60u32.to_le_bytes());
-    out[56..60].copy_from_slice(&0x0010_0a00u32.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 36, size);
+    Le::put_at(&mut out, 40, 60u32);
+    Le::put_at::<u32>(&mut out, 56, 0x0010_0a00u32);
     out.extend_from_slice(data);
     // An absolute @feat.00 with bit 0 marks the object, which has no code,
     // as /SAFESEH-compatible, as compilers mark every i386 object.
-    out[12..16].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut out, 12, 1u32);
     out.extend_from_slice(b"@feat.00");
     out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(&(-1i16).to_le_bytes());

@@ -1,10 +1,11 @@
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_macho_sign::build_with_hashes;
 
 fn be32(bytes: &[u8], at: usize) -> u32 {
-    u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
+    Be::get_at::<u32>(bytes, at)
 }
 fn be64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_be_bytes(bytes[at..at + 8].try_into().unwrap())
+    Be::get_at::<u64>(bytes, at)
 }
 
 /// An ad-hoc linker signature: one SuperBlob holding one version 0x20400

@@ -1,4 +1,5 @@
 use super::check;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_incr_changed::Changed;
 use bald_macho_incr_state::{GlobalState, IncrState, ObjectState, StateView};
 
@@ -47,7 +48,7 @@ fn object(name: &[u8], kind: u8) -> Vec<u8> {
         (52, name.len() as u32 + 2),
         (56, 1),
     ] {
-        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, value);
     }
     bytes[60] = kind;
     bytes.push(0);

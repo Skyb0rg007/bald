@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_input::{archive::scan_archive_symbols, parse_bytes};
 use bald_macho_types::{
     CPU_TYPE_ARM64, LC_DATA_IN_CODE, LC_SEGMENT_64, LC_SYMTAB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT,
@@ -46,8 +47,8 @@ fn both_readers_check_the_declared_load_command_region() {
     assert!(scan_archive_symbols("valid", &bytes).unwrap().is_some());
     for (ncmds, sizeofcmds) in [(1u32, 0), (1, 8), (1, u32::MAX)] {
         let mut bytes = object_with_symbol();
-        bytes[16..20].copy_from_slice(&ncmds.to_le_bytes());
-        bytes[20..24].copy_from_slice(&sizeofcmds.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, 16, ncmds);
+        Le::put_at::<u32>(&mut bytes, 20, sizeofcmds);
         assert!(parse_bytes("bad".into(), &bytes).is_err(), "ncmds={ncmds}, sizeofcmds={sizeofcmds}");
         assert!(scan_archive_symbols("bad", &bytes).is_err(), "ncmds={ncmds}, sizeofcmds={sizeofcmds}");
     }
@@ -56,8 +57,8 @@ fn both_readers_check_the_declared_load_command_region() {
 #[test]
 fn a_symbol_table_command_cannot_borrow_fields_from_following_data() {
     let mut bytes = object_with_symbol();
-    bytes[20..24].copy_from_slice(&8u32.to_le_bytes());
-    bytes[36..40].copy_from_slice(&8u32.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 8u32);
+    Le::put_at(&mut bytes, 36, 8u32);
     assert!(parse_bytes("short-symtab".into(), &bytes).is_err());
 }
 
@@ -116,8 +117,8 @@ fn zippered_objects_accept_each_declared_platform_in_either_order() {
 fn declared_command_area_may_have_unused_trailing_padding() {
     for (count, size) in [(0u32, 24u32), (1, 32)] {
         let mut bytes = object_with_symbol();
-        bytes[16..20].copy_from_slice(&count.to_le_bytes());
-        bytes[20..24].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, 16, count);
+        Le::put_at::<u32>(&mut bytes, 20, size);
         assert!(parse_bytes("padded".into(), &bytes).is_ok());
         assert!(scan_archive_symbols("padded", &bytes).is_ok());
     }

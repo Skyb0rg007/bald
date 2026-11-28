@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_write_reloc::imports::write_import_thunk;
 
 #[test]
@@ -15,7 +16,7 @@ fn amd64_import_thunk_checks_its_reach() {
 fn arm64_import_thunk_requires_reachable_aligned_slots() {
     let mut thunk = [0u8; 12];
     write_import_thunk(&mut thunk, true, 0x1000, 0x2000).unwrap();
-    assert_eq!(u32::from_le_bytes(thunk[8..12].try_into().unwrap()), 0xd61f_0200);
+    assert_eq!(Le::get_at::<u32>(&thunk, 8), 0xd61f_0200);
 
     let error = write_import_thunk(&mut thunk, true, 0x1000, 0x2001).unwrap_err();
     assert!(error.to_string().contains("eight-byte aligned"), "{error}");
@@ -28,7 +29,7 @@ fn arm64_import_thunk_requires_reachable_aligned_slots() {
 fn arm64_import_thunk_encodes_a_nonzero_slot_offset() {
     let mut thunk = [0xcc; 16];
     write_import_thunk(&mut thunk, true, 0x1000, 0x3008).unwrap();
-    let words = [0, 4, 8].map(|at| u32::from_le_bytes(thunk[at..at + 4].try_into().unwrap()));
+    let words = [0, 4, 8].map(|at| Le::get_at::<u32>(&thunk, at));
     // adrp x16, #+2 pages; ldr x16, [x16, #8]; br x16
     assert_eq!(words, [0xd000_0010, 0xf940_0610, 0xd61f_0200]);
     assert_eq!(&thunk[12..], &[0xcc; 4]);
@@ -41,7 +42,7 @@ fn import_thunks_accept_the_signed_reach_boundaries() {
     for delta in [i64::from(i32::MIN), i64::from(i32::MAX)] {
         let slot = (rva as i64 + 6 + delta) as u64;
         write_import_thunk(&mut thunk, false, rva, slot).unwrap();
-        assert_eq!(i32::from_le_bytes(thunk[2..6].try_into().unwrap()), delta as i32);
+        assert_eq!(Le::get_at::<i32>(&thunk, 2), delta as i32);
         assert_eq!(&thunk[6..], &[0xcc; 10]);
     }
     for pages in [-(1i64 << 20), (1 << 20) - 1] {

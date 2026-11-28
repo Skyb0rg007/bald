@@ -1,4 +1,6 @@
 //! Mutable bindings store provider provenance in their existing 32-byte wire row.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_usize};
 use bald_pe_incr_model::Resolved;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +59,7 @@ pub fn read_names(c: &mut Cursor<'_>) -> Option<Vec<Binding>> {
 #[inline]
 fn read_binding(row: &[u8; 32]) -> Option<Binding> {
     let key = u128::from_le_bytes(row[..16].try_into().unwrap());
-    let tag = u64::from_le_bytes(row[16..24].try_into().unwrap());
+    let tag = Le::get_at::<u64>(row, 16);
     let value = u64::from_le_bytes(row[24..].try_into().unwrap());
     let kind = tag & 15;
     if kind > 3

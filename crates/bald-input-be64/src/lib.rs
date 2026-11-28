@@ -20,7 +20,7 @@
 //! (and mostly instead of) being parsed, so those get a partial image of
 //! just the tables their reader looks at (`partial`, `keeps`).
 
-use bald_binary_read::endian::{Be, ByteOrder};
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use std::ops::Range;
 
@@ -64,7 +64,7 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
     if data[..4] != ELF_MAGIC || data[4] != ELFCLASS64 || data[5] != ELFDATA2MSB {
         bail!("{name}: expected a big-endian ELF64 file");
     }
-    if data[6] != 1 || u32::from_be_bytes(data[20..24].try_into().unwrap()) != 1 {
+    if data[6] != 1 || Be::get_at::<u32>(data, 20) != 1 {
         bail!("{name}: invalid ELF version");
     }
     if Be::get_at::<u16>(data, 52) as usize != EHDR {
@@ -223,10 +223,7 @@ fn partial<'link, const DEDUP: bool>(
         .into_iter()
         .flat_map(|range| data[range.clone()].as_chunks::<PHDR>().0)
         .filter(|p| {
-            matches!(
-                u32::from_be_bytes(p[..4].try_into().unwrap()),
-                bald_elf_types::PT_GNU_RELRO | bald_elf_types::PT_GNU_PROPERTY
-            )
+            matches!(Be::get_at::<u32>(&p[..], 0), bald_elf_types::PT_GNU_RELRO | bald_elf_types::PT_GNU_PROPERTY)
         })
         .collect();
     let mut len = EHDR + program.len() * PHDR;
@@ -238,7 +235,7 @@ fn partial<'link, const DEDUP: bool>(
         |range: &Range<usize>, h: &Shdr| (range.start, range.end, h.sh_type, h.sh_flags & SHF_COMPRESSED, h.sh_entsize);
     let limit = data.len().saturating_mul(3).saturating_add(headers.len().saturating_mul(72)).saturating_add(len);
     for (index, header) in program.iter().enumerate() {
-        if u32::from_be_bytes(header[..4].try_into().unwrap()) != bald_elf_types::PT_GNU_PROPERTY {
+        if Be::get_at::<u32>(&header[..], 0) != bald_elf_types::PT_GNU_PROPERTY {
             continue;
         }
         let start = usize::try_from(Be::get_at::<u64>(*header, 8))
@@ -296,7 +293,7 @@ fn partial<'link, const DEDUP: bool>(
     let out = storage.with_arena(|arena| arena.alloc(shoff + headers.len() * SHDR));
     out[..EHDR].copy_from_slice(&data[..EHDR]);
     swap_records(&mut out[..EHDR], ELF64.ehdr);
-    out[32..40].copy_from_slice(&(if program.is_empty() { 0u64 } else { EHDR as u64 }).to_le_bytes());
+    Le::put_at::<u64>(out, 32, if program.is_empty() { 0u64 } else { EHDR as u64 });
     for (i, header) in program.iter().enumerate() {
         let bytes = &mut out[EHDR + i * PHDR..EHDR + (i + 1) * PHDR];
         bytes.copy_from_slice(*header);
@@ -305,10 +302,10 @@ fn partial<'link, const DEDUP: bool>(
     for (index, offset, bytes) in properties {
         out[offset..offset + bytes.len()].copy_from_slice(bytes);
         let at = EHDR + index * PHDR;
-        out[at + 8..at + 16].copy_from_slice(&(offset as u64).to_le_bytes());
+        Le::put_at(out, at + 8, offset as u64);
     }
-    out[40..48].copy_from_slice(&(shoff as u64).to_le_bytes()); // e_shoff
-    out[56..58].copy_from_slice(&(program.len() as u16).to_le_bytes());
+    Le::put_at(out, 40, shoff as u64); // e_shoff
+    Le::put_at(out, 56, program.len() as u16);
     // Every fresh copy follows the previous one; aliases point backward.
     let mut copied_end = 0;
     for (i, h) in headers.iter().enumerate() {
@@ -592,13 +589,13 @@ mod tests {
         data.extend_from_slice(b"loader note");
         let phoff = data.len().next_multiple_of(8);
         data.resize(phoff + PHDR, 0);
-        data[32..40].copy_from_slice(&(phoff as u64).to_be_bytes());
-        data[54..56].copy_from_slice(&(PHDR as u16).to_be_bytes());
-        data[56..58].copy_from_slice(&1u16.to_be_bytes());
-        data[phoff..phoff + 4].copy_from_slice(&bald_elf_types::PT_GNU_PROPERTY.to_be_bytes());
-        data[phoff + 8..phoff + 16].copy_from_slice(&(offset as u64).to_be_bytes());
-        data[phoff + 32..phoff + 40].copy_from_slice(&11u64.to_be_bytes());
-        data[phoff + 48..phoff + 56].copy_from_slice(&8u64.to_be_bytes());
+        Be::put_at(&mut data, 32, phoff as u64);
+        Be::put_at(&mut data, 54, PHDR as u16);
+        Be::put_at(&mut data, 56, 1u16);
+        Be::put_at::<u32>(&mut data, phoff, bald_elf_types::PT_GNU_PROPERTY);
+        Be::put_at(&mut data, phoff + 8, offset as u64);
+        Be::put_at(&mut data, phoff + 32, 11u64);
+        Be::put_at(&mut data, phoff + 48, 8u64);
         let storage = LinkStorage::new();
         let image = transcode(&storage, "library.so", &data).unwrap();
         let header: Ehdr = bytemuck::pod_read_unaligned(&image[..EHDR]);
@@ -608,7 +605,7 @@ mod tests {
         assert!(program.p_type == bald_elf_types::PT_GNU_PROPERTY);
         let start = program.p_offset as usize;
         assert_eq!(&image[start..start + program.p_filesz as usize], b"loader note");
-        data[phoff + 32..phoff + 40].copy_from_slice(&u64::MAX.to_be_bytes());
+        Be::put_at::<u64>(&mut data, phoff + 32, u64::MAX);
         assert!(transcode(&storage, "bad-library.so", &data).is_err());
     }
 
@@ -647,7 +644,7 @@ mod tests {
     #[test]
     fn aliased_tables_are_converted_once() {
         let mut data = object(ET_REL);
-        let shoff = u64::from_be_bytes(data[40..48].try_into().unwrap()) as usize;
+        let shoff = Be::get_at::<u64>(&data, 40) as usize;
         let (rela, alias) = (shoff + 2 * SHDR, shoff + 4 * SHDR);
         let name = data[alias..alias + 4].to_vec();
         data.copy_within(rela..rela + SHDR, alias);

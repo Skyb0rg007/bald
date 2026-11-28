@@ -1,4 +1,6 @@
 //! ld64 text-stub platform exemptions retain architecture compatibility.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_tbd_syntax::documents::Documents;
 use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_list, tbd_records, tbd_unquote};
 use std::cell::OnceCell;
@@ -96,7 +98,7 @@ pub fn binary_rpaths(whole: &[u8], cputype: i32, subtype: Option<i32>) -> Vec<St
     commands
         .filter(|(_, lc, _)| lc.cmd == LC_RPATH)
         .filter_map(|(_, _, command)| {
-            let offset = u32::from_le_bytes(command.get(8..12)?.try_into().ok()?) as usize;
+            let offset = Le::read::<u32>(command, 8)? as usize;
             let rest = command.get(offset..)?;
             let end = rest.iter().position(|&byte| byte == 0).unwrap_or(rest.len());
             String::from_utf8(rest[..end].to_vec()).ok()

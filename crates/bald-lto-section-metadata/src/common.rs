@@ -1,4 +1,5 @@
 //! LLVMgold omits COMMON sizes from its plugin-ABI declarations.
+
 use crate::{Policy, reader::Reader};
 use anyhow::{Context, Result, ensure};
 use bald_llvm_irsymtab::{bitstream, has_symbol_layout, range, word};
@@ -62,11 +63,12 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
     #[test]
     fn uncommon_rows_include_locals_and_section_metadata_before_common_sizes() {
         for version in [3u32, 4] {
             let mut table = vec![0u8; 76 + 6 * 24];
-            let put = |table: &mut [u8], at, value: u32| table[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            let put = |table: &mut [u8], at, value: u32| Le::put_at::<u32>(table, at, value);
             for (at, value) in [(0, version), (28, 76), (32, 3), (36, 148), (40, 3)] {
                 put(&mut table, at, value);
             }

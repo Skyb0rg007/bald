@@ -1,4 +1,5 @@
 use super::*;
+use bald_binary_read::endian::{ByteOrder, Le};
 fn initial(path: &Path, values: &[(Key, &[u8])]) -> Store {
     Store::default().publish(path, [7; 16], values.iter().copied().collect(), true).unwrap();
     Store::open(path, [7; 16]).unwrap()
@@ -119,7 +120,7 @@ fn sealed_but_invalid_lengths_offsets_and_budgets_are_rejected_without_panics() 
     let original = &good[5..good.len() - FOOTER];
     for (field, value) in [(32, u64::MAX), (40, u64::MAX), (40, 0), (40, LIMIT as u64), (40, 6)] {
         let mut index = original.to_vec();
-        index[field..field + 8].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u64>(&mut index, field, value);
         let mut bytes = good[..5].to_vec();
         bytes.extend_from_slice(&index);
         bytes.extend_from_slice(b"BRUSEDAT");

@@ -566,6 +566,7 @@ mod merge_tests;
 #[cfg(test)]
 mod tests {
     use super::{CFA_SP, FDE, HEADER, MAGIC, Reader, VERSION_2, header, merge_relocatable, table};
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     /// A little-endian table of `n` FDEs with one 3-byte FRE each, whose
     /// CFA offsets are `first`, `first + 1`, ...
@@ -615,7 +616,7 @@ mod tests {
     #[test]
     fn a_function_entry_cut_short_is_an_error() {
         let mut bytes = vec![0u8; HEADER + FDE];
-        bytes[..2].copy_from_slice(&MAGIC.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, MAGIC);
         bytes[2] = VERSION_2;
         bytes[8] = 1; // one FDE, no FREs, both at the start of the body
         bytes[24] = FDE as u8; // the empty FRE table follows the descriptor

@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_guid::GuidHash;
 use bald_pe_write_plan::{DebugPlan, PeOptions};
 use std::hash::{Hash, Hasher};
 struct PolicyHash(GuidHash);
 impl Hasher for PolicyHash {
     fn finish(&self) -> u64 {
-        u64::from_le_bytes(self.0.finish()[..8].try_into().unwrap())
+        Le::get_at::<u64>(&self.0.finish(), 0)
     }
     fn write(&mut self, bytes: &[u8]) {
         self.0.mix(bytes);

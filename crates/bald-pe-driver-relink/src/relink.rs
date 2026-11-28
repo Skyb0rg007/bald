@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
@@ -68,7 +69,7 @@ fn attempt(
         use std::io::Read;
         let mut header = [0u8; 512];
         let count = std::fs::File::open(request.output).ok()?.read(&mut header).ok()?;
-        let pe = u32::from_le_bytes(header.get(60..64)?.try_into().ok()?) as usize;
+        let pe = Le::read::<u32>(&header, 60)? as usize;
         let at = pe.checked_add(88)?;
         let checksum: [u8; 4] = if at.checked_add(4)? <= count {
             header[at..at + 4].try_into().ok()?

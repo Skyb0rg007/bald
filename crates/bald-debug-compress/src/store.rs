@@ -1,4 +1,6 @@
 //! References are admitted only after exact comparison with the encoder output.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use memchr::memmem::find;
 
 fn literal(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -38,7 +40,7 @@ pub(super) fn pack(source: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
             && let Some((length_at, length)) = previous
         {
             let length = length + chunk.len();
-            out[length_at..length_at + 4].copy_from_slice(&(length as u32).to_le_bytes());
+            Le::put_at(&mut out, length_at, length as u32);
             previous = Some((length_at, length));
         } else {
             literal(&mut out, &bytes[cursor..at]);

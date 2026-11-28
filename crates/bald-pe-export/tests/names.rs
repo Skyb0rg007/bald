@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_export::{Entry, plan, write};
 use rustc_hash::FxHashMap;
 fn entry(name: &str, ordinal: u16) -> Entry {
@@ -51,8 +52,8 @@ fn duplicate_export_names() {
 fn empty_exports_have_no_phantom_function() {
     let edata = plan(&[], "x.dll").unwrap();
     let bytes = write(&edata, 0x1000, &FxHashMap::default()).unwrap();
-    assert_eq!(u32::from_le_bytes(bytes[20..24].try_into().unwrap()), 0);
-    assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 0);
+    assert_eq!(Le::get_at::<u32>(&bytes, 20), 0);
+    assert_eq!(Le::get_at::<u32>(&bytes, 24), 0);
 }
 #[test]
 fn ordinal_only_exports_can_share_a_target() {

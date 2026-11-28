@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use std::sync::Arc;
 
@@ -151,7 +152,7 @@ impl<'a> Proof<'a> {
         let mut c = Cursor::new(self.bytes().strip_prefix(MAGIC)?);
         let directory = c.blob()?;
         let rows = directory.as_chunks::<72>().0;
-        let at = rows.partition_point(|row| u32::from_le_bytes(row[..4].try_into().unwrap()) < wanted);
+        let at = rows.partition_point(|row| Le::get_at::<u32>(row, 0) < wanted);
         let Some(row) = rows.get(at) else {
             return Some(None);
         };
@@ -450,8 +451,8 @@ impl Proof<'_> {
         }
         let mut c = Cursor::new(self.bytes().strip_prefix(MAGIC)?);
         let directory = c.blob()?.as_chunks::<72>().0;
-        let at = directory.partition_point(|r| u32::from_le_bytes(r[..4].try_into().unwrap()) < owner);
-        let Some(row) = directory.get(at).filter(|r| u32::from_le_bytes(r[..4].try_into().unwrap()) == owner) else {
+        let at = directory.partition_point(|r| Le::get_at::<u32>(r, 0) < owner);
+        let Some(row) = directory.get(at).filter(|r| Le::get_at::<u32>(&r[..], 0) == owner) else {
             return Some(Vec::new());
         };
         self.owner(owner)??;

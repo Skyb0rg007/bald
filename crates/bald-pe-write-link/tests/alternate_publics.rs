@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_write_plan::PeOptions;
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ fn publics(path: &Path) -> Publics {
     result
 }
 fn coff_publics(image: &[u8]) -> BTreeMap<String, (i16, u32, u16)> {
-    let u32_at = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
+    let u32_at = |at| Le::get_at::<u32>(image, at);
     let pe = u32_at(60) as usize;
     let start = u32_at(pe + 12) as usize;
     let count = u32_at(pe + 16) as usize;
@@ -38,11 +39,7 @@ fn coff_publics(image: &[u8]) -> BTreeMap<String, (i16, u32, u16)> {
         if image[at + 16] == 2 {
             result.insert(
                 String::from_utf8(name.to_vec()).unwrap(),
-                (
-                    i16::from_le_bytes(image[at + 12..at + 14].try_into().unwrap()),
-                    u32_at(at + 8),
-                    u16::from_le_bytes(image[at + 14..at + 16].try_into().unwrap()),
-                ),
+                (Le::get_at::<i16>(image, at + 12), u32_at(at + 8), Le::get_at::<u16>(image, at + 14)),
             );
         }
         index += 1 + usize::from(image[at + 17]);

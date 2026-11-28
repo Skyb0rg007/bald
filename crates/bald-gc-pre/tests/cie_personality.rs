@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_gc_pre::precompute;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;
@@ -7,17 +8,17 @@ use bald_input_storage::LinkStorage;
 fn object() -> Vec<u8> {
     let mut bytes = vec![0; 64];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&7u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&6u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at(&mut bytes, 18, 62u16);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 52, 64u16);
+    Le::put_at(&mut bytes, 58, 64u16);
+    Le::put_at(&mut bytes, 60, 7u16);
+    Le::put_at(&mut bytes, 62, 6u16);
     let mut frame = vec![0; 80];
     for (offset, length, cie) in [(0, 8u32, 0u32), (12, 16, 16), (32, 8, 0), (44, 12, 16), (60, 12, 64)] {
-        frame[offset..offset + 4].copy_from_slice(&length.to_le_bytes());
-        frame[offset + 4..offset + 8].copy_from_slice(&cie.to_le_bytes());
+        Le::put_at::<u32>(&mut frame, offset, length);
+        Le::put_at::<u32>(&mut frame, offset + 4, cie);
     }
     let mut relocs = Vec::new();
     for (offset, symbol, kind) in [(8u64, 5u64, 1u64), (20, 1, 2), (24, 4, 2), (40, 6, 1), (52, 2, 2), (68, 3, 2)] {
@@ -46,21 +47,21 @@ fn object() -> Vec<u8> {
     ] {
         bytes.resize(bytes.len().next_multiple_of(8), 0);
         let mut h = [0u8; 64];
-        h[..4].copy_from_slice(&name.to_le_bytes());
-        h[4..8].copy_from_slice(&kind.to_le_bytes());
-        h[8..16].copy_from_slice(&flags.to_le_bytes());
-        h[24..32].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
-        h[32..40].copy_from_slice(&(data.len() as u64).to_le_bytes());
-        h[40..44].copy_from_slice(&link.to_le_bytes());
-        h[44..48].copy_from_slice(&info.to_le_bytes());
-        h[48..56].copy_from_slice(&8u64.to_le_bytes());
-        h[56..64].copy_from_slice(&entsize.to_le_bytes());
+        Le::put_at::<u32>(&mut h, 0, name);
+        Le::put_at::<u32>(&mut h, 4, kind);
+        Le::put_at::<u64>(&mut h, 8, flags);
+        Le::put_at(&mut h, 24, bytes.len() as u64);
+        Le::put_at(&mut h, 32, data.len() as u64);
+        Le::put_at::<u32>(&mut h, 40, link);
+        Le::put_at::<u32>(&mut h, 44, info);
+        Le::put_at(&mut h, 48, 8u64);
+        Le::put_at::<u64>(&mut h, 56, entsize);
         headers.push(h);
         bytes.extend(data);
     }
     bytes.resize(bytes.len().next_multiple_of(8), 0);
     let shoff = bytes.len() as u64;
-    bytes[40..48].copy_from_slice(&shoff.to_le_bytes());
+    Le::put_at::<u64>(&mut bytes, 40, shoff);
     for h in headers {
         bytes.extend(h);
     }
@@ -87,15 +88,15 @@ fn each_fde_reaches_only_its_cie_personality_after_its_lsda() {
 #[test]
 fn local_cie_personalities_are_conditional_dependencies_not_pinned_roots() {
     let mut bytes = object();
-    let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+    let shoff = Le::get_at::<u64>(&bytes, 40) as usize;
     let symtab = shoff + 4 * 64;
-    let symbols = u64::from_le_bytes(bytes[symtab + 24..symtab + 32].try_into().unwrap()) as usize;
-    bytes[symtab + 44..symtab + 48].copy_from_slice(&7u32.to_le_bytes());
+    let symbols = Le::get_at::<u64>(&bytes, symtab + 24) as usize;
+    Le::put_at(&mut bytes, symtab + 44, 7u32);
     for index in 1..7 {
         bytes[symbols + index * 24 + 4] = 0;
     }
     for index in [5, 6] {
-        bytes[symbols + index * 24 + 6..symbols + index * 24 + 8].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut bytes, symbols + index * 24 + 6, 1u16);
     }
     let storage = LinkStorage::new();
     let object = bald_input_parse::parse_object(&storage, "local-personalities.o", &bytes).unwrap();

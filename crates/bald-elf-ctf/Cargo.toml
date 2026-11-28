@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-env.workspace = true
 bald-input-cache-format.workspace = true
 bald-ctf-relabel.workspace = true

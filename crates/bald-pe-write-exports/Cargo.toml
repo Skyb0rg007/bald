@@ -28,3 +28,6 @@ workspace = true
 [[bench]]
 name = "requests"
 harness = false
+
+[dev-dependencies]
+bald-binary-read.workspace = true

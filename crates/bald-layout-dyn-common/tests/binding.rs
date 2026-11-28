@@ -1,4 +1,5 @@
 use bald_args_elf::Bsymbolic;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{
     EM_AARCH64, EM_PPC64, STB_GLOBAL, STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT,
     STT_TLS,
@@ -37,14 +38,14 @@ fn object(machine: u16, binding: u8, kind: u8) -> Vec<u8> {
     let names = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
     let mut bytes = vec![0; 448 + names.len()];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&machine.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&5u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at::<u16>(&mut bytes, 18, machine);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 52, 64u16);
+    Le::put_at(&mut bytes, 58, 64u16);
+    Le::put_at(&mut bytes, 60, 5u16);
+    Le::put_at(&mut bytes, 62, 4u16);
     for (index, name, ty, offset, size, align) in [
         (1, 1u32, 1u32, 384u64, 4u64, 4u64),
         (2, 7, 2, 392, 48, 8),
@@ -52,20 +53,20 @@ fn object(machine: u16, binding: u8, kind: u8) -> Vec<u8> {
         (4, 23, 3, 448, names.len() as u64, 1),
     ] {
         let at = 64 + index * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&ty.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
+        Le::put_at::<u32>(&mut bytes, at + 4, ty);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u64>(&mut bytes, at + 48, align);
     }
-    bytes[136..144].copy_from_slice(&6u64.to_le_bytes());
-    bytes[232..236].copy_from_slice(&3u32.to_le_bytes());
-    bytes[236..240].copy_from_slice(&1u32.to_le_bytes());
-    bytes[248..256].copy_from_slice(&24u64.to_le_bytes());
-    bytes[416..420].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 136, 6u64);
+    Le::put_at(&mut bytes, 232, 3u32);
+    Le::put_at(&mut bytes, 236, 1u32);
+    Le::put_at(&mut bytes, 248, 24u64);
+    Le::put_at(&mut bytes, 416, 1u32);
     bytes[420] = binding << 4 | kind;
-    bytes[422..424].copy_from_slice(&1u16.to_le_bytes());
-    bytes[432..440].copy_from_slice(&4u64.to_le_bytes());
+    Le::put_at(&mut bytes, 422, 1u16);
+    Le::put_at(&mut bytes, 432, 4u64);
     bytes[440..446].copy_from_slice(b"\0kept\0");
     bytes[448..].copy_from_slice(names);
     bytes
@@ -229,15 +230,15 @@ fn arm_object(binding: u8, kind: u8) -> Vec<u8> {
     let names = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
     let mut bytes = vec![0; 294 + names.len()];
     bytes[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&bald_elf_types::EM_ARM.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[32..36].copy_from_slice(&52u32.to_le_bytes());
-    bytes[36..40].copy_from_slice(&0x0500_0000u32.to_le_bytes());
-    bytes[40..42].copy_from_slice(&52u16.to_le_bytes());
-    bytes[46..48].copy_from_slice(&40u16.to_le_bytes());
-    bytes[48..50].copy_from_slice(&5u16.to_le_bytes());
-    bytes[50..52].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at::<u16>(&mut bytes, 18, bald_elf_types::EM_ARM);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 32, 52u32);
+    Le::put_at::<u32>(&mut bytes, 36, 0x0500_0000u32);
+    Le::put_at(&mut bytes, 40, 52u16);
+    Le::put_at(&mut bytes, 46, 40u16);
+    Le::put_at(&mut bytes, 48, 5u16);
+    Le::put_at(&mut bytes, 50, 4u16);
     for (index, name, ty, offset, size, align) in [
         (1, 1u32, 1u32, 252u32, 4u32, 4u32),
         (2, 7, 2, 256, 32, 4),
@@ -245,20 +246,20 @@ fn arm_object(binding: u8, kind: u8) -> Vec<u8> {
         (4, 23, 3, 294, names.len() as u32, 1),
     ] {
         let at = 52 + index * 40;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&ty.to_le_bytes());
-        bytes[at + 16..at + 20].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 20..at + 24].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 32..at + 36].copy_from_slice(&align.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
+        Le::put_at::<u32>(&mut bytes, at + 4, ty);
+        Le::put_at::<u32>(&mut bytes, at + 16, offset);
+        Le::put_at::<u32>(&mut bytes, at + 20, size);
+        Le::put_at::<u32>(&mut bytes, at + 32, align);
     }
-    bytes[100..104].copy_from_slice(&6u32.to_le_bytes());
-    bytes[156..160].copy_from_slice(&3u32.to_le_bytes());
-    bytes[160..164].copy_from_slice(&1u32.to_le_bytes());
-    bytes[168..172].copy_from_slice(&16u32.to_le_bytes());
-    bytes[272..276].copy_from_slice(&1u32.to_le_bytes());
-    bytes[280..284].copy_from_slice(&4u32.to_le_bytes());
+    Le::put_at(&mut bytes, 100, 6u32);
+    Le::put_at(&mut bytes, 156, 3u32);
+    Le::put_at(&mut bytes, 160, 1u32);
+    Le::put_at(&mut bytes, 168, 16u32);
+    Le::put_at(&mut bytes, 272, 1u32);
+    Le::put_at(&mut bytes, 280, 4u32);
     bytes[284] = binding << 4 | kind;
-    bytes[286..288].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 286, 1u16);
     bytes[288..294].copy_from_slice(b"\0kept\0");
     bytes[294..].copy_from_slice(names);
     bytes

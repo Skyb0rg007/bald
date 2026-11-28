@@ -118,7 +118,7 @@ fn read16(b: &[u8], o: usize) -> u32 {
     u16::from_le_bytes([b[o], b[o + 1]]) as u32
 }
 fn write16(b: &mut [u8], o: usize, v: u32) {
-    b[o..o + 2].copy_from_slice(&(v as u16).to_le_bytes());
+    Le::put_at(b, o, v as u16);
 }
 #[cold]
 fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_pe_guid::{GuidHash, GuidImports};
 use bstr::BString;
@@ -538,7 +539,7 @@ pub fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
 /// if they are too short to hold a file header.
 pub fn coff_bytes_digest(data: &[u8]) -> Option<[u8; 16]> {
     if bald_coff_archive::is_bigobj(data) {
-        let header_identity = u64::from_le_bytes(data.get(..8)?.try_into().ok()?);
+        let header_identity = Le::read::<u64>(data, 0)?;
         return Some(twox_hash::XxHash3_128::oneshot_with_seed(header_identity, data.get(12..)?).to_le_bytes());
     }
     // TimeDateStamp (bytes 4..8) is excluded for a reproducible debug ID.
@@ -551,6 +552,7 @@ pub fn coff_bytes_digest(data: &[u8]) -> Option<[u8; 16]> {
 
 #[cfg(test)]
 mod guid_hash_tests {
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_coff::CoffObject;
     use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
 
@@ -579,9 +581,9 @@ mod guid_hash_tests {
             0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
         ]);
         let initial = coff_content_digest(&CoffObject::parse("big", &bytes).unwrap());
-        bytes[8..12].copy_from_slice(&123u32.to_le_bytes());
+        Le::put_at(&mut bytes, 8, 123u32);
         assert_eq!(initial, coff_content_digest(&CoffObject::parse("big", &bytes).unwrap()));
-        bytes[6..8].copy_from_slice(&IMAGE_FILE_MACHINE_ARM64.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 6, IMAGE_FILE_MACHINE_ARM64);
         assert_ne!(initial, coff_content_digest(&CoffObject::parse("big", &bytes).unwrap()));
     }
 
@@ -589,9 +591,9 @@ mod guid_hash_tests {
     fn coff_identity_ignores_only_the_timestamp() {
         fn object(timestamp: u32, characteristics: u16) -> Vec<u8> {
             let mut bytes = vec![0; 20];
-            bytes[..2].copy_from_slice(&IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-            bytes[4..8].copy_from_slice(&timestamp.to_le_bytes());
-            bytes[18..20].copy_from_slice(&characteristics.to_le_bytes());
+            Le::put_at::<u16>(&mut bytes, 0, IMAGE_FILE_MACHINE_AMD64);
+            Le::put_at::<u32>(&mut bytes, 4, timestamp);
+            Le::put_at::<u16>(&mut bytes, 18, characteristics);
             bytes
         }
 

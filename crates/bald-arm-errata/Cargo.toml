@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 bald-arm-a8.workspace = true
+bald-binary-read.workspace = true
 
 [lints]
 workspace = true

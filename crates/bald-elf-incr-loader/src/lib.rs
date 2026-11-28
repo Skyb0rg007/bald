@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_relink_reuse::{Key, Session};
 use std::sync::Arc;
 const MAGIC: &[u8; 8] = b"BCETLDRS";
@@ -80,8 +82,8 @@ impl<'a> View<'a> {
     }
     fn site(row: &[u8; 24]) -> Site {
         Site {
-            section: u32::from_le_bytes(row[..4].try_into().unwrap()),
-            ordinal: u32::from_le_bytes(row[4..8].try_into().unwrap()),
+            section: Le::get_at::<u32>(row, 0),
+            ordinal: Le::get_at::<u32>(row, 4),
             address: number(&row[8..16]),
             row: (number(&row[16..]) != u64::MAX).then(|| number(&row[16..])),
         }

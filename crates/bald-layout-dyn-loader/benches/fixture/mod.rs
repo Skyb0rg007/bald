@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_input_storage::LinkStorage;
 use bald_input_types::DsoId;
@@ -159,10 +160,10 @@ impl Header {
     pub fn new() -> Self {
         let mut bytes = [0; 64];
         bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        bytes[16..18].copy_from_slice(&3u16.to_le_bytes());
-        bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-        bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-        bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
+        Le::put_at(&mut bytes, 16, 3u16);
+        Le::put_at(&mut bytes, 18, 62u16);
+        Le::put_at(&mut bytes, 20, 1u32);
+        Le::put_at(&mut bytes, 52, 64u16);
         Self(bytes)
     }
 }

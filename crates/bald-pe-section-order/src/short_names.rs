@@ -89,14 +89,15 @@ fn sort_names(values: &mut [Contribution], scratch: &mut [Contribution], order: 
 #[cfg(test)]
 mod tests {
     use super::sort;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_coff::CoffObject;
     use bald_pe_write_types::{InputSectionRef, OutputSectionId};
     fn object_bytes(names: &[&[u8]]) -> Vec<u8> {
         let table = 20 + 40 * names.len();
         let mut data = vec![0; table];
-        data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-        data[2..4].copy_from_slice(&(names.len() as u16).to_le_bytes());
-        data[8..12].copy_from_slice(&(table as u32).to_le_bytes());
+        Le::put_at::<u16>(&mut data, 0, 0x8664u16);
+        Le::put_at(&mut data, 2, names.len() as u16);
+        Le::put_at(&mut data, 8, table as u32);
         let mut strings = vec![0; 4];
         for (index, name) in names.iter().enumerate() {
             let at = 20 + index * 40;
@@ -110,7 +111,7 @@ mod tests {
             }
         }
         let size = strings.len() as u32;
-        strings[..4].copy_from_slice(&size.to_le_bytes());
+        Le::put_at::<u32>(&mut strings, 0, size);
         data.extend_from_slice(&strings);
         data
     }

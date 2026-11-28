@@ -1,4 +1,6 @@
 //! Fixed-width source coordinates. Public lookup strength remains independent.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Absolute(u32),
@@ -41,7 +43,7 @@ impl Candidate {
         if bytes.len() != 58 || bytes.get(..8)? != b"PWEAKFRN" {
             return None;
         }
-        let word = |at| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        let word = |at| Le::read::<u32>(bytes, at);
         let public = match bytes[36] {
             0 => false,
             1 => true,

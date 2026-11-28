@@ -1,6 +1,8 @@
 //! GNU hash emission: fixture construction and independent byte checks are untimed.
+
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Sym;
 use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape};
 use bald_elf_types::Arch;
@@ -24,7 +26,7 @@ fn main() {
         let mut rest = bytes.as_slice();
         let mut names = Vec::new();
         while !rest.is_empty() {
-            let len = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+            let len = Le::get_at::<u32>(rest, 0) as usize;
             names.push(rest[4..4 + len].to_vec());
             rest = &rest[4 + len..];
         }
@@ -74,7 +76,7 @@ fn main() {
     };
     // Independently assemble the loader-visible header, bloom, buckets and chains.
     let mut expected = vec![0u8; size];
-    let store = |out: &mut [u8], at: usize, value: u32| out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    let store = |out: &mut [u8], at: usize, value: u32| Le::put_at::<u32>(out, at, value);
     for (i, value) in [shape.nbucket, 1, shape.mask_words, GNU_HASH_SHIFT2].into_iter().enumerate() {
         store(&mut expected, i * 4, value);
     }

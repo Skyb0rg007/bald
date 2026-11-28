@@ -1,4 +1,5 @@
 use bald_address_domains::FileOffset;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Sym;
 use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape};
 use bald_elf_types::Arch;
@@ -48,7 +49,7 @@ fn gnu_tables_match_independent_bucket_groups_with_reused_output() {
             let mut expected = vec![0xa5; 13 + size + 11];
             let table = &mut expected[13..13 + size];
             table.fill(0);
-            let store = |out: &mut [u8], at: usize, value: u32| out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            let store = |out: &mut [u8], at: usize, value: u32| Le::put_at::<u32>(out, at, value);
             for (i, value) in [shape.nbucket, 4, shape.mask_words, GNU_HASH_SHIFT2].into_iter().enumerate() {
                 store(table, i * 4, value);
             }

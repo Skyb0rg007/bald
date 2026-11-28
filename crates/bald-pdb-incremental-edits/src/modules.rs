@@ -1,6 +1,8 @@
 //! Edits that add modules to a PDB: their DBI module records, their source
 //! files in the DBI file-info substream, and new strings in `/names`.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{u16_at, u32_at};
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{hash_string_v1, push16, push32};
@@ -78,10 +80,10 @@ pub fn add_modules(dbi: &mut Vec<u8>, new: &[((&str, &str), u16, u16)]) -> Resul
     for &((module, object), stream, sources) in new {
         let at = records.len();
         records.resize(at + 64, 0);
-        records[at + 34..at + 36].copy_from_slice(&stream.to_le_bytes());
+        Le::put_at::<u16>(&mut records, at + 34, stream);
         // A module stream of just its CodeView signature.
-        records[at + 36..at + 40].copy_from_slice(&4u32.to_le_bytes());
-        records[at + 48..at + 50].copy_from_slice(&sources.to_le_bytes());
+        Le::put_at(&mut records, at + 36, 4u32);
+        Le::put_at::<u16>(&mut records, at + 48, sources);
         for name in [module, object] {
             records.extend_from_slice(name.as_bytes());
             records.push(0);
@@ -90,7 +92,7 @@ pub fn add_modules(dbi: &mut Vec<u8>, new: &[((&str, &str), u16, u16)]) -> Resul
     }
     dbi.splice(module_end..module_end, records.iter().copied());
     let size = u32_at(dbi, 24)? + u32::try_from(records.len())?;
-    dbi[24..28].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(dbi, 24, size);
     Ok(())
 }
 
@@ -161,7 +163,7 @@ impl FileInfo {
         out.resize(out.len().next_multiple_of(4), 0);
         let new_len = u32::try_from(out.len())?;
         dbi.splice(self.start..self.start + self.len, out);
-        dbi[36..40].copy_from_slice(&new_len.to_le_bytes());
+        Le::put_at::<u32>(dbi, 36, new_len);
         Ok(())
     }
 }
@@ -265,9 +267,9 @@ mod tests {
             dbi.extend_from_slice(&record);
         }
         let modules = (dbi.len() - 64) as u32;
-        dbi[24..28].copy_from_slice(&modules.to_le_bytes());
+        Le::put_at::<u32>(&mut dbi, 24, modules);
         dbi.extend_from_slice(&[0; 4]);
-        dbi[36..40].copy_from_slice(&4u32.to_le_bytes());
+        Le::put_at(&mut dbi, 36, 4u32);
         dbi
     }
 

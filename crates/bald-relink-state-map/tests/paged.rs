@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_relink_reuse::Session;
@@ -230,7 +231,7 @@ fn overlapping_values_keep_independent_sparse_edits() {
     let s = session(dir.path());
     let mut wire = s.retained(root).unwrap().to_vec();
     // The second row aliases the first row's eight-byte value.
-    wire[57..65].copy_from_slice(&0u64.to_le_bytes());
+    Le::put_at(&mut wire, 57, 0u64);
     let aliased = id(&wire);
     s.record_owned(aliased, wire);
     s.save();

@@ -359,9 +359,10 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{Be, ByteOrder};
 
     fn word(bytes: &[u8], index: usize) -> u32 {
-        u32::from_be_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap())
+        Be::get_at::<u32>(bytes, index * 4)
     }
 
     #[test]

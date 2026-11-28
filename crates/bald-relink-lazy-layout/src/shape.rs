@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_elf64_view::Elf64View;
@@ -116,7 +117,7 @@ pub fn static_image(data: &[u8]) -> bool {
             return None;
         }
         let at = usize::try_from(read_u64_le(data, 32)?).ok()?;
-        let count = usize::from(u16::from_le_bytes(data.get(56..58)?.try_into().ok()?));
+        let count = usize::from(Le::read::<u16>(data, 56)?);
         if !(1..=4096).contains(&count) || data.get(54..56)? != [56, 0] {
             return None;
         }
@@ -157,8 +158,8 @@ pub fn isolated_data(view: Elf64View<'_>, data: &[u8], index: usize) -> Option<R
         return None;
     }
     let phoff = usize::try_from(read_u64_le(data, 32)?).ok()?;
-    let phnum = usize::from(u16::from_le_bytes(data.get(56..58)?.try_into().ok()?));
-    let phsize = usize::from(u16::from_le_bytes(data.get(54..56)?.try_into().ok()?));
+    let phnum = usize::from(Le::read::<u16>(data, 56)?);
+    let phsize = usize::from(Le::read::<u16>(data, 54)?);
     if overlaps(&(phoff..phoff.checked_add(phnum.checked_mul(phsize)?)?)) {
         return None;
     }

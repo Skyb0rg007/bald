@@ -25,7 +25,7 @@
 //! own byte order; see `bald-elf-byteorder` for why.
 
 use anyhow::{Context, Result, anyhow, bail};
-use bald_binary_read::endian::{ByteOrder, Order};
+use bald_binary_read::endian::{ByteOrder, Le, Order};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
@@ -522,8 +522,8 @@ fn widen_in<'link, const BE: bool, const DEDUP: bool>(
     // Section 0 carries the overflow counts when the 16-bit fields cannot.
     if shnum >= SHN_LORESERVE as usize {
         let zero = shoff as usize;
-        out[zero + 32..zero + 40].copy_from_slice(&(shnum as u64).to_le_bytes());
-        out[zero + 40..zero + 44].copy_from_slice(&(shstrndx as u32).to_le_bytes());
+        Le::put_at(out, zero + 32, shnum as u64);
+        Le::put_at(out, zero + 40, shstrndx as u32);
     }
 
     if e_machine == EM_LOONGARCH && e_type == ET_REL && !summary {
@@ -589,12 +589,12 @@ mod tests {
     fn header_with_section_zero() -> Vec<u8> {
         let mut data = vec![0u8; 52 + 40];
         data[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[40..42].copy_from_slice(&52u16.to_le_bytes());
-        data[16..18].copy_from_slice(&ET_REL.to_le_bytes());
-        data[18..20].copy_from_slice(&EM_386.to_le_bytes());
-        data[32..36].copy_from_slice(&(52u32).to_le_bytes());
-        data[46..48].copy_from_slice(&(40u16).to_le_bytes());
+        Le::put_at(&mut data, 20, 1u32);
+        Le::put_at(&mut data, 40, 52u16);
+        Le::put_at::<u16>(&mut data, 16, ET_REL);
+        Le::put_at::<u16>(&mut data, 18, EM_386);
+        Le::put_at(&mut data, 32, 52u32);
+        Le::put_at(&mut data, 46, 40u16);
         data
     }
 
@@ -602,7 +602,7 @@ mod tests {
     fn rejects_huge_extended_section_count_before_allocating() {
         let mut data = header_with_section_zero();
         // e_shnum == 0 selects section zero's sh_size as the real count.
-        data[52 + 20..52 + 24].copy_from_slice(&u32::MAX.to_le_bytes());
+        Le::put_at::<u32>(&mut data, 52 + 20, u32::MAX);
         let storage = LinkStorage::new();
         let error = widen(&storage, "huge.o", &data, false).unwrap_err().to_string();
         assert!(error.contains("section header table"), "{error}");
@@ -698,15 +698,15 @@ mod tests {
     #[test]
     fn large_section_alignment_does_not_expand_transcoded_storage() {
         let mut data = header_with_section_zero();
-        data[48..50].copy_from_slice(&(1u16).to_le_bytes());
+        Le::put_at(&mut data, 48, 1u16);
         // An attacker-controlled alignment must not pad the internal image.
-        data[52 + 32..52 + 36].copy_from_slice(&(1u32 << 20).to_le_bytes());
+        Le::put_at::<u32>(&mut data, 52 + 32, 1u32 << 20);
 
         let storage = LinkStorage::new();
         let widened = widen(&storage, "aligned.o", &data, false).unwrap();
         assert!(widened.len() < 1024, "widened to {} bytes", widened.len());
-        let shoff = u64::from_le_bytes(widened[40..48].try_into().unwrap()) as usize;
-        let align = u64::from_le_bytes(widened[shoff + 48..shoff + 56].try_into().unwrap());
+        let shoff = Le::get_at::<u64>(widened, 40) as usize;
+        let align = Le::get_at::<u64>(widened, shoff + 48);
         assert_eq!(align, 1 << 20, "semantic section alignment was lost");
     }
 }

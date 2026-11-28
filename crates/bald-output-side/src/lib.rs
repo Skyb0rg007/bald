@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_io::stat_path;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -45,7 +46,7 @@ impl SideOutputs {
             let mut bytes = old.strip_prefix(b"BPEOUTSD")?;
             for (path, current) in self.paths.iter().zip(&self.records) {
                 let before = bytes;
-                let len = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+                let len = Le::read::<u32>(bytes, 0)? as usize;
                 let name = bytes.get(4..4usize.checked_add(len)?)?;
                 if name != path.to_str()?.as_bytes() {
                     return None;

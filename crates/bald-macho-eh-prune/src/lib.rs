@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_eh_frame_read::Endian;
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
@@ -140,7 +141,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             if is_cie || !keep[k] {
                 continue;
             }
-            let pointer = u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap());
+            let pointer = Le::get_at::<u32>(&bytes, start + 4);
             let Some(cie_start) = (start + 4).checked_sub(pointer as usize) else {
                 obj.sections[si].relocs = relocs;
                 return;
@@ -182,9 +183,9 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             && let Some(last) = keep.iter().rposition(|&kept| kept)
         {
             let new_start = moved[last];
-            let len = u32::from_le_bytes(out[new_start..new_start + 4].try_into().unwrap());
+            let len = Le::get_at::<u32>(&out, new_start);
             let grown = len + pad as u32;
-            out[new_start..new_start + 4].copy_from_slice(&grown.to_le_bytes());
+            Le::put_at::<u32>(&mut out, new_start, grown);
             out.resize(out.len() + pad, 0);
         }
         out.extend_from_slice(&bytes[tail..]);
@@ -211,12 +212,12 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             let at = new_start + (a - start);
             match r.field_width() {
                 8 => {
-                    let v = i64::from_le_bytes(out[at..at + 8].try_into().unwrap());
-                    out[at..at + 8].copy_from_slice(&(v - delta).to_le_bytes());
+                    let v = Le::get_at::<i64>(&out, at);
+                    Le::put_at(&mut out, at, v - delta);
                 }
                 4 => {
-                    let v = i32::from_le_bytes(out[at..at + 4].try_into().unwrap());
-                    out[at..at + 4].copy_from_slice(&((v as i64 - delta) as i32).to_le_bytes());
+                    let v = Le::get_at::<i32>(&out, at);
+                    Le::put_at(&mut out, at, (v as i64 - delta) as i32);
                 }
                 _ => {}
             }
@@ -229,7 +230,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 continue;
             }
             let new_start = moved[k];
-            let old_ptr = u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap());
+            let old_ptr = Le::get_at::<u32>(&bytes, start + 4);
             let Some(old_cie) = (start + 4).checked_sub(old_ptr as usize) else {
                 continue;
             };
@@ -241,7 +242,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             }
             let new_cie = moved[cie];
             let new_ptr = ((new_start + 4) - new_cie) as u32;
-            out[new_start + 4..new_start + 8].copy_from_slice(&new_ptr.to_le_bytes());
+            Le::put_at::<u32>(&mut out, new_start + 4, new_ptr);
         }
 
         // Relocations follow their entry to its new place.

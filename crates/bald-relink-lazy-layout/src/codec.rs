@@ -1,4 +1,5 @@
 use crate::Captured;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_fingerprint::probe_hash;
@@ -67,7 +68,7 @@ pub fn prepare(
         }
     }
     let digest = probe_hash(&bytes[40..]);
-    bytes[32..40].copy_from_slice(&digest.to_le_bytes());
+    Le::put_at::<u64>(&mut bytes, 32, digest);
     Some(bytes)
 }
 pub fn publish(compact: &Path, bytes: &[u8]) -> Option<()> {

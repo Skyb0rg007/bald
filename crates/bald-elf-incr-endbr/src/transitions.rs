@@ -1,4 +1,5 @@
 use crate::key;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_incr_cet_state::{Overrides, Record, Target};
 use bald_elf_incr_endbr_codec::{Member, decode};
 use bald_fast_relink_plan::FastPatchPlan;
@@ -300,8 +301,8 @@ pub fn prepare(
 }
 
 fn hidden_call_changed(member: &Member, old: &[u8], new: &[u8]) -> Option<bool> {
-    let kind = |row: &[u8]| Some(u32::from_le_bytes(row.get(8..12)?.try_into().ok()?));
-    let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
+    let kind = |row: &[u8]| Le::read::<u32>(row, 8);
+    let index = |row: &[u8]| Le::read::<u32>(row, 12);
     let (old_index, new_index) = (index(old)?, index(new)?);
     let (old_call, new_call) =
         (kind(old)? == bald_elf_types::R_X86_64_PLT32, kind(new)? == bald_elf_types::R_X86_64_PLT32);
@@ -316,7 +317,7 @@ fn hidden_call_changed(member: &Member, old: &[u8], new: &[u8]) -> Option<bool> 
 }
 
 fn pie_image(image: &[u8]) -> Option<bool> {
-    if u16::from_le_bytes(image.get(16..18)?.try_into().ok()?) != bald_elf_types::ET_DYN {
+    if Le::read::<u16>(image, 16)? != bald_elf_types::ET_DYN {
         return Some(false);
     }
     let view = bald_elf64_view::Elf64View::parse(image).ok()?;
@@ -351,6 +352,7 @@ pub(crate) fn stale(image: &[u8], at: usize, old: Target, pad: [u8; 4], nop: [u8
 #[cfg(test)]
 mod tests {
     use super::hidden_call_changed;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_incr_endbr_codec::{Binding, Member};
     use bald_elf_types::{R_X86_64_PC32, R_X86_64_PLT32};
     #[test]
@@ -367,8 +369,8 @@ mod tests {
         };
         let row = |kind: u32, index: u32, addend: i64| {
             let mut bytes = [0; 24];
-            bytes[8..12].copy_from_slice(&kind.to_le_bytes());
-            bytes[12..16].copy_from_slice(&index.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, 8, kind);
+            Le::put_at::<u32>(&mut bytes, 12, index);
             bytes[16..].copy_from_slice(&addend.to_le_bytes());
             bytes
         };

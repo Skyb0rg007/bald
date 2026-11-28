@@ -1,4 +1,6 @@
 //! Incremental public-record construction, including GSI and address-map updates.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_globals::globals::replace_publics;
 use bald_pdb_index::index::hash_stream;
 use bald_pdb_model::PublicSymbol;
@@ -30,7 +32,7 @@ fn main() {
         .collect();
     let hash = hash_stream(&[]).unwrap();
     let mut psi = vec![0; 28];
-    psi[..4].copy_from_slice(&(hash.len() as u32).to_le_bytes());
+    Le::put_at(&mut psi, 0, hash.len() as u32);
     psi.extend(hash);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     pool.install(|| {

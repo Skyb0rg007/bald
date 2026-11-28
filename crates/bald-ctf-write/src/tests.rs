@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::process::Command;
 
 use bald_ctf_types::{
@@ -100,9 +101,9 @@ fn archive_has_le_header_and_preserves_be_child() {
     assert_eq!(&bytes[..8], &0x8b47_f2a4_d762_3eebu64.to_le_bytes());
     assert_eq!(&bytes[8..16], &2u64.to_le_bytes());
     assert_eq!(&bytes[16..24], &2u64.to_le_bytes());
-    let ctfs = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+    let ctfs = Le::get_at::<u64>(&bytes, 32) as usize;
     assert_eq!(ctfs, 72);
-    let size = u64::from_le_bytes(bytes[ctfs..ctfs + 8].try_into().unwrap()) as usize;
+    let size = Le::get_at::<u64>(&bytes, ctfs) as usize;
     assert_eq!(&bytes[ctfs + 8..ctfs + 12], &[0xf2, 0xdf, 4, 6]);
     assert!(size > 52 + 8);
     assert_eq!(decode(&bytes), container);
@@ -114,7 +115,7 @@ fn symbol_indexes_are_sorted_and_internal() {
     container.entries[0].dictionary.objects.reverse();
     let bytes = write(&container, Limits::default()).unwrap();
     assert_eq!(decode(&bytes).entries[0].dictionary.objects[0].name, b"a");
-    let offset = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize + 52;
+    let offset = Le::get_at::<u32>(&bytes, 28) as usize + 52;
     for word in bytes[offset..offset + 8].as_chunks::<4>().0 {
         assert_eq!(u32::from_le_bytes(*word) & CHILD_BIT, 0);
     }
@@ -322,19 +323,19 @@ fn zero_local_types_and_identity_only_archive_members_survive() {
     };
     let bytes = write(&container, Limits::default()).unwrap();
     assert_eq!(decode(&bytes), container);
-    let names = u64::from_le_bytes(bytes[24..32].try_into().unwrap()) as usize;
-    let ctfs = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+    let names = Le::get_at::<u64>(&bytes, 24) as usize;
+    let ctfs = Le::get_at::<u64>(&bytes, 32) as usize;
     let mut previous_end = ctfs;
     for (entry, row) in container.entries.iter().zip(bytes[40..ctfs].as_chunks::<16>().0) {
-        let name = names + u64::from_le_bytes(row[..8].try_into().unwrap()) as usize;
+        let name = names + Le::get_at::<u64>(row, 0) as usize;
         assert_eq!(&bytes[name..name + entry.name.len() + 1], [&entry.name[..], &[0]].concat());
         let start = ctfs + u64::from_le_bytes(row[8..].try_into().unwrap()) as usize;
         assert_eq!(start % 8, 0);
         assert!(start >= previous_end && start - previous_end <= 7);
-        let size = u64::from_le_bytes(bytes[start..start + 8].try_into().unwrap()) as usize;
+        let size = Le::get_at::<u64>(&bytes, start) as usize;
         let dict = &bytes[start + 8..start + size];
-        let strings = u32::from_le_bytes(dict[44..48].try_into().unwrap()) as usize;
-        let string_size = u32::from_le_bytes(dict[48..52].try_into().unwrap()) as usize;
+        let strings = Le::get_at::<u32>(dict, 44) as usize;
+        let string_size = Le::get_at::<u32>(dict, 48) as usize;
         assert_eq!(size, 8 + 52 + strings + string_size);
         previous_end = start + size;
     }
@@ -382,9 +383,9 @@ fn duplicate_archive_member_names_share_string_storage() {
     }
     let bytes = write(&container, Limits::default()).unwrap();
     assert_eq!(decode(&bytes), container);
-    let first = u64::from_le_bytes(bytes[56..64].try_into().unwrap());
-    let second = u64::from_le_bytes(bytes[72..80].try_into().unwrap());
+    let first = Le::get_at::<u64>(&bytes, 56);
+    let second = Le::get_at::<u64>(&bytes, 72);
     assert_eq!(first, second);
-    let names = u64::from_le_bytes(bytes[24..32].try_into().unwrap()) as usize;
+    let names = Le::get_at::<u64>(&bytes, 24) as usize;
     assert_eq!(&bytes[names..], b".ctf\0duplicate.c\0");
 }

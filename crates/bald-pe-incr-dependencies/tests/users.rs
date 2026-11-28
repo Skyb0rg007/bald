@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_dependencies::{encode, users};
 
 #[test]
@@ -36,7 +37,7 @@ fn invalid_directories_payloads_and_owner_ranges_decline() {
     }
     assert!(users(&bytes, 7, 999).is_none());
     let mut inside_directory = bytes.clone();
-    inside_directory[16..24].copy_from_slice(&12u64.to_le_bytes());
+    Le::put_at(&mut inside_directory, 16, 12u64);
     assert!(users(&inside_directory, 7, 1000).is_none());
     let mut bad_root = bytes;
     bad_root[32] = 2;

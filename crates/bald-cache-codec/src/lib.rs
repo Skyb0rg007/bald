@@ -5,6 +5,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use bald_binary_read::endian::{ByteOrder, Le};
 extern crate alloc;
 pub mod indices;
 use alloc::string::String;
@@ -95,7 +96,7 @@ impl<'a> Cursor<'a> {
         let bytes = &self.remaining()[..count * 16];
         let mut records = Vec::with_capacity(count);
         for (index, pair) in bytes.as_chunks::<16>().0.iter().enumerate() {
-            let Ok(start) = usize::try_from(u64::from_le_bytes(pair[..8].try_into().unwrap())) else {
+            let Ok(start) = usize::try_from(Le::get_at::<u64>(pair, 0)) else {
                 self.take(index * 16 + 8)?;
                 return None;
             };
@@ -161,7 +162,7 @@ mod tests {
         assert_eq!(cursor.list(8, Cursor::word), Some(Vec::from([0, u64::MAX])));
         assert!(cursor.is_done());
         for count in [3, u64::MAX] {
-            bytes[..8].copy_from_slice(&count.to_le_bytes());
+            Le::put_at::<u64>(&mut bytes, 0, count);
             let mut called = false;
             assert_eq!(
                 Cursor::new(&bytes).list(8, |_| {
@@ -172,7 +173,7 @@ mod tests {
             );
             assert!(!called);
         }
-        bytes[..8].copy_from_slice(&2u64.to_le_bytes());
+        Le::put_at(&mut bytes, 0, 2u64);
         assert_eq!(Cursor::new(&bytes).list(8, |c| u32::try_from(c.word()?).ok()), None);
     }
 

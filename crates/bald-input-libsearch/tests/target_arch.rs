@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::Arch;
 use bald_input_libsearch::Target;
 
@@ -38,8 +39,8 @@ fn lld_selects_first_library_without_gnu_architecture_skipping() {
         header[..4].copy_from_slice(b"\x7fELF");
         header[4] = class;
         header[5] = 1;
-        header[16..18].copy_from_slice(&1u16.to_le_bytes());
-        header[18..20].copy_from_slice(&machine.to_le_bytes());
+        Le::put_at(&mut header, 16, 1u16);
+        Le::put_at::<u16>(&mut header, 18, machine);
         std::fs::write(directory.join("libfoo.so"), header).unwrap();
     }
     let target = Target::of(&std::fs::read(dirs[1].join("libfoo.so")).unwrap()).unwrap();

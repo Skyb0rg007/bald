@@ -1,5 +1,7 @@
 //! Type-stream records indexed in parallel from the hash stream's block offsets (one per 8 KiB).
+
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{FIRST, Records, record_iter, u32_at};
 use rayon::prelude::*;
 
@@ -39,7 +41,7 @@ fn offsets(bytes: &[u8], hashes: &[u8]) -> Option<Vec<u32>> {
         .0
         .iter()
         .map(|pair| {
-            let index = u32::from_le_bytes(pair[..4].try_into().unwrap());
+            let index = Le::get_at::<u32>(pair, 0);
             let offset = u32::from_le_bytes(pair[4..].try_into().unwrap());
             (index.wrapping_sub(FIRST) as usize, offset as usize)
         })
@@ -92,9 +94,9 @@ mod tests {
         // LF_POINTER records of varied length, crossing many 8 KiB blocks.
         let len = 12 + 4 * (i % 9) as usize;
         let mut record = vec![0; len];
-        record[..2].copy_from_slice(&((len - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&0x1002u16.to_le_bytes());
-        record[4..8].copy_from_slice(&(0x74 + i % 7).to_le_bytes());
+        Le::put_at(&mut record, 0, (len - 2) as u16);
+        Le::put_at::<u16>(&mut record, 2, 0x1002u16);
+        Le::put_at::<u32>(&mut record, 4, 0x74 + i % 7);
         record
     }
 

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
@@ -52,11 +53,11 @@ fn image(extra: Option<(u32, u64, &[u8])>, visibility: u8) -> Vec<u8> {
 }
 fn valid_definition() -> Vec<u8> {
     let mut data = vec![0; 28];
-    data[0..2].copy_from_slice(&1u16.to_le_bytes());
-    data[4..6].copy_from_slice(&2u16.to_le_bytes());
-    data[6..8].copy_from_slice(&1u16.to_le_bytes());
-    data[12..16].copy_from_slice(&20u32.to_le_bytes());
-    data[20..24].copy_from_slice(&5u32.to_le_bytes());
+    Le::put_at(&mut data, 0, 1u16);
+    Le::put_at(&mut data, 4, 2u16);
+    Le::put_at(&mut data, 6, 1u16);
+    Le::put_at(&mut data, 12, 20u32);
+    Le::put_at(&mut data, 20, 5u32);
     data
 }
 fn rejected(bytes: &[u8]) {
@@ -67,7 +68,7 @@ fn rejected(bytes: &[u8]) {
 #[test]
 fn partial_dynamic_symbols_are_rejected() {
     let mut bytes = image(None, 0);
-    bytes[64 + 2 * 64 + 32..64 + 2 * 64 + 40].copy_from_slice(&49u64.to_le_bytes());
+    Le::put_at(&mut bytes, 64 + 2 * 64 + 32, 49u64);
     bytes.push(0);
     rejected(&bytes);
 }
@@ -145,7 +146,7 @@ fn truncated_version_definitions_are_rejected() {
 fn version_definition_links_need_string_tables() {
     let data = valid_definition();
     let mut bytes = image(Some((SHT_GNU_VERDEF, 0, &data)), 0);
-    bytes[64 + 3 * 64 + 40..64 + 3 * 64 + 44].copy_from_slice(&2u32.to_le_bytes());
+    Le::put_at(&mut bytes, 64 + 3 * 64 + 40, 2u32);
     rejected(&bytes);
 }
 
@@ -155,7 +156,7 @@ fn empty_dynamic_string_tables_allow_only_the_null_name() {
         let mut bytes = image(dynamic.then_some((SHT_DYNAMIC, 16, &[0; 16][..])), 0);
         bytes[64 + 64 + 32..64 + 64 + 40].fill(0);
         for offset in [0u32, 1, u32::MAX] {
-            bytes[360..364].copy_from_slice(&offset.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, 360, offset);
             let storage = LinkStorage::new();
             let result = SharedObject::parse(&storage, "empty.so".into(), "empty.so", &bytes, false);
             if offset == 0 {

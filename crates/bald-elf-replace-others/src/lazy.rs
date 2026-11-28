@@ -1,5 +1,7 @@
 //! Query unloaded lazy definitions only when an edit introduces a reference.
+
 use crate::Others;
+use bald_binary_read::endian::{Be, ByteOrder};
 use rustc_hash::FxHashSet;
 use std::io::Read as _;
 
@@ -54,8 +56,8 @@ fn thin_defines(path: &str, names: &FxHashSet<Vec<u8>>) -> Option<bool> {
 
 fn index_defines(data: &[u8], width: usize, names: &FxHashSet<Vec<u8>>) -> Option<bool> {
     let count = match width {
-        4 => u64::from(u32::from_be_bytes(data.get(..4)?.try_into().ok()?)),
-        8 => u64::from_be_bytes(data.get(..8)?.try_into().ok()?),
+        4 => u64::from(Be::read::<u32>(data, 0)?),
+        8 => Be::read::<u64>(data, 0)?,
         _ => return None,
     };
     let count = usize::try_from(count).ok()?;

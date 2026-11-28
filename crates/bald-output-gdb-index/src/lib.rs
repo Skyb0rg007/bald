@@ -16,7 +16,7 @@
 //! lookup, so callers must check coverage before publishing one.
 
 use anyhow::{Context, Result, bail};
-use bald_binary_read::endian::Endian;
+use bald_binary_read::endian::{ByteOrder, Endian, Le};
 use bald_dwarf_read::{Reader, short};
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_output_gdb_inputs::InputPubs;
@@ -119,8 +119,8 @@ impl Index<'_> {
             value.copy_from_slice(&next.to_le_bytes());
         }
         // Header field5 is now the shortcut offset, field6 the constant pool.
-        self.units[20..24].copy_from_slice(&u32::try_from(self.pool_offset - 8)?.to_le_bytes());
-        self.units[24..28].copy_from_slice(&u32::try_from(self.pool_offset)?.to_le_bytes());
+        Le::put_at(&mut self.units, 20, u32::try_from(self.pool_offset - 8)?);
+        Le::put_at(&mut self.units, 24, u32::try_from(self.pool_offset)?);
         self.main = Some((language, name.to_vec()));
         Ok(self)
     }
@@ -135,7 +135,7 @@ impl Index<'_> {
         let (table_out, rest) = rest.split_at_mut(plan.table_size() * 8);
         let pool_out = if let Some((language, name)) = &main {
             let (shortcut, rest) = rest.split_at_mut(8);
-            shortcut[..4].copy_from_slice(&language.to_le_bytes());
+            Le::put_at::<u32>(shortcut, 0, *language);
             shortcut[4..].copy_from_slice(&(plan.pool_size() as u32).to_le_bytes());
             let (pool, tail) = rest.split_at_mut(plan.pool_size());
             tail[..name.len()].copy_from_slice(name);
@@ -156,8 +156,8 @@ impl Index<'_> {
             || {
                 address_parts.into_par_iter().for_each(|(part, batch)| {
                     for (entry, (low, high, cu)) in part.as_chunks_mut::<20>().0.iter_mut().zip(batch) {
-                        entry[..8].copy_from_slice(&low.to_le_bytes());
-                        entry[8..16].copy_from_slice(&high.to_le_bytes());
+                        Le::put_at::<u64>(entry, 0, *low);
+                        Le::put_at::<u64>(entry, 8, *high);
                         entry[16..].copy_from_slice(&cu.to_le_bytes());
                     }
                 })
@@ -351,7 +351,7 @@ mod tests {
         let index = prepare(&sections, None, &|_| {}).unwrap().unwrap().with_main(0x1c, b"app::entry").unwrap();
         let mut encoded = vec![0xff; index.len()];
         index.write(&mut encoded);
-        let word = |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let word = |bytes: &[u8], at| Le::get_at::<u32>(bytes, at) as usize;
         assert_eq!(word(&encoded, 0), 9);
         for at in [4, 8, 12, 16] {
             assert_eq!(word(&encoded, at), word(&base, at) + 4);
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn pubnames_rejects_short_declared_unit() {
         let mut section = vec![0; 18];
-        section[..4].copy_from_slice(&2u32.to_le_bytes());
+        Le::put_at(&mut section, 0, 2u32);
         assert!(decode_pubs(&section).is_err());
     }
 
@@ -434,8 +434,8 @@ mod tests {
             let mut units = Vec::new();
             let mut at = 0;
             while at < section.len() {
-                let len = u32::from_le_bytes(section[at..at + 4].try_into().unwrap()) as usize;
-                let offset = u32::from_le_bytes(section[at + 6..at + 10].try_into().unwrap());
+                let len = Le::get_at::<u32>(section, at) as usize;
+                let offset = Le::get_at::<u32>(section, at + 6);
                 let mut bytes = section[at..at + 4 + len].to_vec();
                 bytes[6..10].fill(0);
                 units.push((bytes, u64::from(offset)));
@@ -455,7 +455,7 @@ mod tests {
         let mut stale = vec![0xff; planned.len()];
         planned.write(&mut stale);
         assert_eq!(stale, index);
-        let word = |at| u32::from_le_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+        let word = |at| Le::get_at::<u32>(&index, at) as usize;
         let pool = word(20);
         let slot = word(16) + (symbol_hash(b"shared") as usize & 1023) * 8;
         let name = pool + word(slot);

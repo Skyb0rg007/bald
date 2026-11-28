@@ -19,6 +19,7 @@ name = "named_members"
 harness = false
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 

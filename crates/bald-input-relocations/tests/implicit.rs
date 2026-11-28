@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Shdr;
 use bald_input_storage::LinkStorage;
 
@@ -5,10 +6,10 @@ fn decode(machine: u16, kind: u32, field: &[u8], big: bool, offset: u64, symbols
     let storage = LinkStorage::new();
     storage.validate_lld_inputs(true);
     let mut data = vec![0; 64];
-    data[18..20].copy_from_slice(&machine.to_le_bytes());
+    Le::put_at::<u16>(&mut data, 18, machine);
     data[14] = if big { 2 } else { 0 };
-    data[32..40].copy_from_slice(&offset.to_le_bytes());
-    data[40..48].copy_from_slice(&((1u64 << 32) | u64::from(kind)).to_le_bytes());
+    Le::put_at::<u64>(&mut data, 32, offset);
+    Le::put_at::<u64>(&mut data, 40, (1u64 << 32) | u64::from(kind));
     data[48..48 + field.len()].copy_from_slice(field);
     let mut headers: [Shdr; 4] = bytemuck::Zeroable::zeroed();
     headers[1].sh_type = bald_elf_types::SHT_SYMTAB;

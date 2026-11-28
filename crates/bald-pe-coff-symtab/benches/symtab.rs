@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_coff_symtab::{Inputs, append};
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec};
@@ -108,7 +109,7 @@ fn main() {
         retain: (shape == "retained" || retained.is_some()).then_some(retain.as_slice()),
     };
     let mut header = vec![0; 0x204];
-    header[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+    Le::put_at::<u32>(&mut header, 60, 0x80u32);
     let run = || {
         let mut file = header.clone();
         let mut warnings = Vec::new();

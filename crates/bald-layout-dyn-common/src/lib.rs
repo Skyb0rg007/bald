@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod export_versions;
 pub mod groups;
 use bald_args_elf::HashStyle;
@@ -14,7 +15,7 @@ pub mod needed;
 fn quick_tag(name: &[u8]) -> u64 {
     let n = name.len();
     let (a, b) = if n >= 8 {
-        (u64::from_le_bytes(name[..8].try_into().unwrap()), u64::from_le_bytes(name[n - 8..].try_into().unwrap()))
+        (Le::get_at::<u64>(name, 0), u64::from_le_bytes(name[n - 8..].try_into().unwrap()))
     } else {
         let mut buf = [0u8; 8];
         buf[..n].copy_from_slice(name);

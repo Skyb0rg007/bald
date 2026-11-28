@@ -1,6 +1,8 @@
 //! Resource merging and manifests against lld-link 23.1.1 and GNU ld 2.44
 //! (`bfd/peXXigen.c` `rsrc_process_section`).
+
 use bald_args_pe::PeArgs;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRecorder;
 use bald_pe_resources::resources::build;
@@ -91,10 +93,10 @@ fn section(object: &[u8]) -> Vec<u8> {
 }
 
 fn u16_at(data: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
+    Le::get_at::<u16>(data, at)
 }
 fn u32_at(data: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(data, at)
 }
 
 /// Every leaf of the tree: (type, name, language, data), names as strings
@@ -297,7 +299,7 @@ fn a34_peres_10_merge_keeps_32_bit_resource_ids() {
     let mut big = resource_object(dir.path(), "r3.res", &[(Key::Id(10), Key::Id(3), 1033, b"r3")]);
     // The name entry of the RCDATA directory: section data at 60, entry at 40.
     assert_eq!(u32_at(&big, 60 + 40), 3);
-    big[60 + 40..60 + 44].copy_from_slice(&0x10003u32.to_le_bytes());
+    Le::put_at::<u32>(&mut big, 60 + 40, 0x10003u32);
     let r4 = resource_object(dir.path(), "r4.res", &[(Key::Id(10), Key::Id(4), 1033, b"r4")]);
     let (merged, _) = link(&[], &[("big.obj", &big), ("r4.obj", &r4)], &lld_mingw()).expect("lld merges it");
     let names: Vec<_> = leaves(&section(&merged)).into_iter().map(|leaf| leaf.1).collect();
@@ -312,7 +314,7 @@ fn a34_peres_11_mingw_merge_writes_zero_code_pages() {
     let mut cp = resource_object(dir.path(), "r3.res", &[(Key::Id(10), Key::Id(3), 1033, b"r3")]);
     // The only data entry follows the three 24-byte directories.
     assert_eq!(u32_at(&cp, 60 + 72 + 4), 2);
-    cp[60 + 72 + 8..60 + 72 + 12].copy_from_slice(&1252u32.to_le_bytes());
+    Le::put_at(&mut cp, 60 + 72 + 8, 1252u32);
     let r4 = resource_object(dir.path(), "r4.res", &[(Key::Id(10), Key::Id(4), 1033, b"r4")]);
     let (merged, _) = link(&[], &[("cp.obj", &cp), ("r4.obj", &r4)], &lld_mingw()).unwrap();
     let tree = section(&merged);

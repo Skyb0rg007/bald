@@ -1,6 +1,7 @@
 use super::*;
+use bald_binary_read::endian::{ByteOrder, Le};
 fn put(data: &mut [u8], at: usize, value: u32) {
-    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(data, at, value);
 }
 fn fixture() -> (Vec<u8>, Vec<u8>) {
     let mut table = vec![0; 76 + 24 + 5 * 24];

@@ -1,4 +1,6 @@
 //! A custom loader table keeps its row metadata when target placement changes.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::Headers;
@@ -52,7 +54,7 @@ pub fn rewrite(state: &State, headers: &Headers, image: &mut Image<'_>) -> Resul
     drop(config);
     for (at, len, stride) in tables {
         let bytes = image.read(at, len).ok_or("a custom guard table is outside the image")?;
-        let rva = |row: &[u8]| u32::from_le_bytes(row[..4].try_into().unwrap());
+        let rva = |row: &[u8]| Le::get_at::<u32>(row, 0);
         if bytes.chunks_exact(stride).zip(bytes[stride..].chunks_exact(stride)).all(|(a, b)| rva(a) < rva(b)) {
             continue;
         }

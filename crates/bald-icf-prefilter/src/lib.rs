@@ -2,6 +2,7 @@
 //! A fingerprint is only a necessary condition for equality: all relocation
 //! fields are ignored, including their surviving instruction bits. Collisions
 //! keep extra candidates; they never decide that two sections may fold.
+
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use bald_reloc_records::Relocations;
@@ -108,6 +109,7 @@ pub fn retain(files: &[FileRef<'_>], per_file: &mut [Vec<SectionId>], arch: Arch
 #[cfg(test)]
 mod tests {
     use super::{fingerprint, repeated};
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_abi::Rela;
     use bald_elf_types::{Arch, R_AARCH64_CALL26};
     use bald_reloc_records::Relocations;
@@ -165,8 +167,8 @@ mod tests {
     fn relocation_fields_targets_and_addends_are_only_coarse_filters() {
         let mut left = [0u8; 64];
         let mut right = left;
-        left[4..8].copy_from_slice(&0x9400_0000u32.to_le_bytes());
-        right[4..8].copy_from_slice(&0x17ff_ffffu32.to_le_bytes());
+        Le::put_at::<u32>(&mut left, 4, 0x9400_0000u32);
+        Le::put_at::<u32>(&mut right, 4, 0x17ff_ffffu32);
         let a = Rela { r_offset: 4, r_info: (17u64 << 32) | u64::from(R_AARCH64_CALL26), r_addend: 0 };
         let b = Rela { r_info: (29u64 << 32) | u64::from(R_AARCH64_CALL26), r_addend: 91, ..a };
         assert_eq!(

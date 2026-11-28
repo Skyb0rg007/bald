@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_replace_elf::{Elf, RELA_SIZE, Rela, SECTION_SIZE, SYMBOL_SIZE, Section, Symbol};
 use bald_elf_replace_image::Image;
 use bald_elf_types::{
@@ -34,11 +35,11 @@ fn fixture() -> Vec<u8> {
     let mut symbols = vec![0; SYMBOL_SIZE];
     symbols.extend(symbol.encode());
     let mut versions = vec![0; 32];
-    versions[..2].copy_from_slice(&1u16.to_le_bytes());
-    versions[2..4].copy_from_slice(&1u16.to_le_bytes());
-    versions[8..12].copy_from_slice(&16u32.to_le_bytes());
-    versions[22..24].copy_from_slice(&2u16.to_le_bytes());
-    versions[24..28].copy_from_slice(&7u32.to_le_bytes());
+    Le::put_at(&mut versions, 0, 1u16);
+    Le::put_at(&mut versions, 2, 1u16);
+    Le::put_at(&mut versions, 8, 16u32);
+    Le::put_at(&mut versions, 22, 2u16);
+    Le::put_at(&mut versions, 24, 7u32);
     let sections = [
         (SHT_STRTAB, strings, 0, 0, 0, 0),
         (SHT_STRTAB, b"\0datum\0V1\0".to_vec(), 0, 0, 0, 0),
@@ -59,10 +60,10 @@ fn fixture() -> Vec<u8> {
     ];
     let mut bytes = vec![0; 64 + names.len() * SECTION_SIZE];
     bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
-    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[60..62].copy_from_slice(&(names.len() as u16).to_le_bytes());
-    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 2u16);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 60, names.len() as u16);
+    Le::put_at(&mut bytes, 62, 1u16);
     for (index, (kind, payload, link, flags, addr, entsize)) in sections.into_iter().enumerate() {
         let section = Section {
             name: offsets[index + 1],
@@ -110,9 +111,9 @@ fn unproved_decorated_symbols_do_not_become_aliases() {
         let elf = Elf::parse(&bytes).unwrap();
         let start = elf.sections[elf.find(section.as_bytes()).unwrap()].offset as usize + offset;
         if section == ".gnu.version_r" {
-            bytes[start..start + 4].copy_from_slice(&(replacement as u32).to_le_bytes());
+            Le::put_at(&mut bytes, start, replacement as u32);
         } else {
-            bytes[start..start + 8].copy_from_slice(&replacement.to_le_bytes());
+            Le::put_at::<u64>(&mut bytes, start, replacement);
         }
         assert!(Image::parse(&bytes).unwrap().globals(&names()).get(b"datum".as_slice()).is_none_or(Option::is_none));
     }
@@ -123,7 +124,7 @@ fn invalid_copy_destination_declines_instead_of_exposing_a_definition() {
     let mut bytes = fixture();
     let elf = Elf::parse(&bytes).unwrap();
     let at = elf.sections[elf.find(b".rela.dyn").unwrap()].offset as usize;
-    bytes[at..at + 8].copy_from_slice(&0x4010u64.to_le_bytes());
+    Le::put_at::<u64>(&mut bytes, at, 0x4010u64);
     let image = Image::parse(&bytes).unwrap();
     assert!(image.copied_imports(&names()).is_err());
     assert!(image.globals(&names()).is_empty());

@@ -88,16 +88,17 @@ pub fn unchanged<'a>(
 mod tests {
     use super::same_targets;
     use crate::facts::Owner;
+    use bald_binary_read::endian::{ByteOrder, Le};
     fn object(targets: [u32; 2], value: u32) -> Vec<u8> {
         let mut bytes = vec![0; 20];
-        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-        bytes[8..12].copy_from_slice(&20u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&6u32.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+        Le::put_at(&mut bytes, 8, 20u32);
+        Le::put_at(&mut bytes, 12, 6u32);
         for _ in 0..2 {
             let mut target = [0; 18];
             target[0] = b't';
-            target[8..12].copy_from_slice(&value.to_le_bytes());
-            target[12..14].copy_from_slice(&(-1i16).to_le_bytes());
+            Le::put_at::<u32>(&mut target, 8, value);
+            Le::put_at(&mut target, 12, -1i16);
             target[16] = 3;
             bytes.extend_from_slice(&target);
         }
@@ -108,8 +109,8 @@ mod tests {
             alias[17] = 1;
             bytes.extend_from_slice(&alias);
             let mut aux = [0; 18];
-            aux[..4].copy_from_slice(&target.to_le_bytes());
-            aux[4..8].copy_from_slice(&3u32.to_le_bytes());
+            Le::put_at::<u32>(&mut aux, 0, target);
+            Le::put_at(&mut aux, 4, 3u32);
             bytes.extend_from_slice(&aux);
         }
         bytes.extend_from_slice(&4u32.to_le_bytes());

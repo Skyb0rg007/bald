@@ -11,6 +11,7 @@ rust-version.workspace = true
 bald-llvm-irsymtab.workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-test-support-bitcode = { path = "../bald-test-support-bitcode" }
 
 [lints]

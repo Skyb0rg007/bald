@@ -15,6 +15,7 @@ bald-relink-reuse.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-env = { path = "../bald-env" }

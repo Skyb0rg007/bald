@@ -8,6 +8,7 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-layout-script-types.workspace = true
 bald-args-diagnostics.workspace = true
 bald-input-parse.workspace = true

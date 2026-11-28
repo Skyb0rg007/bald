@@ -1,4 +1,6 @@
 //! Shared key checksums preserve wire bytes and independent corruption checks.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_check::{fields_check, key_check};
 use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheOutputIdentity, load, seal_notes};
 use bald_input_name::NameHashContext;
@@ -156,11 +158,11 @@ fn old_writer_tables_are_rejected_even_with_valid_checksums_and_old_ir_flags() {
         let current = data.clone();
         // Change only writer identity, then independently reseal the static
         // header so rejection cannot be attributed to a checksum mismatch.
-        let writer = u64::from_le_bytes(data[104..112].try_into().unwrap());
-        data[104..112].copy_from_slice(&(writer ^ 2).to_le_bytes());
+        let writer = Le::get_at::<u64>(&data, 104);
+        Le::put_at::<u64>(&mut data, 104, writer ^ 2);
         let check = fields_check([&data[..32], &data[64..102], &data[103..112]]);
-        data[60..64].copy_from_slice(&check.to_le_bytes());
-        assert_eq!(u32::from_le_bytes(data[60..64].try_into().unwrap()), check);
+        Le::put_at::<u32>(&mut data, 60, check);
+        assert_eq!(Le::get_at::<u32>(&data, 60), check);
         assert!(CacheHeader::decode(&data).is_none(), "another writer cannot serve stale derived flags");
         // Same-writer native records keep their existing admission path.
         assert!(CacheHeader::decode(&current).is_some());

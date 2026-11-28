@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{FIRST, Records, stream, u32_at};
 use bald_pdb_type_index::records;
 use rayon::ThreadPoolBuilder;
@@ -7,9 +8,9 @@ fn fixture(count: u32) -> (Vec<u8>, Vec<u8>) {
     for i in 0..count {
         let len = 12 + 4 * (i % 9) as usize;
         let mut record = vec![0; len];
-        record[..2].copy_from_slice(&((len - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&0x1002u16.to_le_bytes());
-        record[4..8].copy_from_slice(&(0x74 + i % 7).to_le_bytes());
+        Le::put_at(&mut record, 0, (len - 2) as u16);
+        Le::put_at::<u16>(&mut record, 2, 0x1002u16);
+        Le::put_at::<u32>(&mut record, 4, 0x74 + i % 7);
         built.push(&record).unwrap();
     }
     stream(built, 9).unwrap()
@@ -58,7 +59,7 @@ fn damaged_block_metadata_falls_back_to_the_serial_walk() {
         ] {
             for value in values {
                 let mut damaged = bytes.clone();
-                damaged[at..at + 4].copy_from_slice(&value.to_le_bytes());
+                Le::put_at::<u32>(&mut damaged, at, value);
                 compare(&damaged, &hashes);
             }
         }
@@ -66,7 +67,7 @@ fn damaged_block_metadata_falls_back_to_the_serial_walk() {
         for at in (start..hashes.len()).step_by(4) {
             for value in [0, 1, 7, u32::MAX] {
                 let mut damaged = hashes.clone();
-                damaged[at..at + 4].copy_from_slice(&value.to_le_bytes());
+                Le::put_at::<u32>(&mut damaged, at, value);
                 compare(&bytes, &damaged);
             }
         }

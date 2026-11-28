@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::Cursor;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC};
@@ -49,14 +50,14 @@ fn symbol_object(name: &[u8], class: u8, auxiliary: bool) -> Vec<u8> {
     let at = 100;
     let count = 1 + usize::from(auxiliary);
     let mut bytes = vec![0; at + count * 18 + 4];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&(at as u32).to_le_bytes());
-    bytes[12..16].copy_from_slice(&(count as u32).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 2u16);
+    Le::put_at(&mut bytes, 8, at as u32);
+    Le::put_at(&mut bytes, 12, count as u32);
     bytes[20..25].copy_from_slice(b".text");
     bytes[60..65].copy_from_slice(b".data");
     bytes[at..at + name.len()].copy_from_slice(name);
-    bytes[at + 12..at + 14].copy_from_slice(&1i16.to_le_bytes());
+    Le::put_at(&mut bytes, at + 12, 1i16);
     bytes[at + 16] = class;
     bytes[at + 17] = u8::from(auxiliary);
     bytes[at + count * 18..].copy_from_slice(&4u32.to_le_bytes());

@@ -614,6 +614,7 @@ pub fn normalize_native<'link>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_elf_types::{EM_S390, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, STB_LOCAL, STT_FUNC};
 
     fn rela(offset: u64, sym: u64, rtype: u32, addend: i64) -> Rela {
@@ -769,7 +770,7 @@ mod tests {
         // an object whose `R_PPC64_TOC`s need `.TOC.` named in it.
         let mut out = object();
         let at = section(&out, 6) + 40;
-        out[at..at + 4].copy_from_slice(&99u32.to_le_bytes());
+        Le::put_at(&mut out, at, 99u32);
         let len = out.len();
         out.resize(len + 4096, 0);
         assert!(prepare(&mut out, len, "t").is_err());
@@ -783,8 +784,8 @@ mod tests {
             let mut out = object();
             let ehdr: Ehdr = read(&out, 0).unwrap();
             let at = ehdr.e_shoff as usize + index * 64 + field;
-            out[at..at + 8].copy_from_slice(&(u64::MAX - 0x10).to_le_bytes());
-            out[48..52].copy_from_slice(&0u32.to_le_bytes());
+            Le::put_at::<u64>(&mut out, at, u64::MAX - 0x10);
+            Le::put_at(&mut out, 48, 0u32);
             let len = out.len();
             out.resize(len + 4096, 0);
             let _ = prepare(&mut out, len, "t");
@@ -808,7 +809,7 @@ mod tests {
         for (lld, abi, flags, count) in [(false, 0u32, 1, 11), (false, 1, 1, 11), (true, 0, 0, 9), (true, 2, 2, 9)] {
             for code_aliases in [false, true] {
                 let mut out = object();
-                out[48..52].copy_from_slice(&abi.to_le_bytes());
+                Le::put_at::<u32>(&mut out, 48, abi);
                 let ehdr: Ehdr = read(&out, 0).unwrap();
                 let bound = growth_bound(&headers(&out), ehdr.e_shstrndx.into(), &out);
                 let len = out.len();
@@ -842,8 +843,8 @@ mod tests {
     #[test]
     fn other_objects_are_left_alone() {
         let mut out = object();
-        out[18..20].copy_from_slice(&EM_S390.to_le_bytes());
-        out[48..52].copy_from_slice(&2u32.to_le_bytes());
+        Le::put_at::<u16>(&mut out, 18, EM_S390);
+        Le::put_at(&mut out, 48, 2u32);
         let before = out.clone();
         run(&mut out);
         assert_eq!(out, before, "a non-PPC64 object is not rewritten");

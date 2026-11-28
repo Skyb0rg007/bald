@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod dynamic;
 use bald_cache_codec::{Cursor, write_usize};
 use bald_pe_incr_model::Resolved;
@@ -37,7 +38,7 @@ impl Names<'static> {
             {
                 tag |= (u64::from(owner) + 1) << 40;
             }
-            row[16..24].copy_from_slice(&tag.to_le_bytes());
+            Le::put_at::<u64>(&mut row, 16, tag);
             row[24..].copy_from_slice(&value.to_le_bytes());
             rows.push(row);
         }

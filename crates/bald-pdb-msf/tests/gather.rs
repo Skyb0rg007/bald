@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_pdb_msf::msf::Reader;
@@ -50,7 +51,7 @@ fn gathering_preserves_page_order_aliases_and_partial_tails() {
                             _ => {}
                         }
                         for (&at, &page) in fields.iter().zip(&pages) {
-                            file[at..at + 4].copy_from_slice(&(page as u32).to_le_bytes());
+                            Le::put_at(&mut file, at, page as u32);
                         }
                         let reader = Reader::new(&file).unwrap();
                         // Independent scalar gather through the reader's physical ranges.

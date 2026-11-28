@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff_archive::{Archive, Member};
 use bald_pe_implib_archive::write_named;
 use std::{hint::black_box, time::Instant};
@@ -60,7 +61,7 @@ pub fn run() {
     let header = archive.members[1].0 as usize;
     let size: usize = std::str::from_utf8(&output[header + 48..header + 58]).unwrap().trim().parse().unwrap();
     let second = &output[header + 60..header + 60 + size];
-    let word = |at| u32::from_le_bytes(second[at..at + 4].try_into().unwrap());
+    let word = |at| Le::get_at::<u32>(second, at);
     assert_eq!(word(0) as usize, members.len());
     for (i, &(offset, _)) in parsed_members.iter().enumerate() {
         assert_eq!(u64::from(word(4 + i * 4)), offset);
@@ -71,7 +72,7 @@ pub fn run() {
     let mut cursor = numbers + symbols.len() * 2;
     for (i, &(name, offset)) in expected.iter().enumerate() {
         let at = numbers + i * 2;
-        let number = u16::from_le_bytes(second[at..at + 2].try_into().unwrap()) as usize;
+        let number = Le::get_at::<u16>(second, at) as usize;
         assert!(number > 0 && number <= members.len());
         assert_eq!(u64::from(word(4 + (number - 1) * 4)), offset);
         assert_eq!(&second[cursor..cursor + name.len()], name);

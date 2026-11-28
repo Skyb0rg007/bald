@@ -2,7 +2,9 @@
 //! `.reloc` grows, shrinks or goes) refreshes the PDB's copies of it, as a
 //! full link writes them: the section-header stream, the DBI section map
 //! and the `* Linker *` module's `S_SECTION` records.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{u16_at, u32_at};
 
 /// A patch's section headers and their resolved output-model names. PE long
@@ -23,7 +25,7 @@ pub fn replace_section_map(dbi: &mut Vec<u8>, headers: &[u8]) -> Result<Option<u
     let map = bald_pdb_sections::sections::map(headers)?;
     let len = u32::try_from(map.len())?;
     dbi.splice(start..end, map);
-    dbi[32..36].copy_from_slice(&len.to_le_bytes());
+    Le::put_at::<u32>(dbi, 32, len);
     // The optional debug header follows the module, contribution, map,
     // file, type-server and EC substreams; its sixth entry is the stream.
     let mut debug = 64;
@@ -114,6 +116,7 @@ pub fn added_sections(sections: Sections<'_>, seen: usize) -> Result<Vec<Vec<u8>
 
 #[cfg(test)]
 mod tests {
+    use bald_binary_read::endian::{ByteOrder, Le};
     #[test]
     fn appended_long_section_names_use_the_resolved_output_name() {
         let mut header = [0; 40];
@@ -146,7 +149,7 @@ mod tests {
     fn linker_sections_follow_the_headers() {
         let section = |number: u16, rva: u32| {
             let mut record = vec![0u8; 4];
-            record[2..4].copy_from_slice(&0x1136u16.to_le_bytes());
+            Le::put_at::<u16>(&mut record, 2, 0x1136u16);
             record.extend_from_slice(&number.to_le_bytes());
             record.extend_from_slice(&[12, 0]);
             for value in [rva, 0x10, 0x4000_0040] {
@@ -154,7 +157,7 @@ mod tests {
             }
             record.extend_from_slice(b".x\0\0");
             let len = (record.len() - 2) as u16;
-            record[..2].copy_from_slice(&len.to_le_bytes());
+            Le::put_at::<u16>(&mut record, 0, len);
             record
         };
         let mut stream = vec![4, 0, 0, 0];
@@ -163,9 +166,9 @@ mod tests {
         let symbols = stream.len();
         stream.extend([0; 4]);
         let mut header = [0u8; 40];
-        header[8..12].copy_from_slice(&0x20u32.to_le_bytes());
-        header[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
-        header[36..40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        Le::put_at::<u32>(&mut header, 8, 0x20u32);
+        Le::put_at::<u32>(&mut header, 12, 0x1000u32);
+        Le::put_at::<u32>(&mut header, 36, 0x6000_0020u32);
         let (out, size) =
             super::refresh_linker_sections(&stream, symbols, super::Sections { headers: &header, names: &[] }).unwrap();
         assert_eq!(size as usize, 4 + 24);
@@ -181,6 +184,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(size as usize, 4 + 3 * 24);
-        assert_eq!(u16::from_le_bytes(grown[56..58].try_into().unwrap()), 3);
+        assert_eq!(Le::get_at::<u16>(&grown, 56), 3);
     }
 }

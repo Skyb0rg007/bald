@@ -1,5 +1,6 @@
 use anyhow::Result;
 use anyhow::{Context, bail};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{Arch, Def, Imports, OutSec, write_objc_stub, write_stub};
 use bald_macho_input::MachoObject;
@@ -328,7 +329,7 @@ fn write_objc(
         let meth_address = out_secs[methname.index()].addr + synthetic.objc_methname_base + meth_offset as u64;
         let selref_address = out_secs[selrefs.index()].addr + synthetic.objc_selrefs_base + (index * 8) as u64;
         let selref_field = out_secs[selrefs.index()].offset as usize + synthetic.objc_selrefs_base as usize + index * 8;
-        output[selref_field..selref_field + 8].copy_from_slice(&meth_address.to_le_bytes());
+        Le::put_at::<u64>(output, selref_field, meth_address);
         rebases.push(selref_address);
         let stub_address = stubs_address + (index * synthetic.objc_stub_size) as u64;
         let stub_field = out_secs[stubs.index()].offset as usize
@@ -393,7 +394,7 @@ fn write_local_got(
         };
         let address = linked.address(definition);
         let field = (base_offset + (index * 8) as u64) as usize;
-        output[field..field + 8].copy_from_slice(&address.to_le_bytes());
+        Le::put_at::<u64>(output, field, address);
         // An absolute value does not move with the image.
         if !matches!(definition, Def::Absolute { .. }) {
             rebases.push(local_base + (index * 8) as u64);
@@ -426,7 +427,7 @@ fn write_tlvp(
         let field = (base_offset + (index * 8) as u64) as usize;
         if let Some(definition) = linked.definition(*name, local_definitions[index], owners[index]) {
             let address = linked.address(definition);
-            output[field..field + 8].copy_from_slice(&address.to_le_bytes());
+            Le::put_at::<u64>(output, field, address);
             rebases.push((field as u64, section_address + (index * 8) as u64));
         } else if import_ordinal.contains_key(name) || flat_ok {
             imports.push((TlvpSlotId::from_usize_unchecked(index), *name));

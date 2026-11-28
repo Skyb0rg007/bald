@@ -3,6 +3,7 @@
 //! old ones go, and their new ones join the page's chain.
 
 use crate::relocate::Fixup;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_chain_encoding::{
     DYLD_CHAINED_PTR_START_NONE, ImportRecordId, PreparedFixupKind, inline_bind_addend_fits, pack, pack_arm64e,
 };
@@ -171,7 +172,7 @@ pub fn rechain(
             overlay.write(file + offset, &value.to_le_bytes()).ok_or("a fixup lies outside the file")?;
         }
         let start = offsets.first().map_or(DYLD_CHAINED_PTR_START_NONE, |&offset| offset as u16);
-        blob[start_at..start_at + 2].copy_from_slice(&start.to_le_bytes());
+        Le::put_at::<u16>(blob, start_at, start);
     }
     Ok(())
 }

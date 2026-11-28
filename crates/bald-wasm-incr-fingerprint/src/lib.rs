@@ -2,6 +2,7 @@
 //! bytes. A patch may change only function bodies and data payloads,
 //! outside their relocated fields; everything else must hash the same.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_fingerprint::probe_hash;
 use bald_wasm_object::object::{Chunk, Object};
 
@@ -100,8 +101,8 @@ pub fn relocations(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
         // Hash the tuple before combining it: two edited 64-bit addends
         // can otherwise cancel exactly in the reversible multiply-xor chain.
         let mut tuple = [0; 16];
-        tuple[..4].copy_from_slice(&u32::from(relocation.kind).to_le_bytes());
-        tuple[4..8].copy_from_slice(&relocation.index.to_le_bytes());
+        Le::put_at(&mut tuple, 0, u32::from(relocation.kind));
+        Le::put_at::<u32>(&mut tuple, 4, relocation.index);
         tuple[8..].copy_from_slice(&relocation.addend.to_le_bytes());
         hash = mix(hash, probe_hash(&tuple));
     }

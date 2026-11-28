@@ -1,6 +1,7 @@
 use super::Digest;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use super::{Plan, Plans};
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 use bald_input_fingerprint::probe_hash;
 
 fn object(size: usize) -> Vec<u8> {
@@ -10,19 +11,19 @@ fn object(size: usize) -> Vec<u8> {
     let mut data = vec![0; table + 192];
     data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 3), (62, 2)] {
-        data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut data, at, value);
     }
-    data[20..24].copy_from_slice(&1u32.to_le_bytes());
-    data[40..48].copy_from_slice(&(table as u64).to_le_bytes());
+    Le::put_at(&mut data, 20, 1u32);
+    Le::put_at(&mut data, 40, table as u64);
     for (index, name, kind, flags, offset, len) in
         [(1, 1u32, 1u32, 3u64, 64, size), (2, 7, 3, 0, names_at, names.len())]
     {
         let at = table + index * 64;
-        data[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        data[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        data[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
-        data[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-        data[at + 32..at + 40].copy_from_slice(&(len as u64).to_le_bytes());
+        Le::put_at::<u32>(&mut data, at, name);
+        Le::put_at::<u32>(&mut data, at + 4, kind);
+        Le::put_at::<u64>(&mut data, at + 8, flags);
+        Le::put_at(&mut data, at + 24, offset as u64);
+        Le::put_at(&mut data, at + 32, len as u64);
     }
     data[names_at..names_at + names.len()].copy_from_slice(names);
     data[64..64 + size].fill(37);
@@ -33,15 +34,15 @@ fn object(size: usize) -> Vec<u8> {
 fn geometry_excludes_metadata_aliases_and_foreign_objects() {
     let mut bytes = object((4 << 20) + 64);
     assert_eq!(super::shape::body(&bytes), Some(64..128 + (4 << 20)));
-    let table = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+    let table = Le::get_at::<u64>(&bytes, 40) as usize;
     bytes.extend_from_slice(&[0; 64]);
-    bytes[60..62].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut bytes, 60, 4u16);
     let at = table + 192;
-    bytes[at + 4..at + 8].copy_from_slice(&1u32.to_le_bytes());
-    bytes[at + 24..at + 32].copy_from_slice(&64u64.to_le_bytes());
-    bytes[at + 32..at + 40].copy_from_slice(&(4u64 << 20).to_le_bytes());
+    Le::put_at(&mut bytes, at + 4, 1u32);
+    Le::put_at(&mut bytes, at + 24, 64u64);
+    Le::put_at::<u64>(&mut bytes, at + 32, 4u64 << 20);
     assert!(super::shape::body(&bytes).is_none());
-    bytes[18..20].copy_from_slice(&183u16.to_le_bytes());
+    Le::put_at(&mut bytes, 18, 183u16);
     assert!(super::shape::body(&bytes).is_none());
 }
 
@@ -200,11 +201,11 @@ fn archive_indexes_cannot_turn_data_bytes_into_member_metadata() {
         archive.push(b'\n');
     }
     assert!(super::shape::body(&archive).is_some());
-    archive[72..76].copy_from_slice(&256u32.to_be_bytes());
+    Be::put_at(&mut archive, 72, 256u32);
     assert!(super::shape::body(&archive).is_none());
     let mut linked = object;
-    let table = u64::from_le_bytes(linked[40..48].try_into().unwrap()) as usize;
-    linked[table + 128 + 40..table + 128 + 44].copy_from_slice(&1u32.to_le_bytes());
+    let table = Le::get_at::<u64>(&linked, 40) as usize;
+    Le::put_at(&mut linked, table + 128 + 40, 1u32);
     assert!(super::shape::body(&linked).is_none());
 }
 

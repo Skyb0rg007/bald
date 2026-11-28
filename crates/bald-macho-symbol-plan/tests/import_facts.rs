@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_core::DylibUse;
 use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::parse_bytes;
@@ -9,9 +10,9 @@ use rustc_hash::FxHashSet;
 #[test]
 fn tracked_and_untracked_facts_preserve_strength_across_remapped_names() {
     let mut header = [0u8; 32];
-    header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
-    header[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-    header[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+    Le::put_at::<u32>(&mut header, 0, MH_MAGIC_64);
+    Le::put_at(&mut header, 4, CPU_TYPE_ARM64);
+    Le::put_at::<u32>(&mut header, 12, MH_OBJECT);
     let mut names = NameTable::default();
     let [optional, promoted, required, forced] =
         [b"_optional".as_slice(), b"_promoted", b"_required", b"_forced"].map(|name| names.intern_unchecked(name));

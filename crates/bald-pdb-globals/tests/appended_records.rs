@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_globals::globals::{GlobalsHash, replace_procedures, replace_publics};
 use bald_pdb_index::index::hash_stream;
 use bald_pdb_model::PublicSymbol;
@@ -6,7 +7,7 @@ use bald_pdb_model::PublicSymbol;
 fn appended_public_fields_terminator_and_padding_match_wire_bytes() {
     let empty_hash = hash_stream(&[]).unwrap();
     let mut psi = vec![0; 28];
-    psi[..4].copy_from_slice(&(empty_hash.len() as u32).to_le_bytes());
+    Le::put_at(&mut psi, 0, empty_hash.len() as u32);
     psi.extend(empty_hash);
     // Preserve the retired prefix, even when it forces destination growth.
     let mut global = vec![0xa5; 7];
@@ -32,8 +33,8 @@ fn appended_local_and_global_procedure_refs_preserve_module_and_input_offsets() 
     for (kind, name) in [(0x110fu16, b"a".as_slice()), (0x1110, b"xyz".as_slice())] {
         let size = (39 + name.len() + 1).next_multiple_of(4);
         let mut record = vec![0; size];
-        record[..2].copy_from_slice(&((size - 2) as u16).to_le_bytes());
-        record[2..4].copy_from_slice(&kind.to_le_bytes());
+        Le::put_at(&mut record, 0, (size - 2) as u16);
+        Le::put_at::<u16>(&mut record, 2, kind);
         record[39..39 + name.len()].copy_from_slice(name);
         new.extend(record);
         new.extend([2, 0, 6, 0]); // S_END
@@ -55,14 +56,14 @@ fn appended_local_and_global_procedure_refs_preserve_module_and_input_offsets() 
 fn malformed_saved_public_indices_leave_existing_records_untouched() {
     let empty = hash_stream(&[]).unwrap();
     let mut psi = vec![0; 28];
-    psi[..4].copy_from_slice(&(empty.len() as u32).to_le_bytes());
+    Le::put_at(&mut psi, 0, empty.len() as u32);
     psi.extend(empty);
     let old = PublicSymbol { name: b"original", section: 1, offset: 8, function: true };
     let mut records = Vec::new();
     let saved = replace_publics(&psi, &mut records, &[old], None).unwrap();
     let original_records = records.clone();
     let changed = PublicSymbol { name: b"replacement", section: 1, offset: 16, function: false };
-    let hash_len = u32::from_le_bytes(saved[..4].try_into().unwrap()) as usize;
+    let hash_len = Le::get_at::<u32>(&saved, 0) as usize;
     // Corrupt PSI map framing, GSI record framing, bitmap/count agreement,
     // and the 12-byte bucket coordinate. All must reject before appending.
     let mut mutations =
@@ -70,7 +71,7 @@ fn malformed_saved_public_indices_leave_existing_records_untouched() {
     mutations.push((28 + hash_len, u32::MAX));
     for (at, value) in mutations {
         let mut bad = saved.clone();
-        bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut bad, at, value);
         let result = replace_publics(&bad, &mut records, std::slice::from_ref(&changed), Some(&|_| false));
         assert!(result.is_err(), "accepted mutation {at}={value}");
         assert_eq!(records, original_records, "mutation {at} changed records");

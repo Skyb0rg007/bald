@@ -6,6 +6,8 @@
 //!
 //! Only a table that covers every definition the eager map would hold is
 //! accepted: see [`Lookup::new`].
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Sym;
 use bald_elf_types::{EM_SPARCV9, STB_LOCAL, STB_WEAK, VER_NDX_GLOBAL, VERSYM_HIDDEN};
 
@@ -32,9 +34,7 @@ impl<'a> GnuHash<'a> {
     /// 4-byte bloom words when `elf32`; `None` when it is malformed,
     /// misaligned or does not cover the symbol table.
     pub fn parse(bytes: &'a [u8], symbols: usize, elf32: bool) -> Option<Self> {
-        let word = |index: usize| -> Option<u32> {
-            Some(u32::from_le_bytes(bytes.get(index * 4..index * 4 + 4)?.try_into().ok()?))
-        };
+        let word = |index: usize| -> Option<u32> { Le::read::<u32>(bytes, index * 4) };
         let (nbuckets, symoffset, bloom_size, shift) = (word(0)?, word(1)?, word(2)?, word(3)?);
         let bloom_start = 16;
         let bloom_end = bloom_start + usize::try_from(bloom_size).ok()?.checked_mul(if elf32 { 4 } else { 8 })?;

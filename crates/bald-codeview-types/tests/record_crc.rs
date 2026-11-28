@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{hash_value, record_crc};
 
 fn reference(bytes: &[u8]) -> u32 {
@@ -35,9 +36,9 @@ fn zero_seed_crc_matches_independent_bitwise_reference() {
 fn type_hash_values_preserve_crc_and_bucket_reduction() {
     for len in [8, 12, 16, 24, 32, 36, 64, 128, 256, 4096, 65532] {
         let mut bytes = vec![0x74; len];
-        bytes[..2].copy_from_slice(&((len - 2) as u16).to_le_bytes());
-        bytes[2..4].copy_from_slice(&0x1201u16.to_le_bytes());
-        bytes[4..8].copy_from_slice(&((len - 8) as u32 / 4).to_le_bytes());
+        Le::put_at(&mut bytes, 0, (len - 2) as u16);
+        Le::put_at::<u16>(&mut bytes, 2, 0x1201u16);
+        Le::put_at::<u32>(&mut bytes, 4, (len - 8) as u32 / 4);
         assert_eq!(hash_value(&bytes).unwrap(), reference(&bytes) % 0x3ffff);
     }
 }

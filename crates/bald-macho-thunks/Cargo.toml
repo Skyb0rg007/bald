@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-aarch64-encoding.workspace = true
+bald-binary-read.workspace = true
 bald-macho-core.workspace = true
 bald-macho-ids.workspace = true
 bald-macho-input.workspace = true

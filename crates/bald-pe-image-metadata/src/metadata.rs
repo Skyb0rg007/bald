@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE};
@@ -104,7 +105,7 @@ pub fn write_exports(
     let end = at.checked_add(bytes.len()).context("PE export output range overflows usize")?;
     file.get_mut(at..end).context("PE export output range exceeds the image")?.copy_from_slice(&bytes);
     if let Some(timestamp) = export_timestamp {
-        file[at + 4..at + 8].copy_from_slice(&timestamp.to_le_bytes());
+        Le::put_at::<u32>(file, at + 4, timestamp);
     }
     Ok([section.rva + prepared.edata_offset, plan.size])
 }
@@ -188,7 +189,7 @@ pub fn exception_directory(
 fn sort_exception_records<const N: usize>(bytes: &mut [u8]) {
     let (records, remainder) = bytes.as_chunks_mut::<N>();
     debug_assert!(remainder.is_empty());
-    records.par_sort_by_key(|record| u32::from_le_bytes(record[..4].try_into().unwrap()));
+    records.par_sort_by_key(|record| Le::get_at::<u32>(record, 0));
 }
 
 pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) -> [u64; 4] {
@@ -851,13 +852,13 @@ mod tests {
             let mut records: Vec<[u8; N]> = (0..32768u32)
                 .map(|i| {
                     let mut record = [0xa5; N];
-                    record[..4].copy_from_slice(&(i.wrapping_mul(7919) % 8192).to_le_bytes());
-                    record[4..8].copy_from_slice(&i.to_le_bytes());
+                    Le::put_at::<u32>(&mut record, 0, i.wrapping_mul(7919) % 8192);
+                    Le::put_at::<u32>(&mut record, 4, i);
                     record
                 })
                 .collect();
             let mut expected = records.clone();
-            expected.sort_by_key(|record| u32::from_le_bytes(record[..4].try_into().unwrap()));
+            expected.sort_by_key(|record| Le::get_at::<u32>(record, 0));
             rayon::ThreadPoolBuilder::new()
                 .num_threads(4)
                 .build()

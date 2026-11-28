@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod codec;
 #[derive(Clone, Copy)]
 pub struct GuidHash {
@@ -53,7 +55,7 @@ impl GuidHash {
     #[inline]
     pub fn finish(self) -> [u8; 16] {
         let mut guid = [0u8; 16];
-        guid[..8].copy_from_slice(&avalanche(self.a).to_le_bytes());
+        Le::put_at::<u64>(&mut guid, 0, avalanche(self.a));
         guid[8..].copy_from_slice(&avalanche(self.b).to_le_bytes());
         guid
     }

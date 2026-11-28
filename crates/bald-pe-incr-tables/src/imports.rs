@@ -2,6 +2,7 @@
 //! descriptors, then one per DLL of the added imports with its own lookup
 //! table, address table and names.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 /// An import a patch adds: the DLL, the name (by ordinal when `None`), and
 /// the hint or ordinal.
 pub struct Added<'a> {
@@ -73,9 +74,9 @@ pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64, pe32: bool) -> 
         bytes.extend_from_slice(dll);
         bytes.push(0);
         let descriptor = existing.len() + d * 20;
-        bytes[descriptor..descriptor + 4].copy_from_slice(&at(lookup)?.to_le_bytes());
-        bytes[descriptor + 12..descriptor + 16].copy_from_slice(&at(name)?.to_le_bytes());
-        bytes[descriptor + 16..descriptor + 20].copy_from_slice(&at(address)?.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, descriptor, at(lookup)?);
+        Le::put_at::<u32>(&mut bytes, descriptor + 12, at(name)?);
+        Le::put_at::<u32>(&mut bytes, descriptor + 16, at(address)?);
     }
     Some(Directory { bytes, size: u32::try_from(size).ok()?, slots })
 }
@@ -96,8 +97,8 @@ mod tests {
         assert_eq!(d.size, 80);
         assert_eq!(&d.bytes[..20], &existing);
         assert!(d.bytes[60..80].iter().all(|&b| b == 0));
-        let u32_at = |at: usize| u32::from_le_bytes(d.bytes[at..at + 4].try_into().unwrap());
-        let u64_at = |at: usize| u64::from_le_bytes(d.bytes[at..at + 8].try_into().unwrap());
+        let u32_at = |at: usize| Le::get_at::<u32>(&d.bytes, at);
+        let u64_at = |at: usize| Le::get_at::<u64>(&d.bytes, at);
         let off = |rva: u64| (rva - 0x1000) as usize;
         // a.dll: two named entries in both tables, in added order.
         let (lookup, address) = (u32_at(20) as u64, u32_at(36) as u64);

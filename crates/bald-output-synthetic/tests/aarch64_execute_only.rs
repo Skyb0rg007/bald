@@ -1,4 +1,5 @@
 use bald_address_domains::FileOffset;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_arm::branch::ThunkStyle;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -137,23 +138,23 @@ fn execute_only_far_calls_run_with_and_without_a_load_bias() {
             }
             emit(&mut bytes, &sections, view(&sections, &veneers, Arch::Aarch64, pic));
             bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-            bytes[16..18].copy_from_slice(&(if pic { 3u16 } else { 2 }).to_le_bytes());
-            bytes[18..20].copy_from_slice(&183u16.to_le_bytes());
-            bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-            bytes[24..32].copy_from_slice(&near.to_le_bytes());
-            bytes[32..40].copy_from_slice(&64u64.to_le_bytes());
-            bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-            bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
-            bytes[56..58].copy_from_slice(&2u16.to_le_bytes());
+            Le::put_at::<u16>(&mut bytes, 16, if pic { 3u16 } else { 2 });
+            Le::put_at(&mut bytes, 18, 183u16);
+            Le::put_at(&mut bytes, 20, 1u32);
+            Le::put_at::<u64>(&mut bytes, 24, near);
+            Le::put_at(&mut bytes, 32, 64u64);
+            Le::put_at(&mut bytes, 52, 64u16);
+            Le::put_at(&mut bytes, 54, 56u16);
+            Le::put_at(&mut bytes, 56, 2u16);
             let mut loads = [(near, 0x1000u64, 64u64), (far, 0x2000, 8)];
             loads.sort_by_key(|load| load.0);
             for (i, (address, offset, size)) in loads.into_iter().enumerate() {
                 let at = 64 + i * 56;
-                bytes[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
-                bytes[at + 4..at + 8].copy_from_slice(&1u32.to_le_bytes()); // PF_X only, no readable data pool.
+                Le::put_at(&mut bytes, at, 1u32);
+                Le::put_at(&mut bytes, at + 4, 1u32); // PF_X only, no readable data pool.
                 for (field, value) in [(8, offset), (16, address), (24, address), (32, size), (40, size), (48, 0x1000)]
                 {
-                    bytes[at + field..at + field + 8].copy_from_slice(&value.to_le_bytes());
+                    Le::put_at::<u64>(&mut bytes, at + field, value);
                 }
             }
             let image = directory.join(format!("{pic}-{reverse}.elf"));
@@ -218,8 +219,8 @@ fn non_pic_lld_literals_keep_absolute_targets_and_exact_extents() {
                 assert_eq!(layout.veneer_len(&veneers[0]), 16);
                 let mut bytes = vec![0xa5; 32];
                 emit(&mut bytes, &sections, layout);
-                assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 0x5800_0050);
-                assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 0xd61f_0200);
+                assert_eq!(Le::get_at::<u32>(&bytes, 0), 0x5800_0050);
+                assert_eq!(Le::get_at::<u32>(&bytes, 4), 0xd61f_0200);
                 let expected = if arch.big_endian() { target.to_be_bytes() } else { target.to_le_bytes() };
                 assert_eq!(bytes[8..16], expected);
                 assert!(bytes[16..].iter().all(|&byte| byte == 0xa5));

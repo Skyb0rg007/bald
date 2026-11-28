@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_names::names::NameMap;
 use bald_pe_section_plan::SectionPlan;
@@ -12,30 +13,30 @@ fn object(security: bool, bad_relocation: bool) -> Vec<u8> {
     let relocation = raw + 8 + usize::from(security) * 4;
     let symbols = relocation + usize::from(bad_relocation) * 10;
     let mut b = vec![0; symbols + 3 * 18 + 4];
-    b[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    b[2..4].copy_from_slice(&(sections as u16).to_le_bytes());
-    b[8..12].copy_from_slice(&(symbols as u32).to_le_bytes());
-    b[12..16].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at::<u16>(&mut b, 0, 0x8664u16);
+    Le::put_at(&mut b, 2, sections as u16);
+    Le::put_at(&mut b, 8, symbols as u32);
+    Le::put_at(&mut b, 12, 3u32);
     b[20..25].copy_from_slice(b".text");
-    b[36..40].copy_from_slice(&8u32.to_le_bytes());
-    b[40..44].copy_from_slice(&(raw as u32).to_le_bytes());
-    b[56..60].copy_from_slice(&0x60000020u32.to_le_bytes());
+    Le::put_at(&mut b, 36, 8u32);
+    Le::put_at(&mut b, 40, raw as u32);
+    Le::put_at::<u32>(&mut b, 56, 0x60000020u32);
     b[raw] = 0xc3;
     if bad_relocation {
-        b[44..48].copy_from_slice(&(relocation as u32).to_le_bytes());
-        b[52..54].copy_from_slice(&1u16.to_le_bytes());
-        b[relocation + 4..relocation + 8].copy_from_slice(&u32::MAX.to_le_bytes());
-        b[relocation + 8..relocation + 10].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut b, 44, relocation as u32);
+        Le::put_at(&mut b, 52, 1u16);
+        Le::put_at::<u32>(&mut b, relocation + 4, u32::MAX);
+        Le::put_at(&mut b, relocation + 8, 1u16);
     }
     if security {
         b[60..67].copy_from_slice(b".sxdata");
-        b[76..80].copy_from_slice(&4u32.to_le_bytes());
-        b[80..84].copy_from_slice(&((raw + 8) as u32).to_le_bytes());
-        b[96..100].copy_from_slice(&0x40000040u32.to_le_bytes());
-        b[raw + 8..raw + 12].copy_from_slice(&u32::MAX.to_le_bytes());
+        Le::put_at(&mut b, 76, 4u32);
+        Le::put_at(&mut b, 80, (raw + 8) as u32);
+        Le::put_at::<u32>(&mut b, 96, 0x40000040u32);
+        Le::put_at::<u32>(&mut b, raw + 8, u32::MAX);
     }
     b[symbols..symbols + 5].copy_from_slice(b"entry");
-    b[symbols + 12..symbols + 14].copy_from_slice(&1i16.to_le_bytes());
+    Le::put_at(&mut b, symbols + 12, 1i16);
     b[symbols + 16] = 2;
     b[symbols + 17] = 1; // A real auxiliary entry remains a placeholder in the parsed table.
     b[symbols + 36..symbols + 43].copy_from_slice(b"missing");

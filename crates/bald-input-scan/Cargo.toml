@@ -31,5 +31,6 @@ name = "gcc_lto"
 harness = false
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bytemuck.workspace = true

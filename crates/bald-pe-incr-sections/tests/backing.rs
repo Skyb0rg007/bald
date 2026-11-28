@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::OutputState;
 use bald_pe_incr_sections::backing::ensure;
@@ -7,7 +8,7 @@ use bald_pe_incr_tables::headers::{Headers, SectionHeader};
 fn initialized_growth_does_not_materialize_a_two_gigabyte_virtual_tail() {
     let mut base = vec![0; 1024];
     base[512..].fill(0x5a);
-    base[72..76].copy_from_slice(&512u32.to_le_bytes());
+    Le::put_at(&mut base, 72, 512u32);
     let mut image = Image::new(&base);
     let mut output = OutputState {
         name: b".data".to_vec(),

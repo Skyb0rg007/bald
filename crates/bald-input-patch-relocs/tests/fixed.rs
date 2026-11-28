@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{Arch, R_AARCH64_ABS64, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_TLSGD_ADR_PAGE21};
 use bald_input_patch_relocs::{PatchReloc, Section, prepare, prepare_with_body};
 fn section() -> Section {
@@ -71,7 +72,7 @@ fn clipped_branch_fields_require_fixed_records_opcodes_and_logical_bounds() {
             };
             let rela = record(8, rtype);
             let mut body = vec![0; 16];
-            body[8..12].copy_from_slice(&opcode.to_le_bytes());
+            Le::put_at::<u32>(&mut body, 8, opcode);
             let plan = prepare_with_body(shape(), &rela, &rela, &body).unwrap();
             assert!(
                 matches!(&plan.transplants[..], [t] if t.old_offset == 8 && t.new_offset == 8 && matches!(t.reloc, PatchReloc::Branch26(c) if c == call))
@@ -82,10 +83,10 @@ fn clipped_branch_fields_require_fixed_records_opcodes_and_logical_bounds() {
             assert!(prepare_with_body(shape(), &rela, &different, &body).is_none());
             assert!(prepare_with_body(shape(), &rela, &rela, &body[..11]).is_none());
             for wrong in [0xd503201f, opcode ^ 0x80000000] {
-                body[8..12].copy_from_slice(&wrong.to_le_bytes());
+                Le::put_at::<u32>(&mut body, 8, wrong);
                 assert!(prepare_with_body(shape(), &rela, &rela, &body).is_none());
             }
-            body[8..12].copy_from_slice(&opcode.to_le_bytes());
+            Le::put_at::<u32>(&mut body, 8, opcode);
             let mut short = shape();
             short.old_size = 11;
             assert!(prepare_with_body(short, &rela, &rela, &body).is_none());

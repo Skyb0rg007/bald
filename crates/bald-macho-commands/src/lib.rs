@@ -718,6 +718,7 @@ fn write_segment_with_sects(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     static NO_OPTIONS: std::sync::LazyLock<bald_macho_core::HeaderOptions> =
         std::sync::LazyLock::new(bald_macho_core::HeaderOptions::default);
@@ -792,8 +793,8 @@ mod tests {
         const COMMAND_BYTES: u32 = 616;
         let mut output = vec![0u8; 32 + usize::try_from(COMMAND_BYTES).unwrap()];
         write_header_and_commands(&mut output, &static_commands(COMMAND_BYTES), &[], &[]).unwrap();
-        assert_eq!(u32::from_le_bytes(output[16..20].try_into().unwrap()), 12);
-        assert_eq!(u32::from_le_bytes(output[20..24].try_into().unwrap()), COMMAND_BYTES);
+        assert_eq!(Le::get_at::<u32>(&output, 16), 12);
+        assert_eq!(Le::get_at::<u32>(&output, 20), COMMAND_BYTES);
     }
 
     #[test]

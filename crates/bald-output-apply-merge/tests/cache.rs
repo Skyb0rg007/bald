@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::Sym;
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
@@ -13,10 +14,10 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
     let mut bytes = vec![0; 128];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 1)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     let symbols = [(1, 0), (1, 8), (2, 0)].map(|(section, value)| Sym {
         st_name: 0,
         st_info: 3,

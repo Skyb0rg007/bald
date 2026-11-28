@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, STT_OBJECT};
 use bald_input_storage::LinkStorage;
@@ -122,32 +123,32 @@ fn provider() -> Vec<u8> {
     let mut bytes = vec![0u8; 432];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 3u16), (18, 62), (52, 64), (58, 64), (60, 4)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     for (index, kind, flags, offset, size, link, alignment, width) in
         [(1, 3u32, 0u64, 320u64, 7u64, 0u32, 1u64, 0u64), (2, 11, 2, 328, 96, 1, 8, 24), (3, 1, 3, 424, 8, 0, 8, 0)]
     {
         let at = 64 + index * 64;
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&alignment.to_le_bytes());
-        bytes[at + 56..at + 64].copy_from_slice(&width.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 8, flags);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u32>(&mut bytes, at + 40, link);
+        Le::put_at::<u64>(&mut bytes, at + 48, alignment);
+        Le::put_at::<u64>(&mut bytes, at + 56, width);
     }
-    bytes[64 + 3 * 64 + 16..64 + 3 * 64 + 24].copy_from_slice(&0x1000u64.to_le_bytes());
+    Le::put_at::<u64>(&mut bytes, 64 + 3 * 64 + 16, 0x1000u64);
     bytes[320..327].copy_from_slice(b"\0q\0a\0w\0");
     for (index, name, binding) in [(1, 1u32, 2u8), (2, 3, 1), (3, 5, 2)] {
         let at = 328 + index * 24;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
         bytes[at + 4] = binding << 4 | 1;
-        bytes[at + 6..at + 8].copy_from_slice(&3u16.to_le_bytes());
-        bytes[at + 8..at + 16].copy_from_slice(&0x1000u64.to_le_bytes());
-        bytes[at + 16..at + 24].copy_from_slice(&8u64.to_le_bytes());
+        Le::put_at(&mut bytes, at + 6, 3u16);
+        Le::put_at::<u64>(&mut bytes, at + 8, 0x1000u64);
+        Le::put_at(&mut bytes, at + 16, 8u64);
     }
-    bytes[424..432].copy_from_slice(&12u64.to_le_bytes());
+    Le::put_at(&mut bytes, 424, 12u64);
     bytes
 }

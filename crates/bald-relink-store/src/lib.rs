@@ -1,5 +1,7 @@
 //! Indexed derived-result log. Records are checked lazily; publication appends
 //! changed payloads and a sealed index. Compaction replaces the file atomically.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -45,7 +47,7 @@ fn index_at(file: &mut File, footer: &[u8], end: usize) -> Option<(Vec<u8>, usiz
     if footer.get(..8)? != b"BRUSEDAT" {
         return None;
     }
-    let len = usize::try_from(u64::from_le_bytes(footer.get(8..16)?.try_into().ok()?)).ok()?;
+    let len = usize::try_from(Le::read::<u64>(footer, 8)?).ok()?;
     if !(16..=LIMIT).contains(&len) || !(len - 16).is_multiple_of(ENTRY) {
         return None;
     }
@@ -130,9 +132,7 @@ impl Store {
         let mut budget = 16 + FOOTER;
         for entry in index[16..].as_chunks::<ENTRY>().0 {
             let key = entry[..16].try_into().ok()?;
-            let word = |at| -> Option<usize> {
-                usize::try_from(u64::from_le_bytes(entry.get(at..at + 8)?.try_into().ok()?)).ok()
-            };
+            let word = |at| -> Option<usize> { usize::try_from(Le::read::<u64>(entry, at)?).ok() };
             let location = Location { offset: word(16)?, len: word(24)?, digest: entry[32..].try_into().ok()? };
             budget = budget.checked_add(ENTRY)?.checked_add(location.len)?;
             if location.len == 0

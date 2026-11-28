@@ -1,14 +1,15 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_chain_encoding::{Auth, Fixup, FixupKind, SegmentSpan};
 use bald_macho_chained::build_for_target;
 
 fn format(blob: &[u8]) -> u16 {
-    let word = |at| u32::from_le_bytes(blob[at..at + 4].try_into().unwrap()) as usize;
+    let word = |at| Le::get_at::<u32>(blob, at) as usize;
     let starts = word(4);
     let segment = starts + word(starts + 4);
-    u16::from_le_bytes(blob[segment + 6..segment + 8].try_into().unwrap())
+    Le::get_at::<u16>(blob, segment + 6)
 }
 fn slot(image: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(image[at..at + 8].try_into().unwrap())
+    Le::get_at::<u64>(image, at)
 }
 #[test]
 fn old_plain_format_encodes_a_virtual_address_instead_of_an_image_offset() {

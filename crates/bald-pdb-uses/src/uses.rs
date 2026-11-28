@@ -10,7 +10,9 @@
 //! one). A patch reads the arrays where they lie, keeps what it changes
 //! beside them, and writes back the header, those entries and what it
 //! appended: its work follows the edited modules, not the tables.
+
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{FIRST, Map, Space};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -98,7 +100,7 @@ pub fn encode(guid: [u8; 16], types: &[u16], references: &[Vec<u32>]) -> [Vec<u8
 
 /// A table's entries, if `bytes` holds one for the PDB whose GUID is `guid`.
 fn entries<'a, const N: usize>(bytes: &'a [u8], guid: &[u8]) -> Option<&'a [[u8; N]]> {
-    let len = u64::from_le_bytes(bytes.get(24..32)?.try_into().ok()?);
+    let len = Le::read::<u64>(bytes, 24)?;
     if bytes.get(..8)? != MAGIC || bytes[8..24] != *guid {
         return None;
     }
@@ -189,7 +191,7 @@ impl<'a> Uses<'a> {
     fn global(&self, at: usize) -> (u32, u32) {
         match self.globals.get(at) {
             Some(entry) => {
-                let offset = u32::from_le_bytes(entry[..4].try_into().unwrap());
+                let offset = Le::get_at::<u32>(entry, 0);
                 let count = u32::from_le_bytes(entry[4..].try_into().unwrap());
                 let count = self.changed_globals.get(&at).copied().unwrap_or(count);
                 (offset, count)
@@ -199,7 +201,7 @@ impl<'a> Uses<'a> {
     }
 
     fn find_global(&self, offset: u32) -> Option<usize> {
-        let read = (self.globals).binary_search_by_key(&offset, |e| u32::from_le_bytes(e[..4].try_into().unwrap()));
+        let read = (self.globals).binary_search_by_key(&offset, |e| Le::get_at::<u32>(e, 0));
         read.ok().or_else(|| {
             let at = (self.new_globals.binary_search_by_key(&offset, |g| g.0)).ok()?;
             Some(self.globals.len() + at)

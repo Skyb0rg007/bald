@@ -1,5 +1,6 @@
 //! Shared tool invocation and scratch-link checks for incremental integration tests.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod crel;
 pub mod loader_view;
 
@@ -86,7 +87,7 @@ pub fn constant_return_value(mut address: u64, arm: bool, read: impl Fn(u64) -> 
     for _ in 0..8 {
         let code = read(address);
         if arm {
-            let word = u32::from_le_bytes(code[..4].try_into().unwrap());
+            let word = Le::get_at::<u32>(&code, 0);
             if word & 0xfc000000 == 0x14000000 {
                 address = address.wrapping_add_signed(i64::from((word << 6) as i32 >> 4));
                 continue;
@@ -95,11 +96,11 @@ pub fn constant_return_value(mut address: u64, arm: bool, read: impl Fn(u64) -> 
             return (word >> 5) & 0xffff;
         }
         if code[0] == 0xe9 {
-            address = address.wrapping_add_signed(5 + i64::from(i32::from_le_bytes(code[1..5].try_into().unwrap())));
+            address = address.wrapping_add_signed(5 + i64::from(Le::get_at::<i32>(&code, 1)));
             continue;
         }
         assert_eq!(code[0], 0xb8);
-        return u32::from_le_bytes(code[1..5].try_into().unwrap());
+        return Le::get_at::<u32>(&code, 1);
     }
     panic!("cyclic entry thunk")
 }

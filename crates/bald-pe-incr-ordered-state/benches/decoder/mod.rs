@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::write_usize;
 use bald_pe_incr_ordered_state::{Row, decode_rows, encode_row};
 use std::{hint::black_box, time::Instant};
@@ -22,7 +23,7 @@ fn fixture(count: usize, width: usize, shape: &str) -> (Vec<u8>, Vec<Row>, usize
         encode_row(row, &mut bytes);
     }
     if shape == "badcount" {
-        bytes[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, 0, u64::MAX);
     } else if shape == "truncated" {
         bytes.pop();
     }

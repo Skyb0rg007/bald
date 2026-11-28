@@ -421,6 +421,7 @@ fn read_headers(
 #[cfg(test)]
 mod input_format_tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     #[test]
     fn dense_metadata_hint_handles_both_widths_and_byte_orders() {
@@ -479,7 +480,7 @@ mod input_format_tests {
         header[..4].copy_from_slice(&bald_elf_types::ELF_MAGIC);
         header[4] = 2;
         header[5] = 1;
-        header[18..20].copy_from_slice(&bald_elf_types::EM_RISCV.to_le_bytes());
+        Le::put_at::<u16>(&mut header, 18, bald_elf_types::EM_RISCV);
         for archived in [false, true] {
             let path = dir.path().join(if archived { "only.a" } else { "input.o" });
             let data = if archived { ar_with_member(&header) } else { header.to_vec() };
@@ -544,7 +545,7 @@ mod input_format_tests {
     #[test]
     fn recognizes_supported_object_headers() {
         let mut coff_header = [0u8; 20];
-        coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        Le::put_at::<u16>(&mut coff_header, 0, bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
         assert_eq!(header_evidence(&bald_elf_types::ELF_MAGIC), HeaderEvidence::Recognized(InputFormat::Elf));
         assert_eq!(header_evidence(&macho::MH_MAGIC_64.to_le_bytes()), HeaderEvidence::Recognized(InputFormat::Macho));
         assert_eq!(header_evidence(&coff_header), HeaderEvidence::Recognized(InputFormat::Coff));
@@ -556,7 +557,7 @@ mod input_format_tests {
     #[test]
     fn archive_only_links_use_their_members_format() {
         let mut coff_header = [0u8; 20];
-        coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        Le::put_at::<u16>(&mut coff_header, 0, bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
         assert_eq!(archived_format(&bald_elf_types::ELF_MAGIC), InputFormat::Elf);
         assert_eq!(archived_format(&macho::MH_MAGIC_64.to_le_bytes()), InputFormat::Macho);
         assert_eq!(archived_format(&coff_header), InputFormat::Coff);
@@ -566,10 +567,10 @@ mod input_format_tests {
     fn import_only_library_is_coff() {
         let names = b"symbol\0fixture.dll\0";
         let mut short_import = vec![0u8; 20 + names.len()];
-        short_import[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-        short_import[6..8].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
-        short_import[12..16].copy_from_slice(&(names.len() as u32).to_le_bytes());
-        short_import[18..20].copy_from_slice(&(coff_archive::IMPORT_NAME_NAME << 2).to_le_bytes());
+        Le::put_at::<u16>(&mut short_import, 2, 0xffffu16);
+        Le::put_at::<u16>(&mut short_import, 6, bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
+        Le::put_at(&mut short_import, 12, names.len() as u32);
+        Le::put_at::<u16>(&mut short_import, 18, coff_archive::IMPORT_NAME_NAME << 2);
         short_import[20..].copy_from_slice(names);
         assert_eq!(archived_format(&short_import), InputFormat::Coff);
     }
@@ -585,7 +586,7 @@ mod input_format_tests {
 
         let object = dir.path().join("input.obj");
         let mut coff_header = [0u8; 20];
-        coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        Le::put_at::<u16>(&mut coff_header, 0, bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
         std::fs::write(&object, coff_header).unwrap();
         let object_arg = object.display().to_string();
         let args =

@@ -1,5 +1,7 @@
 //! Persistent monotone reachability, including deletion of edges and cycles.
 //! Recompute the downstream cone in the union of the previous/current graph.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_relink_reuse::{Key, Session};
 use rustc_hash::{FxHashMap, FxHashSet};
 use twox_hash::XxHash3_128;
@@ -20,7 +22,7 @@ pub fn identity(origin: &[u8], index: usize) -> Id {
     // Preserve Key::bytes(origin) followed by Key::word(index), without growing
     // a heap buffer for this fixed-size persistent identity encoding.
     let mut key = [0; 32];
-    key[..8].copy_from_slice(&(origin.len() as u64).to_le_bytes());
+    Le::put_at(&mut key, 0, origin.len() as u64);
     key[8..24].copy_from_slice(&XxHash3_128::oneshot(origin).to_le_bytes());
     key[24..].copy_from_slice(&(index as u64).to_le_bytes());
     XxHash3_128::oneshot(&key).to_le_bytes()
@@ -36,7 +38,7 @@ pub fn append_identities(ids: &mut Vec<Id>, origin: &[u8], count: usize) {
         return;
     }
     let mut key = [0; 32];
-    key[..8].copy_from_slice(&(origin.len() as u64).to_le_bytes());
+    Le::put_at(&mut key, 0, origin.len() as u64);
     key[8..24].copy_from_slice(&XxHash3_128::oneshot(origin).to_le_bytes());
     ids.extend((0..count).map(|index| {
         key[24..].copy_from_slice(&(index as u64).to_le_bytes());

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_pe_implib_archive::{write, write_named};
 
 fn headers(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
@@ -46,7 +47,7 @@ fn indexed_members_above_the_u16_limit_use_the_big_endian_index() {
     let symbols = vec![(b"last".to_vec(), 65535)];
     let names = vec![(65535, "last_object.o".into())];
     let archive = write_named(b"t.dll", &members, &names, &symbols).unwrap();
-    let offset = u32::from_be_bytes(archive[72..76].try_into().unwrap()) as usize;
+    let offset = Be::get_at::<u32>(&archive, 72) as usize;
     assert_eq!(&archive[offset..offset + 14], b"last_object.o/");
 }
 
@@ -55,7 +56,7 @@ fn unreferenced_members_above_the_u16_limit_remain_valid() {
     let members = vec![Vec::new(); 65536];
     for symbols in [vec![], vec![(b"last_addressable".to_vec(), 65534), (b"first".to_vec(), 0)]] {
         let archive = write(b"x.dll", &members, &symbols).unwrap();
-        let count = u32::from_be_bytes(archive[68..72].try_into().unwrap());
+        let count = Be::get_at::<u32>(&archive, 68);
         assert_eq!(count as usize, symbols.len());
     }
 }

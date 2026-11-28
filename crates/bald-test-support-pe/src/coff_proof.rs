@@ -1,4 +1,6 @@
 //! Parsed COFF input and independently supplied immutable section roles.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff_types::{IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES};
 use bald_pe_comdat::Comdat;
 use bald_pe_write_types::InputSectionId;
@@ -27,17 +29,17 @@ impl ProofMode {
 pub fn bytes(depth: usize, mode: ProofMode, machine: u16) -> Vec<u8> {
     let symbol_at = 20 + (depth + 1) * 40 + 8;
     let mut bytes = vec![0; symbol_at + 36 + 4];
-    bytes[..2].copy_from_slice(&machine.to_le_bytes());
-    bytes[2..4].copy_from_slice(&((depth + 1) as u16).to_le_bytes());
-    bytes[8..12].copy_from_slice(&(symbol_at as u32).to_le_bytes());
-    bytes[12..16].copy_from_slice(&2u32.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, machine);
+    Le::put_at(&mut bytes, 2, (depth + 1) as u16);
+    Le::put_at(&mut bytes, 8, symbol_at as u32);
+    Le::put_at(&mut bytes, 12, 2u32);
     for i in 0..=depth {
         let row = &mut bytes[20 + i * 40..20 + (i + 1) * 40];
         let name = if mode == ProofMode::Unwind { b".pdata" } else { b".text0" };
         row[..6].copy_from_slice(name);
-        row[16..20].copy_from_slice(&8u32.to_le_bytes());
-        row[20..24].copy_from_slice(&((symbol_at - 8) as u32).to_le_bytes());
-        row[36..40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        Le::put_at(row, 16, 8u32);
+        Le::put_at(row, 20, (symbol_at - 8) as u32);
+        Le::put_at::<u32>(row, 36, 0x6000_0020u32);
     }
     bytes[symbol_at - 8] = 1;
     for (i, (name, class, section)) in
@@ -47,7 +49,7 @@ pub fn bytes(depth: usize, mode: ProofMode, machine: u16) -> Vec<u8> {
     {
         let row = &mut bytes[symbol_at + i * 18..symbol_at + (i + 1) * 18];
         row[..8].copy_from_slice(name);
-        row[12..14].copy_from_slice(&section.to_le_bytes());
+        Le::put_at(row, 12, section);
         row[16] = class;
     }
     bytes[symbol_at + 36..].copy_from_slice(&4u32.to_le_bytes());

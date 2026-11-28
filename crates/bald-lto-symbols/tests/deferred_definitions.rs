@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
@@ -15,10 +16,10 @@ fn image(versioned: bool) -> Vec<u8> {
     let mut bytes = vec![0u8; 472];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 3u16), (18, 62), (52, 64), (58, 64), (60, 5)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     for (index, kind, offset, size, link, width) in [
         (1, 3u32, 384u64, 7u64, 0u32, 0u64),
         (2, 11, 392, 48, 1, 24),
@@ -26,22 +27,22 @@ fn image(versioned: bool) -> Vec<u8> {
         (4, if versioned { 0x6ffffffd } else { 0 }, 444, 28, 1, 0),
     ] {
         let at = 64 + index * 64;
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        bytes[at + 56..at + 64].copy_from_slice(&width.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u32>(&mut bytes, at + 40, link);
+        Le::put_at::<u64>(&mut bytes, at + 56, width);
     }
     bytes[384..391].copy_from_slice(b"\0f\0VER\0");
-    bytes[416..420].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 416, 1u32);
     bytes[420] = 0x12;
-    bytes[422..424].copy_from_slice(&0xfff1u16.to_le_bytes());
-    bytes[442..444].copy_from_slice(&2u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 422, 0xfff1u16);
+    Le::put_at(&mut bytes, 442, 2u16);
     for (at, value) in [(444, 1u16), (448, 2), (450, 1)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[456..460].copy_from_slice(&20u32.to_le_bytes());
-    bytes[464..468].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at(&mut bytes, 456, 20u32);
+    Le::put_at(&mut bytes, 464, 3u32);
     bytes
 }
 
@@ -51,19 +52,19 @@ fn section_image(version: &[u8; 3]) -> Vec<u8> {
     let mut bytes = image(true);
     bytes[387..390].copy_from_slice(version);
     bytes.splice(384..384, [0u8; 64]);
-    bytes[60..62].copy_from_slice(&6u16.to_le_bytes());
+    Le::put_at(&mut bytes, 60, 6u16);
     for index in 1..5 {
         let at = 64 + index * 64 + 24;
-        let offset = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) + 64;
-        bytes[at..at + 8].copy_from_slice(&offset.to_le_bytes());
+        let offset = Le::get_at::<u64>(&bytes, at) + 64;
+        Le::put_at::<u64>(&mut bytes, at, offset);
     }
     // The sixth section contains an actual return instruction at address 0x1000.
-    bytes[388..392].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 388, 1u32);
     for (at, value) in [(392, 6u64), (400, 0x1000), (408, 536), (416, 1), (432, 1)] {
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, at, value);
     }
-    bytes[486..488].copy_from_slice(&5u16.to_le_bytes());
-    bytes[488..496].copy_from_slice(&0x1000u64.to_le_bytes());
+    Le::put_at(&mut bytes, 486, 5u16);
+    Le::put_at::<u64>(&mut bytes, 488, 0x1000u64);
     bytes.push(0xc3);
     bytes
 }

@@ -1,4 +1,5 @@
 //! GNU armap name order, independent of member extraction and object symtabs.
+
 /// The GNU armap's names, in index order, and the run of bytes they and
 /// their NULs fill.
 pub fn gnu(data: &[u8], wide: bool) -> Option<(Vec<&[u8]>, &[u8])> {
@@ -106,6 +107,7 @@ fn bsd_endian(data: &[u8], little: bool) -> Option<Vec<&[u8]>> {
 #[cfg(test)]
 mod tests {
     use super::{bsd, gnu};
+    use bald_binary_read::endian::{ByteOrder, Le};
     #[test]
     fn gnu_widths_preserve_index_order_and_reject_truncation() {
         for wide in [false, true] {
@@ -173,7 +175,7 @@ mod tests {
         assert_eq!(names[rows - 1], b"ab");
         // An unterminated row is refused on either path.
         let at = 4 + 8 * (rows - 1);
-        bytes[at..at + 4].copy_from_slice(&(long as u32 + 4).to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, long as u32 + 4);
         assert!(bsd(&bytes).is_none());
     }
 

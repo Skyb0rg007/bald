@@ -1,5 +1,6 @@
 #![cfg(not(windows))]
 
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_input_cache_state::CacheHandles;
 use bald_input_load::InputContext;
 #[cfg(target_os = "linux")]
@@ -205,13 +206,13 @@ fn small_raw_sharing_cannot_supply_transcoded_bytes_or_input_notes() {
     // A valid BE ELF64 relocatable with one null section.
     let mut bytes = vec![0u8; 128];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x02\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_be_bytes());
-    bytes[18..20].copy_from_slice(&22u16.to_be_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_be_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_be_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_be_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_be_bytes());
-    bytes[60..62].copy_from_slice(&1u16.to_be_bytes());
+    Be::put_at(&mut bytes, 16, 1u16);
+    Be::put_at(&mut bytes, 18, 22u16);
+    Be::put_at(&mut bytes, 20, 1u32);
+    Be::put_at(&mut bytes, 40, 64u64);
+    Be::put_at(&mut bytes, 52, 64u16);
+    Be::put_at(&mut bytes, 58, 64u16);
+    Be::put_at(&mut bytes, 60, 1u16);
     for raw_first in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("input");

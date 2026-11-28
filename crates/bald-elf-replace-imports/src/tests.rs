@@ -1,4 +1,5 @@
 use super::{strong_names, strong_reference, with_spellings};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_replace_elf::{SECTION_SIZE, SYMBOL_SIZE, Section, Symbol};
 use bald_elf_replace_object::Object;
 use bald_elf_types::{EM_X86_64, ET_REL, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STB_LOCAL, STB_WEAK};
@@ -7,11 +8,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 fn object(name: &[u8], binding: u8, section: u32) -> Vec<u8> {
     let mut bytes = vec![0; 64 + 3 * SECTION_SIZE];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&ET_REL.to_le_bytes());
-    bytes[18..20].copy_from_slice(&EM_X86_64.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[60..62].copy_from_slice(&3u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 16, ET_REL);
+    Le::put_at::<u16>(&mut bytes, 18, EM_X86_64);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 60, 3u16);
+    Le::put_at(&mut bytes, 62, 1u16);
     let mut symbols = vec![0; SYMBOL_SIZE];
     symbols.extend(Symbol { name: 1, info: binding << 4, shndx: section, ..Symbol::default() }.encode());
     let strings = [b"\0", name, b"\0"].concat();

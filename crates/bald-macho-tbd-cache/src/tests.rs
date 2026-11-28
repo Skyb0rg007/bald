@@ -1,4 +1,5 @@
 use crate::{key, wire};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_dylib::{Inlined, MachoDylib};
 
 fn row() -> MachoDylib {
@@ -66,7 +67,7 @@ fn checksummed_rows_still_bound_counts_flags_and_inlined_ranges() {
     let bytes = wire::encode(&source, 17, &[3; 32]);
     for (at, value) in [(own, u64::MAX), (own + 8, u64::MAX), (bytes.len() - 8, 2)] {
         let mut bad = bytes.clone();
-        bad[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u64>(&mut bad, at, value);
         let hash = bald_sha256::sha256(&bad[80..]);
         bad[48..80].copy_from_slice(&hash);
         assert!(wire::decode(&bad, 17, &[3; 32]).is_none());

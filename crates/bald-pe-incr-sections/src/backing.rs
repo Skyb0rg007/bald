@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::OutputState;
 use bald_pe_incr_tables::headers::{Headers, SectionHeader};
@@ -82,7 +83,7 @@ pub fn ensure(
     // Debug directory pointers are file offsets; ordinary relocations and
     // loader directories use the unchanged RVAs. Repair both coordinates.
     let directory = image.read(headers.directory_at(6), 8).ok_or("debug directory is unreadable")?;
-    let rva = u32::from_le_bytes(directory[..4].try_into().unwrap());
+    let rva = Le::get_at::<u32>(&directory, 0);
     let size = u32::from_le_bytes(directory[4..].try_into().unwrap());
     if rva != 0 && size != 0 {
         if !size.is_multiple_of(28) {

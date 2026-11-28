@@ -1,4 +1,6 @@
 //! Chained-fixup construction, with sorted rebases and untimed setup/validation.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_chain_encoding::{Fixup, FixupKind, PreparedFixupKind, SegmentSpan, pack};
 use bald_macho_chained::build;
 use std::{hint::black_box, time::Instant};
@@ -35,7 +37,7 @@ fn main() {
             let page = ((i * 8) as u64 - segment.offset) / page_size;
             let next = if i + 1 < last && (((i + 1) * 8) as u64 - segment.offset) / page_size == page { 2 } else { 0 };
             let expected = pack(PreparedFixupKind::Rebase { target: 0x1000 + i as u64 }, next).unwrap();
-            assert_eq!(u64::from_le_bytes(image[i * 8..i * 8 + 8].try_into().unwrap()), expected);
+            assert_eq!(Le::get_at::<u64>(&image, i * 8), expected);
         }
     }
     let fingerprint = image.iter().chain(&blob).fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));

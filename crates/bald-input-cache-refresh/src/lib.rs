@@ -1,4 +1,5 @@
 //! Reuse byte-identical ordinary fingerprints while refreshing output geometry.
+
 use bald_binary_read::read_u32_le as u32_at;
 use bald_input_cache_format::Loaded;
 use bald_input_cache_notes::retained::RetainedNotes;
@@ -85,6 +86,7 @@ fn geometry(
 #[cfg(test)]
 mod tests {
     use super::geometry;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_input_cache_fingerprint::decode_patch_blob;
     use bald_input_cache_types::{SectionCopyRecord, SymbolSlot};
     use bald_input_types::{SectionId, SymbolId, SymbolTableId};
@@ -94,14 +96,14 @@ mod tests {
         for (at, value) in
             [(0, 2u32), (4, 1), (28, 0), (32, 1), (64, u32::MAX), (120, 8), (128, 1), (132, 3), (136, 1), (140, 8)]
         {
-            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, at, value);
         }
         bytes[24] = 0; // ordinary, without window proofs
         bytes[25] = 2; // x86-64, ordinary, no dynsym
-        bytes[26..28].copy_from_slice(&u16::MAX.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 26, u16::MAX);
         bytes[112..114].copy_from_slice(&[16, 8]);
-        bytes[36..44].copy_from_slice(&100u64.to_le_bytes());
-        bytes[144..152].copy_from_slice(&200u64.to_le_bytes());
+        Le::put_at(&mut bytes, 36, 100u64);
+        Le::put_at(&mut bytes, 144, 200u64);
         let section = SectionId::from_u32(1);
         let input = SymbolId::from_u32(1);
         let jobs = [SectionCopyRecord::new(section, 400, 8)];

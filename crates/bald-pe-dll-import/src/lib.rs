@@ -242,6 +242,7 @@ pub fn definition_imports(
 #[cfg(test)]
 mod tests {
     use super::{import_library, is_dll};
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     /// A PE32+ DLL `t.dll` with `.text` at 0x1000, `.data` at 0x2000 and
     /// `.edata` at 0x3000 exporting `names` with the given function RVAs.
@@ -251,31 +252,31 @@ mod tests {
         image[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
         image[0x40..0x44].copy_from_slice(b"PE\0\0");
         let header = 0x44;
-        image[header..header + 2].copy_from_slice(&0x8664u16.to_le_bytes());
-        image[header + 2..header + 4].copy_from_slice(&3u16.to_le_bytes());
-        image[header + 16..header + 18].copy_from_slice(&240u16.to_le_bytes());
-        image[header + 18..header + 20].copy_from_slice(&0x2022u16.to_le_bytes());
+        Le::put_at::<u16>(&mut image, header, 0x8664u16);
+        Le::put_at(&mut image, header + 2, 3u16);
+        Le::put_at(&mut image, header + 16, 240u16);
+        Le::put_at::<u16>(&mut image, header + 18, 0x2022u16);
         let optional = header + 20;
-        image[optional..optional + 2].copy_from_slice(&0x20bu16.to_le_bytes());
-        image[optional + 60..optional + 64].copy_from_slice(&0x200u32.to_le_bytes());
-        image[optional + 108..optional + 112].copy_from_slice(&16u32.to_le_bytes());
-        image[optional + 112..optional + 116].copy_from_slice(&0x3000u32.to_le_bytes());
-        image[optional + 116..optional + 120].copy_from_slice(&0x200u32.to_le_bytes());
+        Le::put_at::<u16>(&mut image, optional, 0x20bu16);
+        Le::put_at::<u32>(&mut image, optional + 60, 0x200u32);
+        Le::put_at(&mut image, optional + 108, 16u32);
+        Le::put_at::<u32>(&mut image, optional + 112, 0x3000u32);
+        Le::put_at::<u32>(&mut image, optional + 116, 0x200u32);
         let table = optional + 240;
         for (i, (name, address)) in [(".text", 0x1000u32), (".data", 0x2000), (".edata", 0x3000)].iter().enumerate() {
             let at = table + 40 * i;
             image[at..at + name.len()].copy_from_slice(name.as_bytes());
-            image[at + 8..at + 12].copy_from_slice(&0x200u32.to_le_bytes());
-            image[at + 12..at + 16].copy_from_slice(&address.to_le_bytes());
-            image[at + 16..at + 20].copy_from_slice(&0x200u32.to_le_bytes());
-            image[at + 20..at + 24].copy_from_slice(&0x200u32.to_le_bytes());
+            Le::put_at::<u32>(&mut image, at + 8, 0x200u32);
+            Le::put_at::<u32>(&mut image, at + 12, *address);
+            Le::put_at::<u32>(&mut image, at + 16, 0x200u32);
+            Le::put_at::<u32>(&mut image, at + 20, 0x200u32);
             let flags = if i == 0 { 0x6000_0020u32 } else { 0xc000_0040 };
-            image[at + 36..at + 40].copy_from_slice(&flags.to_le_bytes());
+            Le::put_at::<u32>(&mut image, at + 36, flags);
         }
         // The export directory, read from file offset 0x200.
         let mut edata = vec![0u8; 40];
         let put = |edata: &mut Vec<u8>, at: usize, value: u32| {
-            edata[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u32>(edata, at, value);
         };
         let rva = |edata: &Vec<u8>| 0x3000 + edata.len() as u32;
         put(&mut edata, 20, functions.len() as u32);
@@ -342,7 +343,7 @@ mod tests {
     fn ordinal(image: &mut [u8], name: usize, index: u16) {
         let rva = super::u32_at(image, 0x200 + 36).unwrap();
         let at = 0x200 + (rva - 0x3000) as usize + name * 2;
-        image[at..at + 2].copy_from_slice(&index.to_le_bytes());
+        Le::put_at::<u16>(image, at, index);
     }
 
     fn import_types(image: &[u8]) -> Vec<(String, u16, u16)> {
@@ -398,9 +399,9 @@ mod tests {
         ordinal(&mut image, 0, 1);
         assert!(import_library(&image).err().unwrap().to_string().contains("ordinal exceeds"));
         ordinal(&mut image, 0, 0);
-        image[0x200 + 28..0x200 + 32].copy_from_slice(&0x3200u32.to_le_bytes());
+        Le::put_at::<u32>(&mut image, 0x200 + 28, 0x3200u32);
         assert!(import_library(&image).err().unwrap().to_string().contains("export address"));
-        image[0x200 + 36..0x200 + 40].copy_from_slice(&0x3200u32.to_le_bytes());
+        Le::put_at::<u32>(&mut image, 0x200 + 36, 0x3200u32);
         assert!(import_library(&image).is_err());
     }
 
@@ -408,7 +409,7 @@ mod tests {
     fn table_rvas_are_independent_of_the_advertised_directory_extent() {
         for size in [1u32, 40] {
             let mut image = dll(&["run", "value"], &[0x1000, 0x2000]);
-            image[0x58 + 116..0x58 + 120].copy_from_slice(&size.to_le_bytes());
+            Le::put_at::<u32>(&mut image, 0x58 + 116, size);
             assert_eq!(import_types(&image), [("run".into(), 0, 0), ("value".into(), 1, 1)]);
         }
     }
@@ -417,8 +418,8 @@ mod tests {
     fn header_directory_can_refer_to_tables_in_sections() {
         let mut image = dll(&["run", "value"], &[0x1000, 0x2000]);
         image.copy_within(0x200..0x228, 0x1c0);
-        image[0x58 + 112..0x58 + 116].copy_from_slice(&0x1c0u32.to_le_bytes());
-        image[0x58 + 116..0x58 + 120].copy_from_slice(&40u32.to_le_bytes());
+        Le::put_at::<u32>(&mut image, 0x58 + 112, 0x1c0u32);
+        Le::put_at(&mut image, 0x58 + 116, 40u32);
         assert_eq!(import_types(&image), [("run".into(), 0, 0), ("value".into(), 1, 1)]);
     }
 
@@ -427,11 +428,11 @@ mod tests {
         let mut image = dll(&["run"], &[0x1000]);
         let names = super::u32_at(&image, 0x200 + 32).unwrap();
         let at = 0x200 + (names - 0x3000) as usize;
-        image[at..at + 4].copy_from_slice(&0x1c0u32.to_le_bytes());
+        Le::put_at::<u32>(&mut image, at, 0x1c0u32);
         image[0x1c0..0x1c8].copy_from_slice(b"renamed\0");
         assert_eq!(import_types(&image), [("renamed".into(), 0, 0)]);
         // A claimed header range must not borrow bytes from a later section.
-        image[0x58 + 60..0x58 + 64].copy_from_slice(&0x1c4u32.to_le_bytes());
+        Le::put_at::<u32>(&mut image, 0x58 + 60, 0x1c4u32);
         assert!(import_library(&image).is_err());
     }
 
@@ -473,7 +474,7 @@ mod tests {
     #[test]
     fn declared_directory_count_must_fit_the_optional_header() {
         let mut image = dll(&["run"], &[0x1000]);
-        image[0x58 + 108..0x58 + 112].copy_from_slice(&u32::MAX.to_le_bytes());
+        Le::put_at::<u32>(&mut image, 0x58 + 108, u32::MAX);
         assert!(import_library(&image).is_err());
     }
 
@@ -481,7 +482,7 @@ mod tests {
     fn export_directory_cannot_read_past_the_sections_raw_bytes() {
         let mut image = dll(&["run"], &[0x1000]);
         let section = 0x58 + 240 + 2 * 40;
-        image[section + 16..section + 20].copy_from_slice(&40u32.to_le_bytes());
+        Le::put_at(&mut image, section + 16, 40u32);
         assert!(import_library(&image).is_err());
     }
 

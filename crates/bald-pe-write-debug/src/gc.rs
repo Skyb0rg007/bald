@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pdb_model::scope::{ScopeEdge, scope_edge};
 use bald_pe_write_plan::Placement;
@@ -60,7 +61,7 @@ pub(super) fn prune(debug: &[u8], dead: &[usize]) -> Result<Vec<u8>> {
                 ensure!(len >= 4, "CodeView symbol is shorter than its header");
                 let record =
                     data.get(checked_range(record_at, len, "CodeView symbol")?).context("truncated CodeView symbol")?;
-                let kind = u16::from_le_bytes(record[2..4].try_into().unwrap());
+                let kind = Le::get_at::<u16>(record, 2);
                 let mut drop =
                     scopes.last().copied().unwrap_or(false) || intersects(start + record_at, start + record_at + len);
                 match scope_edge(kind) {

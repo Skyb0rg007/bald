@@ -1,5 +1,7 @@
 //! Stream simple Mach-O call paths without building a general symbol graph.
 #![forbid(unsafe_code)]
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 
@@ -49,8 +51,8 @@ pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap:
     let mut paths = Vec::new();
     let (mut tail, mut start, mut size, mut sum, mut previous) = (None, 0, 0u64, 0u64, 0);
     for record in data.as_chunks::<16>().0 {
-        let from = target(object, u32::from_le_bytes(record[..4].try_into().unwrap()))?;
-        let to = target(object, u32::from_le_bytes(record[4..8].try_into().unwrap()))?;
+        let from = target(object, Le::get_at::<u32>(record, 0))?;
+        let to = target(object, Le::get_at::<u32>(record, 4))?;
         if state[from] == Atom::Excluded || state[to] == Atom::Excluded {
             continue;
         }

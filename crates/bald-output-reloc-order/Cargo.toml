@@ -15,3 +15,6 @@ bald-elf-types.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-binary-read.workspace = true

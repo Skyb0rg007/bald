@@ -1,4 +1,6 @@
 //! Advisory identities of the last cold invocation, never reuse proofs.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -76,14 +78,14 @@ pub(super) fn rebind(history: &Path, expected: u64, before: u64, after: u64) -> 
     if expected == 0 || data.len() < HEADER_LEN || data.get(..8)? != MAGIC || checksum(&data) != expected {
         return None;
     }
-    let count = usize::try_from(u64::from_le_bytes(data.get(8..16)?.try_into().ok()?)).ok()?;
+    let count = usize::try_from(Le::read::<u64>(&data, 8)?).ok()?;
     if !(129..=65536).contains(&count)
         || data.len() != HEADER_LEN + count * RECORD_LEN
-        || u64::from_le_bytes(data.get(16..24)?.try_into().ok()?) != before
+        || Le::read::<u64>(&data, 16)? != before
     {
         return None;
     }
-    data[16..24].copy_from_slice(&after.to_le_bytes());
+    Le::put_at::<u64>(&mut data, 16, after);
     Some(data)
 }
 
@@ -96,7 +98,7 @@ pub(super) fn read(history: &Path, expected: u64, count: usize, output: &Path) -
     if data.len() != HEADER_LEN + count * RECORD_LEN || data.get(..8)? != MAGIC || checksum(&data) != expected {
         return None;
     }
-    let word = |offset: usize| u64::from_le_bytes(data[offset..offset + 8].try_into().unwrap());
+    let word = |offset: usize| Le::get_at::<u64>(&data, offset);
     if word(8) != count as u64 || word(16) != output_identity(output)? {
         return None;
     }

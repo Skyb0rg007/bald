@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES};
 use bald_pe_comdat::Comdat;
@@ -9,8 +10,8 @@ fn single_keys_match_complete_keys_for_arbitrary_forward_and_cyclic_associations
     let mut seed = 0x123456789abcdef0u64;
     for count in [0, 1, 2, 3, 16, 31, 64, 127] {
         let mut data = vec![0u8; 20 + count * 40];
-        data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-        data[2..4].copy_from_slice(&(count as u16).to_le_bytes());
+        Le::put_at::<u16>(&mut data, 0, 0x8664u16);
+        Le::put_at(&mut data, 2, count as u16);
         for i in 0..count {
             let name: &[u8] = [b".text".as_slice(), b".rdata", b".CRT$XLC", b".tls$M"][i % 4];
             data[20 + i * 40..20 + i * 40 + name.len()].copy_from_slice(name);
@@ -51,8 +52,8 @@ fn single_keys_match_complete_keys_for_arbitrary_forward_and_cyclic_associations
 #[test]
 fn numbered_keys_end_with_the_decimal_ordinal_at_width_boundaries() {
     let mut data = vec![0u8; 60];
-    data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    data[2..4].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at::<u16>(&mut data, 0, 0x8664u16);
+    Le::put_at(&mut data, 2, 1u16);
     data[20..25].copy_from_slice(b".text");
     let object = CoffObject::parse("ordinal.obj", &data).unwrap();
     for ordinal in [0, 1, 9, 10, 99, 100, 999, 1000, 9999, 10000, u32::MAX as usize, usize::MAX] {

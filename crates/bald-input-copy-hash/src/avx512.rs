@@ -1,5 +1,7 @@
 //! XXH3 stripe accumulation, block scrambling and default-secret finalization.
+
 use crate::secret::SECRET;
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::arch::x86_64::{
     __m512i, _mm_sfence, _mm512_add_epi64, _mm512_loadu_si512, _mm512_mul_epu32, _mm512_set1_epi64,
     _mm512_shuffle_epi32, _mm512_slli_epi64, _mm512_srli_epi64, _mm512_storeu_si512, _mm512_stream_si512,
@@ -89,7 +91,7 @@ pub(super) unsafe fn copy_hash(data: &[u8], body: usize, output: &mut [u8]) -> u
 
 fn merge(lanes: &[u64; 8], start: usize, mut sum: u64) -> u64 {
     for i in 0..4 {
-        let word = |offset| u64::from_le_bytes(SECRET[offset..offset + 8].try_into().unwrap());
+        let word = |offset| Le::get_at::<u64>(&SECRET, offset);
         let a = lanes[2 * i] ^ word(start + 16 * i);
         let b = lanes[2 * i + 1] ^ word(start + 16 * i + 8);
         let product = u128::from(a) * u128::from(b);

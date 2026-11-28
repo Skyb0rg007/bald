@@ -8,6 +8,7 @@
 //! each atom is and how much room it has, which names other objects can
 //! see, and where the import slots are.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_id::NonMaxU32;
 use bald_macho_incr_slots_state::{local_slots, objc_slots, selector_refs};
 
@@ -164,7 +165,7 @@ impl IncrState {
             let offset = names.len() as u32;
             names.extend_from_slice(text.as_bytes());
             let mut field = [0u8; 8];
-            field[..4].copy_from_slice(&offset.to_le_bytes());
+            Le::put_at::<u32>(&mut field, 0, offset);
             field[4..].copy_from_slice(&(text.len() as u32).to_le_bytes());
             field
         };

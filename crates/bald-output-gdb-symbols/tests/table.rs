@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_output_gdb_cu_vector::CuVector;
 use bald_output_gdb_hash::symbol_hash;
 use bald_output_gdb_symbols::table::{plan, table_size, write};
@@ -52,8 +53,8 @@ fn check(count: usize, shape: usize) {
             slot = (slot + step) & mask;
         }
         let at = slot * 8;
-        table[at..at + 4].copy_from_slice(&(pool.len() as u32).to_le_bytes());
-        table[at + 4..at + 8].copy_from_slice(&offsets[i].to_le_bytes());
+        Le::put_at(&mut table, at, pool.len() as u32);
+        Le::put_at::<u32>(&mut table, at + 4, offsets[i]);
         pool.extend_from_slice(name.as_bytes());
         pool.push(0);
     }

@@ -1,4 +1,4 @@
-use bald_binary_read::endian::{ByteOrder, Le};
+use bald_binary_read::endian::{Be, ByteOrder, Le};
 pub mod thumb;
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela};
 use bald_elf_arch_dynamic::{plt_entry_size, plt0_size, r_jump_slot};
@@ -459,7 +459,7 @@ pub fn write_plt_s390x(
     ];
     let p0 = plt.offset.get() as usize;
     out[p0..p0 + 32].copy_from_slice(&PLT0);
-    out[p0 + 8..p0 + 12].copy_from_slice(&halfwords(plt.addr + 6, gp.addr).to_be_bytes());
+    Be::put_at::<u32>(out, p0 + 8, halfwords(plt.addr + 6, gp.addr));
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * 32;
         let slot_addr = gp.addr + (3 + i as u64) * 8;
@@ -473,9 +473,9 @@ pub fn write_plt_s390x(
             0xc0, 0xf4, 0, 0, 0, 0, // jg PLT0
             0, 0, 0, 0, // relocation byte offset
         ]);
-        out[e + 2..e + 6].copy_from_slice(&halfwords(entry_addr, slot_addr).to_be_bytes());
-        out[e + 24..e + 28].copy_from_slice(&halfwords(entry_addr + 22, plt.addr).to_be_bytes());
-        out[e + 28..e + 32].copy_from_slice(&(i as u32 * 24).to_be_bytes());
+        Be::put_at::<u32>(out, e + 2, halfwords(entry_addr, slot_addr));
+        Be::put_at::<u32>(out, e + 24, halfwords(entry_addr + 22, plt.addr));
+        Be::put_at::<u32>(out, e + 28, i as u32 * 24);
         Le::put_at::<u64>(out, (gp.offset + (3 + i as u64) * 8).get() as usize, entry_addr + 14);
         let r = symbols.jump_slot(Arch::S390x, gidx, slot_addr, 0);
         let off = (rp.offset + i as u64 * 24).get() as usize;
@@ -499,7 +499,7 @@ pub fn write_plt_sparc64(out: &mut [u8], symbols: PltSymbols<'_>, plt: &OutputSe
     let words = |out: &mut [u8], at: u64, words: &[u32]| {
         let at = (plt.offset + at).get() as usize;
         for (i, word) in words.iter().enumerate() {
-            out[at + i * 4..at + i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+            Be::put_at::<u32>(out, at + i * 4, *word);
         }
     };
     out[plt.offset.get() as usize..(plt.offset + sparc_plt::PLT_HEADER_SIZE).get() as usize].fill(0);
@@ -515,7 +515,7 @@ pub fn write_plt_sparc64(out: &mut [u8], symbols: PltSymbols<'_>, plt: &OutputSe
             // Until the loader binds it, the word leads to `.PLT0`.
             let call = entry + 4;
             let at = (plt.offset + data).get() as usize;
-            out[at..at + 8].copy_from_slice(&plt.addr.wrapping_sub(call).to_be_bytes());
+            Be::put_at::<u64>(out, at, plt.addr.wrapping_sub(call));
             (plt.addr + data, call.wrapping_neg() as i64)
         };
         let r = symbols.jump_slot(Arch::Sparc64, gidx, r_offset, r_addend);
@@ -540,7 +540,7 @@ pub fn write_plt_m68k(
     rp: &OutputSection,
 ) -> Result<(), Elf32RangeError> {
     let be32 = |out: &mut [u8], at: usize, v: u64| {
-        out[at..at + 4].copy_from_slice(&(v as u32).to_be_bytes());
+        Be::put_at(out, at, v as u32);
     };
     let p0 = plt.offset.get() as usize;
     out[p0..p0 + 18].copy_from_slice(&[

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_incremental_linker::linker_stream;
 use bald_pdb_model::CoffGroup;
 use std::{hint::black_box, time::Instant};
@@ -23,9 +24,9 @@ fn main() {
     let mut stream = 4u32.to_le_bytes().to_vec();
     for number in 1..=3u16 {
         let mut record = [0; 20];
-        record[..2].copy_from_slice(&18u16.to_le_bytes());
-        record[2..4].copy_from_slice(&0x1136u16.to_le_bytes());
-        record[4..6].copy_from_slice(&number.to_le_bytes());
+        Le::put_at(&mut record, 0, 18u16);
+        Le::put_at::<u16>(&mut record, 2, 0x1136u16);
+        Le::put_at::<u16>(&mut record, 4, number);
         stream.extend_from_slice(&record);
     }
     for i in 0..old {

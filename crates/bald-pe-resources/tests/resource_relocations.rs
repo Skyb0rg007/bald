@@ -1,14 +1,15 @@
 use bald_args_pe::PeArgs;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRecorder;
 use bald_pe_resources::resources::build;
 
 const BASE: &[u8] = include_bytes!("fixtures/resource-relocations.bin");
 fn word(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+    Le::get_at::<u32>(bytes, at) as usize
 }
 fn put(bytes: &mut [u8], at: usize, value: usize) {
-    bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    Le::put_at(bytes, at, value as u32);
 }
 fn pointers(bytes: &[u8]) -> Vec<usize> {
     let raw = word(bytes, 40);
@@ -46,7 +47,7 @@ fn values(bytes: &[u8]) -> Vec<(u32, u64, u32)> {
             let languages = word(tree, names + 20 + i * 8) & 0x7fff_ffff;
             let leaf = word(tree, languages + 20);
             let data = word(tree, leaf);
-            (id, u64::from_le_bytes(tree[data..data + 8].try_into().unwrap()), word(tree, leaf + 8) as u32)
+            (id, Le::get_at::<u64>(tree, data), word(tree, leaf + 8) as u32)
         })
         .collect()
 }
@@ -87,7 +88,7 @@ fn aliased_leaves_and_duplicate_addresses_use_the_first_relocation() {
     put(&mut duplicate, 4, 1);
     bytes.splice(relocations + 10..relocations + 10, duplicate);
     put(&mut bytes, 8, word(BASE, 8) + 10);
-    bytes[52..54].copy_from_slice(&5u16.to_le_bytes());
+    Le::put_at(&mut bytes, 52, 5u16);
     assert_eq!(values(&merge(&bytes).unwrap()), expected(&[0, 1, 2, 3]));
     // A bad first entry must fail even when a later duplicate is usable.
     put(&mut bytes, relocations + 4, 99);
@@ -102,7 +103,7 @@ fn later_address_prefix_and_missing_or_truncated_fields_keep_errors() {
     put(&mut prefix, 0, word(BASE, 36) - 1);
     bytes.splice(relocations..relocations, prefix);
     put(&mut bytes, 8, word(BASE, 8) + 10);
-    bytes[52..54].copy_from_slice(&5u16.to_le_bytes());
+    Le::put_at(&mut bytes, 52, 5u16);
     assert_eq!(values(&merge(&bytes).unwrap()), expected(&[0, 1, 2, 3]));
     for leaf in 0..4 {
         let mut missing = BASE.to_vec();
@@ -132,6 +133,6 @@ fn extended_relocation_count_skips_the_sentinel_and_unused_suffix() {
     bytes.extend_from_slice(&BASE[symbols..]);
     put(&mut bytes, 8, relocations + 65536 * 10);
     put(&mut bytes, 56, word(BASE, 56) | 0x0100_0000);
-    bytes[52..54].copy_from_slice(&65535u16.to_le_bytes());
+    Le::put_at(&mut bytes, 52, 65535u16);
     assert_eq!(values(&merge(&bytes).unwrap()), expected(&[0, 1, 2, 3]));
 }

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_input_name::name_confirm;
 use bald_input_storage::LinkStorage;
@@ -13,11 +14,11 @@ fn dense_common_membership_matches_literal_alias_and_absent_name_set() {
     // Minimal ELF64 ET_DYN without symbols suffices to enable DSO policy.
     let mut image = [0u8; 64];
     image[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    image[16..18].copy_from_slice(&3u16.to_le_bytes());
-    image[18..20].copy_from_slice(&62u16.to_le_bytes());
-    image[20..24].copy_from_slice(&1u32.to_le_bytes());
-    image[52..54].copy_from_slice(&64u16.to_le_bytes());
-    image[58..60].copy_from_slice(&64u16.to_le_bytes());
+    Le::put_at(&mut image, 16, 3u16);
+    Le::put_at(&mut image, 18, 62u16);
+    Le::put_at(&mut image, 20, 1u32);
+    Le::put_at(&mut image, 52, 64u16);
+    Le::put_at(&mut image, 58, 64u16);
     let library = SharedObject::parse(&storage, "empty.so".into(), "empty.so", &image, false).unwrap();
     let symbols = [
         LazySym::Common(b"foo@@V"),

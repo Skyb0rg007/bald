@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_codec::{Cursor, write_u64};
 use std::{hint::black_box, time::Instant};
 
@@ -32,7 +33,7 @@ fn main() {
         bytes.pop();
     }
     if shape == "oversized" {
-        bytes[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, 0, u64::MAX);
     }
     let run = || {
         let mut cursor = Cursor::new(black_box(&bytes));

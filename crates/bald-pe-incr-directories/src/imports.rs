@@ -1,6 +1,8 @@
 //! Bind names the changed objects newly refer to that a full link would
 //! import: a new import directory in `.idata`'s reserve, and a jump through
 //! the address slot in `.text`'s for each code reference.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_incr_image::image::Image;
@@ -227,7 +229,7 @@ pub fn bind(
         if !state.arm64() && headers.pe32 {
             let address = u32::try_from(state.image_base + slot).map_err(|_| "an import address exceeds PE32")?;
             jump[..2].copy_from_slice(&[0xff, 0x25]);
-            jump[2..6].copy_from_slice(&address.to_le_bytes());
+            Le::put_at::<u32>(&mut jump, 2, address);
             bases.push((rva + 2, 3));
         } else {
             write_import_thunk(&mut jump, state.arm64(), rva, slot).map_err(|_| {
@@ -256,7 +258,7 @@ fn prove_dll_groups(
 ) -> Result<(), String> {
     let mut dlls = Vec::new();
     for row in existing.as_chunks::<20>().0 {
-        let rva = u32::from_le_bytes(row[12..16].try_into().unwrap());
+        let rva = Le::get_at::<u32>(row, 12);
         dlls.push(crate::retire::string(image, headers, u64::from(rva))?);
     }
     if dlls.is_empty() {
@@ -273,6 +275,7 @@ fn prove_dll_groups(
 #[cfg(test)]
 mod tests {
     use super::prove_dll_groups;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_pe_incr_image::image::Image;
     use bald_pe_incr_tables::headers::{Headers, SectionHeader};
     use bald_pe_incr_tables::imports::Added;
@@ -281,7 +284,7 @@ mod tests {
         let mut bytes = vec![0];
         let mut descriptors = vec![0; existing.len() * 20];
         for (index, dll) in existing.iter().enumerate() {
-            descriptors[index * 20 + 12..index * 20 + 16].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+            Le::put_at(&mut descriptors, index * 20 + 12, bytes.len() as u32);
             bytes.extend_from_slice(dll);
             bytes.push(0);
         }

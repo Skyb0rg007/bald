@@ -3,6 +3,7 @@
 //! units and address ranges emptied, so a debugger sees one description of
 //! each function.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod rewrite;
 
 use bald_elf_replace_elf::{u16_at, u32_at};
@@ -220,7 +221,7 @@ pub(crate) fn empty_units(info: &mut [u8], abbreviations: u32) -> Result<(), Str
         if entries >= end {
             return Err("a unit is truncated".into());
         }
-        info[abbrev_at..abbrev_at + 4].copy_from_slice(&abbreviations.to_le_bytes());
+        Le::put_at::<u32>(info, abbrev_at, abbreviations);
         info[entries] = 1;
         info[entries + 1..end].fill(0);
         at = end;

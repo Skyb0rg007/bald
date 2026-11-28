@@ -1,6 +1,6 @@
 //! Public-name spans are independent of their CU's current merged offset.
 use anyhow::Result;
-use bald_binary_read::endian::Endian;
+use bald_binary_read::endian::{ByteOrder, Endian, Le};
 use bald_output_gdb_symbols::Pub;
 use bald_output_gdb_symbols::units::{EncodedUnits, Units};
 use bald_relink_reuse::{Key, Session};
@@ -10,8 +10,8 @@ pub struct ReusingUnits<'ctx, 'units, 'data> {
     pub reuse: Option<&'ctx Session>,
 }
 fn span<'a>(bytes: &'a [u8], entry: &[u8]) -> Option<Pub<'a>> {
-    let at = u32::from_le_bytes(entry.get(..4)?.try_into().ok()?) as usize;
-    let len = u32::from_le_bytes(entry.get(4..8)?.try_into().ok()?) as usize;
+    let at = Le::read::<u32>(entry, 0)? as usize;
+    let len = Le::read::<u32>(entry, 4)? as usize;
     if len == 0 {
         return None;
     }
@@ -62,8 +62,8 @@ impl<'a> Units<'a> for ReusingUnits<'_, '_, 'a> {
             let at = entry.name.as_ptr() as usize - source.as_ptr() as usize;
             if let (Ok(at), Ok(len)) = (u32::try_from(at), u32::try_from(entry.name.len())) {
                 let mut span = [0; 9];
-                span[..4].copy_from_slice(&at.to_le_bytes());
-                span[4..8].copy_from_slice(&len.to_le_bytes());
+                Le::put_at::<u32>(&mut span, 0, at);
+                Le::put_at::<u32>(&mut span, 4, len);
                 span[8] = entry.flags;
                 bytes.extend_from_slice(&span);
             } else {
@@ -71,7 +71,7 @@ impl<'a> Units<'a> for ReusingUnits<'_, '_, 'a> {
             }
             emit(entry);
         })?;
-        bytes[..8].copy_from_slice(&unit_offset.to_le_bytes());
+        Le::put_at::<u64>(&mut bytes, 0, unit_offset);
         if eligible {
             session.record(key, &bytes);
         }

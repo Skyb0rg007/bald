@@ -1,4 +1,5 @@
 //! A cold certificate that DSO load moments cannot change native ownership.
+
 use bald_elf_types::{ET_REL, SHF_GROUP, SHT_GROUP, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_SYMTAB, STB_GLOBAL};
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_types::{GsymMeta, LazySym};
@@ -137,6 +138,7 @@ fn unmarked_member(data: &[u8], syms: &[LazySym<'_>]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{plain_member, plain_native_inputs};
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_input_types::{GsymMeta, LazySym};
     use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 
@@ -147,14 +149,14 @@ mod tests {
         names.push(0);
         let mut data = vec![0; 64 + 4 * 64 + names.len() + 48];
         data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        data[16..18].copy_from_slice(&1u16.to_le_bytes());
-        data[18..20].copy_from_slice(&62u16.to_le_bytes());
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[40..48].copy_from_slice(&64u64.to_le_bytes());
-        data[52..54].copy_from_slice(&64u16.to_le_bytes());
-        data[58..60].copy_from_slice(&64u16.to_le_bytes());
-        data[60..62].copy_from_slice(&4u16.to_le_bytes());
-        data[62..64].copy_from_slice(&1u16.to_le_bytes());
+        Le::put_at(&mut data, 16, 1u16);
+        Le::put_at(&mut data, 18, 62u16);
+        Le::put_at(&mut data, 20, 1u32);
+        Le::put_at(&mut data, 40, 64u64);
+        Le::put_at(&mut data, 52, 64u16);
+        Le::put_at(&mut data, 58, 64u16);
+        Le::put_at(&mut data, 60, 4u16);
+        Le::put_at(&mut data, 62, 1u16);
         let body = 64 + 4 * 64;
         data[body..body + names.len()].copy_from_slice(&names);
         let table = body + names.len();
@@ -162,14 +164,14 @@ mod tests {
             [(1, 1, 3, body, names.len(), 0), (2, 11, 2, table, 48, 24), (3, name_offset, section_type, 0, 0, 0)]
         {
             let at = 64 + index * 64;
-            data[at..at + 4].copy_from_slice(&(name as u32).to_le_bytes());
-            data[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-            data[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-            data[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
-            data[at + 56..at + 64].copy_from_slice(&(entry as u64).to_le_bytes());
+            Le::put_at(&mut data, at, name as u32);
+            Le::put_at::<u32>(&mut data, at + 4, kind);
+            Le::put_at(&mut data, at + 24, offset as u64);
+            Le::put_at(&mut data, at + 32, size as u64);
+            Le::put_at(&mut data, at + 56, entry as u64);
         }
-        data[64 + 2 * 64 + 44..64 + 2 * 64 + 48].copy_from_slice(&1u32.to_le_bytes());
-        data[64 + 3 * 64 + 8..64 + 3 * 64 + 16].copy_from_slice(&flags.to_le_bytes());
+        Le::put_at(&mut data, 64 + 2 * 64 + 44, 1u32);
+        Le::put_at::<u64>(&mut data, 64 + 3 * 64 + 8, flags);
         data[table + 24 + 4] = binding << 4;
         data
     }
@@ -239,7 +241,7 @@ mod tests {
         }
         // A known native object with no global symbol table is still a complete summary.
         let mut data = elf(b".text", 1, 6, 1);
-        data[64 + 2 * 64 + 4..64 + 2 * 64 + 8].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut data, 64 + 2 * 64 + 4, 1u32);
         let member = |name, rank, until, archive| Member { data: &data, name, rank, until, archive };
         let check = |members: &[Member<'_>]| {
             let order = bald_resolve_scan_order::ScanOrder::new(members);
@@ -310,9 +312,9 @@ mod tests {
             }
         }
         let mut native = elf(b".text", 1, 6, 1);
-        native[64 + 2 * 64 + 4..64 + 2 * 64 + 8].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut native, 64 + 2 * 64 + 4, 1u32);
         let mut shared = native.clone();
-        shared[16..18].copy_from_slice(&3u16.to_le_bytes());
+        Le::put_at(&mut shared, 16, 3u16);
         let storage = LinkStorage::new();
         let clean = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &shared, true).unwrap();
         for position in 0..3 {

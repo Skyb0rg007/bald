@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-pe-names.workspace = true
 bald-pe-resolve-target.workspace = true
 bald-error.workspace = true

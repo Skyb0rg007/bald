@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_types::LazySym;
 
 /// Real ELF64 native symbols: these fixtures exercise native backward fallback,
@@ -15,15 +16,15 @@ pub fn image(symbols: &[LazySym<'_>]) -> Vec<u8> {
             LazySym::Common(name) => (*name, 1, 0xfff2),
         };
         let mut row = [0u8; 24];
-        row[..4].copy_from_slice(&(strings.len() as u32).to_le_bytes());
+        Le::put_at(&mut row, 0, strings.len() as u32);
         strings.extend_from_slice(name);
         strings.push(0);
         row[4] = binding << 4 | u8::from(section != 0);
-        row[6..8].copy_from_slice(&section.to_le_bytes());
+        Le::put_at::<u16>(&mut row, 6, section);
         if section == 0xfff2 {
-            row[8..16].copy_from_slice(&8u64.to_le_bytes());
+            Le::put_at(&mut row, 8, 8u64);
         }
-        row[16..24].copy_from_slice(&u64::from(section != 0).to_le_bytes());
+        Le::put_at(&mut row, 16, u64::from(section != 0));
         entries.push(row);
     }
     let names_at = 64 + 5 * 64;
@@ -32,14 +33,14 @@ pub fn image(symbols: &[LazySym<'_>]) -> Vec<u8> {
     let data_at = symbols_at + entries.len() * 24;
     let mut bytes = vec![0; data_at + 8];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[52..54].copy_from_slice(&64u16.to_le_bytes());
-    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
-    bytes[60..62].copy_from_slice(&5u16.to_le_bytes());
-    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at(&mut bytes, 18, 62u16);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 52, 64u16);
+    Le::put_at(&mut bytes, 58, 64u16);
+    Le::put_at(&mut bytes, 60, 5u16);
+    Le::put_at(&mut bytes, 62, 1u16);
     bytes[names_at..names_at + section_names.len()].copy_from_slice(section_names);
     bytes[strings_at..strings_at + strings.len()].copy_from_slice(&strings);
     for (index, row) in entries.iter().enumerate() {
@@ -52,15 +53,15 @@ pub fn image(symbols: &[LazySym<'_>]) -> Vec<u8> {
         (4, 27, 1, 3, data_at, 8, 0, 0, 8, 0),
     ] {
         let at = 64 + index * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
-        bytes[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        bytes[at + 44..at + 48].copy_from_slice(&info.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
-        bytes[at + 56..at + 64].copy_from_slice(&entry.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 8, flags);
+        Le::put_at(&mut bytes, at + 24, offset as u64);
+        Le::put_at(&mut bytes, at + 32, size as u64);
+        Le::put_at::<u32>(&mut bytes, at + 40, link);
+        Le::put_at::<u32>(&mut bytes, at + 44, info);
+        Le::put_at::<u64>(&mut bytes, at + 48, align);
+        Le::put_at::<u64>(&mut bytes, at + 56, entry);
     }
     bytes
 }

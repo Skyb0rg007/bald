@@ -7,6 +7,7 @@
 //! what every section folded into it is. So a full link under `--icf`
 //! records the representatives' places and the folded sections' symbols.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BALDFOLD";
@@ -125,7 +126,7 @@ impl Folds {
     }
 
     fn decode(bytes: &[u8], generation: &[u8; 16]) -> Option<Self> {
-        let word = |at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
+        let word = |at: usize| Le::read::<u64>(bytes, at);
         if bytes.get(..8)? != MAGIC || bytes.get(8..24)? != generation {
             return None;
         }

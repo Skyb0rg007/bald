@@ -1,4 +1,5 @@
 use super::SegmentStarts;
+use bald_binary_read::endian::{ByteOrder, Le};
 
 fn segment(bytes: usize) -> SegmentStarts {
     SegmentStarts {
@@ -34,8 +35,8 @@ fn malformed_overflow_lists_stop_at_the_segment_boundary() {
 
 fn layout(records: &[Option<&[u16]>]) -> Vec<u8> {
     let mut blob = vec![0; (36 + records.len() * 4).next_multiple_of(8)];
-    blob[4..8].copy_from_slice(&32u32.to_le_bytes());
-    blob[32..36].copy_from_slice(&(records.len() as u32).to_le_bytes());
+    Le::put_at(&mut blob, 4, 32u32);
+    Le::put_at(&mut blob, 32, records.len() as u32);
     for (index, words) in records.iter().enumerate() {
         let Some(words) = words else { continue };
         let at = blob.len();
@@ -50,16 +51,16 @@ fn layout(records: &[Option<&[u16]>]) -> Vec<u8> {
         blob.resize(blob.len().next_multiple_of(8), 0);
     }
     let imports = blob.len() as u32;
-    blob[8..12].copy_from_slice(&imports.to_le_bytes());
-    blob[12..16].copy_from_slice(&(imports + 4).to_le_bytes());
+    Le::put_at::<u32>(&mut blob, 8, imports);
+    Le::put_at::<u32>(&mut blob, 12, imports + 4);
     blob.extend_from_slice(b"IMPORTS!symbols");
     blob
 }
 fn word(blob: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(blob[at..at + 2].try_into().unwrap())
+    Le::get_at::<u16>(blob, at)
 }
 fn field(blob: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(blob[at..at + 4].try_into().unwrap()) as usize
+    Le::get_at::<u32>(blob, at) as usize
 }
 #[test]
 fn grows_arrays_and_shifts_following_directories_and_payload() {

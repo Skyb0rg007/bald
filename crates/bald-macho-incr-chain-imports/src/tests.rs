@@ -1,10 +1,11 @@
 use super::{Request, extend, set_strengths};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::read_u32_le;
 
 fn initial() -> Vec<u8> {
     let mut blob = vec![0; 32];
     for (at, value) in [(4, 28u32), (8, 32), (12, 36), (16, 1), (20, 1)] {
-        blob[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut blob, at, value);
     }
     blob.extend_from_slice(&1u32.to_le_bytes());
     blob.extend_from_slice(b"_x\0\0");
@@ -76,7 +77,7 @@ fn binding_strength_and_library_are_part_of_the_record_identity() {
 fn malformed_tables_leave_the_original_blob_untouched() {
     for (field, value) in [(0, 1u32), (12, 1), (16, u32::MAX), (20, 99), (24, 1)] {
         let mut blob = initial();
-        blob[field..field + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut blob, field, value);
         let old = blob.clone();
         assert!(extend(&mut blob, &[request(300, false)]).is_err());
         assert_eq!(blob, old);

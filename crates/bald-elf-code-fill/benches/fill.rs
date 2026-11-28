@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_code_fill::code_fill_for;
 use bald_elf_types::Arch;
 use std::{hint::black_box, time::Instant};
@@ -32,7 +33,7 @@ fn main() {
             .iter()
             .map(|record| {
                 (
-                    usize::try_from(u64::from_le_bytes(record[..8].try_into().unwrap())).unwrap(),
+                    usize::try_from(Le::get_at::<u64>(record, 0)).unwrap(),
                     u64::from_le_bytes(record[8..].try_into().unwrap()),
                 )
             })

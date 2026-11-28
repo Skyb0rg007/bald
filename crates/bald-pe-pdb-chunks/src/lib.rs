@@ -7,6 +7,8 @@
 //! debug directory and the data it names, and the load configuration's
 //! guard tables. Code the linker writes (import and delay-load thunks)
 //! callers add from their own plans.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::borrow::Cow;
 
 use bald_pdb_model::{CoffGroup, Contribution};
@@ -94,7 +96,7 @@ fn u16_of(bytes: &[u8], at: usize) -> u16 {
 }
 
 fn u32_of(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(bytes, at)
 }
 
 impl<'a> Image<'a> {
@@ -109,7 +111,7 @@ impl<'a> Image<'a> {
         let optional = bytes.bytes(pe + 24, optional_size)?;
         let pe32plus = u16_of(&optional, 0) == 0x20b;
         let (base, dirs_at) = if pe32plus {
-            (u64::from_le_bytes(optional.get(24..32)?.try_into().ok()?), 112)
+            (Le::read::<u64>(&optional, 24)?, 112)
         } else {
             (u64::from(u32_of(optional.get(28..32)?, 0)), 96)
         };

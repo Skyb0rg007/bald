@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_incr_loader::{Site, View, encode, repair};
 fn site(section: u32, ordinal: u32, address: u64, row: Option<u64>) -> Site {
     Site { section, ordinal, address, row }
@@ -31,25 +32,25 @@ fn framing_order_and_ranges_fail_closed() {
     magic[0] ^= 1;
     assert!(View::parse(&magic).is_none());
     let mut count = bytes.clone();
-    count[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+    Le::put_at::<u64>(&mut count, 8, u64::MAX);
     assert!(View::parse(&count).is_none());
     let mut order = bytes.clone();
     order[40..48].copy_from_slice(&bytes[16..24]);
     assert!(View::parse(&order).is_none());
     let mut bad_address = bytes.clone();
-    bad_address[24..32].copy_from_slice(&u64::MAX.to_le_bytes());
+    Le::put_at::<u64>(&mut bad_address, 24, u64::MAX);
     assert!(View::parse(&bad_address).is_none());
     let mut bad_row = bytes;
-    bad_row[32..40].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
+    Le::put_at::<u64>(&mut bad_row, 32, u64::MAX - 1);
     assert!(View::parse(&bad_row).is_none());
 }
 #[test]
 fn rela_checks_exact_current_site_type_and_addend_even_without_static_survivors() {
     let row = site(2, 4, 0x1000, Some(32));
     let mut image = vec![0; 64];
-    image[32..40].copy_from_slice(&row.address.to_le_bytes());
-    image[40..48].copy_from_slice(&8u64.to_le_bytes());
-    image[48..56].copy_from_slice(&u64::MAX.to_le_bytes());
+    Le::put_at::<u64>(&mut image, 32, row.address);
+    Le::put_at(&mut image, 40, 8u64);
+    Le::put_at::<u64>(&mut image, 48, u64::MAX);
     assert_eq!(repair(row, &image, 0x1000, u64::MAX, 0), Some(Some((48, 0))));
     assert_eq!(repair(row, &image, 0x1000, u64::MAX, u64::MAX), Some(None));
     assert_eq!(repair(row, &image, 0x1008, u64::MAX, 0), None);

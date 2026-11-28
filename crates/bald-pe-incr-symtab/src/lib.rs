@@ -1,5 +1,7 @@
 //! Refresh COFF debugger records using the preceding contribution ownership;
 //! preserve the table for fixed geometry and rebuild after section repairs.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC};
 use bald_pe_incr_image::image::Image;
@@ -240,7 +242,7 @@ fn capture(state: &State, headers: &Headers, image: &[u8]) -> Result<Option<Over
             row[..8].split(|&b| b == 0).next().unwrap().to_vec()
         };
         let value = u32_at(row, 8).unwrap();
-        let section = i16::from_le_bytes(row[12..14].try_into().unwrap());
+        let section = Le::get_at::<i16>(row, 12);
         let source = row[16] == IMAGE_SYM_CLASS_STATIC
             || matches!(state.resolve(&name), Some(Resolved::Defined { .. }))
                 && !linker_keys.contains(&name_key(&name))
@@ -260,15 +262,7 @@ fn capture(state: &State, headers: &Headers, image: &[u8]) -> Result<Option<Over
         if row[16] == IMAGE_SYM_CLASS_STATIC && owner.is_none() {
             return Err("COFF local symbol has no contribution owner".into());
         }
-        rows.push(Row {
-            source,
-            name,
-            value,
-            section,
-            kind: u16::from_le_bytes(row[14..16].try_into().unwrap()),
-            class: row[16],
-            owner,
-        });
+        rows.push(Row { source, name, value, section, kind: Le::get_at::<u16>(row, 14), class: row[16], owner });
     }
     let mut long_names = Vec::new();
     for header in &headers.sections {
@@ -686,18 +680,18 @@ fn rewrite(
             bytes[..row.name.len()].copy_from_slice(&row.name);
         } else {
             let offset = u32::try_from(overlay.strings.len()).map_err(|_| "COFF strings exceed 4 GiB")?;
-            bytes[4..8].copy_from_slice(&offset.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, 4, offset);
             overlay.strings.extend_from_slice(&row.name);
             overlay.strings.push(0);
         }
-        bytes[8..12].copy_from_slice(&row.value.to_le_bytes());
-        bytes[12..14].copy_from_slice(&row.section.to_le_bytes());
-        bytes[14..16].copy_from_slice(&row.kind.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, 8, row.value);
+        Le::put_at(&mut bytes, 12, row.section);
+        Le::put_at::<u16>(&mut bytes, 14, row.kind);
         bytes[16] = row.class;
         records.extend_from_slice(&bytes);
     }
     let size = u32::try_from(overlay.strings.len()).map_err(|_| "COFF strings exceed 4 GiB")?;
-    overlay.strings[..4].copy_from_slice(&size.to_le_bytes());
+    Le::put_at::<u32>(&mut overlay.strings, 0, size);
     // Tables can have resized or retired .reloc since capture. Read the live
     // headers, keeping the overlay immediately after all current raw sections.
     let end = raw_end(headers, image)?;

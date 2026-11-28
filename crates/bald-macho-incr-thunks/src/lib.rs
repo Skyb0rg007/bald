@@ -1,6 +1,7 @@
 //! Thunks: the 12 bytes a moved function leaves at the address other code
 //! reaches it by, and the changed objects' own references sent there.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_incr_place::place::{Mini, THUNK_SIZE};
 use bald_macho_types::pairs::{Pairing, paired_relocations};
 use bald_macho_types::{
@@ -16,7 +17,7 @@ pub fn code(arch: bald_macho_core::Arch, at: u64, target: u64) -> Result<Vec<u8>
             i32::try_from(i128::from(target) - i128::from(at) - 5).map_err(|_| "an x86-64 thunk is out of range")?;
         let mut code = vec![0xcc; THUNK_SIZE as usize];
         code[0] = 0xe9;
-        code[1..5].copy_from_slice(&delta.to_le_bytes());
+        Le::put_at(&mut code, 1, delta);
         return Ok(code);
     }
     const _: () = assert!(bald_macho_thunks::THUNK_SIZE == THUNK_SIZE);
@@ -110,7 +111,7 @@ pub fn redirect(
                 ARM64_RELOC_PAGE21 => {
                     let target = thunk.wrapping_add_signed(pending);
                     let insn = redirect_page21(word(buffer)?, place, target)?;
-                    buffer[field..field + 4].copy_from_slice(&insn.to_le_bytes());
+                    Le::put_at::<u32>(buffer, field, insn);
                 }
                 ARM64_RELOC_PAGEOFF12 => {
                     let target = thunk.wrapping_add_signed(pending);
@@ -125,7 +126,7 @@ pub fn redirect(
                         ));
                     }
                     let insn = bald_aarch64_encoding::patch_field(insn, 10, 12, offset >> shift);
-                    buffer[field..field + 4].copy_from_slice(&insn.to_le_bytes());
+                    Le::put_at::<u32>(buffer, field, insn);
                 }
                 ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER
                     if relocation.length() == 3 && !relocation.pcrel() =>
@@ -163,13 +164,14 @@ fn redirect_page21(instruction: u32, place: u64, target: u64) -> Result<u32, Str
 #[cfg(test)]
 mod tests {
     use super::{code, redirect_page21};
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_macho_core::Arch;
 
     #[test]
     fn incremental_thunks_refuse_unencodable_page_distances() {
         assert!(code(Arch::Arm64, 0x1_0000_1ffc, 0x2_0000_1ff8).is_err());
         let bytes = code(Arch::Arm64, 0x2_0000_1ffc, 0x1_0000_1000).unwrap();
-        let instruction = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        let instruction = Le::get_at::<u32>(&bytes, 0);
         assert_eq!(bald_aarch64_encoding::adr_immediate(instruction), -(1 << 20));
     }
 

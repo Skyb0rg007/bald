@@ -1,4 +1,5 @@
 use bald_address_domains::FileOffset;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
@@ -63,7 +64,7 @@ fn descriptor_resolver_preserves_rax_and_reaches_both_loader_words() {
         assert_eq!(&stub[10..12], &[0xff, 0x25]);
         let address = tlsdesc_address(&outsecs, entries, 0);
         assert_eq!(address, section.addr + 16);
-        let displacement = |start| i32::from_le_bytes(stub[start..start + 4].try_into().unwrap()) as i64;
+        let displacement = |start| Le::get_at::<i32>(stub, start) as i64;
         assert_eq!(address.wrapping_add_signed(10 + displacement(6)), 0x5008);
         assert_eq!(address.wrapping_add_signed(16 + displacement(12)), 0x4fe0);
         // Neither operation changes %rax, the descriptor ABI's argument.

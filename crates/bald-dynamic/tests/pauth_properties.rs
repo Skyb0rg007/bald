@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_elf_abi::{Ehdr, Phdr};
 use bald_input_storage::LinkStorage;
@@ -53,7 +54,7 @@ fn aarch64_dso_loader_properties_are_checked_without_section_headers() {
         assert!(error.to_string().to_ascii_lowercase().contains("pauth"), "{error}");
     }
     let mut outside = good.clone();
-    outside[64 + 8..64 + 16].copy_from_slice(&u64::MAX.to_le_bytes());
+    Le::put_at::<u64>(&mut outside, 64 + 8, u64::MAX);
     assert!(SharedObject::parse(&storage, "outside.so".into(), "outside.so", &outside, true).is_err());
     let mut truncated = good;
     truncated.pop();

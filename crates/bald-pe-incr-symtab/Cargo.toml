@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-pe-incr-model.workspace = true
 bald-pe-comdat.workspace = true
 bald-pe-incr-symbol-policy.workspace = true

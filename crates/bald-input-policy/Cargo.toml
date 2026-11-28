@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-binary-read.workspace = true
 bald-elf-abi.workspace = true
 bald-elf-types.workspace = true
 bald-input-origin.workspace = true

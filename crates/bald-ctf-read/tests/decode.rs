@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_ctf_read::{read, read_with_usage};
 use bald_ctf_types::{Endian, Kind, Limits, ReadContext, Symbol, SymbolKind, TypeId};
 
@@ -79,7 +80,7 @@ fn external_dynamic_strings_and_unindexed_symbols() {
     let mut bytes = RAW.to_vec();
     bytes.drain(56..60);
     for field in [32, 36, 40, 44] {
-        let value = u32::from_le_bytes(bytes[field..field + 4].try_into().unwrap());
+        let value = Le::get_at::<u32>(&bytes, field);
         word(&mut bytes, field, value - 4, Endian::Little);
     }
     let symbols = [
@@ -111,7 +112,7 @@ fn malformed_inputs_and_budgets() {
     let limits = Limits { max_strings: 1, ..Limits::default() };
     assert!(read(ARCHIVE, ReadContext::default(), limits).is_err());
     let mut bytes = ARCHIVE.to_vec();
-    bytes[48..56].copy_from_slice(&u64::MAX.to_le_bytes());
+    Le::put_at::<u64>(&mut bytes, 48, u64::MAX);
     assert!(read(&bytes, ReadContext::default(), Limits::default()).is_err());
     // Mutation corpus exercises checked lengths, kind dispatch and string refs.
     for at in 0..RAW.len() {
@@ -222,15 +223,15 @@ fn exact_usage_and_cumulative_compressed_input_budget() {
     assert!(read_with_usage(&compressed, ReadContext::default(), remaining).is_err());
     // Archive alignment padding belongs outside each compressed dictionary.
     let mut archive = vec![0; 56];
-    archive[..8].copy_from_slice(&0x8b47_f2a4_d762_3eeb_u64.to_le_bytes());
-    archive[8..16].copy_from_slice(&2_u64.to_le_bytes());
-    archive[16..24].copy_from_slice(&1_u64.to_le_bytes());
-    archive[32..40].copy_from_slice(&56_u64.to_le_bytes());
+    Le::put_at::<u64>(&mut archive, 0, 0x8b47_f2a4_d762_3eeb_u64);
+    Le::put_at(&mut archive, 8, 2_u64);
+    Le::put_at(&mut archive, 16, 1_u64);
+    Le::put_at(&mut archive, 32, 56_u64);
     archive.extend_from_slice(&(compressed.len() as u64 + 8).to_le_bytes());
     archive.extend_from_slice(&compressed);
     archive.resize(archive.len().next_multiple_of(8), 0);
     let names = archive.len() as u64;
-    archive[24..32].copy_from_slice(&names.to_le_bytes());
+    Le::put_at::<u64>(&mut archive, 24, names);
     archive.extend_from_slice(b".ctf\0");
     let (_, archive_usage) = read_with_usage(&archive, ReadContext::default(), Limits::default()).unwrap();
     assert_eq!(archive_usage.expanded_bytes, archive.len() - compressed.len() + plain.len());
@@ -254,10 +255,10 @@ fn corrupt_compression_has_a_bounded_diagnostic() {
 #[test]
 fn oversized_archive_member_name_has_a_bounded_diagnostic() {
     let mut archive = ARCHIVE.to_vec();
-    let names = u64::from_le_bytes(archive[24..32].try_into().unwrap()) as usize;
-    let dictionaries = u64::from_le_bytes(archive[32..40].try_into().unwrap()) as usize;
+    let names = Le::get_at::<u64>(&archive, 24) as usize;
+    let dictionaries = Le::get_at::<u64>(&archive, 32) as usize;
     let name_offset = (archive.len() - names) as u64;
-    archive[40..48].copy_from_slice(&name_offset.to_le_bytes());
+    Le::put_at::<u64>(&mut archive, 40, name_offset);
     archive.resize(archive.len() + 65536, b'a');
     archive.push(0);
     archive[dictionaries + 8] ^= 0xff; // trigger dictionary diagnostic context
@@ -275,8 +276,8 @@ fn malformed_v1_label_ids_do_not_truncate_high_bits() {
     word(&mut bytes, 32, 20, Endian::Little);
     word(&mut bytes, 36, 1, Endian::Little);
     word(&mut bytes, 44, 0x0001_8001, Endian::Little);
-    bytes[52..54].copy_from_slice(&((1_u16 << 11) | (1 << 10)).to_le_bytes());
-    bytes[54..56].copy_from_slice(&4_u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 52, (1_u16 << 11) | (1 << 10));
+    Le::put_at(&mut bytes, 54, 4_u16);
     word(&mut bytes, 56, 0x0100_0020, Endian::Little);
     let error = read(&bytes, ReadContext::default(), Limits::default()).unwrap_err();
     assert!(error.to_string().contains("16 bits"));

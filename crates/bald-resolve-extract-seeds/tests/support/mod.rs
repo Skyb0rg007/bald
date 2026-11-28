@@ -1,5 +1,6 @@
 //! Shared-object images for extraction-seed tests.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 /// An x86-64 DSO defining `hook`, optionally with a `missing` reference
 /// before or after the definition in its dynamic symbol table.
 pub fn library_image(reference_first: Option<bool>) -> Vec<u8> {
@@ -9,13 +10,13 @@ pub fn library_image(reference_first: Option<bool>) -> Vec<u8> {
     let text = symtab + count * 24;
     let mut data = vec![0; text + 1];
     data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    data[16..18].copy_from_slice(&3u16.to_le_bytes());
-    data[18..20].copy_from_slice(&62u16.to_le_bytes());
-    data[20..24].copy_from_slice(&1u32.to_le_bytes());
-    data[40..48].copy_from_slice(&64u64.to_le_bytes());
-    data[52..54].copy_from_slice(&64u16.to_le_bytes());
-    data[58..60].copy_from_slice(&64u16.to_le_bytes());
-    data[60..62].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut data, 16, 3u16);
+    Le::put_at(&mut data, 18, 62u16);
+    Le::put_at(&mut data, 20, 1u32);
+    Le::put_at(&mut data, 40, 64u64);
+    Le::put_at(&mut data, 52, 64u16);
+    Le::put_at(&mut data, 58, 64u16);
+    Le::put_at(&mut data, 60, 4u16);
     data[320..320 + strings.len()].copy_from_slice(strings);
     data[text] = 0xc3;
     for (section, kind, flags, offset, size, link, entry) in [
@@ -24,23 +25,23 @@ pub fn library_image(reference_first: Option<bool>) -> Vec<u8> {
         (3, 1, 6, text, 1, 0, 0),
     ] {
         let at = 64 + section * 64;
-        data[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        data[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
-        data[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-        data[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
-        data[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        data[at + 48..at + 56].copy_from_slice(&1u64.to_le_bytes());
-        data[at + 56..at + 64].copy_from_slice(&entry.to_le_bytes());
+        Le::put_at::<u32>(&mut data, at + 4, kind);
+        Le::put_at::<u64>(&mut data, at + 8, flags);
+        Le::put_at(&mut data, at + 24, offset as u64);
+        Le::put_at(&mut data, at + 32, size as u64);
+        Le::put_at::<u32>(&mut data, at + 40, link);
+        Le::put_at(&mut data, at + 48, 1u64);
+        Le::put_at::<u64>(&mut data, at + 56, entry);
     }
     let definition = if reference_first == Some(true) { 2 } else { 1 };
     let at = symtab + definition * 24;
-    data[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut data, at, 1u32);
     data[at + 4] = 0x12;
-    data[at + 6..at + 8].copy_from_slice(&3u16.to_le_bytes());
-    data[at + 16..at + 24].copy_from_slice(&1u64.to_le_bytes());
+    Le::put_at(&mut data, at + 6, 3u16);
+    Le::put_at(&mut data, at + 16, 1u64);
     if reference_first.is_some() {
         let at = symtab + (3 - definition) * 24;
-        data[at..at + 4].copy_from_slice(&6u32.to_le_bytes());
+        Le::put_at(&mut data, at, 6u32);
         data[at + 4] = 0x10;
     }
     data

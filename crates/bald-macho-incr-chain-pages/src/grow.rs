@@ -1,4 +1,6 @@
 //! Grow one segment's start array without moving its import-record identities.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::{read_u16_le, read_u32_le};
 use bald_macho_chain_encoding::{
     DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_ARM64E_USERLAND, DYLD_CHAINED_PTR_START_MULTI,
@@ -88,8 +90,8 @@ pub(super) fn grow(
         record.resize(record.len() + usize::from(added) * 2, 0xff);
         record.extend_from_slice(blob.get(array_end..old_end).ok_or("bad chained overflow array")?);
         let size = u32::try_from(record.len()).map_err(|_| "chained segment size exceeds u32")?;
-        record[..4].copy_from_slice(&size.to_le_bytes());
-        record[20..22].copy_from_slice(&pages.to_le_bytes());
+        Le::put_at::<u32>(&mut record, 0, size);
+        Le::put_at::<u16>(&mut record, 20, pages);
     }
     record.resize(record.len().next_multiple_of(8), 0);
     let delta = record.len().checked_sub(end - at).ok_or("chained segment unexpectedly shrank")?;
@@ -112,7 +114,7 @@ pub(super) fn grow(
     for (index, value) in pointers.into_iter().enumerate() {
         blob[starts + 4 + index * 4..starts + 8 + index * 4].copy_from_slice(&value.to_le_bytes());
     }
-    blob[8..12].copy_from_slice(&new_imports.to_le_bytes());
-    blob[12..16].copy_from_slice(&new_symbols.to_le_bytes());
+    Le::put_at::<u32>(blob, 8, new_imports);
+    Le::put_at::<u32>(blob, 12, new_symbols);
     Ok(())
 }

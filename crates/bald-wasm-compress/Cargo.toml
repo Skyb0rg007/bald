@@ -20,3 +20,6 @@ workspace = true
 [[bench]]
 name = "rewrite"
 harness = false
+
+[dev-dependencies]
+bald-binary-read.workspace = true

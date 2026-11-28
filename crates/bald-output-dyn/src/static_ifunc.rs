@@ -1,5 +1,6 @@
 use crate::DynamicLayout;
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{Arch, R_X86_64_64, R_X86_64_IRELATIVE};
 use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SymbolId};
 use bald_resolve_types::Resolution;
@@ -50,7 +51,7 @@ pub fn write(
             )?;
             let address = output.addr + placement.offset + input_offset;
             for value in [address, R_X86_64_IRELATIVE as u64, layout.ifuncs.1[slot.index()]] {
-                out[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+                Le::put_at::<u64>(out, offset, value);
                 offset += 8;
             }
         }

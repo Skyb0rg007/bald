@@ -1,4 +1,6 @@
 //! Construction only; input generation and membership validation are untimed.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_types::GlobalId;
 use bald_layout_types::GlobalSet;
 use std::{hint::black_box, time::Instant};
@@ -15,7 +17,7 @@ fn main() {
     let iterations: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(100);
     let (indices, globals) = if parts[0] == "real" {
         let data = std::fs::read(format!("target/component-global-set-2026-10-24/{}.bin", parts[1])).unwrap();
-        let globals = u64::from_le_bytes(data[..8].try_into().unwrap()) as usize;
+        let globals = Le::get_at::<u64>(&data, 0) as usize;
         let (records, tail) = data[8..].as_chunks::<4>();
         assert!(tail.is_empty());
         let indices = records.iter().map(|b| GlobalId::from_u32(u32::from_le_bytes(*b))).collect::<Vec<_>>();

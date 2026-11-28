@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_pseudo_state::aliases::Alias;
 use bald_pe_incr_pseudo_state::{Site, Table, View, record_with_aliases};
 use std::collections::BTreeMap;
@@ -99,12 +100,12 @@ fn recomputed_checksums_cannot_hide_invalid_alias_groups_or_reverse_indexes() {
         assert!(View::parse(&bytes).is_none());
     }
     let mut invalid_flags = original.clone();
-    invalid_flags[136 + 56 + 48..136 + 56 + 56].copy_from_slice(&4u64.to_le_bytes());
+    Le::put_at(&mut invalid_flags, 136 + 56 + 48, 4u64);
     rehash(&mut invalid_flags);
     assert!(View::parse(&invalid_flags).is_none());
     for (at, value) in [(136 + 3 * 56 + 16, 99u32), (136 + 3 * 56 + 20 + 16, 0)] {
         let mut bytes = original.clone();
-        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, value);
         rehash(&mut bytes);
         assert!(View::parse(&bytes).is_none());
     }

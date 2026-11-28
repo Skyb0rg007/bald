@@ -1,5 +1,7 @@
 //! Synthetic ELF unwind inputs shared by collector tests and benchmarks.
+
 use bald_args_diagnostics::Diagnostics;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, Placement};
@@ -70,7 +72,7 @@ impl Fixture {
             frame.extend_from_slice(&20u32.to_le_bytes());
             frame.extend_from_slice(&(at + 4 - owner).to_le_bytes());
             frame.extend_from_slice(&[0; 16]);
-            frame[at as usize + 12..at as usize + 16].copy_from_slice(&1u32.to_le_bytes());
+            Le::put_at(frame, at as usize + 12, 1u32);
         };
         if shape == Shape::Grouped {
             let mut emitted = 0;
@@ -188,12 +190,12 @@ fn elf(frame: &[u8]) -> Vec<u8> {
     let symtab = (shstr + names.len()).next_multiple_of(8);
     let mut bytes = vec![0; symtab + 25];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
-    bytes[18..20].copy_from_slice(&62u16.to_le_bytes());
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 1u16);
+    Le::put_at(&mut bytes, 18, 62u16);
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     for (at, value) in [(52, 64u16), (58, 64), (60, 5), (62, 2)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
     for (i, name, kind, offset, size) in [
         (1, 1u32, 1u32, 384, frame.len()),
@@ -202,18 +204,18 @@ fn elf(frame: &[u8]) -> Vec<u8> {
         (4, 29, 3, symtab + 24, 1),
     ] {
         let header = &mut bytes[64 + i * 64..128 + i * 64];
-        header[..4].copy_from_slice(&name.to_le_bytes());
-        header[4..8].copy_from_slice(&kind.to_le_bytes());
-        header[24..32].copy_from_slice(&(offset as u64).to_le_bytes());
-        header[32..40].copy_from_slice(&(size as u64).to_le_bytes());
-        header[48..56].copy_from_slice(&8u64.to_le_bytes());
+        Le::put_at::<u32>(header, 0, name);
+        Le::put_at::<u32>(header, 4, kind);
+        Le::put_at(header, 24, offset as u64);
+        Le::put_at(header, 32, size as u64);
+        Le::put_at(header, 48, 8u64);
         if i == 1 {
-            header[8..16].copy_from_slice(&2u64.to_le_bytes());
+            Le::put_at(header, 8, 2u64);
         }
         if i == 3 {
-            header[40..44].copy_from_slice(&4u32.to_le_bytes());
-            header[44..48].copy_from_slice(&1u32.to_le_bytes());
-            header[56..64].copy_from_slice(&24u64.to_le_bytes());
+            Le::put_at(header, 40, 4u32);
+            Le::put_at(header, 44, 1u32);
+            Le::put_at(header, 56, 24u64);
         }
     }
     bytes[384..shstr].copy_from_slice(frame);

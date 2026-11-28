@@ -1,9 +1,11 @@
 //! Time the public raw-profile reader, including name hashing and interning.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_temporal_profile::read;
 use std::{hint::black_box, time::Instant};
 
 fn put(bytes: &mut [u8], at: usize, value: u64) {
-    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u64>(bytes, at, value);
 }
 
 fn leb(bytes: &mut Vec<u8>, mut value: usize) {
@@ -57,7 +59,7 @@ fn main() {
         let at = 88 + i * 48;
         put(&mut bytes, at, hash);
         put(&mut bytes, at + 16, (i as u64 * 8).wrapping_sub(i as u64 * 48));
-        bytes[at + 40..at + 44].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut bytes, at + 40, 1u32);
     }
     put(&mut bytes, 184, 2);
     put(&mut bytes, 192, 1);

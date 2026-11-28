@@ -1,21 +1,22 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 
 fn input(weak: &[u8], fallback: &[u8]) -> Vec<u8> {
     let symbols = 60usize;
     let mut bytes = vec![0u8; symbols + 3 * 18];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-    bytes[8..12].copy_from_slice(&(symbols as u32).to_le_bytes());
-    bytes[12..16].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 1u16);
+    Le::put_at(&mut bytes, 8, symbols as u32);
+    Le::put_at(&mut bytes, 12, 3u32);
     bytes[20..25].copy_from_slice(b".text");
-    bytes[56..60].copy_from_slice(&0x60000020u32.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, 56, 0x60000020u32);
     bytes[symbols..symbols + weak.len()].copy_from_slice(weak);
     bytes[symbols + 16] = 105;
     bytes[symbols + 17] = 1;
-    bytes[symbols + 18..symbols + 22].copy_from_slice(&2u32.to_le_bytes());
-    bytes[symbols + 22..symbols + 26].copy_from_slice(&3u32.to_le_bytes());
-    bytes[symbols + 40..symbols + 44].copy_from_slice(&4u32.to_le_bytes());
-    bytes[symbols + 48..symbols + 50].copy_from_slice(&1i16.to_le_bytes());
+    Le::put_at(&mut bytes, symbols + 18, 2u32);
+    Le::put_at(&mut bytes, symbols + 22, 3u32);
+    Le::put_at(&mut bytes, symbols + 40, 4u32);
+    Le::put_at(&mut bytes, symbols + 48, 1i16);
     bytes[symbols + 52] = 2;
     bytes.extend_from_slice(&((fallback.len() + 5) as u32).to_le_bytes());
     bytes.extend_from_slice(fallback);

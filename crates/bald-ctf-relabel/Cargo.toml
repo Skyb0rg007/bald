@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-binary-read.workspace = true
 memchr.workspace = true
 bald-ctf-types.workspace = true
 bald-ctf-read.workspace = true

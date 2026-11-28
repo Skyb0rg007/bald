@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 pub mod gnu_extensions;
 pub mod imports;
@@ -374,8 +375,8 @@ pub fn write_arm64_range_thunk(file: &mut [u8], field: usize, thunk_rva: u64, ta
     }
     let adrp = bald_aarch64_encoding::patch_adr(0x9000_0010, page_delta);
     let add = bald_aarch64_encoding::patch_field(0x9100_0210, 10, 12, target32 & 0xfff);
-    output[..4].copy_from_slice(&adrp.to_le_bytes());
-    output[4..8].copy_from_slice(&add.to_le_bytes());
+    Le::put_at::<u32>(output, 0, adrp);
+    Le::put_at::<u32>(output, 4, add);
     output[8..].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); // br x16
     Ok(())
 }
@@ -386,9 +387,9 @@ pub fn write_arm64_absolute_thunk(output: &mut [u8], value: u64) -> Result<()> {
     let value = u32::try_from(value).map_err(|e| int_context(e, "ARM64 absolute thunk target exceeds 32 bits"))?;
     let movz = 0xd280_0010 | ((value & 0xffff) << 5);
     let movk = 0xf2a0_0010 | ((value >> 16) << 5);
-    output[..4].copy_from_slice(&movz.to_le_bytes());
-    output[4..8].copy_from_slice(&movk.to_le_bytes());
-    output[8..12].copy_from_slice(&0xd61f_0200u32.to_le_bytes()); // br x16
+    Le::put_at::<u32>(output, 0, movz);
+    Le::put_at::<u32>(output, 4, movk);
+    Le::put_at::<u32>(output, 8, 0xd61f_0200u32); // br x16
     Ok(())
 }
 

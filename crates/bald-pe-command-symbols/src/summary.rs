@@ -1,22 +1,24 @@
 //! Symbol/directive-only COFF objects used during LTO selection.
+
 use crate::IMAGE_SYM_CLASS_EXTERNAL;
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 
 /// The resolver consumes only symbol and directive metadata from this object.
 /// These views are replaced before section layout or PDB collection.
 pub fn object(machine: u16, directives: &[u8], symbols: &[(&[u8], i16, u32)]) -> Result<Vec<u8>> {
     let mut out = vec![0; 100];
-    out[..2].copy_from_slice(&machine.to_le_bytes());
-    out[2..4].copy_from_slice(&2u16.to_le_bytes());
+    Le::put_at::<u16>(&mut out, 0, machine);
+    Le::put_at(&mut out, 2, 2u16);
     out[20..25].copy_from_slice(b".text");
-    out[56..60].copy_from_slice(&0x60000020u32.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 56, 0x60000020u32);
     out[60..68].copy_from_slice(b".drectve");
-    out[76..80].copy_from_slice(&u32::try_from(directives.len())?.to_le_bytes());
-    out[80..84].copy_from_slice(&100u32.to_le_bytes());
-    out[96..100].copy_from_slice(&0x00100a00u32.to_le_bytes());
+    Le::put_at(&mut out, 76, u32::try_from(directives.len())?);
+    Le::put_at(&mut out, 80, 100u32);
+    Le::put_at::<u32>(&mut out, 96, 0x00100a00u32);
     out.extend_from_slice(directives);
     let symoff = u32::try_from(out.len())?;
-    out[8..12].copy_from_slice(&symoff.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 8, symoff);
     // An i386 view stays in the link (for its directives) once compiled: an
     // absolute @feat.00 with bit 0 marks it, which has no code, as
     // /SAFESEH-compatible, as LLVM marks the object it generates.
@@ -36,9 +38,9 @@ pub fn object(machine: u16, directives: &[u8], symbols: &[(&[u8], i16, u32)]) ->
         out.extend_from_slice(&[class, 0]);
         count += 1;
     }
-    out[12..16].copy_from_slice(&count.to_le_bytes());
+    Le::put_at::<u32>(&mut out, 12, count);
     let len = u32::try_from(strings.len())?;
-    strings[..4].copy_from_slice(&len.to_le_bytes());
+    Le::put_at::<u32>(&mut strings, 0, len);
     out.extend_from_slice(&strings);
     Ok(out)
 }

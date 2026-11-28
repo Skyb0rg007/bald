@@ -7,6 +7,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-pe-incr-weak-placement.workspace = true
 bald-pe-incr-weak-users.workspace = true
 bald-pe-incr-selection.workspace = true

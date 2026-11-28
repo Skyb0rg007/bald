@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::fs;
 use std::process::Command;
 
@@ -54,7 +55,7 @@ fn coalesced_cfstring_keeps_one_copy_of_its_relocations() {
     let contents = merged.section_bytes(cfstring);
     for relocation in cfstring.relocs.iter().filter(|relocation| !relocation.is_extern()) {
         let at = relocation.r_address as usize;
-        let target = u64::from_le_bytes(contents[at..at + 8].try_into().unwrap());
+        let target = Le::get_at::<u64>(contents, at);
         assert!(
             (cstring.addr..cstring.addr + cstring.size).contains(&target),
             "descriptor field at {at:#x} points at {target:#x}, outside __cstring {:#x}..{:#x}",

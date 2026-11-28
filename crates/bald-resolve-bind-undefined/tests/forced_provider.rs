@@ -1,4 +1,5 @@
 use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
@@ -9,22 +10,22 @@ fn weak_library() -> Vec<u8> {
     let mut bytes = vec![0u8; 440];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 3u16), (18, 62), (52, 64), (58, 64), (60, 3)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     for (index, kind, offset, size, link, width) in [(1, 3u32, 384u64, 3u64, 0u32, 0u64), (2, 11, 392, 48, 1, 24)] {
         let at = 64 + index * 64;
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        bytes[at + 56..at + 64].copy_from_slice(&width.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u32>(&mut bytes, at + 40, link);
+        Le::put_at::<u64>(&mut bytes, at + 56, width);
     }
     bytes[384..387].copy_from_slice(b"\0f\0");
-    bytes[416..420].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut bytes, 416, 1u32);
     bytes[420] = 0x22; // STB_WEAK, STT_FUNC.
-    bytes[422..424].copy_from_slice(&0xfff1u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 422, 0xfff1u16);
     bytes
 }
 

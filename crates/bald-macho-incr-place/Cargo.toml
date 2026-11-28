@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-symbol-pattern.workspace = true
 bald-relink-reason.workspace = true
 bald-macho-incr-refs.workspace = true

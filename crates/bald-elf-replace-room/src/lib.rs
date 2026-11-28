@@ -14,6 +14,7 @@
 //! first patch appends to them where they are: it moved both, most of a
 //! million records of a large image, to have room at all.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BALDROOM";
@@ -71,7 +72,7 @@ pub fn read(cache: &Path, generation: &[u8; 16]) -> Room {
         let record = std::fs::read(path(cache)).ok().filter(|record| record.len() == LEN)?;
         let (record, check) = record.split_at(LEN - 4);
         (bald_input_cache_check::blob_check(record).to_le_bytes() == *check).then_some(())?;
-        let word = |at: usize| Some(u64::from_le_bytes(record.get(at..at + 8)?.try_into().ok()?));
+        let word = |at: usize| Le::read::<u64>(record, at);
         (record[..8] == *MAGIC && record[8..24] == *generation).then_some(())?;
         let pair = |bit: u8, at: usize| Some((record[24] & bit != 0).then_some((word(at)?, word(at + 8)?)));
         let (relocations, packed) = pair(4, 57)?.unwrap_or_default();

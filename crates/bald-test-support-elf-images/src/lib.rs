@@ -27,10 +27,10 @@ pub fn object_bytes(symbols: &[(&[u8], bool)]) -> Vec<u8> {
     let mut bytes = vec![0; names_at + sections.len()];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 5), (62, 4)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, at, value);
     }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    Le::put_at(&mut bytes, 20, 1u32);
+    Le::put_at(&mut bytes, 40, 64u64);
     for (index, name, kind, offset, size, align) in [
         (1, 1u32, 1u32, 384u64, 4u64, 4u64),
         (2, 7, 2, 392, sym_size as u64, 8),
@@ -38,21 +38,21 @@ pub fn object_bytes(symbols: &[(&[u8], bool)]) -> Vec<u8> {
         (4, 23, 3, names_at as u64, sections.len() as u64, 1),
     ] {
         let at = 64 + index * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, name);
+        Le::put_at::<u32>(&mut bytes, at + 4, kind);
+        Le::put_at::<u64>(&mut bytes, at + 24, offset);
+        Le::put_at::<u64>(&mut bytes, at + 32, size);
+        Le::put_at::<u64>(&mut bytes, at + 48, align);
     }
-    bytes[136..144].copy_from_slice(&6u64.to_le_bytes());
-    bytes[232..236].copy_from_slice(&3u32.to_le_bytes());
-    bytes[236..240].copy_from_slice(&1u32.to_le_bytes());
-    bytes[248..256].copy_from_slice(&24u64.to_le_bytes());
+    Le::put_at(&mut bytes, 136, 6u64);
+    Le::put_at(&mut bytes, 232, 3u32);
+    Le::put_at(&mut bytes, 236, 1u32);
+    Le::put_at(&mut bytes, 248, 24u64);
     for (i, ((_, undefined), offset)) in symbols.iter().zip(offsets).enumerate() {
         let at = 392 + (i + 1) * 24;
-        bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, at, offset);
         bytes[at + 4] = 0x10;
-        bytes[at + 6..at + 8].copy_from_slice(&u16::from(!undefined).to_le_bytes());
+        Le::put_at(&mut bytes, at + 6, u16::from(!undefined));
     }
     bytes[str_at..names_at].copy_from_slice(&strings);
     bytes[names_at..].copy_from_slice(sections);
@@ -68,32 +68,32 @@ pub fn shared_image(st_info: u8) -> Vec<u8> {
     let text = symbols + 72;
     let mut image = vec![0; text + 2];
     image[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    image[16..18].copy_from_slice(&3u16.to_le_bytes());
-    image[18..20].copy_from_slice(&62u16.to_le_bytes());
-    image[20..24].copy_from_slice(&1u32.to_le_bytes());
-    image[40..48].copy_from_slice(&64u64.to_le_bytes());
-    image[52..54].copy_from_slice(&64u16.to_le_bytes());
-    image[58..60].copy_from_slice(&64u16.to_le_bytes());
-    image[60..62].copy_from_slice(&4u16.to_le_bytes());
+    Le::put_at(&mut image, 16, 3u16);
+    Le::put_at(&mut image, 18, 62u16);
+    Le::put_at(&mut image, 20, 1u32);
+    Le::put_at(&mut image, 40, 64u64);
+    Le::put_at(&mut image, 52, 64u16);
+    Le::put_at(&mut image, 58, 64u16);
+    Le::put_at(&mut image, 60, 4u16);
     image[320..symbols].copy_from_slice(strings);
     for (section, kind, flags, offset, size, link, entry) in
         [(1, 3u32, 0u64, 320, strings.len(), 0u32, 0u64), (2, 11, 2, symbols, 72, 1, 24), (3, 1, 6, text, 2, 0, 0)]
     {
         let at = 64 + section * 64;
-        image[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        image[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
-        image[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
-        image[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
-        image[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
-        image[at + 48..at + 56].copy_from_slice(&1u64.to_le_bytes());
-        image[at + 56..at + 64].copy_from_slice(&entry.to_le_bytes());
+        Le::put_at::<u32>(&mut image, at + 4, kind);
+        Le::put_at::<u64>(&mut image, at + 8, flags);
+        Le::put_at(&mut image, at + 24, offset as u64);
+        Le::put_at(&mut image, at + 32, size as u64);
+        Le::put_at::<u32>(&mut image, at + 40, link);
+        Le::put_at(&mut image, at + 48, 1u64);
+        Le::put_at::<u64>(&mut image, at + 56, entry);
     }
     for (symbol, name) in [(1, 1u32), (2, 4u32)] {
         let at = symbols + symbol * 24;
-        image[at..at + 4].copy_from_slice(&name.to_le_bytes());
+        Le::put_at::<u32>(&mut image, at, name);
         image[at + 4] = st_info;
-        image[at + 6..at + 8].copy_from_slice(&3u16.to_le_bytes());
-        image[at + 16..at + 24].copy_from_slice(&1u64.to_le_bytes());
+        Le::put_at(&mut image, at + 6, 3u16);
+        Le::put_at(&mut image, at + 16, 1u64);
     }
     image[text..].copy_from_slice(&[0xc3, 0xc3]);
     image

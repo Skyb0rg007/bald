@@ -193,11 +193,12 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::{scan, write};
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     fn code(words: &[u32]) -> [u8; 16] {
         let mut bytes = [0; 16];
         for (k, word) in words.iter().enumerate() {
-            bytes[k * 4..k * 4 + 4].copy_from_slice(&word.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, k * 4, *word);
         }
         bytes
     }
@@ -226,10 +227,10 @@ mod tests {
     #[test]
     fn veneer_branches_both_ways() {
         let mut out = [0u8; 32];
-        out[..4].copy_from_slice(&0x0e20_0a81u32.to_le_bytes());
+        Le::put_at::<u32>(&mut out, 0, 0x0e20_0a81u32);
         assert!(write(&mut out, (0, 0x1000), (16, 0x1010), false));
-        assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), 0x0a00_0002);
-        assert_eq!(u32::from_le_bytes(out[16..20].try_into().unwrap()), 0x0e20_0a81);
-        assert_eq!(u32::from_le_bytes(out[20..24].try_into().unwrap()), 0xeaff_fffa);
+        assert_eq!(Le::get_at::<u32>(&out, 0), 0x0a00_0002);
+        assert_eq!(Le::get_at::<u32>(&out, 16), 0x0e20_0a81);
+        assert_eq!(Le::get_at::<u32>(&out, 20), 0xeaff_fffa);
     }
 }

@@ -418,28 +418,29 @@ fn thunk_bytes<'f>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_pe_write_plan::Placement;
     #[test]
     fn deferred_default_merges_do_not_force_unused_branch_islands() {
         // One ARM64 BL relocation to an external name. Its input symbol may
         // be an absolute declaration overridden by a real definition later.
         let mut bytes = vec![0u8; 96];
-        bytes[..2].copy_from_slice(&0xaa64u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-        bytes[8..12].copy_from_slice(&74u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0xaa64u16);
+        Le::put_at(&mut bytes, 2, 1u16);
+        Le::put_at(&mut bytes, 8, 74u32);
+        Le::put_at(&mut bytes, 12, 1u32);
         bytes[20..25].copy_from_slice(b".text");
-        bytes[36..40].copy_from_slice(&4u32.to_le_bytes());
-        bytes[40..44].copy_from_slice(&60u32.to_le_bytes());
-        bytes[44..48].copy_from_slice(&64u32.to_le_bytes());
-        bytes[52..54].copy_from_slice(&1u16.to_le_bytes());
-        bytes[56..60].copy_from_slice(&0x60300020u32.to_le_bytes());
-        bytes[60..64].copy_from_slice(&0x94000000u32.to_le_bytes());
-        bytes[72..74].copy_from_slice(&3u16.to_le_bytes());
+        Le::put_at(&mut bytes, 36, 4u32);
+        Le::put_at(&mut bytes, 40, 60u32);
+        Le::put_at(&mut bytes, 44, 64u32);
+        Le::put_at(&mut bytes, 52, 1u16);
+        Le::put_at::<u32>(&mut bytes, 56, 0x60300020u32);
+        Le::put_at::<u32>(&mut bytes, 60, 0x94000000u32);
+        Le::put_at(&mut bytes, 72, 3u16);
         bytes[74..80].copy_from_slice(b"target");
-        bytes[86..88].copy_from_slice(&(-1i16).to_le_bytes());
+        Le::put_at(&mut bytes, 86, -1i16);
         bytes[90] = IMAGE_SYM_CLASS_EXTERNAL;
-        bytes[92..96].copy_from_slice(&4u32.to_le_bytes());
+        Le::put_at(&mut bytes, 92, 4u32);
         let objects = [CoffObject::parse("small-merged-image", &bytes).unwrap()];
         let text = OutputSectionId::from_usize_unchecked(0);
         let mut sections = SectionPlan {
@@ -478,14 +479,14 @@ mod tests {
     #[test]
     fn islands_stay_in_each_callers_output_section() {
         let mut bytes = vec![0u8; 116];
-        bytes[..2].copy_from_slice(&0xaa64u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0xaa64u16);
+        Le::put_at(&mut bytes, 2, 2u16);
         for i in 0..2 {
             let at = 20 + i * 40;
             bytes[at..at + 5].copy_from_slice(if i == 0 { b".text" } else { b".far\0" });
-            bytes[at + 16..at + 20].copy_from_slice(&8u32.to_le_bytes());
-            bytes[at + 20..at + 24].copy_from_slice(&(100u32 + i as u32 * 8).to_le_bytes());
-            bytes[at + 36..at + 40].copy_from_slice(&0x60300020u32.to_le_bytes());
+            Le::put_at(&mut bytes, at + 16, 8u32);
+            Le::put_at::<u32>(&mut bytes, at + 20, 100u32 + i as u32 * 8);
+            Le::put_at::<u32>(&mut bytes, at + 36, 0x60300020u32);
         }
         let objects = [CoffObject::parse("two-outputs", &bytes).unwrap()];
         let ids = [OutputSectionId::from_usize_unchecked(0), OutputSectionId::from_usize_unchecked(1)];

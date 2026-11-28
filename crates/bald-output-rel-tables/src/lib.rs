@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_abi::{Rela, put_reloc32};
 use bald_elf_types::SHT_LLVM_CALL_GRAPH_PROFILE;
 use bald_layout_merge_types::OutputSection;
@@ -28,7 +29,7 @@ pub fn write_relocations(
             if class32 {
                 put_reloc32(bytes, record, !rel)?;
             } else {
-                bytes[..8].copy_from_slice(&record.r_offset.to_le_bytes());
+                Le::put_at::<u64>(bytes, 0, record.r_offset);
                 bytes[8..].copy_from_slice(&record.r_info.to_le_bytes());
             }
         }

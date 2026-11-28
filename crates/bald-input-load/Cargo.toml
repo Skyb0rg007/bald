@@ -43,6 +43,7 @@ bald-input-be64.workspace = true
 bald-input-fingerprint.workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-env = { path = "../bald-env" }
 
 tempfile.workspace = true

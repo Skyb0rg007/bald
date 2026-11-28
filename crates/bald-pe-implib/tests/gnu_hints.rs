@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_coff_archive::{Archive, Member};
@@ -23,13 +24,13 @@ fn gnu_hints_index_named_exports_including_private_but_excluding_noname() {
         let mut hints = BTreeMap::new();
         for (_, member) in &archive.members {
             let Member::Coff(object) = member else { continue };
-            let count = u16::from_le_bytes(object[2..4].try_into().unwrap()) as usize;
+            let count = Le::get_at::<u16>(object, 2) as usize;
             for header in object[20..20 + count * 40].as_chunks::<40>().0 {
                 if &header[..8] != b".idata$6" {
                     continue;
                 }
-                let offset = u32::from_le_bytes(header[20..24].try_into().unwrap()) as usize;
-                let hint = u16::from_le_bytes(object[offset..offset + 2].try_into().unwrap());
+                let offset = Le::get_at::<u32>(header, 20) as usize;
+                let hint = Le::get_at::<u16>(object, offset);
                 let name = &object[offset + 2..];
                 let name = &name[..name.iter().position(|&byte| byte == 0).unwrap()];
                 hints.insert(name.to_vec(), hint);

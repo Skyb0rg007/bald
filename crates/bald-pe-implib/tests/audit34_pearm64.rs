@@ -1,5 +1,7 @@
 //! The COFF objects in lld-link `/implib` import libraries, against LLVM's
 //! import-library writer as LLD 23 uses it.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 mod support;
 
 use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
@@ -34,7 +36,7 @@ fn u16_at(data: &[u8], at: usize) -> u16 {
 }
 
 fn u32_at(data: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(data, at)
 }
 
 /// `(name, section number, storage class)` of each symbol record.

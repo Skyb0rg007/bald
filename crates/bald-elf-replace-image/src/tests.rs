@@ -1,4 +1,5 @@
 use super::{Image, Tls};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_replace_elf::{Rela, SECTION_SIZE, STV_HIDDEN, SYMBOL_SIZE, Section, Symbol};
 use bald_elf_types::{
     R_X86_64_IRELATIVE, SHF_ALLOC, SHN_XINDEX, SHT_DYNSYM, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
@@ -11,9 +12,9 @@ fn resolver_ownership_uses_code_addends_with_or_without_dynamic_symbols() {
     for dynamic in [false, true] {
         let mut bytes = vec![0; 64 + 3 * SECTION_SIZE];
         bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
-        bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
-        bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-        bytes[60..62].copy_from_slice(&3u16.to_le_bytes());
+        Le::put_at(&mut bytes, 16, 2u16);
+        Le::put_at(&mut bytes, 40, 64u64);
+        Le::put_at(&mut bytes, 60, 3u16);
         let rela = Rela { offset: 0x9000, sym: 0, kind: R_X86_64_IRELATIVE, addend: 0x1200 };
         let section = Section {
             kind: SHT_RELA,
@@ -49,10 +50,10 @@ fn fixture(entries: &[(&str, u8, u8, u32, u64)], extended: Option<&[u32]>) -> Ve
     let count = 3 + usize::from(extended.is_some());
     let mut bytes = vec![0; 64 + count * SECTION_SIZE];
     bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
-    bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    bytes[60..62].copy_from_slice(&(count as u16).to_le_bytes());
-    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    Le::put_at(&mut bytes, 16, 2u16);
+    Le::put_at(&mut bytes, 40, 64u64);
+    Le::put_at(&mut bytes, 60, count as u16);
+    Le::put_at(&mut bytes, 62, 1u16);
     for (index, kind, payload, link) in [
         (1, SHT_STRTAB, strings, 0),
         (2, SHT_SYMTAB, symbols, 1),

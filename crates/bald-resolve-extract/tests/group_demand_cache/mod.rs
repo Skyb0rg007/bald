@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_dynamic::SharedObject;
 use bald_input_name::name_bytes_hash;
 use bald_input_storage::LinkStorage;
@@ -40,8 +41,8 @@ impl<'link> ExtractionInput<'link> for Input<'_, 'link> {
 
 fn dso_image(symbols: &[LazySym<'_>]) -> Vec<u8> {
     let mut image = super::script_opening_fixture::image(symbols);
-    image[16..18].copy_from_slice(&3u16.to_le_bytes());
-    image[64 + 3 * 64 + 4..64 + 3 * 64 + 8].copy_from_slice(&11u32.to_le_bytes());
+    Le::put_at(&mut image, 16, 3u16);
+    Le::put_at(&mut image, 64 + 3 * 64 + 4, 11u32);
     image
 }
 
@@ -360,8 +361,8 @@ fn prepared_group_demand_matches_fresh_queries_after_visibility_and_liveness_cha
     let reference = [LazySym::StrongUndef(b"value")];
     let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
     let mut image = super::script_opening_fixture::image(&[LazySym::StrongDef(b"value")]);
-    image[16..18].copy_from_slice(&3u16.to_le_bytes());
-    image[64 + 3 * 64 + 4..64 + 3 * 64 + 8].copy_from_slice(&11u32.to_le_bytes());
+    Le::put_at(&mut image, 16, 3u16);
+    Le::put_at(&mut image, 64 + 3 * 64 + 4, 11u32);
     let library = SharedObject::parse(&storage, "first.so".into(), "first.so", &image, true).unwrap();
     let second = SharedObject::parse(&storage, "second.so".into(), "second.so", &image, true).unwrap();
     let regular =
@@ -454,8 +455,8 @@ fn appended_group_catalog_preserves_seed_slots_and_compiler_reference_positions(
     let keys = storage.name_hash().keys();
     let image = |name: &'static [u8]| {
         let mut image = super::script_opening_fixture::image(&[LazySym::StrongDef(name)]);
-        image[16..18].copy_from_slice(&3u16.to_le_bytes());
-        image[64 + 3 * 64 + 4..64 + 3 * 64 + 8].copy_from_slice(&11u32.to_le_bytes());
+        Le::put_at(&mut image, 16, 3u16);
+        Le::put_at(&mut image, 64 + 3 * 64 + 4, 11u32);
         image
     };
     let early_image = image(b"added");

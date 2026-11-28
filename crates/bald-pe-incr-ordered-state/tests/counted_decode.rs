@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_incr_ordered_state::{Row, TLS, decode_rows};
 
 // Hand-written wire fields keep this independent of the current encoder.
@@ -44,12 +45,12 @@ fn counted_rows_preserve_values_and_reject_truncation_and_forged_counts() {
     }
     for count in [0u64, 2, u64::MAX] {
         let mut bad = bytes.clone();
-        bad[..8].copy_from_slice(&count.to_le_bytes());
+        Le::put_at::<u64>(&mut bad, 0, count);
         assert_eq!(decode_rows(&bad, TLS), None);
     }
     for count in [0u64, 1, 3, u64::MAX] {
         let mut bad = bytes.clone();
-        bad[63..71].copy_from_slice(&count.to_le_bytes());
+        Le::put_at::<u64>(&mut bad, 63, count);
         assert_eq!(decode_rows(&bad, TLS), None);
     }
     assert_eq!(decode_rows(&0u64.to_le_bytes(), TLS), Some(Vec::new()));

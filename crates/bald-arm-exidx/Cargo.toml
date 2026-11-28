@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-folded-sections.workspace = true
 rustc-hash.workspace = true
 anyhow.workspace = true

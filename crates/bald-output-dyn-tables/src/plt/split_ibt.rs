@@ -93,8 +93,8 @@ fn write_x86_64(
 ) {
     Le::put_at::<u64>(out, got.offset.get() as usize, dynamic_addr);
     let mut header = [0xff, 0x35, 0, 0, 0, 0, 0xff, 0x25, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90];
-    header[2..6].copy_from_slice(&(got.addr.wrapping_add(8).wrapping_sub(lazy.addr + 6) as u32).to_le_bytes());
-    header[8..12].copy_from_slice(&(got.addr.wrapping_add(16).wrapping_sub(lazy.addr + 12) as u32).to_le_bytes());
+    Le::put_at(&mut header, 2, got.addr.wrapping_add(8).wrapping_sub(lazy.addr + 6) as u32);
+    Le::put_at(&mut header, 8, got.addr.wrapping_add(16).wrapping_sub(lazy.addr + 12) as u32);
     let start = lazy.offset.get() as usize;
     out[start..start + 16].copy_from_slice(&header);
     for (index, &global) in layout.symbols.iter().enumerate() {
@@ -103,12 +103,12 @@ fn write_x86_64(
         let entry = bound.addr + index * 16;
         let slot = got.addr + (3 + index) * 8;
         let mut code = [0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x25, 0, 0, 0, 0, 0x66, 0x0f, 0x1f, 0x44, 0, 0];
-        code[6..10].copy_from_slice(&(slot.wrapping_sub(entry + 10) as u32).to_le_bytes());
+        Le::put_at(&mut code, 6, slot.wrapping_sub(entry + 10) as u32);
         let at = (bound.offset + index * 16).get() as usize;
         out[at..at + 16].copy_from_slice(&code);
         let mut code = [0xf3, 0x0f, 0x1e, 0xfa, 0x68, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0, 0x66, 0x90];
-        code[5..9].copy_from_slice(&(index as u32).to_le_bytes());
-        code[10..14].copy_from_slice(&(lazy.addr.wrapping_sub(resolver + 14) as u32).to_le_bytes());
+        Le::put_at(&mut code, 5, index as u32);
+        Le::put_at(&mut code, 10, lazy.addr.wrapping_sub(resolver + 14) as u32);
         let at = (lazy.offset + 16 + index * 16).get() as usize;
         out[at..at + 16].copy_from_slice(&code);
         Le::put_at::<u64>(out, (got.offset + (3 + index) * 8).get() as usize, resolver);

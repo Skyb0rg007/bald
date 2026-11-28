@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::u32_at;
 use bald_pdb_globals::globals::GlobalsHash;
 const GSI_BUCKETS: usize = 4096;
@@ -44,11 +45,7 @@ fn reference(gsi: &[u8]) -> Result<Vec<Vec<u32>>> {
         // offset vector and copying every offset a second time.
         let mut offsets = Vec::with_capacity(last - first);
         for entry in source.as_chunks::<8>().0 {
-            offsets.push(
-                u32::from_le_bytes(entry[..4].try_into().unwrap())
-                    .checked_sub(1)
-                    .context("invalid globals hash entry")?,
-            );
+            offsets.push(Le::get_at::<u32>(entry, 0).checked_sub(1).context("invalid globals hash entry")?);
         }
         buckets[b] = offsets;
     }
@@ -142,9 +139,9 @@ fn bitmap_scan_preserves_error_order_and_truncation_behavior() {
     }
     let mut short = wire(&records, &[(0, 0)], 0);
     let bitmap = 16 + records.len() * 8;
-    short[bitmap..bitmap + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    Le::put_at::<u32>(&mut short, bitmap, u32::MAX);
     check(&short);
-    short[bitmap + 516..bitmap + 520].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at(&mut short, bitmap + 516, 1u32);
     check(&short);
     for starts in [[0, 1200], [120, 12], [u32::MAX, u32::MAX]] {
         check(&wire(&records, &[(0, starts[0]), (32, starts[1])], 0));

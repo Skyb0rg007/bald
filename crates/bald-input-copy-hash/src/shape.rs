@@ -1,4 +1,6 @@
 //! Only a dominant, ordinary writable data contribution may defer its digest.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{
     EM_X86_64, ET_REL, R_X86_64_64, SHF_ALLOC, SHF_WRITE, SHT_CREL, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
 };
@@ -100,7 +102,7 @@ fn object_body(data: &[u8]) -> Option<Range<usize>> {
                 relocations += rows.len();
                 if !remainder.is_empty()
                     || relocations > 512
-                    || rows.iter().any(|r| u32::from_le_bytes(r[8..12].try_into().unwrap()) != R_X86_64_64)
+                    || rows.iter().any(|r| Le::get_at::<u32>(r, 8) != R_X86_64_64)
                 {
                     return None;
                 }

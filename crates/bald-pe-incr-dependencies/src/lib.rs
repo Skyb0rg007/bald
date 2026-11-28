@@ -1,6 +1,8 @@
 //! Exact users of high-degree bindings, decoded one requested name at a time.
 //! Most names retain the existing inline/few-user representation. Empty overflow
 //! data has no header or allocation; root-only rows retain their explicit obligation.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_read::{read_u32_le, read_u64_le};
 
 const MAGIC: &[u8; 8] = b"BPEREFDP";
@@ -38,8 +40,8 @@ pub fn encode(mut groups: Vec<(u32, bool, Vec<u32>)>) -> Vec<u8> {
             previous = object;
         }
         let at = 12 + i * ROW;
-        out[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        out[at + 4..at + 12].copy_from_slice(&(start as u64).to_le_bytes());
+        Le::put_at::<u32>(&mut out, at, name);
+        Le::put_at(&mut out, at + 4, start as u64);
         let len = (out.len() - start) as u64;
         out[at + 12..at + ROW].copy_from_slice(&len.to_le_bytes());
     }

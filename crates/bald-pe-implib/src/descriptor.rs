@@ -5,6 +5,7 @@
 //! import into one that references `__IMPORT_DESCRIPTOR_<dll>`) need them.
 
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_ARM64_ADDR32NB,
     IMAGE_REL_I386_DIR32NB, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
@@ -164,31 +165,31 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
     // Append complete fixed-size COFF records so each record pays one
     // capacity check rather than one for every integer field.
     let mut header = [0; 20];
-    header[..2].copy_from_slice(&machine.to_le_bytes());
-    header[2..4].copy_from_slice(&u16::try_from(sections.len())?.to_le_bytes());
-    header[8..12].copy_from_slice(&u32_of(offset)?.to_le_bytes());
-    header[12..16].copy_from_slice(&u32_of(symbol_count)?.to_le_bytes());
+    Le::put_at::<u16>(&mut header, 0, machine);
+    Le::put_at(&mut header, 2, u16::try_from(sections.len())?);
+    Le::put_at::<u32>(&mut header, 8, u32_of(offset)?);
+    Le::put_at::<u32>(&mut header, 12, u32_of(symbol_count)?);
     // LLVM leaves 64-bit import objects unflagged; 32-bit objects use 32BIT_MACHINE.
-    header[18..20].copy_from_slice(&(if wide { 0u16 } else { 0x100 }).to_le_bytes());
+    Le::put_at::<u16>(&mut header, 18, if wide { 0u16 } else { 0x100 });
     out.extend_from_slice(&header);
     for (section, &(data, relocations)) in sections.iter().zip(&placed) {
         let mut header = [0; 40];
         header[..8].copy_from_slice(section.name);
-        header[16..20].copy_from_slice(&u32_of(section.data.len())?.to_le_bytes());
-        header[20..24].copy_from_slice(&u32_of(data)?.to_le_bytes());
+        Le::put_at::<u32>(&mut header, 16, u32_of(section.data.len())?);
+        Le::put_at::<u32>(&mut header, 20, u32_of(data)?);
         let relocations = if section.relocations.is_empty() { 0 } else { relocations };
-        header[24..28].copy_from_slice(&u32_of(relocations)?.to_le_bytes());
-        header[32..34].copy_from_slice(&u16::try_from(section.relocations.len())?.to_le_bytes());
-        header[36..40].copy_from_slice(&section.characteristics.to_le_bytes());
+        Le::put_at::<u32>(&mut header, 24, u32_of(relocations)?);
+        Le::put_at(&mut header, 32, u16::try_from(section.relocations.len())?);
+        Le::put_at::<u32>(&mut header, 36, section.characteristics);
         out.extend_from_slice(&header);
     }
     for section in sections {
         out.extend_from_slice(&section.data);
         for &(at, symbol, kind) in &section.relocations {
             let mut record = [0; 10];
-            record[..4].copy_from_slice(&at.to_le_bytes());
-            record[4..8].copy_from_slice(&symbol.to_le_bytes());
-            record[8..10].copy_from_slice(&kind.to_le_bytes());
+            Le::put_at::<u32>(&mut record, 0, at);
+            Le::put_at::<u32>(&mut record, 4, symbol);
+            Le::put_at::<u16>(&mut record, 8, kind);
             out.extend_from_slice(&record);
         }
     }
@@ -198,14 +199,14 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
         if name.len() <= 8 {
             record[..name.len()].copy_from_slice(name);
         } else {
-            record[4..8].copy_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
+            Le::put_at::<u32>(&mut record, 4, u32_of(4 + strings.len())?);
             strings.extend_from_slice(name);
             strings.push(0);
         }
         if name.starts_with(b"__nm_") {
-            record[8..12].copy_from_slice(&2u32.to_le_bytes());
+            Le::put_at(&mut record, 8, 2u32);
         }
-        record[12..14].copy_from_slice(&section.to_le_bytes());
+        Le::put_at(&mut record, 12, section);
         record[16] = class;
         out.extend_from_slice(&record);
     }
@@ -213,8 +214,8 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
         // Descriptors and import jumps cannot register exception handlers.
         let mut record = [0; 18];
         record[..8].copy_from_slice(b"@feat.00");
-        record[8..12].copy_from_slice(&1u32.to_le_bytes());
-        record[12..14].copy_from_slice(&(-1i16).to_le_bytes());
+        Le::put_at(&mut record, 8, 1u32);
+        Le::put_at(&mut record, 12, -1i16);
         record[16] = 3; // static absolute symbol
         out.extend_from_slice(&record);
     }

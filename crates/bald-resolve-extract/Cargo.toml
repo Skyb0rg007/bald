@@ -42,6 +42,7 @@ bald-resolve-extract-queue.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-lto-abi = { path = "../bald-lto-abi" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-script = { path = "../bald-input-script" }

@@ -1,8 +1,9 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_types::UNWIND_SECOND_LEVEL_REGULAR;
 use bald_macho_unwind::{UnwindEntry, encode, section_size};
 
 fn word(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    Le::get_at::<u32>(bytes, at)
 }
 
 #[test]
@@ -57,11 +58,8 @@ fn regular_pages_and_lsda_indexes_preserve_every_wire_word() {
                     let offset = word(&bytes, row + 4) as usize;
                     assert_eq!(offset, pages_start + i * 4096);
                     assert_eq!(word(&bytes, offset), UNWIND_SECOND_LEVEL_REGULAR);
-                    assert_eq!(u16::from_le_bytes(bytes[offset + 4..offset + 6].try_into().unwrap()), 8);
-                    assert_eq!(
-                        u16::from_le_bytes(bytes[offset + 6..offset + 8].try_into().unwrap()) as usize,
-                        page.len()
-                    );
+                    assert_eq!(Le::get_at::<u16>(&bytes, offset + 4), 8);
+                    assert_eq!(Le::get_at::<u16>(&bytes, offset + 6) as usize, page.len());
                     for (j, entry) in page.iter().enumerate() {
                         assert_eq!(word(&bytes, offset + 8 + j * 8), entry.func_off);
                         assert_eq!(word(&bytes, offset + 12 + j * 8), entry.encoding);

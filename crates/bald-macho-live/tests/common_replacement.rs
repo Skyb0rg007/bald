@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_ids::InputSectionId;
 use bald_macho_input::{MachoObject, MachoSection, parse_bytes};
 use bald_macho_live::compute;
@@ -28,9 +29,9 @@ fn parsed<'a>(data: &'a [u8], name: &str) -> MachoObject<'a> {
 #[test]
 fn exported_common_does_not_consume_the_hidden_winners_live_reference() {
     let mut data = [0u8; 64];
-    data[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
-    data[4..8].copy_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-    data[12..16].copy_from_slice(&MH_OBJECT.to_le_bytes());
+    Le::put_at::<u32>(&mut data, 0, MH_MAGIC_64);
+    Le::put_at(&mut data, 4, CPU_TYPE_ARM64);
+    Le::put_at::<u32>(&mut data, 12, MH_OBJECT);
     data[32..49].copy_from_slice(b"\0counter\0pointer\0");
     for referenced in [false, true] {
         for hidden in [false, true] {

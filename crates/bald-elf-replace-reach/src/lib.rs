@@ -9,6 +9,7 @@
 //! section, so one chain from a root to each is on record: while no object
 //! on it changes, the section is kept as it was.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BALDRECH";
@@ -79,7 +80,7 @@ impl Reach {
         // SAFETY: a link replaces the record by renaming a new file over
         // it, so the bytes mapped here stay those of the file opened.
         let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-        let files = usize::try_from(u64::from_le_bytes(map.get(24..32)?.try_into().ok()?)).ok()?;
+        let files = usize::try_from(Le::read::<u64>(&map, 24)?).ok()?;
         let sound = map.get(..8)? == MAGIC && map.get(8..24)? == generation && map.len() % 4 == 0;
         let mut reach = (sound && map.len() >= 32 + (files * 2 + 1) * 4).then_some(Self {
             map,
@@ -95,7 +96,7 @@ impl Reach {
 
     fn word(&self, index: usize) -> Option<u32> {
         let at = 32 + index.checked_mul(4)?;
-        Some(u32::from_le_bytes(self.map.get(at..at + 4)?.try_into().ok()?))
+        Le::read::<u32>(&self.map, at)
     }
 
     fn owner(&self, file: usize) -> Option<u32> {

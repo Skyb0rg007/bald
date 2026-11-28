@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_replace_elf::{Rela, u32_at, u64_at};
 use rustc_hash::FxHashMap;
 
@@ -220,7 +221,7 @@ pub fn fde_at(data: &[u8], at: usize) -> Option<Fde> {
     // Parsed as the records from its CIE on: the CIE, then this one.
     let mut alone = [data.get(cie_at..cie_end)?, data.get(at..end)?].concat();
     let id = cie_end - cie_at + 4;
-    alone[id..id + 4].copy_from_slice(&(id as u32).to_le_bytes());
+    Le::put_at(&mut alone, id, id as u32);
     let frames = parse(&alone).ok()?;
     let fde = frames.fdes.first().filter(|_| u32_at(data, cie_at + 4) == Some(0))?;
     // The fields are where they are in the section.
@@ -346,7 +347,7 @@ pub fn select(
         };
         let at = copy(&mut selected, fde.start, fde.end);
         let pointer = (at + 4 - cie_at) as u32;
-        selected.bytes[at + 4..at + 8].copy_from_slice(&pointer.to_le_bytes());
+        Le::put_at::<u32>(&mut selected.bytes, at + 4, pointer);
         selected.functions.push(function);
         if let Some((lsda_at, _)) = fde.lsda
             && let Some(lsda) = within(lsda_at, lsda_at + 1).first().and_then(|r| section_of(r))

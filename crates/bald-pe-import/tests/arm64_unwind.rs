@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_import::{Needed, delay};
 
 #[test]
@@ -22,7 +23,7 @@ fn arm64_resolvers_have_shared_full_unwind_and_tracked_exception_rows() {
             assert_eq!(output.xdata.len(), 16);
             assert_eq!(plan.code_chunks().pdata, (0..resolvers.len()).map(|i| (i as u64 * 8, 8)).collect::<Vec<_>>());
             for (row, (_, start)) in output.pdata.as_chunks::<8>().0.iter().zip(resolvers) {
-                assert_eq!(u32::from_le_bytes(row[..4].try_into().unwrap()) as u64, 0x5000 + start);
+                assert_eq!(Le::get_at::<u32>(row, 0) as u64, 0x5000 + start);
                 assert_eq!(u32::from_le_bytes(row[4..].try_into().unwrap()), 0x7000);
                 let code = &output.text[start as usize..start as usize + 116];
                 let words: Vec<_> = code.as_chunks::<4>().0.iter().map(|&word| u32::from_le_bytes(word)).collect();
@@ -32,12 +33,12 @@ fn arm64_resolvers_have_shared_full_unwind_and_tracked_exception_rows() {
                 assert_eq!(&words[27..], &[0xa8ce7bfd, 0xd61f0200]); // Restore frame; tail branch.
             }
             // Decode the Windows ARM64 full-xdata format, independently of the emitter.
-            let header = u32::from_le_bytes(output.xdata[..4].try_into().unwrap());
+            let header = Le::get_at::<u32>(&output.xdata, 0);
             assert_eq!((header & 0x3ffff) * 4, 116);
             assert_eq!((header >> 18) & 0xf, 0); // Version 0; no handler; explicit epilogue scopes.
             assert_eq!((header >> 22) & 0x1f, 1);
             assert_eq!(header >> 27, 2); // Eight bytes of unwind code.
-            let epilogue = u32::from_le_bytes(output.xdata[4..8].try_into().unwrap());
+            let epilogue = Le::get_at::<u32>(&output.xdata, 4);
             assert_eq!(epilogue & 0x3ffff, 27);
             assert_eq!((epilogue >> 18) & 0xf, 0);
             assert_eq!(epilogue >> 22, 3);

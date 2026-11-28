@@ -10,6 +10,7 @@ description.workspace = true
 [dependencies]
 bald-atomic-write.workspace = true
 bald-args-elf.workspace = true
+bald-binary-read.workspace = true
 bald-input-cache-io.workspace = true
 bald-relink-null.workspace = true
 bald-input-storage.workspace = true

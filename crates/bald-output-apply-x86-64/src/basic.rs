@@ -1,5 +1,6 @@
 use crate::{ApplyInput, preemptible_plt_target};
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, pc32_value, write32_at_off, write64_at_off};
 #[derive(Clone, Copy)]
@@ -118,7 +119,7 @@ pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
             if !(if layout.lld { -0x8000 } else { -0x1_0000 }..0x1_0000).contains(&v) {
                 input.range_error::<INSPECT>("out of range for R_X86_64_16")?;
             }
-            dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            Le::put_at(dst, off, v as u16);
         }
         Kind::PcRelative16 => {
             let v = s.wrapping_add(a).wrapping_sub(p);
@@ -126,7 +127,7 @@ pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
             if !(low..high).contains(&v) {
                 input.range_error::<INSPECT>("out of range for R_X86_64_PC16")?;
             }
-            dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
+            Le::put_at(dst, off, v as i16);
         }
         Kind::Absolute8 => {
             let v = s.wrapping_add(a);

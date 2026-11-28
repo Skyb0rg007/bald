@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTAB, SHT_SYMTAB_SHNDX};
 
 /// An ELF64 little-endian file's header fields a patch uses.
@@ -273,14 +274,14 @@ impl Segment {
     }
     pub fn encode(self) -> [u8; SEGMENT_SIZE] {
         let mut out = [0; SEGMENT_SIZE];
-        out[..4].copy_from_slice(&self.kind.to_le_bytes());
-        out[4..8].copy_from_slice(&self.flags.to_le_bytes());
-        out[8..16].copy_from_slice(&self.offset.to_le_bytes());
-        out[16..24].copy_from_slice(&self.vaddr.to_le_bytes());
-        out[24..32].copy_from_slice(&self.vaddr.to_le_bytes());
-        out[32..40].copy_from_slice(&self.filesz.to_le_bytes());
-        out[40..48].copy_from_slice(&self.memsz.to_le_bytes());
-        out[48..56].copy_from_slice(&self.align.to_le_bytes());
+        Le::put_at::<u32>(&mut out, 0, self.kind);
+        Le::put_at::<u32>(&mut out, 4, self.flags);
+        Le::put_at::<u64>(&mut out, 8, self.offset);
+        Le::put_at::<u64>(&mut out, 16, self.vaddr);
+        Le::put_at::<u64>(&mut out, 24, self.vaddr);
+        Le::put_at::<u64>(&mut out, 32, self.filesz);
+        Le::put_at::<u64>(&mut out, 40, self.memsz);
+        Le::put_at::<u64>(&mut out, 48, self.align);
         out
     }
 }
@@ -302,16 +303,16 @@ impl Section {
     }
     pub fn encode(self) -> [u8; SECTION_SIZE] {
         let mut out = [0; SECTION_SIZE];
-        out[..4].copy_from_slice(&self.name.to_le_bytes());
-        out[4..8].copy_from_slice(&self.kind.to_le_bytes());
-        out[8..16].copy_from_slice(&self.flags.to_le_bytes());
-        out[16..24].copy_from_slice(&self.addr.to_le_bytes());
-        out[24..32].copy_from_slice(&self.offset.to_le_bytes());
-        out[32..40].copy_from_slice(&self.size.to_le_bytes());
-        out[40..44].copy_from_slice(&self.link.to_le_bytes());
-        out[44..48].copy_from_slice(&self.info.to_le_bytes());
-        out[48..56].copy_from_slice(&self.align.to_le_bytes());
-        out[56..64].copy_from_slice(&self.entsize.to_le_bytes());
+        Le::put_at::<u32>(&mut out, 0, self.name);
+        Le::put_at::<u32>(&mut out, 4, self.kind);
+        Le::put_at::<u64>(&mut out, 8, self.flags);
+        Le::put_at::<u64>(&mut out, 16, self.addr);
+        Le::put_at::<u64>(&mut out, 24, self.offset);
+        Le::put_at::<u64>(&mut out, 32, self.size);
+        Le::put_at::<u32>(&mut out, 40, self.link);
+        Le::put_at::<u32>(&mut out, 44, self.info);
+        Le::put_at::<u64>(&mut out, 48, self.align);
+        Le::put_at::<u64>(&mut out, 56, self.entsize);
         out
     }
     /// The section's bytes in the file; none for `SHT_NOBITS`.
@@ -338,13 +339,13 @@ impl Symbol {
     /// The entry, with `shndx` written as `SHN_XINDEX` when it does not fit.
     pub fn encode(self) -> [u8; SYMBOL_SIZE] {
         let mut out = [0; SYMBOL_SIZE];
-        out[..4].copy_from_slice(&self.name.to_le_bytes());
+        Le::put_at::<u32>(&mut out, 0, self.name);
         out[4] = self.info;
         out[5] = self.other;
         let shndx = u16::try_from(self.shndx).unwrap_or(SHN_XINDEX);
-        out[6..8].copy_from_slice(&shndx.to_le_bytes());
-        out[8..16].copy_from_slice(&self.value.to_le_bytes());
-        out[16..24].copy_from_slice(&self.size.to_le_bytes());
+        Le::put_at::<u16>(&mut out, 6, shndx);
+        Le::put_at::<u64>(&mut out, 8, self.value);
+        Le::put_at::<u64>(&mut out, 16, self.size);
         out
     }
 }
@@ -361,10 +362,10 @@ impl Rela {
     }
     pub fn encode(self) -> [u8; RELA_SIZE] {
         let mut out = [0; RELA_SIZE];
-        out[..8].copy_from_slice(&self.offset.to_le_bytes());
+        Le::put_at::<u64>(&mut out, 0, self.offset);
         let info = (u64::from(self.sym) << 32) | u64::from(self.kind);
-        out[8..16].copy_from_slice(&info.to_le_bytes());
-        out[16..24].copy_from_slice(&self.addend.to_le_bytes());
+        Le::put_at::<u64>(&mut out, 8, info);
+        Le::put_at(&mut out, 16, self.addend);
         out
     }
 }

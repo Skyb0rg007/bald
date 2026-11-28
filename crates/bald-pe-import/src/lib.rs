@@ -1,6 +1,7 @@
 //! PE import table synthesis: directory, ILTs, IATs and hint/name records
 //! for referenced imports, rather than merging an import library's `.idata$N`.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bstr::{BStr, BString, ByteSlice};
 pub mod delay;
 pub mod order;
@@ -397,13 +398,13 @@ fn apply_validated_write(buf: &mut [u8], write: ValidatedWrite<'_>) {
     match write {
         ValidatedWrite::Zero(offset, length) => buf[offset..offset + length].fill(0),
         ValidatedWrite::U16(offset, value) => {
-            buf[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u16>(buf, offset, value);
         }
         ValidatedWrite::U32(offset, value) => {
-            buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u32>(buf, offset, value);
         }
         ValidatedWrite::U64(offset, value) => {
-            buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            Le::put_at::<u64>(buf, offset, value);
         }
         ValidatedWrite::Bytes(offset, bytes) => {
             buf[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -467,7 +468,7 @@ mod tests {
         let bytes = write(&plan, 0x1000).unwrap();
         assert_eq!(bytes.len(), usize::try_from(plan.size).unwrap());
 
-        let get32 = |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        let get32 = |offset: usize| Le::get_at::<u32>(&bytes, offset);
         assert_eq!(get32(0), 0x1000 + u32::try_from(plan.dlls[0].ilt_off).unwrap());
         assert_eq!(get32(12), 0x1000 + u32::try_from(plan.dlls[0].name_rva_off).unwrap());
         assert_eq!(get32(16), 0x1000 + u32::try_from(plan.dlls[0].iat_off).unwrap());
@@ -478,7 +479,7 @@ mod tests {
             .enumerate()
             .map(|(index, _)| {
                 let offset = usize::try_from(plan.dlls[0].ilt_off).unwrap() + index * 8;
-                u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+                Le::get_at::<u64>(&bytes, offset)
             })
             .collect();
         assert!(entries.iter().any(|entry| entry >> 63 == 0));

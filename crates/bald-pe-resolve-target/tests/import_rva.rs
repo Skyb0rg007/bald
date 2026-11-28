@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_resolve_target::import_rva::local;
 use bald_pe_write_plan::NO_RVA;
@@ -5,21 +6,21 @@ use bald_pe_write_plan::NO_RVA;
 fn bytes(name: &[u8], count: u16, kind: u16) -> Vec<u8> {
     let table = 68 + usize::from(count) * 10;
     let mut data = vec![0; table + 22];
-    data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    data[2..4].copy_from_slice(&1u16.to_le_bytes());
-    data[8..12].copy_from_slice(&(table as u32).to_le_bytes());
-    data[12..16].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at::<u16>(&mut data, 0, 0x8664u16);
+    Le::put_at(&mut data, 2, 1u16);
+    Le::put_at(&mut data, 8, table as u32);
+    Le::put_at(&mut data, 12, 1u32);
     data[20..20 + name.len()].copy_from_slice(name);
-    data[36..40].copy_from_slice(&8u32.to_le_bytes());
-    data[40..44].copy_from_slice(&60u32.to_le_bytes());
-    data[44..48].copy_from_slice(&68u32.to_le_bytes());
-    data[52..54].copy_from_slice(&count.to_le_bytes());
-    data[56..60].copy_from_slice(&0xc0400040u32.to_le_bytes());
+    Le::put_at(&mut data, 36, 8u32);
+    Le::put_at(&mut data, 40, 60u32);
+    Le::put_at(&mut data, 44, 68u32);
+    Le::put_at::<u16>(&mut data, 52, count);
+    Le::put_at::<u32>(&mut data, 56, 0xc0400040u32);
     for index in 0..usize::from(count) {
-        data[68 + index * 10 + 8..68 + index * 10 + 10].copy_from_slice(&kind.to_le_bytes());
+        Le::put_at::<u16>(&mut data, 68 + index * 10 + 8, kind);
     }
     data[table..table + 8].copy_from_slice(b".idata$6");
-    data[table + 12..table + 14].copy_from_slice(&1i16.to_le_bytes());
+    Le::put_at(&mut data, table + 12, 1i16);
     data[table + 16] = 3;
     data[table + 18..].copy_from_slice(&4u32.to_le_bytes());
     data

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_pe_section_plan::Discovered;
 use bald_pe_section_plan::SectionPlan;
@@ -17,16 +18,16 @@ fn gnu_import_tables_observe_target_words_without_changing_msvc_alignment() {
                 }
                 sections.extend([(b".idata$4", 2 * word, declared), (b".idata$5", 2 * word, declared)]);
                 let mut bytes = vec![0u8; 20 + 40 * sections.len()];
-                bytes[..2].copy_from_slice(&machine.to_le_bytes());
-                bytes[2..4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+                Le::put_at::<u16>(&mut bytes, 0, machine);
+                Le::put_at(&mut bytes, 2, sections.len() as u16);
                 for (i, (name, size, align)) in sections.iter().enumerate() {
                     let at = 20 + 40 * i;
                     let offset = bytes.len() as u32;
                     bytes[at..at + 8].copy_from_slice(*name);
-                    bytes[at + 16..at + 20].copy_from_slice(&size.to_le_bytes());
-                    bytes[at + 20..at + 24].copy_from_slice(&offset.to_le_bytes());
+                    Le::put_at::<u32>(&mut bytes, at + 16, *size);
+                    Le::put_at::<u32>(&mut bytes, at + 20, offset);
                     let chars = 0xc0000040u32 | (align.trailing_zeros() + 1) << 20;
-                    bytes[at + 36..at + 40].copy_from_slice(&chars.to_le_bytes());
+                    Le::put_at::<u32>(&mut bytes, at + 36, chars);
                     bytes.resize(bytes.len() + *size as usize, 0);
                 }
                 let objects = [CoffObject::parse("native-tables", &bytes).unwrap()];
@@ -305,8 +306,8 @@ fn default_ordinary_aliases_wait_for_directory_reservations() {
 fn early_bss_merges_keep_initialized_input_extent_and_virtual_tail() {
     for bss_size in [0u32, 64] {
         let mut bytes = vec![0u8; 100 + 32768];
-        bytes[..2].copy_from_slice(&0xaa64u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+        Le::put_at::<u16>(&mut bytes, 0, 0xaa64u16);
+        Le::put_at(&mut bytes, 2, 2u16);
         for (i, (name, size, pointer, chars)) in
             [(b".data".as_slice(), 32768u32, 100u32, 0xc0300040u32), (b".bss".as_slice(), bss_size, 0, 0xc0300080)]
                 .into_iter()
@@ -314,9 +315,9 @@ fn early_bss_merges_keep_initialized_input_extent_and_virtual_tail() {
         {
             let at = 20 + 40 * i;
             bytes[at..at + name.len()].copy_from_slice(name);
-            bytes[at + 16..at + 20].copy_from_slice(&size.to_le_bytes());
-            bytes[at + 20..at + 24].copy_from_slice(&pointer.to_le_bytes());
-            bytes[at + 36..at + 40].copy_from_slice(&chars.to_le_bytes());
+            Le::put_at::<u32>(&mut bytes, at + 16, size);
+            Le::put_at::<u32>(&mut bytes, at + 20, pointer);
+            Le::put_at::<u32>(&mut bytes, at + 36, chars);
         }
         let objects = [CoffObject::parse("ordinary-data", &bytes).unwrap()];
         let mut outsecs = Vec::new();

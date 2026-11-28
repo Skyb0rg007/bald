@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_macho_atoms::Folds;
 use bald_macho_ids::AtomId;
 use bald_macho_input::{MachoObject, MachoSection};
@@ -123,7 +124,7 @@ fn fold_cfstrings(objects: &[MachoObject<'_>], folds: &mut Folds) {
                     valid = false;
                     break;
                 }
-                let addend = u64::from_le_bytes(bytes[field..field + 8].try_into().unwrap());
+                let addend = Le::get_at::<u64>(&bytes, field);
                 let target = if r.is_extern() {
                     let symbol = &object.symbols[r.symbolnum() as usize];
                     if symbol.is_defined_sect() && !symbol.is_ext() {

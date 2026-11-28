@@ -1,4 +1,6 @@
 //! Discovered PE section fixtures for crate-level tests and benchmarks.
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_section_plan::Discovered;
 use bald_pe_write_plan::{OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
@@ -8,13 +10,13 @@ use rustc_hash::FxHashMap;
 /// holding `directives`.
 pub fn object_bytes(directives: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0u8; 20 + 40 * 32];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&32u16.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, 32u16);
     bytes[20..28].copy_from_slice(b".drectve");
-    bytes[36..40].copy_from_slice(&(directives.len() as u32).to_le_bytes());
+    Le::put_at(&mut bytes, 36, directives.len() as u32);
     let offset = bytes.len() as u32;
-    bytes[40..44].copy_from_slice(&offset.to_le_bytes());
-    bytes[56..60].copy_from_slice(&0x100a00u32.to_le_bytes());
+    Le::put_at::<u32>(&mut bytes, 40, offset);
+    Le::put_at::<u32>(&mut bytes, 56, 0x100a00u32);
     bytes.extend_from_slice(directives);
     bytes
 }

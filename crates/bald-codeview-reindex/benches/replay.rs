@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_reindex::replay;
 use bald_codeview_types::{FIRST, Index, Map, Records, Space};
 use std::{hint::black_box, time::Instant};
@@ -13,7 +14,7 @@ fn record(space: usize, index: usize) -> Vec<u8> {
         bytes.push(0xf1);
     }
     let len = u16::try_from(bytes.len() - 2).unwrap();
-    bytes[..2].copy_from_slice(&len.to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, len);
     bytes
 }
 

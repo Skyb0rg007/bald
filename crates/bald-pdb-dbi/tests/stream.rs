@@ -1,11 +1,12 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pdb_dbi::{DbiExtra, DbiModule, dbi_stream};
 use std::collections::BTreeMap;
 
 fn put16(out: &mut [u8], at: usize, value: u16) {
-    out[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u16>(out, at, value);
 }
 fn put32(out: &mut [u8], at: usize, value: u32) {
-    out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(out, at, value);
 }
 
 fn expected(machine: u16, modules: &[DbiModule<'_>], extra: &DbiExtra<'_>) -> Vec<u8> {
@@ -186,6 +187,6 @@ fn source_names_preserve_first_offsets_and_saturate_the_unique_count() {
     };
     let actual = dbi_stream(0x8664, &modules, &extra).unwrap();
     assert_eq!(actual, expected(0x8664, &modules, &extra));
-    let modules_size = u32::from_le_bytes(actual[24..28].try_into().unwrap()) as usize;
+    let modules_size = Le::get_at::<u32>(&actual, 24) as usize;
     assert_eq!(&actual[64 + modules_size + 2..64 + modules_size + 4], &[0xff, 0xff]);
 }

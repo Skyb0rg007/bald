@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_input_cache_state::CacheRead;
 use bald_relink_reuse::{Key, Session};
 use rayon::prelude::*;
@@ -74,7 +75,7 @@ impl<'link> Cache<'link> {
         out.extend_from_slice(&super::zlib_header(level));
         let mut adler = 1;
         for (piece, shard) in pieces.iter().zip(shards) {
-            let checksum = u32::from_le_bytes(piece[..4].try_into().unwrap());
+            let checksum = Le::get_at::<u32>(piece, 0);
             out.extend_from_slice(&piece[4..]);
             adler = super::adler32_combine(adler, checksum, shard.len());
         }

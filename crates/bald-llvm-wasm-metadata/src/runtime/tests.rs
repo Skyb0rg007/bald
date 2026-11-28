@@ -1,4 +1,5 @@
 use super::*;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_bitcode::bitcode_with_symtab;
 use std::cell::Cell;
 fn names() -> Vec<String> {
@@ -128,7 +129,7 @@ fn versioned_runtime_input(name: &[u8], producer: &[u8], version: u32) -> Vec<u8
         // Intrinsics are format-specific: resolution metadata excludes them.
         (108, (1 << 10) | (1 << 11)),
     ] {
-        table[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        Le::put_at::<u32>(&mut table, at, value);
     }
     bitcode_with_symtab(&table, &strings)
 }

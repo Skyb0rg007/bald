@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 #[cfg(target_arch = "x86_64")]
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -191,11 +192,11 @@ fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
         // Overlapping reads cover exactly the short suffix, without overread.
         let tail = &bytes[start..];
         if n >= 4 {
-            let first = u64::from(u32::from_le_bytes(tail[..4].try_into().unwrap()));
+            let first = u64::from(Le::get_at::<u32>(tail, 0));
             let last = u64::from(u32::from_le_bytes(tail[n - 4..].try_into().unwrap()));
             first | (last << ((n - 4) * 8))
         } else if n >= 2 {
-            let first = u64::from(u16::from_le_bytes(tail[..2].try_into().unwrap()));
+            let first = u64::from(Le::get_at::<u16>(tail, 0));
             let last = u64::from(u16::from_le_bytes(tail[n - 2..].try_into().unwrap()));
             first | (last << ((n - 2) * 8))
         } else {

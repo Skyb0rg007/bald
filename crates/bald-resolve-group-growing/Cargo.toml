@@ -21,6 +21,7 @@ rayon.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-resolve-queries = { path = "../bald-resolve-queries" }
 
 [lints]

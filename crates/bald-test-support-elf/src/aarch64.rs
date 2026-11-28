@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -76,9 +77,9 @@ pub fn objdump(exe: &Path, sym: &str) -> String {
 
 /// `elf` with the PT_LOAD holding section `name` turned into PT_NULL.
 pub fn without_segment(elf: &[u8], name: &str) -> Vec<u8> {
-    let u16_at = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap()) as usize;
-    let u32_at = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
-    let u64_at = |at: usize| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
+    let u16_at = |at: usize| Le::get_at::<u16>(elf, at) as usize;
+    let u32_at = |at: usize| Le::get_at::<u32>(elf, at);
+    let u64_at = |at: usize| Le::get_at::<u64>(elf, at);
     let (phoff, shoff) = (u64_at(0x20) as usize, u64_at(0x28) as usize);
     let (phentsize, phnum) = (u16_at(0x36), u16_at(0x38));
     let (shentsize, shnum, shstrndx) = (u16_at(0x3a), u16_at(0x3c), u16_at(0x3e));
@@ -96,6 +97,6 @@ pub fn without_segment(elf: &[u8], name: &str) -> Vec<u8> {
         .map(|i| phoff + i * phentsize)
         .find(|&ph| u32_at(ph) == 1 && u64_at(ph + 8) == offset)
         .unwrap_or_else(|| panic!("no segment for {name}"));
-    out[ph..ph + 4].copy_from_slice(&0u32.to_le_bytes());
+    Le::put_at(&mut out, ph, 0u32);
     out
 }

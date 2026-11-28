@@ -23,6 +23,7 @@ bald-elf-reserved-symbols.workspace = true
 bald-byte-search.workspace = true
 
 [dev-dependencies]
+bald-binary-read.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
 
 [lints]

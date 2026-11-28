@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_cache_gc_codec::GcPreParts;
 
 #[test]
@@ -43,7 +44,7 @@ fn earlier_graphs_without_note_edges_are_recomputed_instead_of_reused() {
     // The previous encoder left this word reserved and zero in cache blobs.
     encoded[20..24].fill(0);
     assert!(GcPreParts::decode(&encoded, 1, 0).is_none());
-    encoded[20..24].copy_from_slice(&3u32.to_le_bytes());
+    Le::put_at(&mut encoded, 20, 3u32);
     assert!(GcPreParts::decode(&encoded, 1, 0).is_none());
 }
 
@@ -63,7 +64,7 @@ fn prior_cache_revisions_cannot_replay_the_combined_personality_graph() {
     plan.encode_into(&mut bytes).unwrap();
     assert!(GcPreParts::decode(&bytes, 0, 0).is_some());
     for revision in [0u32, 1, 2, 3, 4, 5, 7, u32::MAX] {
-        bytes[20..24].copy_from_slice(&revision.to_le_bytes());
+        Le::put_at::<u32>(&mut bytes, 20, revision);
         assert!(GcPreParts::decode(&bytes, 0, 0).is_none());
     }
 }

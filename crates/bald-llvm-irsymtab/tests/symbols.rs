@@ -3,6 +3,8 @@ const FB_UNDEFINED: u32 = 1 << 3;
 const FB_WEAK: u32 = 1 << 4;
 const FB_GLOBAL: u32 = 1 << 10;
 const FB_FORMAT_SPECIFIC: u32 = 1 << 11;
+
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_llvm_irsymtab::{SymbolKind, apple_producer, linker_symbols, producer_major, target_triple};
 use bald_test_support_bitcode::{Writer, bitcode_with_symtab};
 
@@ -10,7 +12,7 @@ fn table(symbols: &[(&str, u32)]) -> (Vec<u8>, Vec<u8>) {
     let mut strings = Vec::new();
     let mut table = vec![0u8; 76];
     let put = |table: &mut Vec<u8>, at: usize, value: usize| {
-        table[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+        Le::put_at(table, at, value as u32);
     };
     put(&mut table, 0, 3);
     put(&mut table, 16, 1);
@@ -77,11 +79,11 @@ fn uncommon_common_fields_do_not_change_visibility() {
         // plus the two-bit visibility. Real clang COMMONs carry size/alignment.
         let (mut table, strings) = table(&[("value", FB_GLOBAL | (1 << 5) | (1 << 2) | visibility)]);
         let uncommon = table.len();
-        table[36..40].copy_from_slice(&(uncommon as u32).to_le_bytes());
-        table[40..44].copy_from_slice(&1u32.to_le_bytes());
+        Le::put_at(&mut table, 36, uncommon as u32);
+        Le::put_at(&mut table, 40, 1u32);
         table.resize(uncommon + 24, 0);
-        table[uncommon..uncommon + 4].copy_from_slice(&8u32.to_le_bytes());
-        table[uncommon + 4..uncommon + 8].copy_from_slice(&8u32.to_le_bytes());
+        Le::put_at(&mut table, uncommon, 8u32);
+        Le::put_at(&mut table, uncommon + 4, 8u32);
         let file = bitcode_with_symtab(&table, &strings);
         let (symbols, _) = bald_llvm_irsymtab::linker_symbols_with_visibility(&file).unwrap();
         assert_eq!(symbols, [(b"value".as_slice(), SymbolKind::Common, visibility as u8)]);
@@ -92,8 +94,8 @@ fn uncommon_common_fields_do_not_change_visibility() {
 fn reads_the_target_triple() {
     let (mut table, mut strings) = table(&[("def", FB_GLOBAL)]);
     let triple = b"aarch64-unknown-linux-gnu";
-    table[44..48].copy_from_slice(&(strings.len() as u32).to_le_bytes());
-    table[48..52].copy_from_slice(&(triple.len() as u32).to_le_bytes());
+    Le::put_at(&mut table, 44, strings.len() as u32);
+    Le::put_at(&mut table, 48, triple.len() as u32);
     strings.extend_from_slice(triple);
     let file = bitcode_with_symtab(&table, &strings);
     assert_eq!(target_triple(&file), Some(&triple[..]));
@@ -162,8 +164,8 @@ fn reads_the_producer_major_version() {
     // Without an IDENTIFICATION block, the symbol table names it.
     let (mut table, mut strings) = table(&[("def", FB_GLOBAL)]);
     let producer = b"21.1.0git";
-    table[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
-    table[8..12].copy_from_slice(&(producer.len() as u32).to_le_bytes());
+    Le::put_at(&mut table, 4, strings.len() as u32);
+    Le::put_at(&mut table, 8, producer.len() as u32);
     strings.extend_from_slice(producer);
     assert_eq!(producer_major(&bitcode_with_symtab(&table, &strings)), Some(21));
     assert_eq!(producer_major(b"BC\xc0\xde"), None);
@@ -183,12 +185,12 @@ fn version_four_keeps_common_symbol_and_target_fields() {
     let (mut table, mut strings) = table(&[("def", FB_GLOBAL), ("ref", FB_GLOBAL | FB_UNDEFINED)]);
     table[0] = 4;
     let triple = b"wasm32-unknown-unknown";
-    table[44..48].copy_from_slice(&(strings.len() as u32).to_le_bytes());
-    table[48..52].copy_from_slice(&(triple.len() as u32).to_le_bytes());
+    Le::put_at(&mut table, 44, strings.len() as u32);
+    Le::put_at(&mut table, 48, triple.len() as u32);
     strings.extend_from_slice(triple);
     let producer = b"23.1.4";
-    table[4..8].copy_from_slice(&(strings.len() as u32).to_le_bytes());
-    table[8..12].copy_from_slice(&(producer.len() as u32).to_le_bytes());
+    Le::put_at(&mut table, 4, strings.len() as u32);
+    Le::put_at(&mut table, 8, producer.len() as u32);
     strings.extend_from_slice(producer);
     let file = bitcode_with_symtab(&table, &strings);
     assert_eq!(target_triple(&file), Some(triple.as_slice()));
@@ -224,11 +226,11 @@ fn reads_the_newest_producer_among_archive_members() {
 fn invalid_dependency_ranges_refuse_the_entire_fast_summary() {
     let (mut table, strings) = table(&[("def", FB_GLOBAL)]);
     assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_some());
-    table[68..72].copy_from_slice(&u32::MAX.to_le_bytes());
-    table[72..76].copy_from_slice(&1u32.to_le_bytes());
+    Le::put_at::<u32>(&mut table, 68, u32::MAX);
+    Le::put_at(&mut table, 72, 1u32);
     assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_none());
     let offset = table.len() as u32;
-    table[68..72].copy_from_slice(&offset.to_le_bytes());
+    Le::put_at::<u32>(&mut table, 68, offset);
     table.extend_from_slice(&u32::MAX.to_le_bytes());
     table.extend_from_slice(&1u32.to_le_bytes());
     assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_none());

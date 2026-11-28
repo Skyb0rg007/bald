@@ -1,5 +1,6 @@
 //! Objects whose relocation tables are in LLVM's compact encoding.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use std::path::Path;
 
 const SHT_RELA: u32 = 4;
@@ -33,9 +34,9 @@ fn sleb(mut value: i64, out: &mut Vec<u8>) {
 /// `clang -Wa,--crel` writes them, in place.
 pub fn rela_to_crel(path: &Path) {
     let mut data = std::fs::read(path).unwrap();
-    let u16_at = |d: &[u8], at: usize| u16::from_le_bytes(d[at..at + 2].try_into().unwrap());
-    let u32_at = |d: &[u8], at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap());
-    let u64_at = |d: &[u8], at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+    let u16_at = |d: &[u8], at: usize| Le::get_at::<u16>(d, at);
+    let u32_at = |d: &[u8], at: usize| Le::get_at::<u32>(d, at);
+    let u64_at = |d: &[u8], at: usize| Le::get_at::<u64>(d, at);
     let shoff = u64_at(&data, 0x28) as usize;
     for index in 0..usize::from(u16_at(&data, 0x3c)) {
         let header = shoff + index * 64;
@@ -77,10 +78,10 @@ pub fn rela_to_crel(path: &Path) {
         }
         assert!(encoded.len() <= size);
         data[offset..offset + encoded.len()].copy_from_slice(&encoded);
-        data[header + 4..header + 8].copy_from_slice(&SHT_CREL.to_le_bytes());
-        data[header + 32..header + 40].copy_from_slice(&(encoded.len() as u64).to_le_bytes());
-        data[header + 48..header + 56].copy_from_slice(&1u64.to_le_bytes());
-        data[header + 56..header + 64].copy_from_slice(&1u64.to_le_bytes());
+        Le::put_at::<u32>(&mut data, header + 4, SHT_CREL);
+        Le::put_at(&mut data, header + 32, encoded.len() as u64);
+        Le::put_at(&mut data, header + 48, 1u64);
+        Le::put_at(&mut data, header + 56, 1u64);
     }
     std::fs::write(path, data).unwrap();
 }

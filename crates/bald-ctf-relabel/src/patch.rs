@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_ctf_types::Limits;
 use std::cmp::Ordering;
 
@@ -413,7 +414,7 @@ pub fn apply(data: &[u8], image: &[u8], changes: &[Changed<'_>], limits: Limits)
     output.extend_from_slice(&strings);
     for row in plan.slots {
         let at = number(row, 0);
-        output[at..at + 4].copy_from_slice(&offsets[origin[number(row, 4)]].to_le_bytes());
+        Le::put_at::<u32>(&mut output, at, offsets[origin[number(row, 4)]]);
     }
     Ok(Some(if complete && output == image { Outcome::Unchanged } else { Outcome::Bytes(output) }))
 }

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_compress::compress::{Edit, rewrite};
 use bald_wasm_object::object::Reloc;
@@ -44,8 +45,8 @@ fn operands(kind: u8) -> (Vec<u8>, Vec<(Reloc, u64)>, Vec<Edit>) {
 
 fn value(r: &Reloc, bytes: &[u8]) -> u64 {
     match r.width() {
-        4 => u64::from(u32::from_le_bytes(bytes[..4].try_into().unwrap())),
-        8 => u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+        4 => u64::from(Le::get_at::<u32>(bytes, 0)),
+        8 => Le::get_at::<u64>(bytes, 0),
         10 if !r.signed() => Reader::new(bytes).u64().unwrap(),
         _ if r.signed() => Reader::new(bytes).i64().unwrap() as u64,
         _ => u64::from(Reader::new(bytes).u32().unwrap()),

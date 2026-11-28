@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_pdb_chunks::{Bytes, Image};
 use std::{borrow::Cow, hint::black_box, time::Instant};
 
@@ -8,7 +9,7 @@ impl Bytes for Owned<'_> {
     }
 }
 fn put(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    Le::put_at::<u32>(bytes, at, value);
 }
 fn fixture(count: usize, length: usize, shape: &str) -> Vec<u8> {
     let names = 64 + count * 4;
@@ -16,9 +17,9 @@ fn fixture(count: usize, length: usize, shape: &str) -> Vec<u8> {
     let mut bytes = vec![0; 512 + names + count * stride + 64];
     put(&mut bytes, 0x3c, 64);
     bytes[64..68].copy_from_slice(b"PE\0\0");
-    bytes[70..72].copy_from_slice(&1u16.to_le_bytes());
-    bytes[84..86].copy_from_slice(&240u16.to_le_bytes());
-    bytes[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+    Le::put_at(&mut bytes, 70, 1u16);
+    Le::put_at(&mut bytes, 84, 240u16);
+    Le::put_at::<u16>(&mut bytes, 88, 0x20bu16);
     put(&mut bytes, 88 + 108, 16);
     put(&mut bytes, 88 + 112, 0x1000);
     put(&mut bytes, 88 + 116, 40);

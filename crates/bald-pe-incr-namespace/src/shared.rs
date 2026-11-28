@@ -1,5 +1,7 @@
 //! Reuse exact resolved names after proving they exhaust every raw namespace.
+
 use super::{Namespace, eligible};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_incr_names::Names;
@@ -76,7 +78,7 @@ pub fn scopes(objects: &[CoffObject<'_>], names: &Names<'_>) -> Option<Vec<Optio
 /// dirty key must still belong to that owner in the immutable cold Names.
 fn count_guard(count: usize) -> [u8; 16] {
     let mut guard = [0u8; 16];
-    guard[..8].copy_from_slice(&(count as u64).to_le_bytes());
+    Le::put_at(&mut guard, 0, count as u64);
     guard[8..].copy_from_slice(b"PECOUNTS");
     guard
 }

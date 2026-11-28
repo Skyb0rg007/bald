@@ -3,6 +3,7 @@
 //! every type bald does not carry out. Also the symbol and instruction
 //! predicates the relaxation planner and the relocation writer must agree on.
 
+use bald_binary_read::endian::{ByteOrder, Le};
 pub mod tls_models;
 
 use anyhow::{Result, bail};
@@ -84,7 +85,7 @@ pub fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
 
 fn read32(bytes: &[u8], off: u64) -> Option<u32> {
     let off = usize::try_from(off).ok()?;
-    Some(u32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?))
+    Le::read::<u32>(bytes, off)
 }
 
 /// A `pcalau12i` at `relas[i]` and its `lo_type` low half, both relaxable

@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES};
 use bald_pe_comdat::Comdat;
@@ -9,8 +10,8 @@ fn sparse_keys_match_canonical_ordinals_and_forward_associative_parents() {
     let names: [&[u8]; 8] =
         [b".tls$M", b".tls$M", b".text$A", b".CRT$XLC", b".CRT$XLD", b".text$B", b".CRT$XLE", b".tls$M"];
     let mut bytes = vec![0u8; 20 + names.len() * 40];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&(names.len() as u16).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, names.len() as u16);
     for (si, name) in names.iter().enumerate() {
         bytes[20 + si * 40..20 + si * 40 + name.len()].copy_from_slice(name);
     }
@@ -45,8 +46,8 @@ fn sparse_keys_match_canonical_ordinals_and_forward_associative_parents() {
 
 fn object_bytes(names: &[&[u8]]) -> Vec<u8> {
     let mut bytes = vec![0; 20 + names.len() * 40];
-    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    bytes[2..4].copy_from_slice(&(names.len() as u16).to_le_bytes());
+    Le::put_at::<u16>(&mut bytes, 0, 0x8664u16);
+    Le::put_at(&mut bytes, 2, names.len() as u16);
     for (index, name) in names.iter().enumerate() {
         bytes[20 + index * 40..20 + index * 40 + name.len()].copy_from_slice(name);
     }

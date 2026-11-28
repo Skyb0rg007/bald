@@ -303,9 +303,9 @@ pub fn apply_section<'link>(
         match rtype {
             R_SPARC_64 | R_SPARC_UA64 | R_SPARC_REGISTER => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
-                dst[off..off + 8].copy_from_slice(&sa.to_be_bytes())
+                Be::put_at::<u64>(dst, off, sa)
             }
-            R_SPARC_PLT64 => dst[off..off + 8].copy_from_slice(&via_plt().to_be_bytes()),
+            R_SPARC_PLT64 => Be::put_at::<u64>(dst, off, via_plt()),
             R_SPARC_PLT32 => {
                 let v = via_plt() as i64;
                 Be::put_at::<u32>(dst, off, field(v, 32)? as u32);
@@ -316,7 +316,7 @@ pub fn apply_section<'link>(
             }
             R_SPARC_16 | R_SPARC_UA16 => {
                 let v = absolute_field(sa as i64, 16)?;
-                dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
+                Be::put_at(dst, off, v as u16);
             }
             R_SPARC_8 => dst[off] = absolute_field(sa as i64, 8)? as u8,
             R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13 | R_SPARC_22 => {
@@ -335,14 +335,14 @@ pub fn apply_section<'link>(
             R_SPARC_DISP8 => dst[off] = signed(pc as i64, 8)? as u8,
             R_SPARC_DISP16 => {
                 let v = signed(pc as i64, 16)?;
-                dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
+                Be::put_at(dst, off, v as u16);
             }
             R_SPARC_PCPLT32 => {
                 let v = via_plt().wrapping_sub(p) as i64;
                 Be::put_at::<u32>(dst, off, signed(v, 32)? as u32);
             }
             R_SPARC_DISP32 => Be::put_at::<u32>(dst, off, signed(pc as i64, 32)? as u32),
-            R_SPARC_DISP64 => dst[off..off + 8].copy_from_slice(&pc.to_be_bytes()),
+            R_SPARC_DISP64 => Be::put_at::<u64>(dst, off, pc),
             // A 16-bit word displacement split around the register fields
             // (bits 21:20 and 13:0), as GNU ld places it.
             R_SPARC_WDISP10 => {
@@ -544,13 +544,11 @@ pub fn apply_section<'link>(
                 if rtype == R_SPARC_TLS_DTPOFF32 {
                     Be::put_at::<u32>(dst, off, v as u32);
                 } else {
-                    dst[off..off + 8].copy_from_slice(&v.to_be_bytes());
+                    Be::put_at::<u64>(dst, off, v);
                 }
             }
             R_SPARC_SIZE32 => Be::put_at::<u32>(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32),
-            R_SPARC_SIZE64 => {
-                dst[off..off + 8].copy_from_slice(&symbol_size(&s, sym).wrapping_add_signed(a).to_be_bytes())
-            }
+            R_SPARC_SIZE64 => Be::put_at::<u64>(dst, off, symbol_size(&s, sym).wrapping_add_signed(a)),
             // Markers of sequences whose other members do the work.
             R_SPARC_TLS_LDM_ADD | R_SPARC_TLS_LDO_ADD | R_SPARC_TLS_IE_LD | R_SPARC_TLS_IE_LDX | R_SPARC_TLS_IE_ADD => {
             }

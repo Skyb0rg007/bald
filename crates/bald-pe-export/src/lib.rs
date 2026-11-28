@@ -2,6 +2,7 @@
 //! from `/EXPORT:` directives in the objects' `.drectve` sections (what
 //! `__declspec(dllexport)` produces).
 
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::Diagnostic;
 use bald_error_core::ErrorKind;
 use bstr::{BString, ByteSlice};
@@ -236,10 +237,10 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<BString, u64>) -> Diagno
         DiagnosticResult::Ok(())
     };
     let put16 = |b: &mut [u8], o: usize, v: u16| {
-        b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        Le::put_at::<u16>(b, o, v);
     };
     let put32 = |b: &mut [u8], o: usize, v: u32| {
-        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        Le::put_at::<u32>(b, o, v);
     };
 
     // IMAGE_EXPORT_DIRECTORY.
@@ -302,7 +303,7 @@ mod tests {
         let mut rvas = FxHashMap::default();
         rvas.insert(BString::from("answer"), 0x2000);
         let bytes = write(&plan, 0x3000, &rvas).unwrap();
-        let get32 = |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        let get32 = |offset: usize| Le::get_at::<u32>(&bytes, offset);
 
         assert_eq!(get32(16), 2, "base ordinal");
         assert_eq!(get32(20), 3, "sparse EAT covers ordinals 2 through 4");
@@ -350,7 +351,7 @@ mod tests {
         let mut rvas = FxHashMap::default();
         rvas.insert(BString::from("ordinal_only"), 0x2000);
         let bytes = write(&plan, 0x3000, &rvas).unwrap();
-        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 0);
+        assert_eq!(Le::get_at::<u32>(&bytes, 24), 0);
     }
 
     #[test]

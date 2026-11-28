@@ -1,4 +1,5 @@
 use super::*;
+use bald_binary_read::endian::{ByteOrder, Le};
 
 enum Member<'a> {
     Body(&'a [u8]),
@@ -45,8 +46,8 @@ fn malformed_extents_and_external_members_have_checked_boundaries() {
 #[test]
 fn digest_proof_survives_renaming_and_rejects_changed_sources() {
     let mut object = vec![0; 20];
-    object[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    object[8..12].copy_from_slice(&20u32.to_le_bytes());
+    Le::put_at::<u16>(&mut object, 0, 0x8664u16);
+    Le::put_at(&mut object, 8, 20u32);
     object.extend_from_slice(&4u32.to_le_bytes());
     let digest = bald_pe_write_plan::coff_bytes_digest(&object).unwrap();
     let input = Input { name: "recorded.obj".into(), digest, archive: None };
@@ -61,7 +62,7 @@ fn digest_proof_survives_renaming_and_rejects_changed_sources() {
     let mut changed = BTreeMap::<String, Vec<u8>>::new();
     assert_eq!(sources.load(&input, &changed, &resolve).unwrap(), object);
     // Header timestamp is deliberately outside the semantic input digest.
-    object[4..8].copy_from_slice(&123u32.to_le_bytes());
+    Le::put_at(&mut object, 4, 123u32);
     changed.insert(input.name.clone(), object.clone());
     assert_eq!(sources.load(&input, &changed, &resolve).unwrap(), object);
     object[18] = 1;
