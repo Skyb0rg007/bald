@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-elf-abi.workspace = true
 bald-lto-control.workspace = true
 bald-env.workspace = true
 bald-toolchain-proof.workspace = true

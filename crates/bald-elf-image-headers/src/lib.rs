@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result};
 use bald_elf_abi::Shdr;
+use bald_elf_abi::layout::Layout;
 use bald_elf_types::{ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EV_CURRENT};
 pub struct Header {
     pub file_type: u16,
@@ -30,12 +31,13 @@ pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
             bytes.iter().rev().fold(0, |v, b| (v << 8) | u64::from(*b))
         })
     };
-    let word = if wide { 8 } else { 4 };
-    let shoff = usize::try_from(value(if wide { 40 } else { 32 }, word)?)?;
-    let entsize = value(if wide { 58 } else { 46 }, 2)? as usize;
-    let count = value(if wide { 60 } else { 48 }, 2)? as usize;
-    let shstr = value(if wide { 62 } else { 50 }, 2)? as u16;
-    anyhow::ensure!(shoff != 0 && entsize == if wide { 64 } else { 40 }, "invalid section header table");
+    let layout = Layout::of(wide);
+    let word = layout.word;
+    let shoff = usize::try_from(value(layout.e_shoff, word)?)?;
+    let entsize = value(layout.e_shentsize, 2)? as usize;
+    let count = value(layout.e_shnum, 2)? as usize;
+    let shstr = value(layout.e_shstrndx, 2)? as u16;
+    anyhow::ensure!(shoff != 0 && entsize == layout.shdr_size, "invalid section header table");
     let section = |i: usize| -> Result<Shdr> {
         let at = shoff
             .checked_add(i.checked_mul(entsize).context("section table overflow")?)
@@ -47,14 +49,14 @@ pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
         Ok(Shdr {
             sh_name: field(0, 4)? as u32,
             sh_type: field(4, 4)? as u32,
-            sh_flags: field(8, word)?,
-            sh_addr: field(if wide { 16 } else { 12 }, word)?,
-            sh_offset: field(if wide { 24 } else { 16 }, word)?,
-            sh_size: field(if wide { 32 } else { 20 }, word)?,
-            sh_link: field(if wide { 40 } else { 24 }, 4)? as u32,
-            sh_info: field(if wide { 44 } else { 28 }, 4)? as u32,
-            sh_addralign: field(if wide { 48 } else { 32 }, word)?,
-            sh_entsize: field(if wide { 56 } else { 36 }, word)?,
+            sh_flags: field(layout.sh_flags, word)?,
+            sh_addr: field(layout.sh_addr, word)?,
+            sh_offset: field(layout.sh_offset, word)?,
+            sh_size: field(layout.sh_size, word)?,
+            sh_link: field(layout.sh_link, 4)? as u32,
+            sh_info: field(layout.sh_info, 4)? as u32,
+            sh_addralign: field(layout.sh_addralign, word)?,
+            sh_entsize: field(layout.sh_entsize, word)?,
         })
     };
     let count = if count == 0 { usize::try_from(section(0)?.sh_size)? } else { count };
@@ -75,7 +77,8 @@ pub fn names_own_file(data: &[u8]) -> Option<bool> {
     let (header, sections) = section_table(data).ok()?;
     let wide = header.ident[4] == ELFCLASS64;
     let symtab = sections.iter().find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
-    let (width, info) = if wide { (24, 4) } else { (16, 12) };
+    let layout = Layout::of(wide);
+    let (width, info) = (layout.sym_size, layout.st_info);
     let start = usize::try_from(symtab.sh_offset).ok()?;
     let locals = usize::try_from(symtab.sh_info).ok()?;
     let table = data.get(start..start.checked_add(locals.checked_mul(width)?)?)?;

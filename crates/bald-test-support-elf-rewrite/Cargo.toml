@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 bald-binary-read.workspace = true
+bald-elf-abi.workspace = true
 bald-elf-section-table.workspace = true
 bald-elf-types.workspace = true
 

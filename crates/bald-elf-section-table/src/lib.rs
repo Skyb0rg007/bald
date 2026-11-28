@@ -52,12 +52,11 @@ pub fn parse(data: &[u8]) -> Result<Image> {
     if data.len() < format.ehdr_size() {
         bail!("truncated ELF header");
     }
-    let e_phoff =
-        usize::try_from(format.word(data, if format.is64 { 32 } else { 28 }).context("truncated ELF header")?)?;
+    let e_phoff = usize::try_from(format.word(data, format.layout().e_phoff).context("truncated ELF header")?)?;
     let e_shoff = usize::try_from(format.word(data, format.shoff_at()).context("truncated ELF header")?)?;
-    let e_phentsize = usize::from(endian.read16(data, format.shnum_at() - 6).context("truncated ELF header")?);
-    let e_phnum = usize::from(endian.read16(data, format.shnum_at() - 4).context("truncated ELF header")?);
-    let e_shentsize = usize::from(endian.read16(data, format.shnum_at() - 2).context("truncated ELF header")?);
+    let e_phentsize = usize::from(endian.read16(data, format.layout().e_phentsize).context("truncated ELF header")?);
+    let e_phnum = usize::from(endian.read16(data, format.layout().e_phnum).context("truncated ELF header")?);
+    let e_shentsize = usize::from(endian.read16(data, format.layout().e_shentsize).context("truncated ELF header")?);
     let e_shnum = endian.read16(data, format.shnum_at()).context("truncated ELF header")?;
     let e_shstrndx = endian.read16(data, format.shstrndx_at()).context("truncated ELF header")?;
     if e_shoff == 0 {
@@ -96,10 +95,8 @@ pub fn parse(data: &[u8]) -> Result<Image> {
         .map(|i| {
             let o = e_phoff + i * format.phdr_size();
             Ok(Phdr {
-                p_offset: format.word(data, o + if format.is64 { 8 } else { 4 }).context("truncated program header")?,
-                p_filesz: format
-                    .word(data, o + if format.is64 { 32 } else { 16 })
-                    .context("truncated program header")?,
+                p_offset: format.word(data, o + format.layout().p_offset).context("truncated program header")?,
+                p_filesz: format.word(data, o + format.layout().p_filesz).context("truncated program header")?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -108,7 +105,7 @@ pub fn parse(data: &[u8]) -> Result<Image> {
     // adds a name.
     let strtab = {
         let o = e_shoff + e_shstrndx * format.shdr_size();
-        let off = format.word(data, o + if format.is64 { 24 } else { 16 }).context("truncated section-name header")?;
+        let off = format.word(data, o + format.layout().sh_offset).context("truncated section-name header")?;
         let size = format.word(data, o + format.sh_size_at()).context("truncated section-name header")?;
         slice_u64(data, off, size).context("section-name table is outside the image")?
     };
@@ -126,27 +123,15 @@ pub fn parse(data: &[u8]) -> Result<Image> {
                 name: name_at(name_index)?,
                 sh_type: endian.read32(data, o + 4).context("truncated section header")?,
                 sh_flags: format.word(data, o + 8).context("truncated section header")?,
-                sh_addr: format
-                    .word(data, o + if format.is64 { 16 } else { 12 })
-                    .context("truncated section header")?,
-                sh_offset: format
-                    .word(data, o + if format.is64 { 24 } else { 16 })
-                    .context("truncated section header")?,
-                sh_size: format
-                    .word(data, o + if format.is64 { 32 } else { 20 })
-                    .context("truncated section header")?,
-                sh_link: endian
-                    .read32(data, o + if format.is64 { 40 } else { 24 })
-                    .context("truncated section header")?,
-                sh_info: endian
-                    .read32(data, o + if format.is64 { 44 } else { 28 })
-                    .context("truncated section header")?,
+                sh_addr: format.word(data, o + format.layout().sh_addr).context("truncated section header")?,
+                sh_offset: format.word(data, o + format.layout().sh_offset).context("truncated section header")?,
+                sh_size: format.word(data, o + format.layout().sh_size).context("truncated section header")?,
+                sh_link: endian.read32(data, o + format.layout().sh_link).context("truncated section header")?,
+                sh_info: endian.read32(data, o + format.layout().sh_info).context("truncated section header")?,
                 sh_addralign: format
-                    .word(data, o + if format.is64 { 48 } else { 32 })
+                    .word(data, o + format.layout().sh_addralign)
                     .context("truncated section header")?,
-                sh_entsize: format
-                    .word(data, o + if format.is64 { 56 } else { 36 })
-                    .context("truncated section header")?,
+                sh_entsize: format.word(data, o + format.layout().sh_entsize).context("truncated section header")?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -282,7 +267,7 @@ pub fn set_section_metadata(data: &mut [u8], name: &[u8], flags: u64, align: u64
     let at = table
         .checked_add(index.checked_mul(format.shdr_size()).context("ELF section offset overflows")?)
         .context("ELF section offset overflows")?;
-    for (field, value) in [(8, flags), (if format.is64 { 48 } else { 32 }, align)] {
+    for (field, value) in [(format.layout().sh_flags, flags), (format.layout().sh_addralign, align)] {
         let bytes = format.word_bytes(value)?;
         let start = at.checked_add(field).context("ELF section field overflows")?;
         data.get_mut(start..start + bytes.len()).context("truncated ELF section header")?.copy_from_slice(&bytes);
@@ -316,7 +301,7 @@ mod tests {
         elf[..4].copy_from_slice(b"\x7fELF");
         elf[4] = if format.is64 { 2 } else { 1 };
         elf[5] = if format.endian == Endian::Big { 2 } else { 1 };
-        let at = format.shnum_at() - 2;
+        let at = format.layout().e_shentsize;
         elf[at..at + 2].copy_from_slice(&format.endian.bytes16(format.shdr_size() as u16));
         let names = elf.len() as u64;
         elf.extend_from_slice(b"\0.shstrtab\0");

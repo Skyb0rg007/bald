@@ -138,7 +138,7 @@ fn build_gdb_index<'a>(
 fn elf_end(image: &[u8]) -> Result<u64> {
     let format = Format::parse(image)?;
     let shoff = format.word(image, format.shoff_at()).context("truncated ELF header")?;
-    let entsize = u64::from(format.endian.read16(image, format.shnum_at() - 2).context("truncated ELF header")?);
+    let entsize = u64::from(format.endian.read16(image, format.layout().e_shentsize).context("truncated ELF header")?);
     let mut count = u64::from(format.endian.read16(image, format.shnum_at()).context("truncated ELF header")?);
     if count == 0 && shoff != 0 {
         let at =

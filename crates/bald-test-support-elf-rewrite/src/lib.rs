@@ -1,18 +1,19 @@
 //! Complete ELF images for symbol and relocation rewriting checks, and
 //! relocation retyping for assembler-made fixtures.
 use bald_binary_read::endian::Endian;
+use bald_elf_abi::layout::Layout;
 use bald_elf_section_table::{format::Format, write_shdr};
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB};
 
 pub fn fixture(is64: bool, endian: Endian, rela: bool, relocations: usize, debug_size: usize) -> Vec<u8> {
     let format = Format { endian, is64 };
     let word = format.word_size();
-    let symbol_size = if is64 { 24 } else { 16 };
+    let symbol_size = format.layout().sym_size;
     let entry_size = word * if rela { 3 } else { 2 };
     let mut symbols = vec![0; symbol_size * 513];
     for i in 1..513 {
         let start = i * symbol_size;
-        let (info, section) = if is64 { (4, 6) } else { (12, 14) };
+        let (info, section) = (format.layout().st_info, format.layout().st_shndx);
         symbols[start + info] = 3; // STT_SECTION, local.
         symbols[start + section..start + section + 2].copy_from_slice(&endian.bytes16(if i % 2 == 0 { 1 } else { 2 }));
     }
@@ -58,11 +59,11 @@ pub fn fixture(is64: bool, endian: Endian, rela: bool, relocations: usize, debug
     };
     out[18..20].copy_from_slice(&endian.bytes16(machine));
     out[20..24].copy_from_slice(&endian.bytes32(1));
-    let ehsize = if is64 { 52 } else { 40 };
+    let ehsize = format.layout().e_ehsize;
     out[ehsize..ehsize + 2].copy_from_slice(&endian.bytes16(format.ehdr_size() as u16));
-    let phsize = format.shnum_at() - 6;
+    let phsize = format.layout().e_phentsize;
     out[phsize..phsize + 2].copy_from_slice(&endian.bytes16(format.phdr_size() as u16));
-    let shsize = format.shnum_at() - 2;
+    let shsize = format.layout().e_shentsize;
     out[shsize..shsize + 2].copy_from_slice(&endian.bytes16(format.shdr_size() as u16));
     let mut offsets = vec![0];
     for body in &bodies[1..] {
@@ -121,10 +122,10 @@ pub fn retype_relocations(object: &std::path::Path, map: &[(u32, u32)]) {
             u64::from_be_bytes(word)
         }
     };
-    let word = if is64 { 8 } else { 4 };
-    // e_shoff, e_shentsize, e_shnum; then sh_offset, sh_size, sh_entsize.
-    let (shoff, shentsize, shnum) = if is64 { (40, 58, 60) } else { (32, 46, 48) };
-    let (sh_offset, sh_size, sh_entsize) = if is64 { (24, 32, 56) } else { (16, 20, 36) };
+    let layout = Layout::of(is64);
+    let word = layout.word;
+    let (shoff, shentsize, shnum) = (layout.e_shoff, layout.e_shentsize, layout.e_shnum);
+    let (sh_offset, sh_size, sh_entsize) = (layout.sh_offset, layout.sh_size, layout.sh_entsize);
     let shoff = read(&bytes, shoff, word) as usize;
     let shentsize = read(&bytes, shentsize, 2) as usize;
     let mut rewritten = vec![0; map.len()];

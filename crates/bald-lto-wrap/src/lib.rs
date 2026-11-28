@@ -456,8 +456,9 @@ mod tests {
             for big in [false, true] {
                 for extended in [false, true] {
                     let layout = Layout { big, wide };
-                    let size = if wide { 64 } else { 40 };
-                    let (offset_at, size_at, count_at) = if wide { (0x28, 0x3a, 0x3c) } else { (0x20, 0x2e, 0x30) };
+                    let class = bald_elf_abi::layout::Layout::of(wide);
+                    let size = class.shdr_size;
+                    let (offset_at, size_at, count_at) = (class.e_shoff, class.e_shentsize, class.e_shnum);
                     let mut bytes = vec![0; 64 + 2 * size];
                     bytes[..4].copy_from_slice(b"\x7fELF");
                     bytes[4] = if wide { 2 } else { 1 };
@@ -465,7 +466,7 @@ mod tests {
                     layout.put(&mut bytes, offset_at, layout.word(), 64);
                     layout.put(&mut bytes, size_at, 2, size as u64);
                     if extended {
-                        let count_field = if wide { 32 } else { 20 };
+                        let count_field = class.sh_size;
                         layout.put(&mut bytes, 64 + count_field, layout.word(), 2);
                     } else {
                         layout.put(&mut bytes, count_at, 2, 2);

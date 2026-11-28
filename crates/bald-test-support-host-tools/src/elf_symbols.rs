@@ -33,7 +33,7 @@ impl Image {
 
     /// Entry `n` of the symbol table `table` and its name offset.
     fn symbol_entry(&self, table: &Section, n: u64) -> (u64, Symbol) {
-        let at = (table.offset + n * if self.wide { 24 } else { 16 }) as usize;
+        let at = (table.offset + n * bald_elf_abi::layout::Layout::of(self.wide).sym_size as u64) as usize;
         let byte = |offset: usize| self.data[at + offset];
         let symbol = if self.wide {
             Symbol {
@@ -74,7 +74,7 @@ impl Image {
     pub fn symbol_others(&self) -> HashMap<String, u8> {
         let table = self.expect(".symtab");
         let strings = &self.sections[table.link as usize];
-        let other = if self.wide { 5 } else { 13 };
+        let other = bald_elf_abi::layout::Layout::of(self.wide).st_other;
         (0..table.size / table.entsize)
             .map(|n| (table.offset + n * table.entsize) as usize)
             .filter(|&at| self.word(at, 4) != 0)

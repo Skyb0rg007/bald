@@ -200,6 +200,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-binary-write",
+ "bald-elf-abi",
  "bald-layout-merge-types",
 ]
 
@@ -1407,6 +1408,7 @@ dependencies = [
 name = "bald-debug-probe"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-abi",
  "memchr",
  "tempfile",
 ]
@@ -2568,6 +2570,7 @@ name = "bald-elf-lto-relink"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-elf-abi",
  "bald-env",
  "bald-gcc-lto-discovery",
  "bald-gcc-lto-route",
@@ -2848,6 +2851,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-chroot",
+ "bald-elf-abi",
  "bald-elf-ctf",
  "bald-elf-image-headers",
  "bald-elf-incr-endbr",
@@ -3842,6 +3846,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
 ]
@@ -8738,6 +8743,7 @@ dependencies = [
 name = "bald-lto-wrap"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-abi",
  "memchr",
 ]
 
@@ -17992,6 +17998,7 @@ name = "bald-test-support-elf-rewrite"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-elf-abi",
  "bald-elf-section-table",
  "bald-elf-types",
 ]
@@ -18000,6 +18007,7 @@ dependencies = [
 name = "bald-test-support-host-tools"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-abi",
  "bald-test-support-base",
  "bald-test-support-lld",
  "tempfile",

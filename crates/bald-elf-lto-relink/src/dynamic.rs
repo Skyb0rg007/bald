@@ -69,7 +69,7 @@ pub fn read(data: &[u8]) -> Option<Dynamic<'_>> {
     };
     let headers = (0..usize::from(phnum)).map(header).collect::<Option<Vec<_>>>()?;
     let (_, offset, _, size) = *headers.iter().find(|h| h.0 == PT_DYNAMIC)?;
-    let entry = if wide { 16 } else { 8 };
+    let entry = bald_elf_abi::layout::Layout::of(wide).dyn_size as u64;
     let (mut strtab, mut needed, mut runpath, mut rpath) = (None, Vec::new(), None, None);
     for index in 0..size / entry {
         let at = usize::try_from(offset.checked_add(index * entry)?).ok()?;

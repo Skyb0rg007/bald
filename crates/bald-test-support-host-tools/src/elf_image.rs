@@ -164,7 +164,7 @@ impl Image {
     pub fn symbols(&self) -> HashMap<String, u64> {
         let table = self.expect(".symtab");
         let strings = &self.sections[table.link as usize];
-        let entsize = if self.wide { 24 } else { 16 };
+        let entsize = bald_elf_abi::layout::Layout::of(self.wide).sym_size as u64;
         (0..table.size / entsize)
             .map(|n| {
                 let at = (table.offset + n * entsize) as usize;

@@ -11,6 +11,7 @@ rust-version.workspace = true
 bald-binary-read.workspace = true
 bald-binary-write.workspace = true
 anyhow.workspace = true
+bald-elf-abi.workspace = true
 bald-layout-merge-types.workspace = true
 
 [[bench]]

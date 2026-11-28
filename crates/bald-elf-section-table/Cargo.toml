@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-elf-abi.workspace = true
 bald-error.workspace = true
 anyhow.workspace = true
 bald-binary-read.workspace = true

@@ -36,7 +36,7 @@ pub(crate) fn write(output: &Path, path: &Path) -> Result<()> {
     // No loadable segments: only absolute symbol definitions.
     let phoff = if f.is64 { 32 } else { 28 };
     out[phoff..phoff + f.word_size()].fill(0);
-    out[f.shnum_at() - 4..f.shnum_at() - 2].fill(0);
+    out[f.layout().e_phnum..f.layout().e_phnum + 2].fill(0);
     let symoff = out.len();
     out.extend_from_slice(&symbols);
     let stroff = out.len();

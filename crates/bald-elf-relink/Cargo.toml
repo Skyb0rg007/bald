@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-elf-abi.workspace = true
 bald-elf-ctf.workspace = true
 bald-relink-lazy-patch.workspace = true
 bald-elf-replace-relink.workspace = true

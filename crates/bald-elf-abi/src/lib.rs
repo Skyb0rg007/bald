@@ -1,4 +1,5 @@
 pub mod labels;
+pub mod layout;
 
 use bytemuck::{Pod, Zeroable};
 

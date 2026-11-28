@@ -1,3 +1,4 @@
+use bald_elf_abi::layout::Layout;
 use bald_fast_relink_plan::{FastPatchPlan, FastRelinkMiss, FastVerdict};
 use bald_input_cache_patch::{BuildIdDescriptor, FieldWrite, PatchPlan};
 use bald_input_cache_state::CacheRead;
@@ -98,10 +99,11 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
         if symtab.sh_offset != blob.out_symtab_off {
             return None;
         }
-        let width = if wide { 24 } else { 16 };
+        let layout = Layout::of(wide);
+        let width = layout.sym_size;
         let start = usize::try_from(symtab.sh_offset).ok()?.checked_add(slot.index().checked_mul(width)?)?;
         let row = image.get(start..start.checked_add(width)?)?;
-        if row[if wide { 4 } else { 12 }] != bald_elf_types::STT_FILE {
+        if row[layout.st_info] != bald_elf_types::STT_FILE {
             return None;
         }
         let bytes: [u8; 4] = row[..4].try_into().ok()?;

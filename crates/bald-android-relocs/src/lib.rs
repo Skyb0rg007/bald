@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_write::write_sleb128 as sleb;
+use bald_elf_abi::layout::Layout;
 
 pub const SHT_REL: u32 = 0x6000_0001;
 pub const SHT_RELA: u32 = 0x6000_0002;
@@ -156,9 +157,8 @@ pub fn encoded_len(bytes: &[u8], rela: bool) -> Result<usize> {
 
 /// Repair the final ELF section header once its encoded size is known.
 fn set_section_size(image: &mut [u8], shoff: usize, index: usize, wide: bool, big: bool, size: u64) -> Result<()> {
-    let stride = if wide { 64 } else { 40 };
-    let field = if wide { 32 } else { 20 };
-    let width = if wide { 8 } else { 4 };
+    let layout = Layout::of(wide);
+    let (stride, field, width) = (layout.shdr_size, layout.sh_size, layout.word);
     let at = shoff
         .checked_add(index.checked_mul(stride).context("section header overflow")?)
         .and_then(|at| at.checked_add(field))
@@ -171,7 +171,8 @@ fn set_section_size(image: &mut [u8], shoff: usize, index: usize, wide: bool, bi
 }
 
 pub fn pack_into(image: &mut [u8], offset: u64, reservation: u64, count: u64, wide: bool, rela: bool) -> Result<u64> {
-    let stride = (if wide { 8 } else { 4 }) * if rela { 3 } else { 2 };
+    let layout = Layout::of(wide);
+    let stride = if rela { layout.rela_size } else { layout.rel_size };
     let start = offset as usize;
     let end = start + count as usize * stride;
     let packed = encode(&image[start..end], wide, rela)?;

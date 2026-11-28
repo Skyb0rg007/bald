@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
+use bald_elf_abi::layout::Layout;
 use bald_error::implementation::integer_context as int_context;
 
 #[derive(Clone, Copy, Debug)]
@@ -9,6 +10,11 @@ pub struct Format {
 }
 
 impl Format {
+    #[inline(always)]
+    pub fn layout(self) -> &'static Layout {
+        Layout::of(self.is64)
+    }
+
     pub fn parse(data: &[u8]) -> Result<Self> {
         if data.get(..4) != Some(b"\x7fELF") {
             bail!("output is not an ELF image");
@@ -27,31 +33,31 @@ impl Format {
     }
 
     pub fn ehdr_size(self) -> usize {
-        if self.is64 { 64 } else { 52 }
+        self.layout().ehdr_size
     }
     pub fn phdr_size(self) -> usize {
-        if self.is64 { 56 } else { 32 }
+        self.layout().phdr_size
     }
     pub fn shdr_size(self) -> usize {
-        if self.is64 { 64 } else { 40 }
+        self.layout().shdr_size
     }
     pub fn word_size(self) -> usize {
-        if self.is64 { 8 } else { 4 }
+        self.layout().word
     }
     pub fn shoff_at(self) -> usize {
-        if self.is64 { 40 } else { 32 }
+        self.layout().e_shoff
     }
     pub fn shnum_at(self) -> usize {
-        if self.is64 { 60 } else { 48 }
+        self.layout().e_shnum
     }
     pub(crate) fn shstrndx_at(self) -> usize {
-        self.shnum_at() + 2
+        self.layout().e_shstrndx
     }
     pub fn sh_size_at(self) -> usize {
-        if self.is64 { 32 } else { 20 }
+        self.layout().sh_size
     }
     pub(crate) fn sh_link_at(self) -> usize {
-        if self.is64 { 40 } else { 24 }
+        self.layout().sh_link
     }
 
     pub fn word(self, data: &[u8], at: usize) -> Option<u64> {
@@ -89,7 +95,7 @@ impl Format {
         let at = index
             .checked_mul(self.phdr_size())
             .and_then(|offset| phoff.checked_add(offset))
-            .and_then(|offset| offset.checked_add(if self.is64 { 32 } else { 16 }))
+            .and_then(|offset| offset.checked_add(self.layout().p_filesz))
             .context("ELF program-header offset overflows usize")?;
         let bytes = self.word_bytes(size)?;
         let end = at.checked_add(bytes.len()).context("ELF program-header range overflows usize")?;

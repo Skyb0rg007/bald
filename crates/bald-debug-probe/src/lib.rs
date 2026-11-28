@@ -7,6 +7,7 @@
 //! the like) are skipped, since their flags are the toolchain's, and so are
 //! archives, which mostly hold other projects' code.
 
+use bald_elf_abi::layout::Layout;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -133,13 +134,12 @@ fn elf(file: &mut (impl Read + Seek), head: &[u8]) -> Option<bool> {
     if field.u16(head, 16)? != 1 {
         return None;
     }
-    let (shoff, entsize, shnum, shstrndx) = if wide {
-        (field.u64(head, 0x28)?, field.u16(head, 0x3a)?, field.u16(head, 0x3c)?, field.u16(head, 0x3e)?)
-    } else {
-        (u64::from(field.u32(head, 0x20)?), field.u16(head, 0x2e)?, field.u16(head, 0x30)?, field.u16(head, 0x32)?)
-    };
+    let layout = Layout::of(wide);
+    let shoff = if wide { field.u64(head, layout.e_shoff)? } else { u64::from(field.u32(head, layout.e_shoff)?) };
+    let (entsize, shnum, shstrndx) =
+        (field.u16(head, layout.e_shentsize)?, field.u16(head, layout.e_shnum)?, field.u16(head, layout.e_shstrndx)?);
     let entsize = u64::from(entsize);
-    if entsize < if wide { 64 } else { 40 } {
+    if entsize < layout.shdr_size as u64 {
         return None;
     }
     // The section count and the section-name table's index, from section 0
