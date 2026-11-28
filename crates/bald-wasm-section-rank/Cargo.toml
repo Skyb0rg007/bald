@@ -1,0 +1,11 @@
+[package]
+name = "bald-wasm-section-rank"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version = "1.85"
+
+[lints]
+workspace = true

@@ -1240,6 +1240,7 @@ bald-wasm-reports = { path = "crates/bald-wasm-reports", version = "1.0.0" }
 bald-wasm-resolution = { path = "crates/bald-wasm-resolution", version = "1.0.0" }
 bald-wasm-room = { path = "crates/bald-wasm-room", version = "1.0.0" }
 bald-wasm-runtime = { path = "crates/bald-wasm-runtime", version = "1.0.0" }
+bald-wasm-section-rank = { path = "crates/bald-wasm-section-rank", version = "1.0.0" }
 bald-wasm-sections = { path = "crates/bald-wasm-sections", version = "1.0.0" }
 bald-wasm-segments = { path = "crates/bald-wasm-segments", version = "1.0.0" }
 bald-wasm-select = { path = "crates/bald-wasm-select", version = "1.0.0" }

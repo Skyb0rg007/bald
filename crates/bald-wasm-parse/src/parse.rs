@@ -58,7 +58,7 @@ fn parse_checked<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result
         let id = r.byte()?;
         r.blob()?;
         if id != 0 {
-            let rank = bald_wasm_binary::binary::section_rank(id).with_context(|| format!("unknown section {id}"))?;
+            let rank = bald_wasm_section_rank::section_rank(id).with_context(|| format!("unknown section {id}"))?;
             ensure!(rank > previous_rank, "section {id} is out of order");
             previous_rank = rank;
         }

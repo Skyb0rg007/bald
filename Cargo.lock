@@ -19128,6 +19128,7 @@ dependencies = [
  "bald-wasm-input-relocs",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-section-rank",
  "bald-wasm-types",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
@@ -19381,11 +19382,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-section-rank"
+version = "1.0.0"
+
+[[package]]
 name = "bald-wasm-sections"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-wasm-binary",
+ "bald-wasm-section-rank",
  "wasmparser",
 ]
 

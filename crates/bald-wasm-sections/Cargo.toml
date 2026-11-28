@@ -5,13 +5,14 @@ license.workspace = true
 description = "Checked, zero-copy framing of WebAssembly sections."
 version = "1.0.0"
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.88"
 
 [dependencies]
 bald-binary-read.workspace = true
-bald-wasm-binary.workspace = true
+bald-wasm-section-rank.workspace = true
 
 [dev-dependencies]
+bald-wasm-binary.workspace = true
 wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }
 
 [[bench]]

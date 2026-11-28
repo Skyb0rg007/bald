@@ -1,7 +1,6 @@
 //! Zero-copy framing for complete core WebAssembly modules.
 //! Section contents belong to their consumers; code bodies remain opaque.
 #![forbid(unsafe_code)]
-use bald_wasm_binary::binary::Reader;
 use std::fmt;
 
 /// Why a module's framing is invalid, and where.
@@ -246,6 +245,22 @@ impl<'a> Section<'a> {
     }
 }
 
+/// A position in a byte slice, which the decoders below advance.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    const fn done(&self) -> bool {
+        self.pos == self.bytes.len()
+    }
+}
+
 /// Consume the iterator to the end: end-of-module counts are checked last.
 pub struct Sections<'a> {
     reader: Reader<'a>,
@@ -288,7 +303,7 @@ impl<'a> Sections<'a> {
             return Ok(section);
         }
         // Unknown sections are bounded but left to the consumer's format policy.
-        let Some(rank) = bald_wasm_binary::binary::section_rank(id) else {
+        let Some(rank) = bald_wasm_section_rank::section_rank(id) else {
             return Ok(section);
         };
         ensure(rank > self.order, ErrorKind::OutOfOrderSection(id))?;

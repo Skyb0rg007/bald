@@ -15,6 +15,7 @@ bald-wasm-input-relocs.workspace = true
 bald-wasm-types.workspace = true
 bald-wasm-code-relocs.workspace = true
 bald-wasm-binary.workspace = true
+bald-wasm-section-rank.workspace = true
 bald-wasm-options.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
