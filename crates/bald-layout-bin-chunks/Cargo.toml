@@ -12,7 +12,7 @@ bald-layout-section-init.workspace = true
 bald-script-sections.workspace = true
 rustc-hash.workspace = true
 bald-elf-types.workspace = true
-bytemuck.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
 bald-id.workspace = true
 bald-layout-bin-script.workspace = true
 bald-parallel-write.workspace = true

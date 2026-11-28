@@ -18,7 +18,7 @@ bald-parallel-write.workspace = true
 bald-section-class.workspace = true
 bald-input-relocations.workspace = true
 anyhow.workspace = true
-bytemuck.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
 rustc-hash.workspace = true
 bald-dynamic.workspace = true
 bald-elf-types.workspace = true

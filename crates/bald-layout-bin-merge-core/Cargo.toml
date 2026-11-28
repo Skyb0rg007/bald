@@ -10,7 +10,7 @@ rust-version.workspace = true
 [dependencies]
 bald-cardinality.workspace = true
 bald-arithmetic.workspace = true
-bytemuck.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
 hashbrown.workspace = true
 rustc-hash.workspace = true
 bald-layout-merge-types.workspace = true

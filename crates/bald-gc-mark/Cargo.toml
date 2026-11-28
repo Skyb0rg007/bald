@@ -17,7 +17,7 @@ bald-parallel-write.workspace = true
 bald-gc-edges.workspace = true
 bald-resolve-shards.workspace = true
 bald-version-script.workspace = true
-bytemuck.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
 bald-resolve-types.workspace = true
 rayon.workspace = true
 bald-elf-types.workspace = true

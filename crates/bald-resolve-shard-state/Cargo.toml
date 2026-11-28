@@ -13,7 +13,7 @@ bald-input-name.workspace = true
 bald-input-types.workspace = true
 bald-resolve-types.workspace = true
 bald-resolve-defsym.workspace = true
-bytemuck.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
 rustc-hash.workspace = true
 [lints]
 workspace = true

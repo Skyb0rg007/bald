@@ -18,7 +18,7 @@ bstr = { version = "1.13.1", default-features = false, features = ["std"] }
 itoa = "1.0.18"
 aho-corasick = "1.1.4"
 anyhow = "1.0.103"
-bytemuck = { version = "1.25.1", features = ["derive"] }
+bytemuck = "1.25.1"
 libc = "0.2.186"
 memmap2 = "0.9.11"
 memchr = "2.8.3"

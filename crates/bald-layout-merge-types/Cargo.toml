@@ -12,7 +12,7 @@ bald-address-domains.workspace = true
 bald-output-section-bits.workspace = true
 rayon.workspace = true
 anyhow.workspace = true
-bytemuck.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
 bald-error.workspace = true
 bald-elf-types.workspace = true
 bald-input-storage.workspace = true
