@@ -217,37 +217,6 @@ pub fn write(bytes: &mut [u8], at: usize, width: usize, big: bool, value: u64) {
     }
 }
 
-// Fields at the front of `b`, in an order fixed at compile time. The
-// relocation writers of a target bald links in both orders are instantiated
-// once per order, so the little-endian one is the code it always was.
-#[inline(always)]
-pub fn get16<const BE: bool>(b: &[u8]) -> u16 {
-    let v = [b[0], b[1]];
-    if BE { u16::from_be_bytes(v) } else { u16::from_le_bytes(v) }
-}
-#[inline(always)]
-pub fn get32<const BE: bool>(b: &[u8]) -> u32 {
-    let v = [b[0], b[1], b[2], b[3]];
-    if BE { u32::from_be_bytes(v) } else { u32::from_le_bytes(v) }
-}
-#[inline(always)]
-pub fn get64<const BE: bool>(b: &[u8]) -> u64 {
-    let v: [u8; 8] = b[..8].try_into().unwrap();
-    if BE { u64::from_be_bytes(v) } else { u64::from_le_bytes(v) }
-}
-#[inline(always)]
-pub fn put16<const BE: bool>(b: &mut [u8], v: u16) {
-    b[..2].copy_from_slice(&if BE { v.to_be_bytes() } else { v.to_le_bytes() });
-}
-#[inline(always)]
-pub fn put32<const BE: bool>(b: &mut [u8], v: u32) {
-    b[..4].copy_from_slice(&if BE { v.to_be_bytes() } else { v.to_le_bytes() });
-}
-#[inline(always)]
-pub fn put64<const BE: bool>(b: &mut [u8], v: u64) {
-    b[..8].copy_from_slice(&if BE { v.to_be_bytes() } else { v.to_le_bytes() });
-}
-
 const VERDEF: Fields = &[2, 2, 2, 2, 4, 4, 4];
 const VERDAUX: Fields = &[4, 4];
 const VERNEED: Fields = &[2, 2, 4, 4, 4];

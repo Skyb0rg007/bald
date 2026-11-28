@@ -6,6 +6,7 @@ mod tree;
 
 use anyhow::{Context, Result, ensure};
 use bald_args_pe::PeArgs;
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_coff::CoffObject;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::{path::PathBuf, process::Command};
@@ -328,12 +329,16 @@ fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32, lld: 
     let mut resource = vec![0; payload];
     for (level, name) in [24u32, u32::from(id), 0x409].into_iter().enumerate() {
         let at = level * 24;
-        coff::put16(&mut resource, at + 14, 1);
-        coff::put32(&mut resource, at + 16, name);
-        coff::put32(&mut resource, at + 20, if level == 2 { 72 } else { 0x8000_0000 | ((level as u32 + 1) * 24) });
+        Le::put_at::<u16>(&mut resource, at + 14, 1);
+        Le::put_at::<u32>(&mut resource, at + 16, name);
+        Le::put_at::<u32>(
+            &mut resource,
+            at + 20,
+            if level == 2 { 72 } else { 0x8000_0000 | ((level as u32 + 1) * 24) },
+        );
     }
-    coff::put32(&mut resource, 72, payload as u32);
-    coff::put32(&mut resource, 76, u32::try_from(manifest.len())?);
+    Le::put_at::<u32>(&mut resource, 72, payload as u32);
+    Le::put_at::<u32>(&mut resource, 76, u32::try_from(manifest.len())?);
     resource.extend_from_slice(manifest);
     if lld {
         resource.resize(resource.len().checked_next_multiple_of(8).context("manifest size overflow")?, 0);

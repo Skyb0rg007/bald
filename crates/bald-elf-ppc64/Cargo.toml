@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-indexed-names.workspace = true
 bald-elf-ppc64-abi.workspace = true
 

@@ -1,5 +1,5 @@
 use super::{ApplyInput, apply};
-use bald_elf_byteorder::{get16, get32, get64};
+use bald_binary_read::endian::{ByteOrder, Order};
 use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1,
     R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC, R_AARCH64_PREL16, R_AARCH64_PREL32,
@@ -28,8 +28,11 @@ fn check<const BE: bool>() {
             let result = apply::<BE>(&mut bytes[..width], input(rtype, value), &|s| anyhow::anyhow!(s.to_owned()));
             assert_eq!(result.is_ok(), (-bound..bound).contains(&value), "{rtype} {value}");
             if result.is_ok() {
-                let decoded =
-                    if width == 2 { get16::<BE>(&bytes) as i16 as i64 } else { get32::<BE>(&bytes) as i32 as i64 };
+                let decoded = if width == 2 {
+                    Order::<BE>::get16(&bytes) as i16 as i64
+                } else {
+                    Order::<BE>::get32(&bytes) as i32 as i64
+                };
                 assert_eq!(decoded, value);
                 assert_eq!(&bytes[width..], &[0x55; 8][width..]);
             }
@@ -48,7 +51,7 @@ fn check<const BE: bool>() {
             assert_eq!(bytes, [0x55; 8]);
         } else {
             result.unwrap();
-            assert_eq!(get64::<BE>(&bytes) as i64, -123);
+            assert_eq!(Order::<BE>::get64(&bytes) as i64, -123);
         }
     }
 }

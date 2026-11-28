@@ -1,5 +1,6 @@
 use anyhow::Result;
-use bald_binary_write::{signed32, unsigned32, write_u32_le as write32, write_u64_le as write64};
+use bald_binary_read::endian::{ByteOrder, Order};
+use bald_binary_write::{signed32, unsigned32, write_u32_le as write32};
 use bald_eh_frame_policy::errors::{absolute_in_pic, range_error};
 use bald_elf_abi::Rela;
 use bald_elf_types::Arch;
@@ -150,14 +151,6 @@ fn write_extended_suffix<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: b
     written.slots.append(&mut tail.slots);
     Ok(written)
 }
-#[inline(always)]
-fn put32<const BE: bool>(out: &mut [u8], at: usize, value: u32) {
-    write32(out, at, if BE { value.swap_bytes() } else { value });
-}
-#[inline(always)]
-fn put64<const BE: bool>(out: &mut [u8], at: usize, value: u64) {
-    write64(out, at, if BE { value.swap_bytes() } else { value });
-}
 
 #[inline]
 fn write_mapped<const BE: bool, const CLEAR: bool>(
@@ -196,7 +189,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
     base: usize,
     run: &mut [u8],
 ) -> Result<WrittenRun> {
-    let (write32, write64) = (put32::<BE>, put64::<BE>);
+    let (write32, write64) = (Order::<BE>::put_at::<u32>, Order::<BE>::put_at::<u64>);
     let FragContext { files, layout, osec, recording } = *context;
     let collect_fdes = REPLAY || layout.eh_hdr_sec.is_some();
     let capacity = frags.len().min(layout.eh.fde_count);

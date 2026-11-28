@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_write::write_u32_le as write32;
 use bald_error::implementation::integer_context_message as int_context_message;
 use bald_input_types::IncrementalSlack;
@@ -902,14 +903,11 @@ pub fn put(out: &mut [u8], off: &mut usize, bytes: &[u8]) {
     *off += bytes.len();
 }
 
-pub fn read32(out: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(out[off..off + 4].try_into().unwrap())
-}
 pub fn read_field(out: &[u8], off: usize, width: usize) -> u64 {
     match width {
-        8 => u64::from_le_bytes(out[off..off + 8].try_into().unwrap()),
-        4 => read32(out, off) as u64,
-        2 => u16::from_le_bytes(out[off..off + 2].try_into().unwrap()) as u64,
+        8 => Le::get_at::<u64>(out, off),
+        4 => Le::get_at::<u32>(out, off) as u64,
+        2 => u64::from(Le::get_at::<u16>(out, off)),
         1 => u64::from(out[off]),
         _ => unreachable!("invalid Mach-O relocation field width"),
     }

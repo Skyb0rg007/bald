@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_binary_write::write_u32_le as write32;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho_core::{MachoPlacements, OutSec, read_field, read32};
+use bald_macho_core::{MachoPlacements, OutSec, read_field};
 use bald_macho_ids::{DylibOrdinal, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
@@ -155,8 +156,8 @@ fn adrp_add_target(adrp: u32, adrp_pc: u64, add: u32) -> Option<(u32, u64)> {
 }
 
 fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: usize) -> bool {
-    let adrp = read32(out, adrp_field);
-    let add = read32(out, add_field);
+    let adrp = Le::get_at::<u32>(out, adrp_field);
+    let add = Le::get_at::<u32>(out, add_field);
     let Some((register, target)) = adrp_add_target(adrp, adrp_pc, add) else {
         return false;
     };
@@ -172,8 +173,8 @@ fn relax_adrp_adrp(out: &mut [u8], first_field: usize, first_pc: u64, second_fie
     if second_field <= first_field {
         return false;
     }
-    let first = read32(out, first_field);
-    let second = read32(out, second_field);
+    let first = Le::get_at::<u32>(out, first_field);
+    let second = Le::get_at::<u32>(out, second_field);
     if first & 31 == 31 || first & 31 != second & 31 {
         return false;
     }
@@ -243,8 +244,8 @@ fn fold_pageoff_into_memory(instruction: u32, target: u64, is_load: bool) -> Opt
 }
 
 fn relax_adrp_ldr(out: &mut [u8], adrp_field: usize, adrp_pc: u64, load_field: usize, load_pc: u64) -> bool {
-    let adrp = read32(out, adrp_field);
-    let load = read32(out, load_field);
+    let adrp = Le::get_at::<u32>(out, adrp_field);
+    let load = Le::get_at::<u32>(out, load_field);
     if adrp & 31 == 31 || (load >> 5) & 31 != adrp & 31 {
         return false;
     }
@@ -268,12 +269,12 @@ fn relax_adrp_add_memory(
     memory_pc: u64,
     is_load: bool,
 ) -> bool {
-    let adrp = read32(out, adrp_field);
-    let add = read32(out, add_field);
+    let adrp = Le::get_at::<u32>(out, adrp_field);
+    let add = Le::get_at::<u32>(out, add_field);
     let Some((target_register, target)) = adrp_add_target(adrp, adrp_pc, add) else {
         return false;
     };
-    let memory = read32(out, memory_field);
+    let memory = Le::get_at::<u32>(out, memory_field);
     if (memory >> 5) & 31 != target_register {
         return false;
     }
@@ -331,8 +332,8 @@ fn relax_adrp_ldr_got(
     got_load_field: usize,
     tail: Option<GotTail>,
 ) -> bool {
-    let adrp = read32(out, adrp_field);
-    let got_load = read32(out, got_load_field);
+    let adrp = Le::get_at::<u32>(out, adrp_field);
+    let got_load = Le::get_at::<u32>(out, got_load_field);
     // A load already relaxed to `add` (no slot) names its target directly.
     let found = match adrp_add_target(adrp, adrp_pc, got_load) {
         Some(direct) => Some(direct),
@@ -343,7 +344,7 @@ fn relax_adrp_ldr_got(
     };
 
     if let Some(tail) = tail {
-        let tail_instruction = read32(out, tail.field);
+        let tail_instruction = Le::get_at::<u32>(out, tail.field);
         if tail_instruction & 0x3a00_0000 != 0x3800_0000 || (tail_instruction >> 5) & 31 != target_register {
             return false;
         }

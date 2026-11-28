@@ -12,6 +12,7 @@ pub mod encode;
 pub mod names;
 
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Order};
 use bald_elf_arm_pc::PcField;
 
 pub const R_ARM_NONE: u32 = 0;
@@ -184,29 +185,29 @@ impl Field {
 /// object stores each halfword big-endian, first one first.
 #[inline(always)]
 pub fn load<const BE: bool>(bytes: &[u8], field: Field) -> u32 {
-    use bald_elf_byteorder::{get16, get32};
     match field.width() {
         0 => 0,
         1 => u32::from(bytes[0]),
-        2 => u32::from(get16::<BE>(bytes)),
-        _ if BE && field.is_thumb32() => u32::from(get16::<BE>(bytes)) | (u32::from(get16::<BE>(&bytes[2..])) << 16),
-        _ => get32::<BE>(bytes),
+        2 => u32::from(Order::<BE>::get16(bytes)),
+        _ if BE && field.is_thumb32() => {
+            u32::from(Order::<BE>::get16(bytes)) | (u32::from(Order::<BE>::get16(&bytes[2..])) << 16)
+        }
+        _ => Order::<BE>::get32(bytes),
     }
 }
 
 /// Store a word `load` read (and `encode` rewrote) back into its field.
 #[inline(always)]
 pub fn store<const BE: bool>(bytes: &mut [u8], field: Field, word: u32) {
-    use bald_elf_byteorder::{put16, put32};
     match field.width() {
         0 => {}
         1 => bytes[0] = word as u8,
-        2 => put16::<BE>(bytes, word as u16),
+        2 => Order::<BE>::put16(bytes, word as u16),
         _ if BE && field.is_thumb32() => {
-            put16::<BE>(bytes, word as u16);
-            put16::<BE>(&mut bytes[2..], (word >> 16) as u16);
+            Order::<BE>::put16(bytes, word as u16);
+            Order::<BE>::put16(&mut bytes[2..], (word >> 16) as u16);
         }
-        _ => put32::<BE>(bytes, word),
+        _ => Order::<BE>::put32(bytes, word),
     }
 }
 

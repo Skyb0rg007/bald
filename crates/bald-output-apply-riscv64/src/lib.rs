@@ -14,8 +14,8 @@
 //! Instructions are little-endian in big-endian RISC-V too; only the data
 //! relocations' fields follow the target's byte order (`BE`).
 use anyhow::{Result, bail};
+use bald_binary_read::endian::{ByteOrder, Order};
 use bald_binary_write::write_u32_le as write32;
-use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
 use bald_elf_types::{
     R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN,
     R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL,
@@ -491,11 +491,11 @@ pub fn apply_section<'link, const BE: bool>(
         match rtype {
             R_RISCV_32 => {
                 let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(tls_base(rela.sym()));
-                put32::<BE>(&mut dst[off..], v as u32);
+                Order::<BE>::put32(&mut dst[off..], v as u32);
             }
             R_RISCV_64 => {
                 let v = sa(rela.sym(), rela.r_addend)?.wrapping_sub(tls_base(rela.sym()));
-                put64::<BE>(&mut dst[off..], v as u64);
+                Order::<BE>::put64(&mut dst[off..], v as u64);
             }
             // DTPREL uses the module's DTV bias; retain discarded tombstones.
             R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 => {
@@ -504,9 +504,9 @@ pub fn apply_section<'link, const BE: bool>(
                 let dtp = tls::dtp_base(layout, symbol_flags[rela.sym() as usize], base, 0);
                 let v = value.wrapping_sub(dtp);
                 if rtype == R_RISCV_TLS_DTPREL64 {
-                    put64::<BE>(&mut dst[off..], v as u64);
+                    Order::<BE>::put64(&mut dst[off..], v as u64);
                 } else {
-                    put32::<BE>(&mut dst[off..], v as u32);
+                    Order::<BE>::put32(&mut dst[off..], v as u32);
                 }
             }
             R_RISCV_32_PCREL | R_RISCV_PLT32 | R_RISCV_GOT32_PCREL => {
@@ -519,7 +519,7 @@ pub fn apply_section<'link, const BE: bool>(
                 if rv64 && i32::try_from(v).is_err() {
                     return Err(err(&format!("is out of range: {v:#x} does not fit a signed 32-bit offset")));
                 }
-                put32::<BE>(&mut dst[off..], v as u32);
+                Order::<BE>::put32(&mut dst[off..], v as u32);
             }
             // Absolute address split into lui/auipc (%hi) + addi/load/store
             // (%lo) — the medlow code model, for images that live low.
@@ -705,31 +705,31 @@ pub fn apply_section<'link, const BE: bool>(
             }
             R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => {
                 let v = sa(rela.sym(), rela.r_addend)? as u16;
-                let cur = get16::<BE>(&dst[off..]);
+                let cur = Order::<BE>::get16(&dst[off..]);
                 let out = match rtype {
                     R_RISCV_ADD16 => cur.wrapping_add(v),
                     R_RISCV_SUB16 => cur.wrapping_sub(v),
                     _ => v,
                 };
-                put16::<BE>(&mut dst[off..], out);
+                Order::<BE>::put16(&mut dst[off..], out);
             }
             R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32 => {
                 let v = sa(rela.sym(), rela.r_addend)?;
                 // SET/SUB pairs form label differences modulo the word width.
                 let v = v as u32;
-                let cur = get32::<BE>(&dst[off..]);
+                let cur = Order::<BE>::get32(&dst[off..]);
                 let out = match rtype {
                     R_RISCV_ADD32 => cur.wrapping_add(v),
                     R_RISCV_SUB32 => cur.wrapping_sub(v),
                     _ => v,
                 };
-                put32::<BE>(&mut dst[off..], out);
+                Order::<BE>::put32(&mut dst[off..], out);
             }
             R_RISCV_ADD64 | R_RISCV_SUB64 => {
                 let v = sa(rela.sym(), rela.r_addend)? as u64;
-                let cur = get64::<BE>(&dst[off..]);
+                let cur = Order::<BE>::get64(&dst[off..]);
                 let out = if rtype == R_RISCV_ADD64 { cur.wrapping_add(v) } else { cur.wrapping_sub(v) };
-                put64::<BE>(&mut dst[off..], out);
+                Order::<BE>::put64(&mut dst[off..], out);
             }
             // ULEB128 label differences (`.gcc_except_table`): SET seeds S+A, a
             // later SUB subtracts, re-encoded in the assembler's bytes; a pair's

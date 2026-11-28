@@ -1,16 +1,9 @@
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::{Overlay, PAGE};
 use bald_macho_incr_linkedit::linkedit::Tail;
 use bald_macho_sign::pages::changed_hash_slots;
 use std::fs::File;
-
-fn u32_be(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-}
-
-fn u64_be(bytes: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_be_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
-}
 
 /// What the old signature says that a new one must repeat.
 struct OldSignature {
@@ -23,24 +16,24 @@ struct OldSignature {
 
 fn old_signature(file: &File, image: &OutputImage) -> Option<OldSignature> {
     let blob = OutputImage::read_at(file, u64::from(image.signature.offset), image.signature.size as usize)?;
-    if u32_be(&blob, 0)? != 0xfade_0cc0 || u32_be(&blob, 12)? != 0 {
+    if Be::read::<u32>(&blob, 0)? != 0xfade_0cc0 || Be::read::<u32>(&blob, 12)? != 0 {
         return None;
     }
-    let directory = &blob[u32_be(&blob, 16)? as usize..];
-    if u32_be(directory, 0)? != 0xfade_0c02 || directory.get(36) != Some(&32) {
+    let directory = &blob[Be::read::<u32>(&blob, 16)? as usize..];
+    if Be::read::<u32>(directory, 0)? != 0xfade_0c02 || directory.get(36) != Some(&32) {
         return None;
     }
-    let identifier_at = u32_be(directory, 20)? as usize;
+    let identifier_at = Be::read::<u32>(directory, 20)? as usize;
     let identifier = directory.get(identifier_at..)?;
     let identifier = &identifier[..identifier.iter().position(|&byte| byte == 0)?];
-    let hashes_at = u32_be(directory, 16)? as usize;
-    let slots = u32_be(directory, 28)? as usize;
+    let hashes_at = Be::read::<u32>(directory, 16)? as usize;
+    let slots = Be::read::<u32>(directory, 28)? as usize;
     let hashes = directory.get(hashes_at..hashes_at + slots * 32)?.as_chunks::<32>().0.to_vec();
     Some(OldSignature {
         identifier: String::from_utf8_lossy(identifier).into_owned(),
-        exec_base: u64_be(directory, 64)?,
-        exec_limit: u64_be(directory, 72)?,
-        main_binary: u64_be(directory, 80)? & 1 != 0,
+        exec_base: Be::read::<u64>(directory, 64)?,
+        exec_limit: Be::read::<u64>(directory, 72)?,
+        main_binary: Be::read::<u64>(directory, 80)? & 1 != 0,
         hashes,
     })
 }

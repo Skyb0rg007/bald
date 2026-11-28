@@ -3,8 +3,8 @@
 
 use anyhow::{Error, Result};
 use bald_aarch64_encoding::{patch_adr, patch_field as patch};
+use bald_binary_read::endian::{ByteOrder, Order};
 use bald_binary_write::write_u32_le as write32;
-use bald_elf_byteorder::{put16, put32, put64};
 use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_GOT_PAGE,
     R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26,
@@ -195,18 +195,18 @@ pub fn apply_with_mode<const BE: bool>(
     let slot_or = |missing: &str| got_slot.map(|slot| slot.wrapping_add_signed(a)).ok_or_else(|| err(missing));
 
     match rtype {
-        R_AARCH64_ABS64 => put64::<BE>(&mut dst[off..], sa as u64),
+        R_AARCH64_ABS64 => Order::<BE>::put64(&mut dst[off..], sa as u64),
         R_AARCH64_ABS32 => {
             if sa < if lld { i32::MIN as i64 } else { 0 } || sa > u32::MAX as i64 {
                 return Err(err("out of range for ABS32"));
             }
-            put32::<BE>(&mut dst[off..], sa as u32);
+            Order::<BE>::put32(&mut dst[off..], sa as u32);
         }
         R_AARCH64_ABS16 => {
             if sa < if lld { i16::MIN as i64 } else { 0 } || sa > u16::MAX as i64 {
                 return Err(err("out of range for ABS16"));
             }
-            put16::<BE>(&mut dst[off..], sa as u16);
+            Order::<BE>::put16(&mut dst[off..], sa as u16);
         }
         R_AARCH64_PREL64 => {
             // Check the full field here, keeping ordinary instructions'
@@ -214,21 +214,21 @@ pub fn apply_with_mode<const BE: bool>(
             if off.checked_add(8).is_none_or(|end| end > dst.len()) {
                 return Err(err("has out-of-bounds offset"));
             }
-            put64::<BE>(&mut dst[off..], sa.wrapping_sub(p) as u64);
+            Order::<BE>::put64(&mut dst[off..], sa.wrapping_sub(p) as u64);
         }
         R_AARCH64_PREL32 | R_AARCH64_PLT32 => {
             let v = sa.wrapping_sub(p);
             if i32::try_from(v).is_err() {
                 return Err(err("out of range for PREL32"));
             }
-            put32::<BE>(&mut dst[off..], v as u32);
+            Order::<BE>::put32(&mut dst[off..], v as u32);
         }
         R_AARCH64_PREL16 => {
             let v = sa.wrapping_sub(p);
             if i16::try_from(v).is_err() {
                 return Err(err("out of range for PREL16"));
             }
-            put16::<BE>(&mut dst[off..], v as u16);
+            Order::<BE>::put16(&mut dst[off..], v as u16);
         }
         // ADR: 21-bit byte offset from P.
         R_AARCH64_ADR_PREL_LO21 => {
@@ -304,7 +304,7 @@ pub fn apply_with_mode<const BE: bool>(
         R_AARCH64_GOTPCREL32 => {
             let value = (slot_or("has no GOT slot")? as i64).wrapping_sub(p);
             let value = i32::try_from(value).map_err(|_| err("GOTPCREL32 out of range"))?;
-            put32::<BE>(&mut dst[off..], value as u32);
+            Order::<BE>::put32(&mut dst[off..], value as u32);
         }
         R_AARCH64_TLSIE_MOVW_GOTTPREL_G1 | R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC => {
             let v = slot_or("has no GOT slot")?.wrapping_sub(got_addr) as i64;

@@ -656,6 +656,7 @@ pub fn is_coff(data: &[u8]) -> bool {
 mod tests {
     use super::*;
     use bald_ar::ARCHIVE_MAGIC;
+    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_coff_archive::{
         Archive, IMPORT_NAME_EXPORTAS, IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE, parse_short_import,
     };
@@ -663,20 +664,12 @@ mod tests {
         IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, IMAGE_SYM_CLASS_STATIC,
     };
 
-    fn put16(bytes: &mut [u8], offset: usize, value: u16) {
-        bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn put32(bytes: &mut [u8], offset: usize, value: u32) {
-        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-
     fn object(size: usize, sections: u16, symbol_offset: u32, symbols: u32) -> Vec<u8> {
         let mut bytes = vec![0; size];
-        put16(&mut bytes, 0, IMAGE_FILE_MACHINE_AMD64);
-        put16(&mut bytes, 2, sections);
-        put32(&mut bytes, 8, symbol_offset);
-        put32(&mut bytes, 12, symbols);
+        Le::put_at::<u16>(&mut bytes, 0, IMAGE_FILE_MACHINE_AMD64);
+        Le::put_at::<u16>(&mut bytes, 2, sections);
+        Le::put_at::<u32>(&mut bytes, 8, symbol_offset);
+        Le::put_at::<u32>(&mut bytes, 12, symbols);
         bytes
     }
 
@@ -697,10 +690,10 @@ mod tests {
 
     fn short_import(name_type: u16, names: &[u8]) -> Vec<u8> {
         let mut bytes = vec![0; 20 + names.len()];
-        put16(&mut bytes, 2, 0xffff);
-        put16(&mut bytes, 6, IMAGE_FILE_MACHINE_AMD64);
-        put32(&mut bytes, 12, names.len() as u32);
-        put16(&mut bytes, 18, IMPORT_TYPE_CODE | (name_type << 2));
+        Le::put_at::<u16>(&mut bytes, 2, 0xffff);
+        Le::put_at::<u16>(&mut bytes, 6, IMAGE_FILE_MACHINE_AMD64);
+        Le::put_at::<u32>(&mut bytes, 12, names.len() as u32);
+        Le::put_at::<u16>(&mut bytes, 18, IMPORT_TYPE_CODE | (name_type << 2));
         bytes[20..].copy_from_slice(names);
         bytes
     }
@@ -711,28 +704,28 @@ mod tests {
         let symtab = 56 + nsec * 40;
         let long = b"long-bigobj-symbol\0";
         let mut bytes = vec![0; symtab + 5 * 20 + 4 + long.len()];
-        put16(&mut bytes, 2, 0xffff);
-        put16(&mut bytes, 4, 2);
-        put16(&mut bytes, 6, IMAGE_FILE_MACHINE_AMD64);
+        Le::put_at::<u16>(&mut bytes, 2, 0xffff);
+        Le::put_at::<u16>(&mut bytes, 4, 2);
+        Le::put_at::<u16>(&mut bytes, 6, IMAGE_FILE_MACHINE_AMD64);
         bytes[12..28].copy_from_slice(&[
             0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
         ]);
-        put32(&mut bytes, 44, nsec as u32);
-        put32(&mut bytes, 48, symtab as u32);
-        put32(&mut bytes, 52, 5);
+        Le::put_at::<u32>(&mut bytes, 44, nsec as u32);
+        Le::put_at::<u32>(&mut bytes, 48, symtab as u32);
+        Le::put_at::<u32>(&mut bytes, 52, 5);
         bytes[symtab..symtab + 5].copy_from_slice(b".text");
-        put32(&mut bytes, symtab + 12, nsec as u32);
+        Le::put_at::<u32>(&mut bytes, symtab + 12, nsec as u32);
         bytes[symtab + 18] = IMAGE_SYM_CLASS_STATIC;
         bytes[symtab + 19] = 1;
         bytes[symtab + 20 + 14] = IMAGE_COMDAT_SELECT_ANY;
-        put32(&mut bytes, symtab + 40 + 4, 4);
-        put32(&mut bytes, symtab + 40 + 12, nsec as u32);
+        Le::put_at::<u32>(&mut bytes, symtab + 40 + 4, 4);
+        Le::put_at::<u32>(&mut bytes, symtab + 40 + 12, nsec as u32);
         bytes[symtab + 40 + 18] = IMAGE_SYM_CLASS_EXTERNAL;
         bytes[symtab + 60..symtab + 64].copy_from_slice(b"weak");
         bytes[symtab + 60 + 18] = IMAGE_SYM_CLASS_WEAK_EXTERNAL;
         bytes[symtab + 60 + 19] = 1;
-        put32(&mut bytes, symtab + 80, 2);
-        put32(&mut bytes, symtab + 100, (4 + long.len()) as u32);
+        Le::put_at::<u32>(&mut bytes, symtab + 80, 2);
+        Le::put_at::<u32>(&mut bytes, symtab + 100, (4 + long.len()) as u32);
         bytes[symtab + 104..].copy_from_slice(long);
         assert!(is_coff(&bytes));
         let object = CoffObject::parse("big", &bytes).unwrap();
@@ -747,7 +740,7 @@ mod tests {
         for end in [28, 55, symtab, symtab + 99] {
             assert!(CoffObject::parse("truncated", &bytes[..end]).is_err());
         }
-        put16(&mut bytes, 4, 3);
+        Le::put_at::<u16>(&mut bytes, 4, 3);
         assert!(CoffObject::parse("version", &bytes).is_err());
     }
 
@@ -758,7 +751,7 @@ mod tests {
             let mut bytes = object(60 + names.len(), 1, 60, 0);
             bytes[20..28].copy_from_slice(raw);
             bytes[60..].copy_from_slice(names);
-            put32(&mut bytes, 60, names.len() as u32);
+            Le::put_at::<u32>(&mut bytes, 60, names.len() as u32);
             let object = CoffObject::parse("long.obj", &bytes).unwrap();
             assert_eq!(object.section_name_at(0), b".text$a_long_name");
             assert_eq!(object.section_name(&object.sections[0]), b".text$a_long_name");
@@ -768,8 +761,8 @@ mod tests {
     #[test]
     fn rejects_truncated_relocation_table() {
         let mut bytes = object(60, 1, 0, 0);
-        put32(&mut bytes, 20 + 24, 60);
-        put16(&mut bytes, 20 + 32, 1);
+        Le::put_at::<u32>(&mut bytes, 20 + 24, 60);
+        Le::put_at::<u16>(&mut bytes, 20 + 32, 1);
         let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("relocation table"), "{error}");
     }
@@ -777,8 +770,8 @@ mod tests {
     #[test]
     fn initialized_data_without_a_file_pointer_is_virtual() {
         let mut bytes = object(60, 1, 0, 0);
-        put32(&mut bytes, 20 + 16, 4);
-        put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA);
+        Le::put_at::<u32>(&mut bytes, 20 + 16, 4);
+        Le::put_at::<u32>(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA);
         let object = CoffObject::parse("virtual.obj", &bytes).unwrap();
         assert_eq!(object.sections[0].size_of_raw_data, 4);
         assert!(object.section_data(&object.sections[0]).is_empty());
@@ -789,7 +782,7 @@ mod tests {
         let mut bytes = object(42, 0, 20, 1);
         bytes[20] = b'x';
         bytes[20 + 17] = 1;
-        put32(&mut bytes, 38, 4);
+        Le::put_at::<u32>(&mut bytes, 38, 4);
         let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("auxiliary records"), "{error}");
     }
@@ -800,7 +793,7 @@ mod tests {
         bytes[20] = b'x';
         CoffObject::parse("resource.obj", &bytes).unwrap();
         bytes[20] = 0;
-        put32(&mut bytes, 24, 4);
+        Le::put_at::<u32>(&mut bytes, 24, 4);
         let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("string-table offset"), "{error}");
     }
@@ -811,8 +804,8 @@ mod tests {
         let mut bytes = object(20 + 3 * SYMBOL_SIZE + 4 + long.len(), 0, 20, 3);
         bytes[20..28].copy_from_slice(b"inline\0\0");
         bytes[20 + SYMBOL_SIZE..28 + SYMBOL_SIZE].copy_from_slice(b"eightchr");
-        put32(&mut bytes, 20 + 2 * SYMBOL_SIZE + 4, 4);
-        put32(&mut bytes, 20 + 3 * SYMBOL_SIZE, (4 + long.len()) as u32);
+        Le::put_at::<u32>(&mut bytes, 20 + 2 * SYMBOL_SIZE + 4, 4);
+        Le::put_at::<u32>(&mut bytes, 20 + 3 * SYMBOL_SIZE, (4 + long.len()) as u32);
         bytes[24 + 3 * SYMBOL_SIZE..].copy_from_slice(long);
         let names = {
             let object = CoffObject::parse("names.obj", &bytes).unwrap();
@@ -830,8 +823,8 @@ mod tests {
     #[test]
     fn rejects_symbol_name_outside_declared_string_table() {
         let mut bytes = object(42, 0, 20, 1);
-        put32(&mut bytes, 20 + 4, 99);
-        put32(&mut bytes, 38, 4);
+        Le::put_at::<u32>(&mut bytes, 20 + 4, 99);
+        Le::put_at::<u32>(&mut bytes, 38, 4);
         let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("string-table offset"), "{error}");
     }
@@ -839,8 +832,8 @@ mod tests {
     #[test]
     fn rejects_symbol_name_after_last_string_terminator() {
         let mut bytes = object(45, 0, 20, 1);
-        put32(&mut bytes, 20 + 4, 6);
-        put32(&mut bytes, 38, 7);
+        Le::put_at::<u32>(&mut bytes, 20 + 4, 6);
+        Le::put_at::<u32>(&mut bytes, 38, 7);
         bytes[42..45].copy_from_slice(b"a\0x");
         let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
         assert!(error.contains("not NUL-terminated"), "{error}");
@@ -851,9 +844,9 @@ mod tests {
         let options = b"/include:anchor /FAILIFMISMATCH:\"kind=a value\"";
         let mut bytes = object(60 + options.len(), 1, 0, 0);
         bytes[20..28].copy_from_slice(b".drectve");
-        put32(&mut bytes, 20 + 16, options.len() as u32);
-        put32(&mut bytes, 20 + 20, 60);
-        put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ);
+        Le::put_at::<u32>(&mut bytes, 20 + 16, options.len() as u32);
+        Le::put_at::<u32>(&mut bytes, 20 + 20, 60);
+        Le::put_at::<u32>(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ);
         bytes[60..].copy_from_slice(options);
 
         let object = CoffObject::parse("directives.obj", &bytes).unwrap();
@@ -895,7 +888,7 @@ mod tests {
     #[test]
     fn archived_gl_objects_are_members_not_bad_imports() {
         let mut anonymous = short_import(IMPORT_NAME_EXPORTAS, b"x\0y.dll\0");
-        put16(&mut anonymous, 4, 1);
+        Le::put_at::<u16>(&mut anonymous, 4, 1);
         let archive = archive_member("gl.obj/", &anonymous, anonymous.len());
         let parsed = Archive::parse(&archive).unwrap();
         assert!(matches!(parsed.members[0].1, bald_coff_archive::Member::Coff(_)));

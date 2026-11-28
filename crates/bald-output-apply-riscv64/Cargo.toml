@@ -8,12 +8,12 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-binary-read.workspace = true
 bald-reloc-scan.workspace = true
 bald-output-debug-relocs.workspace = true
 bald-got-types.workspace = true
 bald-output-apply-routing.workspace = true
 bald-output-apply-util.workspace = true
-bald-elf-byteorder.workspace = true
 bald-riscv-encoding.workspace = true
 bald-binary-write.workspace = true
 bald-resolve-types.workspace = true

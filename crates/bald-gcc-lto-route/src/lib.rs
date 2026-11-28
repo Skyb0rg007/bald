@@ -646,18 +646,9 @@ mod tests {
         gcc_ltrans_elf_has_cache_pressure, route_gcc_lto_options, route_gcc_ltrans_makefile,
         route_gcc_relocatable_options,
     };
+    use bald_binary_read::endian::{ByteOrder, Le};
 
     fn ltrans_shape_elf(second_payload: bool) -> Vec<u8> {
-        fn put_u16(data: &mut [u8], offset: usize, value: u16) {
-            data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-        }
-        fn put_u32(data: &mut [u8], offset: usize, value: u32) {
-            data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        fn put_u64(data: &mut [u8], offset: usize, value: u64) {
-            data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
-
         let mut names = b"\0.shstrtab\0".to_vec();
         let first_name = names.len() as u32;
         names.extend_from_slice(b".gnu.lto_large_function\0");
@@ -671,19 +662,19 @@ mod tests {
         data[..4].copy_from_slice(b"\x7fELF");
         data[4] = 2;
         data[5] = 1;
-        put_u64(&mut data, 0x28, section_offset as u64);
-        put_u16(&mut data, 0x3a, 64);
-        put_u16(&mut data, 0x3c, 4);
-        put_u16(&mut data, 0x3e, 1);
+        Le::put_at::<u64>(&mut data, 0x28, section_offset as u64);
+        Le::put_at::<u16>(&mut data, 0x3a, 64);
+        Le::put_at::<u16>(&mut data, 0x3c, 4);
+        Le::put_at::<u16>(&mut data, 0x3e, 1);
 
         let string_header = section_offset + 64;
-        put_u32(&mut data, string_header, 1);
-        put_u64(&mut data, string_header + 24, string_offset as u64);
-        put_u64(&mut data, string_header + 32, names.len() as u64);
+        Le::put_at::<u32>(&mut data, string_header, 1);
+        Le::put_at::<u64>(&mut data, string_header + 24, string_offset as u64);
+        Le::put_at::<u64>(&mut data, string_header + 32, names.len() as u64);
         for (index, name) in [(2usize, first_name), (3, second_name)] {
             let header = section_offset + index * 64;
-            put_u32(&mut data, header, name);
-            put_u64(&mut data, header + 32, (512 << 10) as u64);
+            Le::put_at::<u32>(&mut data, header, name);
+            Le::put_at::<u64>(&mut data, header + 32, (512 << 10) as u64);
         }
         data
     }

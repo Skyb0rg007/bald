@@ -11,6 +11,7 @@
 //! planned for it.
 
 use anyhow::{Result, bail};
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_elf_ppc32::{
     BRANCH_RANGE, DTP_OFFSET, R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN, R_PPC_ADDR16, R_PPC_ADDR16_HA,
     R_PPC_ADDR16_HI, R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30, R_PPC_ADDR32, R_PPC_DTPMOD32, R_PPC_DTPREL16,
@@ -30,7 +31,6 @@ use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
-use bald_output_apply_util::{read32_be, write16_be, write32_be};
 use bald_reloc_scan::symbol_name;
 use bald_reloc_scan_ppc32::calls::{Calls, branch_addend};
 use bald_reloc_scan_ppc32::name;
@@ -38,7 +38,7 @@ use bald_resolve_types::Resolution;
 
 /// Replace the bits of the instruction at `o` that `mask` selects.
 fn patch(b: &mut [u8], o: usize, mask: u32, v: u32) {
-    write32_be(b, o, (read32_be(b, o) & !mask) | (v & mask));
+    Be::put_at::<u32>(b, o, (Be::get_at::<u32>(b, o) & !mask) | (v & mask));
 }
 
 fn branch14(b: &mut [u8], o: usize, rtype: u32, v: i64, backwards: bool) {
@@ -182,12 +182,12 @@ pub fn apply_section<'link>(
         {
             let address = slot(sym, GotEntry::Addr)? as u64;
             if rtype == R_PPC_ADDR16_HA {
-                write16_be(dst, off, ha(address));
+                Be::put_at::<u16>(dst, off, ha(address));
             } else if bald_reloc_scan_ppc32::protected::pair(obj.section_bytes(shndx)?, relas, index) {
                 patch(dst, off - 2, 0xfc00_0000, 32 << 26);
-                write16_be(dst, off, lo(address));
+                Be::put_at::<u16>(dst, off, lo(address));
             } else {
-                write16_be(dst, off, lo(a as u64));
+                Be::put_at::<u16>(dst, off, lo(a as u64));
             }
             continue;
         }
@@ -207,11 +207,11 @@ pub fn apply_section<'link>(
             // Debug information holds addresses and DTP-relative offsets
             // only, as mold's `apply_reloc_nonalloc` allows.
             match rtype {
-                R_PPC_ADDR32 | R_PPC_UADDR32 => write32_be(dst, off, (s + a) as u32),
+                R_PPC_ADDR32 | R_PPC_UADDR32 => Be::put_at::<u32>(dst, off, (s + a) as u32),
                 // A discarded variable's tombstone, which lld biases.
                 R_PPC_DTPREL32 => {
                     let dtp = tls::dtp_base(layout, symbol_flags[sym], dtp, DTP_OFFSET as i64);
-                    write32_be(dst, off, (s + a - dtp) as u32);
+                    Be::put_at::<u32>(dst, off, (s + a - dtp) as u32);
                 }
                 _ => return Err(err("is not allowed in a non-allocated section")),
             }
@@ -240,21 +240,21 @@ pub fn apply_section<'link>(
             // Inline PLT sequences mark each instruction, unlike the direct
             // `bl` this relaxation replaces. Do not turn their loads/mtctr
             // into repeated TP-offset additions.
-            if rtype == R_PPC_TLSGD && !direct_gd_call(read32_be(dst, at)) {
+            if rtype == R_PPC_TLSGD && !direct_gd_call(Be::get_at::<u32>(dst, at)) {
                 return Err(err("marks an unsupported inline-PLT TLS relaxation; a direct bl is required"));
             }
             match rtype {
-                R_PPC_GOT_TLSGD16 => write32_be(dst, at, 0x3c62_0000 | u32::from(ha(v))),
-                R_PPC_TLSGD => write32_be(dst, at, 0x3863_0000 | u32::from(lo(v))),
+                R_PPC_GOT_TLSGD16 => Be::put_at::<u32>(dst, at, 0x3c62_0000 | u32::from(ha(v))),
+                R_PPC_TLSGD => Be::put_at::<u32>(dst, at, 0x3863_0000 | u32::from(lo(v))),
                 R_PPC_GOT_TPREL16 => {
-                    let rt = read32_be(dst, at) & 0x03e0_0000;
-                    write32_be(dst, at, 0x3c02_0000 | rt | u32::from(ha(v)));
+                    let rt = Be::get_at::<u32>(dst, at) & 0x03e0_0000;
+                    Be::put_at::<u32>(dst, at, 0x3c02_0000 | rt | u32::from(ha(v)));
                 }
                 _ => {
-                    let insn = read32_be(dst, at);
+                    let insn = Be::get_at::<u32>(dst, at);
                     let op = ppc_tls_d_form(insn)
                         .ok_or_else(|| err("marks an instruction with no TLS D-form equivalent"))?;
-                    write32_be(dst, at, op | (insn & 0x03ff_0000) | u32::from(lo(v)));
+                    Be::put_at::<u32>(dst, at, op | (insn & 0x03ff_0000) | u32::from(lo(v)));
                 }
             }
             continue;
@@ -264,23 +264,23 @@ pub fn apply_section<'link>(
         }
         let fits16 = |v: i64| (-0x8000..0x8000).contains(&v);
         match rtype {
-            R_PPC_ADDR32 | R_PPC_UADDR32 => write32_be(dst, off, (s + a) as u32),
-            R_PPC_REL32 => write32_be(dst, off, (s + a - p) as u32),
+            R_PPC_ADDR32 | R_PPC_UADDR32 => Be::put_at::<u32>(dst, off, (s + a) as u32),
+            R_PPC_REL32 => Be::put_at::<u32>(dst, off, (s + a - p) as u32),
             R_PPC_REL16DX_HA => {
                 let field = rel16dx_ha(s.wrapping_add(a).wrapping_sub(p) as u64);
                 patch(dst, off, 0x001f_ffc1, field);
             }
             R_PPC_PLTREL32 => {
                 let callee = calls.callee(file.index(), obj, rela, sym, s as u64);
-                write32_be(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
+                Be::put_at::<u32>(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
             }
             R_PPC_DTPREL32 => {
                 let value = if !layout.lld && weak_undef() { a } else { s + a - dtp };
-                write32_be(dst, off, value as u32);
+                Be::put_at::<u32>(dst, off, value as u32);
             }
             // An executable's own thread-pointer offset and module ID.
-            R_PPC_TPREL32 => write32_be(dst, off, (s + a - tp) as u32),
-            R_PPC_DTPMOD32 => write32_be(dst, off, 1),
+            R_PPC_TPREL32 => Be::put_at::<u32>(dst, off, (s + a - tp) as u32),
+            R_PPC_DTPMOD32 => Be::put_at::<u32>(dst, off, 1),
             // word30 = (S + A - P) >> 2 in the high 30 bits: despite its
             // name, a PC-relative word that keeps its two low bits.
             R_PPC_ADDR30 => patch(dst, off, !3, (s + a - p) as u32),
@@ -351,7 +351,7 @@ pub fn apply_section<'link>(
                             && let Some(insn) = insn_at(dst, off)
                             && insn >> 26 == 15
                         {
-                            write32_be(dst, off & !3, insn & !(0x1f << 16));
+                            Be::put_at::<u32>(dst, off & !3, insn & !(0x1f << 16));
                         }
                         slot(sym, GotEntry::Addr)?
                     }
@@ -391,7 +391,7 @@ pub fn apply_section<'link>(
                     }
                     R_PPC_PLT32 => {
                         let v = slot(sym, GotEntry::Addr)? - inline_plt_base(a, &mut got2);
-                        write32_be(dst, off, v as u32);
+                        Be::put_at::<u32>(dst, off, v as u32);
                         continue;
                     }
                     other => {
@@ -410,7 +410,7 @@ pub fn apply_section<'link>(
                         if !addr16_range(code, insn_at(dst, off)).contains(&i64::from(v as i32)) {
                             return Err(err(&format!("is out of range: {v:#x}")));
                         }
-                        write16_be(dst, off, lo(u));
+                        Be::put_at::<u16>(dst, off, lo(u));
                     }
                     R_PPC_REL16 | R_PPC_GOT16 | R_PPC_TPREL16 | R_PPC_DTPREL16 | R_PPC_GOT_TLSGD16
                     | R_PPC_GOT_TLSLD16 | R_PPC_GOT_TPREL16 => {
@@ -420,17 +420,17 @@ pub fn apply_section<'link>(
                         if !fits16(checked) {
                             return Err(err(&format!("is out of range: {v:#x}")));
                         }
-                        write16_be(dst, off, lo(u));
+                        Be::put_at::<u16>(dst, off, lo(u));
                     }
                     R_PPC_ADDR16_HI | R_PPC_REL16_HI | R_PPC_GOT16_HI | R_PPC_PLT16_HI | R_PPC_TPREL16_HI
                     | R_PPC_DTPREL16_HI | R_PPC_GOT_TLSGD16_HI | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TPREL16_HI => {
-                        write16_be(dst, off, hi(u))
+                        Be::put_at::<u16>(dst, off, hi(u))
                     }
                     R_PPC_ADDR16_HA | R_PPC_REL16_HA | R_PPC_GOT16_HA | R_PPC_PLT16_HA | R_PPC_TPREL16_HA
                     | R_PPC_DTPREL16_HA | R_PPC_GOT_TLSGD16_HA | R_PPC_GOT_TLSLD16_HA | R_PPC_GOT_TPREL16_HA => {
-                        write16_be(dst, off, ha(u))
+                        Be::put_at::<u16>(dst, off, ha(u))
                     }
-                    _ => write16_be(dst, off, lo(u)),
+                    _ => Be::put_at::<u16>(dst, off, lo(u)),
                 }
             }
         }
@@ -467,7 +467,7 @@ fn addr16_range(code: bool, insn: Option<u32>) -> std::ops::RangeInclusive<i64> 
 /// The instruction whose halfword is at `off`, if the section holds it.
 fn insn_at(dst: &[u8], off: usize) -> Option<u32> {
     let at = off & !3;
-    dst.get(at..at + 4).map(|_| read32_be(dst, at))
+    dst.get(at..at + 4).map(|_| Be::get_at::<u32>(dst, at))
 }
 
 /// Where this object's `.got2` landed: what its `-fPIC` code's r30 is

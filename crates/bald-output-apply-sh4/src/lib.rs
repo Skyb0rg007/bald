@@ -12,6 +12,7 @@
 pub mod site;
 
 use anyhow::Result;
+use bald_binary_read::endian::{ByteOrder, Order};
 use bald_elf_sh4::{
     R_SH_DIR8WPL, R_SH_DIR8WPN, R_SH_DIR8WPZ, R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_IND12W, R_SH_NONE,
     R_SH_PLT32, R_SH_REL32, R_SH_TLS_GD_32, R_SH_TLS_IE_32, R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32,
@@ -103,7 +104,7 @@ pub(crate) fn apply<const BE: bool>(
             ));
         }
     };
-    bald_elf_byteorder::put32::<BE>(field, value as u32);
+    Order::<BE>::put32(field, value as u32);
     Ok(())
 }
 
@@ -122,7 +123,7 @@ fn instruction<const BE: bool>(
     let Some(field) = dst.get_mut(offset..offset.saturating_add(2)) else {
         return Err(err("has out-of-bounds offset"));
     };
-    let insn = bald_elf_byteorder::get16::<BE>(field);
+    let insn = Order::<BE>::get16(field);
     let (mask, shift, value, signed) = if rtype == R_SH_IND12W {
         (0xfff, 1, s + a - p - 4, true)
     } else {
@@ -145,7 +146,7 @@ fn instruction<const BE: bool>(
     if value & ((1 << shift) - 1) != 0 || scaled < min || scaled > max {
         return Err(err("has an out-of-range or unaligned PC-relative target"));
     }
-    bald_elf_byteorder::put16::<BE>(field, (insn & !(mask as u16)) | ((scaled as u16) & mask as u16));
+    Order::<BE>::put16(field, (insn & !(mask as u16)) | ((scaled as u16) & mask as u16));
     Ok(())
 }
 

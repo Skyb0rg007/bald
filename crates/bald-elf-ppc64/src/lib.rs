@@ -4,6 +4,8 @@
 pub mod field;
 pub mod patch;
 
+use bald_binary_read::endian::{ByteOrder, Endian};
+
 /// Decode a thunk's aligned address and shape. The low two bits encode
 /// TOC (0), PC-relative (1 or forced 3), and r2-saving (forced 2) thunks.
 /// Keeping tags below the address preserves high-half kernel targets.
@@ -13,18 +15,13 @@ pub const fn thunk_parts(key: u64) -> (u64, u64) {
 
 /// One ppc64 ABI and byte order. Writers are generic over both, so the
 /// common little-endian ELFv2 path needs no byte-order branches.
-pub trait Abi: Copy + 'static {
+pub trait Abi: ByteOrder {
     /// ELFv1: functions are called through descriptors, and the TOC save
     /// slot is `40(r1)`.
     const V1: bool;
     /// The instruction a caller's `nop` becomes to reload r2 after a call
     /// that left this module.
     const RESTORE_R2: u32 = if Self::V1 { LD_R2_40_R1 } else { LD_R2_24_R1 };
-    fn get16(b: &[u8]) -> u16;
-    fn put16(b: &mut [u8], v: u16);
-    fn get32(b: &[u8]) -> u32;
-    fn put32(b: &mut [u8], v: u32);
-    fn put64(b: &mut [u8], v: u64);
 }
 
 /// Little-endian ELFv2.
@@ -33,80 +30,27 @@ pub struct V2;
 /// Big-endian ELFv1.
 #[derive(Clone, Copy)]
 pub struct V1;
-
-impl Abi for V2 {
-    const V1: bool = false;
-    #[inline(always)]
-    fn get16(b: &[u8]) -> u16 {
-        u16::from_le_bytes([b[0], b[1]])
-    }
-    #[inline(always)]
-    fn put16(b: &mut [u8], v: u16) {
-        b[..2].copy_from_slice(&v.to_le_bytes());
-    }
-    #[inline(always)]
-    fn get32(b: &[u8]) -> u32 {
-        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-    }
-    #[inline(always)]
-    fn put32(b: &mut [u8], v: u32) {
-        b[..4].copy_from_slice(&v.to_le_bytes());
-    }
-    #[inline(always)]
-    fn put64(b: &mut [u8], v: u64) {
-        b[..8].copy_from_slice(&v.to_le_bytes());
-    }
-}
-
-impl Abi for V1 {
-    const V1: bool = true;
-    #[inline(always)]
-    fn get16(b: &[u8]) -> u16 {
-        u16::from_be_bytes([b[0], b[1]])
-    }
-    #[inline(always)]
-    fn put16(b: &mut [u8], v: u16) {
-        b[..2].copy_from_slice(&v.to_be_bytes());
-    }
-    #[inline(always)]
-    fn get32(b: &[u8]) -> u32 {
-        u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-    }
-    #[inline(always)]
-    fn put32(b: &mut [u8], v: u32) {
-        b[..4].copy_from_slice(&v.to_be_bytes());
-    }
-    #[inline(always)]
-    fn put64(b: &mut [u8], v: u64) {
-        b[..8].copy_from_slice(&v.to_be_bytes());
-    }
-}
-
 /// Big-endian ELFv2: ELFv2 call rules with big-endian fields.
 #[derive(Clone, Copy)]
 pub struct V2Be;
+
+impl ByteOrder for V2 {
+    const ENDIAN: Endian = Endian::Little;
+}
+impl Abi for V2 {
+    const V1: bool = false;
+}
+impl ByteOrder for V1 {
+    const ENDIAN: Endian = Endian::Big;
+}
+impl Abi for V1 {
+    const V1: bool = true;
+}
+impl ByteOrder for V2Be {
+    const ENDIAN: Endian = Endian::Big;
+}
 impl Abi for V2Be {
     const V1: bool = false;
-    #[inline(always)]
-    fn get16(b: &[u8]) -> u16 {
-        V1::get16(b)
-    }
-    #[inline(always)]
-    fn put16(b: &mut [u8], v: u16) {
-        V1::put16(b, v);
-    }
-    #[inline(always)]
-    fn get32(b: &[u8]) -> u32 {
-        V1::get32(b)
-    }
-    #[inline(always)]
-    fn put32(b: &mut [u8], v: u32) {
-        V1::put32(b, v);
-    }
-    #[inline(always)]
-    fn put64(b: &mut [u8], v: u64) {
-        V1::put64(b, v);
-    }
 }
 
 /// st_other bits 5-7: where a function's local entry point sits relative to

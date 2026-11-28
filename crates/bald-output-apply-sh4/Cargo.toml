@@ -8,7 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-elf-byteorder.workspace = true
+bald-binary-read.workspace = true
 anyhow.workspace = true
 bald-elf-sh4.workspace = true
 bald-error.workspace = true

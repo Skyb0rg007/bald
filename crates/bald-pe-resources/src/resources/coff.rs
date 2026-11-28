@@ -3,6 +3,7 @@
 //! Wire layouts:
 //! https://learn.microsoft.com/en-us/windows/win32/menurc/resourceheader
 //! https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-rsrc-section
+use bald_binary_read::endian::{ByteOrder, Le};
 use bald_pe_resource_values::names::{EncounterOrder, Name, ordered};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -88,12 +89,6 @@ fn named_entry<'a>(
     entry(out, at, id, offset, true)
 }
 
-pub(super) fn put16(bytes: &mut [u8], at: usize, value: u16) {
-    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
-}
-pub(super) fn put32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
-}
 /// Writes the name directory of the type at `type_dir` and queues the
 /// language leaves under it; `merge` orders the names as GNU's merge does.
 fn name_level<'a>(
@@ -120,8 +115,8 @@ fn directory(out: &mut Vec<u8>, count: usize, named: usize) -> Option<usize> {
     let count = u16::try_from(count).ok()?;
     let at = out.len();
     out.resize(at.checked_add(16 + usize::from(count) * 8)?, 0);
-    put16(out, at + 12, u16::try_from(named).ok()?);
-    put16(out, at + 14, count - u16::try_from(named).ok()?);
+    Le::put_at::<u16>(out, at + 12, u16::try_from(named).ok()?);
+    Le::put_at::<u16>(out, at + 14, count - u16::try_from(named).ok()?);
     Some(at)
 }
 fn entry(out: &mut [u8], at: usize, id: u32, offset: usize, child: bool) -> Option<()> {
@@ -129,8 +124,8 @@ fn entry(out: &mut [u8], at: usize, id: u32, offset: usize, child: bool) -> Opti
     if offset >= 0x8000_0000 {
         return None;
     }
-    put32(out, at, id);
-    put32(out, at + 4, offset | if child { 0x8000_0000 } else { 0 });
+    Le::put_at::<u32>(out, at, id);
+    Le::put_at::<u32>(out, at + 4, offset | if child { 0x8000_0000 } else { 0 });
     Some(())
 }
 
@@ -294,7 +289,7 @@ pub(super) fn object<'a>(
             if offset >= 0x8000_0000 {
                 return None;
             }
-            put32(resource, at, offset | 0x8000_0000);
+            Le::put_at::<u32>(resource, at, offset | 0x8000_0000);
             resource.extend_from_slice(&u16::try_from(chars.len()).ok()?.to_le_bytes());
             for ch in chars {
                 resource.extend_from_slice(&ch.to_le_bytes());
@@ -308,9 +303,9 @@ pub(super) fn object<'a>(
         let offset = resource.len();
         resource.resize(offset.checked_add(16)?, 0);
         entry(&mut resource, at, language, offset, false)?;
-        put32(&mut resource, offset + 4, u32::try_from(data.len()).ok()?);
+        Le::put_at::<u32>(&mut resource, offset + 4, u32::try_from(data.len()).ok()?);
         // GNU ld keeps each leaf's code page; lld's writer stores zero.
-        put32(&mut resource, offset + 8, if gnu { codepage } else { 0 });
+        Le::put_at::<u32>(&mut resource, offset + 8, if gnu { codepage } else { 0 });
         data_entries.push((offset, data, order));
     }
     // LLD and GNU ld store name strings after every data entry.
@@ -327,7 +322,7 @@ pub(super) fn object<'a>(
     for &(at, data, _) in &data_entries {
         resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
         let offset = u32::try_from(resource.len()).ok()?;
-        put32(&mut resource, at, offset);
+        Le::put_at::<u32>(&mut resource, at, offset);
         resource.extend_from_slice(data);
     }
     resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
@@ -401,7 +396,7 @@ mod tests {
         named.resize(align4(named.len()).unwrap(), 0);
         named.extend_from_slice(&ordinary[48..64]);
         let header_size = named.len() - 32;
-        put32(&mut named, 36, header_size as u32);
+        Le::put_at::<u32>(&mut named, 36, header_size as u32);
         named.extend_from_slice(&ordinary[64..]);
         let bytes = object(&[ordinary, named], 0x8664, 0).unwrap();
         let parsed = bald_coff::CoffObject::parse("resources", &bytes).unwrap();
@@ -465,7 +460,7 @@ mod tests {
             assert!(object(&[modified], 0x8664, 0).is_some());
         }
         let mut truncated = input;
-        put32(&mut truncated, 32, u32::MAX);
+        Le::put_at::<u32>(&mut truncated, 32, u32::MAX);
         assert!(object(&[truncated], 0x8664, 0).is_none());
     }
 
@@ -473,10 +468,10 @@ mod tests {
     fn multiple_types_names_languages_and_odd_payloads_round_trip() {
         let mut input = super::super::manifest_resource(b"abc", 1).unwrap();
         let mut second = super::super::manifest_resource(b"xyz12", 2).unwrap();
-        put16(&mut second, 32 + 10, 10);
+        Le::put_at::<u16>(&mut second, 32 + 10, 10);
         input.extend_from_slice(&second[32..]);
         let mut third = super::super::manifest_resource(b"def", 1).unwrap();
-        put16(&mut third, 32 + 22, 0x411);
+        Le::put_at::<u16>(&mut third, 32 + 22, 0x411);
         input.extend_from_slice(&third[32..]);
         for machine in [0x8664, 0xaa64] {
             let bytes = object(&[input.clone()], machine, 42).unwrap();

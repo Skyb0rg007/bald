@@ -25,12 +25,11 @@
 //! own byte order; see `bald-elf-byteorder` for why.
 
 use anyhow::{Context, Result, anyhow, bail};
+use bald_binary_read::endian::{ByteOrder, Order};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
-use bald_elf_byteorder::{
-    ELF32, get32, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
-};
+use bald_elf_byteorder::{ELF32, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words};
 use bald_elf_i386::i386_rel_addend_width;
 use bald_elf_loongarch::{
     R_LARCH_TLS_DESC_PCADD_HI20, R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_LD_PCADD_HI20,
@@ -418,7 +417,7 @@ fn widen_in<'link, const BE: bool, const DEDUP: bool>(
                         if addend_in_place(rtype) {
                             let at = r_offset as usize;
                             let word = target.get(at..at.saturating_add(4));
-                            word.map_or(0, |b| i64::from(get32::<BE>(b) as i32))
+                            word.map_or(0, |b| i64::from(Order::<BE>::get32(b) as i32))
                         } else if rtype == bald_elf_sh4::R_SH_IND12W {
                             // Unlike SH's word relocations, a relaxable branch
                             // carries its target offset in the RELA addend.

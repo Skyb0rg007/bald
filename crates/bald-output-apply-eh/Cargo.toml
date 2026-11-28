@@ -17,6 +17,7 @@ bald-got-types.workspace = true
 bald-eh-personality.workspace = true
 bald-output-compare.workspace = true
 bald-reloc-records.workspace = true
+bald-binary-read.workspace = true
 bald-binary-write.workspace = true
 bald-bucket-sort.workspace = true
 bald-layout-placement.workspace = true

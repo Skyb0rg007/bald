@@ -20,6 +20,7 @@
 //! (and mostly instead of) being parsed, so those get a partial image of
 //! just the tables their reader looks at (`partial`, `keeps`).
 
+use bald_binary_read::endian::{Be, ByteOrder};
 use bald_error::implementation::integer_context as int_context;
 use std::ops::Range;
 
@@ -39,13 +40,6 @@ use bald_input_storage::LinkStorage;
 const EHDR: usize = 64;
 const SHDR: usize = 64;
 const PHDR: usize = 56;
-
-fn be64(d: &[u8], o: usize) -> u64 {
-    u64::from_be_bytes(d[o..o + 8].try_into().unwrap())
-}
-fn be16(d: &[u8], o: usize) -> u16 {
-    u16::from_be_bytes(d[o..o + 2].try_into().unwrap())
-}
 
 /// What transcoding a file touches, found and bounds-checked before any
 /// byte of the image is written.
@@ -73,10 +67,10 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
     if data[6] != 1 || u32::from_be_bytes(data[20..24].try_into().unwrap()) != 1 {
         bail!("{name}: invalid ELF version");
     }
-    if be16(data, 52) as usize != EHDR {
+    if Be::get_at::<u16>(data, 52) as usize != EHDR {
         bail!("{name}: unexpected ELF64 header size");
     }
-    let machine = be16(data, 18);
+    let machine = Be::get_at::<u16>(data, 18);
     // Only machines bald links in this byte order (big-endian ppc64 is its
     // own target, ELFv1).
     if !matches!(machine, EM_S390 | EM_SPARCV9 | EM_PPC64 | EM_AARCH64 | EM_RISCV | 0) {
@@ -85,13 +79,13 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
              (only s390x, sparc64, ppc64, aarch64_be and riscv64 big-endian)"
         )));
     }
-    let phoff = be64(data, 32) as usize;
-    let shoff = be64(data, 40) as usize;
-    let phentsize = be16(data, 54) as usize;
-    let phnum = be16(data, 56) as usize;
-    let shentsize = be16(data, 58) as usize;
-    let mut shnum = be16(data, 60) as usize;
-    let mut shstrndx = be16(data, 62) as usize;
+    let phoff = Be::get_at::<u64>(data, 32) as usize;
+    let shoff = Be::get_at::<u64>(data, 40) as usize;
+    let phentsize = Be::get_at::<u16>(data, 54) as usize;
+    let phnum = Be::get_at::<u16>(data, 56) as usize;
+    let shentsize = Be::get_at::<u16>(data, 58) as usize;
+    let mut shnum = Be::get_at::<u16>(data, 60) as usize;
+    let mut shstrndx = Be::get_at::<u16>(data, 62) as usize;
     if shoff < EHDR {
         bail!("{name}: section header table is missing or overlaps the ELF header");
     }
@@ -103,7 +97,7 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
     let first = bald_binary_read::range_end(data, shoff, SHDR)
         .with_context(|| format!("{name}: section header table is outside the file"))?;
     if shnum == SHN_UNDEF as usize {
-        shnum = be64(data, shoff + 32) as usize;
+        shnum = Be::get_at::<u64>(data, shoff + 32) as usize;
     }
     if shstrndx == SHN_XINDEX as usize {
         shstrndx = u32::from_be_bytes(data[first - 24..first - 20].try_into().unwrap()) as usize;
@@ -131,7 +125,16 @@ fn plan(name: &str, data: &[u8]) -> Result<Plan> {
     let phdrs = (phoff != 0 && phentsize == PHDR)
         .then(|| Some(phoff..bald_binary_read::array_end(data, phoff, phnum, PHDR)?))
         .flatten();
-    Ok(Plan { machine, e_type: be16(data, 16), shstrndx, phdrs, shdrs: shoff..end, table, headers, contents })
+    Ok(Plan {
+        machine,
+        e_type: Be::get_at::<u16>(data, 16),
+        shstrndx,
+        phdrs,
+        shdrs: shoff..end,
+        table,
+        headers,
+        contents,
+    })
 }
 
 /// Turn one section's table little-endian; content is left alone.
@@ -238,9 +241,10 @@ fn partial<'link, const DEDUP: bool>(
         if u32::from_be_bytes(header[..4].try_into().unwrap()) != bald_elf_types::PT_GNU_PROPERTY {
             continue;
         }
-        let start =
-            usize::try_from(be64(*header, 8)).map_err(|e| int_context(e, "GNU property offset exceeds usize"))?;
-        let size = usize::try_from(be64(*header, 32)).map_err(|e| int_context(e, "GNU property size exceeds usize"))?;
+        let start = usize::try_from(Be::get_at::<u64>(*header, 8))
+            .map_err(|e| int_context(e, "GNU property offset exceeds usize"))?;
+        let size = usize::try_from(Be::get_at::<u64>(*header, 32))
+            .map_err(|e| int_context(e, "GNU property size exceeds usize"))?;
         let end = start.checked_add(size).context("GNU property range overflows")?;
         let bytes = data.get(start..end).context("GNU property segment outside DSO")?;
         len = len.next_multiple_of(8);
@@ -410,7 +414,7 @@ impl InPlace {
             || buf[..4] != ELF_MAGIC
             || buf[4] != ELFCLASS64
             || buf[EI_DATA] != ELFDATA2MSB
-            || be16(buf, 16) != ET_REL
+            || Be::get_at::<u16>(buf, 16) != ET_REL
         {
             return None;
         }
