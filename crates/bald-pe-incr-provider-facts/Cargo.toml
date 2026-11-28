@@ -4,6 +4,7 @@ description.workspace = true
 name = "bald-pe-incr-provider-facts"
 version = "1.0.0"
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 bald-cache-codec.workspace = true

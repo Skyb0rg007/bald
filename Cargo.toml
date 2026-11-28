@@ -11,7 +11,7 @@ license = "MIT"
 # Internal packages inherit this; supported libraries override it.
 description = "External use not supported. This will break."
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.97"
 
 [workspace.dependencies]
 bstr = { version = "1.13.1", default-features = false, features = ["std"] }

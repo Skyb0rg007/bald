@@ -4,6 +4,7 @@ description.workspace = true
 name = "bald-pe-incr-pseudo-scopes"
 version = "1.0.0"
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 twox-hash = { workspace = true, features = ["xxhash3_128", "std"] }

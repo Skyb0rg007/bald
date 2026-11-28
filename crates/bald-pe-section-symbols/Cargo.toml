@@ -5,6 +5,7 @@ include.workspace = true
 license.workspace = true
 description.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 [dependencies]
 bald-coff.workspace = true
 bald-pe-write-plan.workspace = true
