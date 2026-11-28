@@ -5577,3 +5577,66 @@ fn an_inline_function_whose_kept_copy_goes_stays_for_its_spare_copy() {
     let (output, log) = link("out");
     assert_eq!(output, "10 8\n", "{log}");
 }
+
+/// rustc renames a dependency's codegen unit when its items move: the
+/// rlib's member is another. After a patch placed the binary's unit from a
+/// later session, the full link's tables say nothing of what that unit
+/// uses: the patch's record does, and the renamed member is placed for it.
+#[test]
+fn a_renamed_rlib_member_after_a_patch_still_serves_the_binary() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    std::fs::create_dir_all(t.path("dep")).unwrap();
+    let rlib = t.path("libdep-21022ada7620830a.rlib");
+    let dep = |t: &TestDir, unit: &str, source: &str| {
+        let member = t.path(&format!("dep/dep-21022ada7620830a.{unit}.1k1xlcs.rcgu.o"));
+        std::fs::write(t.path("dep/dep.c"), source).unwrap();
+        let mut compile = Command::new("cc");
+        compile.args(FLAGS).args(["-c", "-o"]).arg(&member).arg(t.path("dep/dep.c"));
+        assert_success(&compile.output().unwrap());
+        std::fs::write(t.path("dep/lib.rmeta"), b"rust metadata").unwrap();
+        let _ = std::fs::remove_file(&rlib);
+        let mut ar = Command::new("ar");
+        ar.arg("rcs").arg(&rlib).arg(t.path("dep/lib.rmeta")).arg(&member);
+        assert_success(&ar.output().unwrap());
+        std::fs::remove_file(member).unwrap();
+    };
+    fn link(t: &TestDir, inputs: &[std::path::PathBuf], rlib: &std::path::Path, image: &str) -> (String, String) {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+        command.args(inputs).arg(rlib);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.env("BALD_CACHE", cache).env_remove("BALD_PERSONALITY").output().unwrap();
+        assert_success(&out);
+        let run = Command::new(t.path(image)).output().unwrap();
+        (String::from_utf8_lossy(&run.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+    // One unit, as rustc makes of a crate with one codegen unit: the edit
+    // re-places the unit that uses the dependency.
+    let main = |extra: &str| {
+        format!(
+            "#include <stdio.h>\nint report(void); int get(int);\n\
+             __attribute__((noinline)) int f4(int x) {{ return x * 32 + 50{extra}; }}\n\
+             int main(void) {{ printf(\"%d %d\\n\", report(), f4(2)); return 0; }}\n"
+        )
+    };
+    let library = |extra: &str| {
+        format!(
+            "int get(int x) {{ return x * 5 + 1; }}\n__attribute__((noinline)) int f3(int x) {{ return x * 63 + 49; }}\n\
+             int f1(int x) {{ return x * 56 + 46{extra}; }}\nint report(void) {{ return f1(1) * 31 + f3(1); }}\n"
+        )
+    };
+    dep(&t, "24p2y6weh7g6el3jrhb3skbre", &library(""));
+    let inputs = rcgu_build(&mut t, "aaaaaaa", &[("m", &main(""))]);
+    link(&t, &inputs, &rlib, "out");
+    // The binary alone changes, and rustc names its unit anew: a patch
+    // places it, with no entry in the full link's tables.
+    let inputs = rcgu_build(&mut t, "bbbbbbb", &[("n", &main(" + get(x)"))]);
+    link(&t, &inputs, &rlib, "out");
+    // The dependency's unit is renamed.
+    dep(&t, "dgobza48uyv8zhxd4tq1pbww3", &library(" + 56"));
+    let (output, log) = link(&t, &inputs, &rlib, "out");
+    assert_eq!(output, link(&t, &inputs, &rlib, "fresh").0, "{log}");
+}

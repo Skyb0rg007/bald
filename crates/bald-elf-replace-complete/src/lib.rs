@@ -131,6 +131,14 @@ fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>, memo: &mut
         *memo = Some((roots, (defines, uses)));
     });
 }
+/// What the objects a patch placed and leaves unchanged use: their records
+/// are the only account of them where a codegen unit's name changed with
+/// the session the patch placed it from, and the full link's tables, which
+/// the scan reads, have none.
+fn uses_in_state<'s>(state: Option<&'s State>, changed: &FxHashSet<String>) -> FxHashSet<&'s [u8]> {
+    let unchanged = state.into_iter().flat_map(|s| &s.objects).filter(|o| !changed.contains(&o.key));
+    unchanged.flat_map(|o| &o.undefined).map(Vec::as_slice).collect()
+}
 /// What [`complete`] finds.
 pub struct Completed<'a> {
     /// The relink's changed objects with the unchanged ones their new uses need.
@@ -194,6 +202,7 @@ pub fn complete<'a>(
             return Err("archive and DSO providers need command-line resolution".into());
         }
         let mut pulled: Vec<usize> = Vec::new();
+        let state_uses = std::cell::OnceCell::new();
         for name in dropped.iter().filter(|name| fresh.contains(*name)) {
             if let Some(input) = &seen.incomplete {
                 return Err(format!("{} goes, and {input} is unreadable", lossy(name)));
@@ -201,7 +210,9 @@ pub fn complete<'a>(
             if seen.defined.get(name).is_some_and(|&i| held[i].selected) {
                 return Err(format!("{} goes, and an unchanged definition would replace it", lossy(name)));
             }
-            if !seen.used.contains(name) {
+            if !seen.used.contains(name)
+                && !state_uses.get_or_init(|| uses_in_state(state, &keys)).contains(name.as_slice())
+            {
                 unused.insert(name.clone());
                 continue;
             }
