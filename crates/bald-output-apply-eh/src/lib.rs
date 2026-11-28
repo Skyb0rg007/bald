@@ -325,6 +325,13 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
             let rel = rewrite.map_or(rel, |r| r.offset(rel));
             let field = dst_off + rel;
             let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+            if si >= values.len() {
+                return Err(bald_error::message(
+                    bald_error_core::ErrorKind::MalformedInput,
+                    format!("{}: an .eh_frame relocation names symbol {si}, past its symbol table", obj.name),
+                )
+                .into_anyhow());
+            }
             if EXTENDED && matches!(kind, EhReloc::GotPc32) {
                 let p = frag_addr.wrapping_add(rel as u64);
                 let symbol = bald_input_types::InputSymbolId::new(
@@ -823,8 +830,14 @@ fn write_header_entries<const MODULO32: bool>(
 ) -> Result<()> {
     entries.par_chunks_mut(8 * 4096).zip(fde_table.par_chunks(4096)).try_for_each(|(entries, table)| -> Result<()> {
         for (i, (pc, fde)) in table.iter().enumerate() {
-            let pc = header_offset32::<MODULO32>(pc.wrapping_sub(header_addr))
-                .ok_or_else(|| missing("FDE address is out of .eh_frame_hdr's signed 32-bit range"))?;
+            let pc = header_offset32::<MODULO32>(pc.wrapping_sub(header_addr)).ok_or_else(|| {
+                // An FDE's own encoding gives its address: an object's.
+                bald_error::message(
+                    bald_error_core::ErrorKind::MalformedInput,
+                    format!("an FDE's address {pc:#x} is too far from .eh_frame_hdr for its table"),
+                )
+                .into_anyhow()
+            })?;
             let fde = header_offset32::<MODULO32>(fde.wrapping_sub(header_addr))
                 .ok_or_else(|| missing("FDE record is out of .eh_frame_hdr's signed 32-bit range"))?;
             write32(entries, i * 8, pc);

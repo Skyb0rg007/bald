@@ -1,6 +1,7 @@
 //! Malformed inputs and address overflows that must give clean errors rather than panics.
 
 mod bad_symbol_index_in_non_alloc_input;
+mod damaged_hash_debug_and_unwind_tables;
 mod eh_frame_malformed_input_category;
 mod eh_frame_reference_past_merge_section;
 mod empty_and_invalid_symbol_string_tables;

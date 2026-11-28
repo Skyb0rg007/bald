@@ -74,7 +74,9 @@ fn relocated(object: &FileRef<'_>, name: &[u8]) -> Option<Vec<u8>> {
         // REL targets keep the addend in the field.
         let addend = if arch.uses_rela() { relocation.r_addend as u64 } else { read(field) };
         let symbol = relocation.sym() as usize;
-        let value = object.symbols.get(symbol).map_or(0, |sym| sym.st_value);
+        // A relocation naming no symbol (a damaged object) leaves the
+        // section unread: the diagnostic goes without a source line.
+        let value = object.symbols.get(symbol)?.st_value;
         let base = match object.sym_real_section(symbol) {
             Some(id) if object.sections[id.index()].sh_flags & SHF_ALLOC == 0 => value,
             Some(id) => ((id.index() as u64 + 1) << SECTION_SHIFT) + value,

@@ -214,7 +214,13 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         return Err(invariant(format!("PE output is {} bytes, but its headers require {required_size}", file.len())));
     }
 
-    let encoded_entry_rva = u32_field(entry_rva, "entry RVA")?;
+    // The entry symbol's value is an object's, which may be anything.
+    let encoded_entry_rva = u32::try_from(entry_rva).map_err(|_| {
+        Diagnostic::new(
+            ErrorKind::MalformedInput,
+            format!("the entry RVA {entry_rva:#x} (its symbol's value) is outside the image"),
+        )
+    })?;
     let encoded_image_end = u32_field(image_end, "image size")?;
     let encoded_headers_size = u32_field(headers_size, "headers size")?;
     let encoded_reloc = encoded_directory([reloc_rva, reloc_size], "base relocation")?;

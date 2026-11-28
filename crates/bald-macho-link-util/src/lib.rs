@@ -1,6 +1,5 @@
 use anyhow::{Result, bail};
 use bald_binary_read::FixedRecord;
-use bald_error::InternalErrorExt as _;
 use bald_macho_chain_encoding::Auth;
 use bald_macho_core::{Def, MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase, WeakBind};
@@ -17,7 +16,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[inline(always)]
 fn relocation_field(bytes: &[u8], offset: usize) -> Result<FixedRecord<'_, 8>> {
-    FixedRecord::at(bytes, offset).internal_context("Mach-O relocation field escaped its validated section bounds")
+    // Sections an object lays over one another (a damaged one) can leave a
+    // pointer field past the bytes its section has.
+    FixedRecord::at(bytes, offset).ok_or_else(|| {
+        bald_error::message(
+            bald_error_core::ErrorKind::MalformedInput,
+            "a Mach-O relocation's pointer field is outside its section's bytes",
+        )
+        .into_anyhow()
+    })
 }
 
 /// The data segment holding `address`, and that segment's base.

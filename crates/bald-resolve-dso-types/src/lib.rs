@@ -416,7 +416,8 @@ fn apply(
         for (at, _, event) in candidate.events {
             match event {
                 Event::Shared { library, slot } => {
-                    let incoming = libraries[library].defs[candidate.name];
+                    // A damaged library's hash table may miss a name it lists.
+                    let Some(&incoming) = libraries[library].defs.get(candidate.name) else { continue };
                     if !shared
                         && let Some((id, kind, before)) = final_native
                         && before > at

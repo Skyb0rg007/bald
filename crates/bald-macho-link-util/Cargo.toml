@@ -12,6 +12,7 @@ bald-macho-loh.workspace = true
 anyhow.workspace = true
 bald-binary-read.workspace = true
 bald-error.workspace = true
+bald-error-core.workspace = true
 bald-macho-types.workspace = true
 bald-macho-core.workspace = true
 bald-macho-ids.workspace = true
