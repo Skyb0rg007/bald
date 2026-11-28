@@ -9,6 +9,7 @@ pub struct Demangler {
     state: bald_msvc_reader::State,
 }
 impl Demangler {
+    /// Allocates nothing. Reuse one across names to keep its buffers.
     pub fn new() -> Self {
         Self::default()
     }

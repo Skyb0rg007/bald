@@ -33,6 +33,7 @@ impl Format {
     }
 }
 
+/// A CIE or FDE.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Record<'a> {
     offset: usize,
@@ -43,26 +44,32 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
+    /// Offset of the record's length field within the section.
     #[inline]
     pub const fn offset(self) -> usize {
         self.offset
     }
 
+    /// Offset just past the record within the section.
     #[inline]
     pub const fn end(self) -> usize {
         self.offset + self.bytes.len()
     }
 
+    /// Includes the length field.
     #[inline]
     pub const fn total_len(self) -> usize {
         self.bytes.len()
     }
 
+    /// Includes the length field.
     #[inline]
     pub const fn bytes(self) -> &'a [u8] {
         self.bytes
     }
 
+    /// The CIE id or FDE pointer field: zero for a CIE, otherwise the
+    /// distance back from that field to the FDE's CIE.
     #[inline]
     pub const fn id(self) -> u64 {
         self.id
@@ -96,10 +103,15 @@ impl<'a> Record<'a> {
     }
 }
 
+/// An item from [`Records`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Entry<'a> {
     Record(Record<'a>),
-    Terminator { offset: usize },
+    /// A zero length field. Unwinders stop at it, but records may follow.
+    Terminator {
+        /// Offset of the zero length field within the section.
+        offset: usize,
+    },
 }
 
 /// Why a record cannot be framed, and the section offset of that record.
@@ -131,7 +143,11 @@ pub enum ErrorKind {
     /// The initial length is one of DWARF's reserved values.
     ReservedInitialLength(u32),
     /// The record is too short to hold its CIE id or CIE pointer.
-    RecordTooShort { length: u64, id_size: usize },
+    RecordTooShort {
+        length: u64,
+        /// 4, or 8 for DWARF64.
+        id_size: usize,
+    },
     /// The record runs past the end of the section.
     RecordOverrun { length: u64 },
 }
@@ -157,6 +173,8 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The iterator [`records`] returns. It stops at the end of the section, at
+/// a short all-zero tail (alignment padding), or after yielding an error.
 pub struct Records<'a> {
     bytes: &'a [u8],
     offset: usize,
@@ -328,4 +346,5 @@ mod tests {
     }
 }
 
+/// CIE augmentation strings and the FDE pointer encoding they declare.
 pub mod augmentation;

@@ -203,6 +203,7 @@ impl<'a> Custom<'a> {
     }
 }
 
+/// A section, its payload undecoded.
 #[derive(Clone, Copy, Debug)]
 pub struct Section<'a> {
     id: u8,
@@ -213,6 +214,8 @@ pub struct Section<'a> {
 }
 
 impl<'a> Section<'a> {
+    /// The section id: 0 for a custom section, 1 to 13 for the known ones,
+    /// and up to 127 for sections this crate does not order.
     #[inline]
     pub const fn id(&self) -> u8 {
         self.id
@@ -224,6 +227,7 @@ impl<'a> Section<'a> {
         self.offset
     }
 
+    /// Includes the count or custom name.
     #[inline]
     pub const fn data(&self) -> &'a [u8] {
         self.data
@@ -235,6 +239,7 @@ impl<'a> Section<'a> {
         self.count
     }
 
+    /// The name and the rest of the payload, for a custom section.
     #[inline]
     pub const fn custom(&self) -> Option<Custom<'a>> {
         self.custom
@@ -253,6 +258,7 @@ pub struct Sections<'a> {
 }
 
 impl<'a> Sections<'a> {
+    /// Checks the module header.
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
         let mut reader = Reader::new(bytes);
         let header = take(&mut reader, 8).map_err(|_| header_error(bytes))?;
