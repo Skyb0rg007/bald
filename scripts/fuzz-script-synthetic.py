@@ -35,7 +35,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_BALD = ROOT / "target" / "release" / "bald"
+# Its verifier runs through BALD_INTERNAL_VERIFY_OUTPUT, which only a build
+# with the test-hooks feature reads (`cargo test` builds this one with it).
+DEFAULT_BALD = ROOT / "target" / "ci-test" / "bald"
 
 PROGRAM = r"""
 #include <cstdio>

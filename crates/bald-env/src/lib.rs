@@ -63,6 +63,7 @@ vars! {
     /// `0`: the incremental layout only when asked for, for tests and
     /// benchmarks that compare links with other linkers' or older Bald's.
     InternalTestDefaultIncremental = "BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL",
+    // Test hooks: read only by a build with the `test-hooks` feature.
     /// Forces an incremental code-reserve level, for tests of small images.
     InternalTestIncrementalCodeLevel = "BALD_INTERNAL_TEST_INCREMENTAL_CODE_LEVEL",
     /// Narrows the AArch64 (and ARM, PowerPC) branch range to force thunks.
@@ -219,9 +220,9 @@ pub fn check() -> Result<(), EnvError> {
     equiv_explain_value()?;
     incremental_code_level_value()?;
     switch(Var::InternalTestDefaultIncremental)?;
-    branch_range_value(get(Var::InternalTestAarch64BranchRange))?;
-    switch(Var::InternalTestPeReplace)?;
-    switch(Var::InternalTestCommitCrash)?;
+    branch_range_value(hook(Var::InternalTestAarch64BranchRange))?;
+    hook_switch(Var::InternalTestPeReplace)?;
+    hook_switch(Var::InternalTestCommitCrash)?;
     verify_output_value()?;
     Ok(())
 }
@@ -266,7 +267,22 @@ fn words_value<T: Copy>(
 
 /// An on/off switch: `0` or `1`, or unset.
 fn switch(var: Var) -> Parsed<Option<bool>> {
-    words(var, &[("0", false), ("1", true)], "0 or 1")
+    switch_value(var, get(var))
+}
+
+fn switch_value(var: Var, value: Option<OsString>) -> Parsed<Option<bool>> {
+    words_value(var, value, &[("0", false), ("1", true)], "0 or 1")
+}
+
+/// A test hook's value. The hooks change what a link writes, or run a program
+/// after it, so only a build with the `test-hooks` feature reads them: a
+/// shipped build sees them as unset.
+fn hook(var: Var) -> Option<OsString> {
+    if cfg!(any(test, feature = "test-hooks")) { get(var) } else { None }
+}
+
+fn hook_switch(var: Var) -> Parsed<Option<bool>> {
+    switch_value(var, hook(var))
 }
 
 /// A decimal count in `range`: ASCII digits only, without a sign, spaces or
@@ -409,7 +425,7 @@ pub struct LayoutConfig {
 }
 
 pub fn layout() -> LayoutConfig {
-    LayoutConfig { aarch64_branch_range: checked(branch_range_value(get(Var::InternalTestAarch64BranchRange))) }
+    LayoutConfig { aarch64_branch_range: checked(branch_range_value(hook(Var::InternalTestAarch64BranchRange))) }
 }
 
 /// The most workers `--threads` and `BALD_THREADS` may ask for: a bound on
@@ -546,7 +562,7 @@ pub fn incremental_code_level() -> Option<u8> {
 
 fn incremental_code_level_value() -> Parsed<Option<u8>> {
     let var = Var::InternalTestIncrementalCodeLevel;
-    let level = count(var, get(var), 0..=u64::from(MAX_INCREMENTAL_CODE_LEVEL), "a level from 0 to 3")?;
+    let level = count(var, hook(var), 0..=u64::from(MAX_INCREMENTAL_CODE_LEVEL), "a level from 0 to 3")?;
     Ok(level.map(|level| level as u8))
 }
 
@@ -559,13 +575,13 @@ pub fn macho_zero_ar_date() -> bool {
 /// Whether a PE relink may re-place changed objects. Tests set
 /// `BALD_INTERNAL_TEST_PE_REPLACE=0` to prove the in-place patch alone.
 pub fn pe_replace() -> bool {
-    checked(switch(Var::InternalTestPeReplace)).unwrap_or(true)
+    checked(hook_switch(Var::InternalTestPeReplace)).unwrap_or(true)
 }
 
 /// Whether a patch commit aborts just before its final cache marker. Tests
 /// set `BALD_INTERNAL_TEST_COMMIT_CRASH=1` to prove such a crash fails closed.
 pub fn commit_crash() -> bool {
-    checked(switch(Var::InternalTestCommitCrash)).unwrap_or(false)
+    checked(hook_switch(Var::InternalTestCommitCrash)).unwrap_or(false)
 }
 
 /// The program that checks every output a test link writes, from
@@ -576,7 +592,7 @@ pub fn verify_output() -> Option<OsString> {
 }
 
 fn verify_output_value() -> Parsed<Option<OsString>> {
-    present(Var::InternalVerifyOutput, get(Var::InternalVerifyOutput), "a program")
+    present(Var::InternalVerifyOutput, hook(Var::InternalVerifyOutput), "a program")
 }
 
 /// The variable `verify_output` reads, which the checked child must not see.

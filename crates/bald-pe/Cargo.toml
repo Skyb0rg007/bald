@@ -21,6 +21,8 @@ bald-bumpalloc.workspace = true
 workspace = true
 
 [dev-dependencies]
+# The tests set the hooks on the binary they run.
+bald-env = { workspace = true, features = ["test-hooks"] }
 tempfile.workspace = true
 bald-test-support-lld = { path = "../bald-test-support-lld" }
 

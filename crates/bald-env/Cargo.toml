@@ -7,6 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+# Reads the `BALD_INTERNAL_TEST_*` hooks and `BALD_INTERNAL_VERIFY_OUTPUT`,
+# which change what a link writes or run a program after it. Shipped builds
+# leave it off; the linker binaries' tests turn it on through a dev-dependency.
+test-hooks = []
+
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]

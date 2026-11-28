@@ -130,7 +130,8 @@ Values are exact: a link refuses an empty value, a word in another case,
 `BALD_THREADS=+4`, and `BALD_CACHE=on` or `--cache=on` (rather than make a
 cache file named `on`), naming the variable or option. Unset one to take its default. Variables named
 `BALD_INTERNAL_*` are for Bald's own tests and diagnostics, and may change or
-go in any release.
+go in any release. A shipped build ignores the test hooks among them, which
+change what a link writes or run a program after it.
 
 On Windows, Bald uses large pages when the account holds *Lock pages in
 memory* (`SeLockMemoryPrivilege`, granted under Local Security Policy → User

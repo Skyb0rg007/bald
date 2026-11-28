@@ -26,7 +26,9 @@ a selectany COMDAT. An edit both links refuse is undone.
     scripts/fuzz-pe-relink-behavior.py [--bald BALD] [--arch x64|arm64|i386]
         [--seed N] [--seeds N] [--steps N] [--seconds S] [--work DIR] [--keep]
 
-Needs clang, llvm-dlltool and a Bald binary (default target/release/bald).
+Needs clang, llvm-dlltool and a Bald binary that reads the test hooks
+(default target/ci-test/bald, which `cargo test` or
+`cargo build --profile ci-test -p bald --features test-hooks` builds).
 """
 import argparse
 import copy
@@ -779,7 +781,8 @@ def fuzz_seed(args, seed, work, findings, totals):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--bald", default=str(ROOT / "target" / "release" / "bald"))
+    parser.add_argument("--bald", default=str(ROOT / "target" / "ci-test" / "bald"),
+                        help="a bald built with the test-hooks feature")
     parser.add_argument("--arch", choices=sorted(ARCHES), default="x64")
     parser.add_argument("--seed", type=int, default=1, help="first seed")
     parser.add_argument("--seeds", type=int, default=1000)

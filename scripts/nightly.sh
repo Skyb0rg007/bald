@@ -86,7 +86,8 @@ fuzz_seconds=${BALD_FUZZ_SECONDS:-300}
 fuzz_seed=${BALD_FUZZ_SEED:-$(date +%j)}
 
 stage_build() {
-  cargo build --locked --profile ci-test -p bald -p bald-macho &&
+  # The ci-test bald reads the BALD_INTERNAL_* test hooks; release does not.
+  cargo build --locked --profile ci-test -p bald -p bald-macho --features bald/test-hooks &&
     cargo build --locked --release -p bald
 }
 
@@ -231,7 +232,8 @@ stage_fuzz() {
       fuzz-link-inputs)
         arguments=(target/release/bald "$out/$name" --seconds "$fuzz_seconds") ;;
       fuzz-pe-relink-behavior)
-        arguments=(--bald target/release/bald --seed "$fuzz_seed" --seconds "$fuzz_seconds") ;;
+        # Sets a test hook, which only the ci-test build reads.
+        arguments=(--bald target/ci-test/bald --seed "$fuzz_seed" --seconds "$fuzz_seconds") ;;
       fuzz-relocations)
         # Compares two bald builds: needs the control one.
         if [ -z "${BALD_FUZZ_CONTROL:-}" ]; then
@@ -241,7 +243,10 @@ stage_fuzz() {
         arguments=("$BALD_FUZZ_CONTROL" target/release/bald --seeds 50) ;;
       *)
         arguments=("$fuzz_seconds" "$fuzz_seed")
-        if grep -q -- '--bald' "$fuzzer"; then
+        if [ "$name" = fuzz-script-synthetic ]; then
+          # Its verifier runs through a test hook, which only ci-test reads.
+          arguments+=(--bald target/ci-test/bald)
+        elif grep -q -- '--bald' "$fuzzer"; then
           arguments+=(--bald target/release/bald)
         fi
         if [ "$name" = fuzz-script-synthetic ]; then

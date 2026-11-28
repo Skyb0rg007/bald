@@ -15,6 +15,8 @@ path = "src/main.rs"
 [features]
 default = ["lto"]
 lto = ["bald-lib/lto"]
+# Reads the test hooks (see bald-env); never on in a shipped build.
+test-hooks = ["bald-env/test-hooks"]
 
 [dependencies]
 bald-env.workspace = true
@@ -26,6 +28,8 @@ bald-bumpalloc.workspace = true
 bald-memory-advice.workspace = true
 
 [dev-dependencies]
+# The tests set the hooks on the binary they run.
+bald-env = { workspace = true, features = ["test-hooks"] }
 bald-binary-read.workspace = true
 bald-error-core = { path = "../bald-error-core" }
 bald-test-support-verdict = { path = "../bald-test-support-verdict" }

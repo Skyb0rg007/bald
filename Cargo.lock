@@ -8749,6 +8749,7 @@ dependencies = [
  "bald-binary-read",
  "bald-build-runtime",
  "bald-bumpalloc",
+ "bald-env",
  "bald-lto-built",
  "bald-macho-frontend",
  "bald-native-process",
@@ -12833,6 +12834,7 @@ version = "1.0.0"
 dependencies = [
  "bald-build-runtime",
  "bald-bumpalloc",
+ "bald-env",
  "bald-lto-built",
  "bald-native-process",
  "bald-pe-frontend",
