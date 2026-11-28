@@ -8,10 +8,12 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-binary-read.workspace = true
 bald-reloc-records.workspace = true
 bald-elf-types.workspace = true
 bald-elf-abi.workspace = true
+
+[dev-dependencies]
+bald-binary-read.workspace = true
 
 [lints]
 workspace = true

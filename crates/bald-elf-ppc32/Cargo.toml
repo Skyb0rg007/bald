@@ -8,8 +8,10 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-binary-read.workspace = true
 bald-indexed-names.workspace = true
+
+[dev-dependencies]
+bald-binary-read.workspace = true
 
 [lints]
 workspace = true

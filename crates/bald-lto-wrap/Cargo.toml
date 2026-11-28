@@ -8,8 +8,10 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-elf-abi.workspace = true
 memchr.workspace = true
+
+[dev-dependencies]
+bald-elf-abi.workspace = true
 
 [lints]
 workspace = true
