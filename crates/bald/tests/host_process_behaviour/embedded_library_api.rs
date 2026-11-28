@@ -111,6 +111,31 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
         .with_max_threads(NonZeroUsize::new(2).unwrap())
         .with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
     run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap();
+    // The child's error comes back with its own kind and message.
+    let isolated = |extra: &[&str], input: &Path| {
+        let mut args = arguments(input, "elf", &root.join("isolated-failure"));
+        args.extend(extra.iter().map(|arg| (*arg).to_owned()));
+        run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap_err()
+    };
+    let error = isolated(&["--no-such-option"], &input);
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInvocation);
+    assert_eq!(error.to_string(), "unknown flag: --no-such-option");
+    let error = isolated(&["--fatal-warnings", "-e", "nosuch"], &input);
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::FatalWarnings);
+    let caller = root.join("caller.c");
+    std::fs::write(&caller, "int missing(void);\nint entry(void) { return missing(); }\n").unwrap();
+    let undefined = root.join("caller.o");
+    let compiled = Command::new(compiler())
+        .args(["-target", "x86_64-unknown-linux-gnu", "-c", "-ffreestanding", "-fno-stack-protector"])
+        .arg(&caller)
+        .arg("-o")
+        .arg(&undefined)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let error = isolated(&[], &undefined);
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::SymbolResolution);
+    assert!(error.to_string().contains("undefined reference to `missing'"), "{error:#}");
     let bitcode = root.join("entry.bc");
     let compiled = Command::new(compiler())
         .args(["-target", "x86_64-unknown-linux-gnu", "-flto", "-c"])
@@ -126,7 +151,7 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     assert!(format!("{error:#}").contains("with_isolated_linker"));
     let error = run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap_err();
-    assert!(format!("{error:#}").contains("isolated linker"));
+    assert!(!format!("{error:#}").contains("isolated linker"), "{error:#}");
     // A failed plugin load must not poison the next ordinary in-process link.
     args.drain(..2);
     *args.last_mut().unwrap() = input.display().to_string();
@@ -296,7 +321,8 @@ int onload(struct transfer *vector) {
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     let isolated = LinkOptions::default().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
     let error = run(bald_lib::link::<Vec<String>, String>, &args, &isolated).unwrap_err();
-    assert!(format!("{error:#}").contains("embedded-test fatal plugin"), "{error:#}");
+    // The plugin's message is on stderr, as for any link; the error says why it stopped.
+    assert!(error.to_string().starts_with("the LTO plugin host exited"), "{error:#}");
     run(
         bald_elf_lib::link::<Vec<String>, String>,
         &arguments(&input, "elf", &root.join("after-fatal")),

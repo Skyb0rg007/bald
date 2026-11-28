@@ -5,6 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+mod child;
+
 /// Run one library link: in a separate Bald executable when `options` asks
 /// for one, otherwise `embedded`, given `argv` as the command line passes it.
 /// Arguments that are not UTF-8 use the command line's typed transport;
@@ -61,15 +63,7 @@ fn link(args: &[&OsStr], options: &LinkOptions) -> Result<()> {
         .output()
         .with_kind(ErrorKind::Environment)?;
     if !output.status.success() {
-        return Err(bald_error::message(
-            ErrorKind::Environment,
-            format!(
-                "isolated linker {} failed ({}): {}",
-                path.display(),
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        ));
+        return Err(child::failure(path, output.status, &output.stderr));
     }
     std::io::stderr().lock().write_all(&output.stderr).with_kind(ErrorKind::Environment)
 }

@@ -57,19 +57,45 @@ impl Remote {
             _session: session,
         };
         let io = remote.channel.as_mut().unwrap();
-        bytes(&mut io.output, path.as_bytes())?;
-        strings(&mut io.output, options)?;
-        bytes(&mut io.output, output.as_bytes())?;
-        number(&mut io.output, usize::try_from(kind)?)?;
-        strings(&mut io.output, wrap)?;
-        io.output.flush()?;
-        response(&mut io.input)?;
-        Ok(remote)
+        let sent = (|| {
+            bytes(&mut io.output, path.as_bytes())?;
+            strings(&mut io.output, options)?;
+            bytes(&mut io.output, output.as_bytes())?;
+            number(&mut io.output, usize::try_from(kind)?)?;
+            strings(&mut io.output, wrap)?;
+            io.output.flush()?;
+            response(&mut io.input)
+        })();
+        match sent {
+            Ok(()) => Ok(remote),
+            Err(error) => Err(remote.exited(error)),
+        }
+    }
+    /// A host that exits mid-session, as after a plugin's fatal message, has
+    /// printed why. Say that it exited, not only that its pipe closed.
+    #[cold]
+    fn exited(&mut self, error: anyhow::Error) -> anyhow::Error {
+        let closed = error.chain().any(|cause| {
+            cause.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::UnexpectedEof)
+        });
+        if !closed {
+            return error;
+        }
+        self.channel = None;
+        // A host that closed its end but is still running would never exit.
+        let _ = self.child.kill();
+        match self.child.wait() {
+            Ok(status) => error.context(format!("the LTO plugin host exited ({status}) before answering")),
+            Err(_) => error,
+        }
     }
     pub fn claim(&mut self, name: &str, data: &[u8]) -> Result<Option<usize>> {
         Ok(self.claim_many(&[(name, data)])?[0])
     }
     pub fn claim_many(&mut self, inputs: &[(&str, &[u8])]) -> Result<Vec<Option<usize>>> {
+        self.claim_many_inner(inputs).map_err(|error| self.exited(error))
+    }
+    fn claim_many_inner(&mut self, inputs: &[(&str, &[u8])]) -> Result<Vec<Option<usize>>> {
         let io = self.channel.as_mut().context("isolated LTO session is closed")?;
         number(&mut io.output, CLAIM)?;
         number(&mut io.output, inputs.len())?;
@@ -112,6 +138,9 @@ impl Remote {
         Ok(Some(handle))
     }
     pub fn set_section_roots(&mut self, roots: &[String]) -> Result<()> {
+        self.set_section_roots_inner(roots).map_err(|error| self.exited(error))
+    }
+    fn set_section_roots_inner(&mut self, roots: &[String]) -> Result<()> {
         let io = self.channel.as_mut().context("isolated LTO session is closed")?;
         number(&mut io.output, SECTION_ROOTS)?;
         strings(&mut io.output, roots)?;
@@ -119,6 +148,9 @@ impl Remote {
         response(&mut io.input)
     }
     pub fn finish(&mut self, resolutions: Vec<(usize, Vec<c_int>)>) -> Result<GeneratedInputs> {
+        self.finish_inner(resolutions).map_err(|error| self.exited(error))
+    }
+    fn finish_inner(&mut self, resolutions: Vec<(usize, Vec<c_int>)>) -> Result<GeneratedInputs> {
         let io = self.channel.as_mut().context("isolated LTO session is closed")?;
         number(&mut io.output, FINISH)?;
         number(&mut io.output, resolutions.len())?;
