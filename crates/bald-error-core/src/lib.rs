@@ -1,10 +1,5 @@
-//! The error type Bald's linker crates return.
-//!
-//! Name these through the linker crate that returns them (`bald_lib::Error`,
-//! `bald_elf_lib::ErrorKind`, ...). Only [`Error`], [`ErrorKind`] and
-//! [`Result`] are supported; hidden items exist for Bald's own crates and may
-//! change in any release. Building and inspecting errors lives in the
-//! internal `bald-error` crate, which keeps this one small and stable.
+//! The `Error`, `ErrorKind` and `Result` types that Bald's linker crates
+//! return. Use them through a linker crate, for example `bald_lib::Error`.
 
 use std::fmt;
 
