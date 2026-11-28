@@ -103,13 +103,32 @@ pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
     named_path(cache, ".pe-incr")
 }
 
+/// Where the checksum of the re-placing state is kept: a state damaged on
+/// disk, which a patch would read as some other link's, is not read.
+pub fn state_check_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
+    named_path(cache, ".pe-incr-check")
+}
+
+/// The re-placing state, if its checksum says it is what a link wrote.
+pub fn read_state(cache: bald_input_cache_state::CacheRead<'_>) -> Option<Vec<u8>> {
+    let bytes = read_bounded(&state_path(cache)?, STATE_LIMIT)?;
+    let check = read_bounded(&state_check_path(cache)?, 4)?;
+    (check == bald_input_cache_check::blob_check(&bytes).to_le_bytes()).then_some(bytes)
+}
+
+/// Save the state's checksum for `bytes` as they are now on disk.
+fn save_check(cache: bald_input_cache_state::CacheRead<'_>, bytes: &[u8]) -> Option<()> {
+    save_bytes(&state_check_path(cache)?, &bald_input_cache_check::blob_check(bytes).to_le_bytes())
+}
+
 /// Drop the re-placing state before a full link writes the image: should
 /// the link fail to write a new one, no patch reads the old.
 pub fn forget_state(context: &InputContext<'_>) {
     bald_pe_relink_artifact::forget(context);
     (context.cache_read().cache_path().into_iter()).for_each(bald_pe_relink_warnings::forget);
-    for path in
-        state_path(context.cache_read()).into_iter().chain(uses_paths(context.cache_read()).into_iter().flatten())
+    for path in (state_path(context.cache_read()).into_iter())
+        .chain(state_check_path(context.cache_read()))
+        .chain(uses_paths(context.cache_read()).into_iter().flatten())
     {
         let _ = std::fs::remove_file(path);
     }
@@ -136,7 +155,8 @@ pub fn save_state(
     if let Some(packed) = snapshot.and_then(|s| bald_pe_incr_container::pack(bytes, s, uses, churn))
         && let Some(path) = state_path(context.cache_read())
     {
-        if save_bytes(&path, &packed).is_none() {
+        if save_bytes(&path, &packed).is_none() || save_check(context.cache_read(), &packed).is_none() {
+            forget_state(context);
             return Err("cannot publish packed incremental state".into());
         }
         if let Some(path) = patch_path(context.cache_read())
@@ -167,7 +187,7 @@ pub fn save_state(
     if let Some(path) = state_path(context.cache_read()) {
         if bytes.len() > STATE_LIMIT {
             let _ = std::fs::remove_file(&path);
-        } else if save_bytes(&path, bytes).is_none() {
+        } else if save_bytes(&path, bytes).is_none() || save_check(context.cache_read(), bytes).is_none() {
             let _ = std::fs::remove_file(&path);
             return Err(format!("cannot write the incremental link state {}", path.display()));
         }
@@ -199,7 +219,7 @@ pub fn load(cache: bald_input_cache_state::CacheRead<'_>) -> (Option<Vec<u8>>, O
     if let Some(snapshot) = patch_path(cache).and_then(|p| read_bounded(&p, SNAPSHOT_LIMIT)) {
         return (Some(snapshot), None);
     }
-    let state = state_path(cache).and_then(|p| read_bounded(&p, STATE_LIMIT));
+    let state = read_state(cache);
     let snapshot =
         state.as_deref().and_then(bald_pe_incr_container::View::parse).and_then(|p| p.snapshot().map(<[u8]>::to_vec));
     (snapshot, state)

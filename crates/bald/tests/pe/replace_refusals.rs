@@ -338,10 +338,12 @@ fn stale_re_placing_states_are_refused() {
     let pad = cc(&t, "pad.c", "int pad(int x){volatile int k=x;for(int i=0;i<9;i++)k+=i*x;return k;}");
     let a = cc(&t, "a.c", "int f(int x){return x+1;}");
     link(&t, &[&main, &a]);
-    let state = t.path("app.exe.bald-cache.pe-incr");
-    let old = fs::read(&state).unwrap();
+    let (state, check) = (t.path("app.exe.bald-cache.pe-incr"), t.path("app.exe.bald-cache.pe-incr-check"));
+    let (old, old_check) = (fs::read(&state).unwrap(), fs::read(&check).unwrap());
     link(&t, &[&pad, &main, &a]);
+    // Restored whole, its checksum with it: only the generation tells.
     fs::write(&state, old).unwrap();
+    fs::write(&check, old_check).unwrap();
     cc(&t, "a.c", "int f(int x){return x+8;}");
     // The in-place patch, whose snapshot proves the output, may still apply.
     let out = link(&t, &[&pad, &main, &a]);

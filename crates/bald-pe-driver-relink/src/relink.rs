@@ -2,9 +2,8 @@ use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
-use bald_output_side::read_bounded;
 use bald_pe_driver_types::{GnuBuildId, LinkRequest};
-use bald_pe_incr_files::{STATE_LIMIT, grow_reserve, mark_hot, patch_path, state_path, uses_paths};
+use bald_pe_incr_files::{grow_reserve, mark_hot, patch_path, state_check_path, state_path, uses_paths};
 use bald_pe_relink_artifact::{Proof, Update};
 use std::path::Path;
 
@@ -423,7 +422,7 @@ fn patch(
             }
             *weak_warnings.get_or_init(|| {
                 let prove = || {
-                    let bytes = state_path(context.cache_read()).and_then(|path| read_bounded(&path, STATE_LIMIT))?;
+                    let bytes = bald_pe_incr_files::read_state(context.cache_read())?;
                     let state = bald_pe_incr_state::state::State::decode(&bytes)?;
                     bald_pe_incr_weak_state::warnings::unchanged(
                         context.cache_read(),
@@ -642,9 +641,9 @@ fn replace(
     if !c.request.options.discard_sections.is_empty() || !c.request.wrap.is_empty() {
         return Err("re-placing applies neither /DISCARD-SECTION nor --wrap".into());
     }
-    let Some((state_path, state)) = state_path(c.context.cache_read())
-        .and_then(|path| preloaded.or_else(|| read_bounded(&path, STATE_LIMIT)).map(|state| (path, state)))
-    else {
+    let Some((state_path, state)) = state_path(c.context.cache_read()).and_then(|path| {
+        preloaded.or_else(|| bald_pe_incr_files::read_state(c.context.cache_read())).map(|state| (path, state))
+    }) else {
         return Err("the re-placing state is missing".into());
     };
     if c.request.options.auto_import && bald_pe_incr_container::recorded_pseudo(&state) != Some(true) {
@@ -807,6 +806,11 @@ fn replace(
     let len = (at + tail.len()) as u64;
     let mut state_writes = prefix.map_or_else(Vec::new, |p| p.writes);
     state_writes.push((at as u64, tail));
+    // The state's checksum as the rewrite leaves it, from the bytes read.
+    let check = bald_input_cache_check::rewritten_file_check(&state, &state_writes, len)
+        .ok_or("cannot check the rewritten re-placing state")?;
+    let check_path = state_check_path(c.context.cache_read()).ok_or("the relink cache is unreadable")?;
+    c.saves.push((check_path, check.to_le_bytes().to_vec()));
     c.tails.push((state_path, (state_writes, len)));
     commit(&c, timer)
 }

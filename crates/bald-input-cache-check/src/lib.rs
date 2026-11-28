@@ -77,6 +77,60 @@ pub fn rewritten_blob_check<'a>(
     Some(fold(hasher.finish_128()))
 }
 
+/// `blob_check` of a file whose bytes were `old` once `writes` (offset,
+/// bytes) land in it and it is cut or zero-extended to `len`: what a patch
+/// that rewrites a file in place stores of it, with no copy of the file.
+pub fn rewritten_file_check(old: &[u8], writes: &[(u64, Vec<u8>)], len: u64) -> Option<u32> {
+    let len = usize::try_from(len).ok()?;
+    let mut order: Vec<(usize, &[u8])> = (writes.iter())
+        .map(|(at, bytes)| Some((usize::try_from(*at).ok()?, bytes.as_slice())))
+        .collect::<Option<_>>()?;
+    order.retain(|(_, bytes)| !bytes.is_empty());
+    order.sort_by_key(|&(at, _)| at);
+    if order.windows(2).any(|pair| pair[0].0 + pair[0].1.len() > pair[1].0) {
+        // Overlapping writes keep their last-write-wins order.
+        let mut file = old.to_vec();
+        file.resize(len.max(file.len()), 0);
+        for (at, bytes) in writes {
+            let at = usize::try_from(*at).ok()?;
+            let end = at.checked_add(bytes.len())?;
+            if file.len() < end {
+                file.resize(end, 0);
+            }
+            file[at..end].copy_from_slice(bytes);
+        }
+        file.truncate(len);
+        return Some(blob_check(&file));
+    }
+    let mut hasher = twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
+    // The old bytes of `start..end`, zeros past the old end.
+    macro_rules! kept {
+        ($start:expr, $end:expr) => {{
+            let (start, end) = ($start, ($end).min(len));
+            if start < end {
+                let present = old.get(start.min(old.len())..end.min(old.len())).unwrap_or_default();
+                hasher.write(present);
+                let zeros = (end - start) - present.len();
+                for _ in 0..zeros / 4096 {
+                    hasher.write(&[0; 4096]);
+                }
+                hasher.write(&[0; 4096][..zeros % 4096]);
+            }
+        }};
+    }
+    let mut at = 0;
+    for (start, bytes) in order {
+        if start >= len {
+            break;
+        }
+        kept!(at, start);
+        hasher.write(&bytes[..bytes.len().min(len - start)]);
+        at = start + bytes.len();
+    }
+    kept!(at, len);
+    Some(fold(hasher.finish_128()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{blob_check, key_check, table_check, table_check_seed};
@@ -94,5 +148,33 @@ mod tests {
             assert_ne!(table_check_seed(seed, changed), table_check_seed(seed, tables));
         }
         assert_ne!(table_check_seed(seed ^ 1, tables), table_check_seed(seed, tables));
+    }
+
+    #[test]
+    fn a_rewritten_file_checks_as_its_new_bytes() {
+        let old = b"0123456789".to_vec();
+        let file = |writes: &[(u64, Vec<u8>)], len: u64| {
+            let mut file = old.clone();
+            for (at, bytes) in writes {
+                let at = *at as usize;
+                file.resize(file.len().max(at + bytes.len()), 0);
+                file[at..at + bytes.len()].copy_from_slice(bytes);
+            }
+            file.resize(len as usize, 0);
+            file
+        };
+        type Case = (Vec<(u64, Vec<u8>)>, u64);
+        let cases: [Case; 6] = [
+            (vec![], 10),
+            (vec![(2, b"ab".to_vec())], 10),
+            (vec![(8, b"wxyz".to_vec())], 12),
+            (vec![(1, b"q".to_vec()), (6, b"tail".to_vec())], 10),
+            (vec![(3, b"cut".to_vec())], 5),
+            (vec![(14, b"far".to_vec()), (2, b"abc".to_vec()), (3, b"Z".to_vec())], 17),
+        ];
+        for (writes, len) in cases {
+            let expected = super::blob_check(&file(&writes, len));
+            assert_eq!(super::rewritten_file_check(&old, &writes, len), Some(expected), "{writes:?} {len}");
+        }
     }
 }

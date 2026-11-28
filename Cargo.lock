@@ -9886,6 +9886,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "bald-error-core",
  "bald-macho-chain-encoding",
  "bald-macho-core",
  "bald-macho-dyld",
@@ -13143,6 +13144,7 @@ dependencies = [
  "bald-fast-relink",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
+ "bald-input-cache-check",
  "bald-input-cache-io",
  "bald-input-cache-manifest",
  "bald-input-cache-notes",
@@ -13801,6 +13803,7 @@ dependencies = [
 name = "bald-pe-incr-files"
 version = "1.0.0"
 dependencies = [
+ "bald-input-cache-check",
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-load",
