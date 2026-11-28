@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use bald_binary_read::endian::Endian;
 mod patch;
 mod wire;
 
@@ -7,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, ensure};
 use bald_ctf_read::ReadUsage;
-use bald_ctf_types::{Container, Endian, Kind, Limits};
+use bald_ctf_types::{Container, Kind, Limits};
 use bald_ctf_validate::Usage;
 
 /// Already decoded source metadata. No graph is decoded again to record a proof.

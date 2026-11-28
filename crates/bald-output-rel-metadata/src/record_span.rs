@@ -1,6 +1,8 @@
 //! The last record of an input's `.eh_frame`, found without decoding every
 //! record, for folding the padding that follows it into its length.
-use bald_eh_frame_read::{Endian, Entry, Error, Format, records};
+
+use bald_binary_read::endian::Endian;
+use bald_eh_frame_read::{Entry, Error, Format, records};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RecordSpan {

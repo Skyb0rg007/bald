@@ -1,6 +1,6 @@
-use bald_binary_read::endian::{ByteOrder, Le};
+use bald_binary_read::endian::{ByteOrder, Endian, Le};
 use bald_ctf_read::{read, read_with_usage};
-use bald_ctf_types::{Endian, Kind, Limits, ReadContext, Symbol, SymbolKind, TypeId};
+use bald_ctf_types::{Kind, Limits, ReadContext, Symbol, SymbolKind, TypeId};
 
 const RAW: &[u8] = include_bytes!("fixtures/gcc-simple.ctf");
 const ARCHIVE: &[u8] = include_bytes!("fixtures/gnu-conflicts.ctf");

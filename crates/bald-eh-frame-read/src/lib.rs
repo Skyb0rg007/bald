@@ -3,6 +3,7 @@
 //! caller, except for the FDE pointer encoding a CIE's augmentation
 //! declares, which [`augmentation::fde_encoding`] reads.
 
+use bald_binary_read::endian::Endian;
 use bald_binary_read::{read_u32_le, read_u64_le};
 use std::fmt;
 
@@ -14,13 +15,6 @@ pub enum Format {
     /// The escape `0xffffffff`, an eight-byte length, and an eight-byte CIE
     /// id or pointer.
     Dwarf64,
-}
-
-/// The byte order of a section's lengths and ids: its target's.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Endian {
-    Little,
-    Big,
 }
 
 impl Format {

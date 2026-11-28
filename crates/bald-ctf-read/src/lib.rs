@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::endian::Endian;
 use bald_ctf_types::{
-    Binding, Container, Dictionary, Endian, Entry, Kind, Label, Limits, ReadContext, Symbol, SymbolKind, Type, TypeId,
+    Binding, Container, Dictionary, Entry, Kind, Label, Limits, ReadContext, Symbol, SymbolKind, Type, TypeId,
 };
 use bald_ctf_wire::{
     ARCHIVE_MAGIC, Cursor, Header, Strings, copy_bytes, nul_string, offset, range, read_id, read_types, type_id, vector,

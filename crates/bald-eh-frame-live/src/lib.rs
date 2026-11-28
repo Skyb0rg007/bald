@@ -1,4 +1,5 @@
-use bald_eh_frame_read::{Endian, Entry, Format};
+use bald_binary_read::endian::Endian;
+use bald_eh_frame_read::{Entry, Format};
 use bald_input_types::ObjectFile;
 use bald_reloc_records::Relocations;
 use rustc_hash::FxHashSet;

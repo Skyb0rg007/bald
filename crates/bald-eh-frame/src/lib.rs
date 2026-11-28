@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::Endian;
 use bald_eh_frame_read::augmentation::{AugmentationScan, fde_encoding};
 use bald_error::implementation::anyhow_context_message as context_error;
 use bald_error::implementation::{integer_context as integer, literal, message, missing, missing_message};

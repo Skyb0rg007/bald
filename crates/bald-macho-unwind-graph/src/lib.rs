@@ -1,4 +1,4 @@
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::Endian;
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::RelocationInfo;

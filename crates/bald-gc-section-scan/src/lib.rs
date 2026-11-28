@@ -2,7 +2,7 @@
 //! referenced globals and unwind streams, written to a [`Sink`].
 
 use anyhow::Result;
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::Endian;
 use bald_elf_abi::Sym;
 use bald_elf_types::STT_SECTION;
 use bald_gc_edges::{GcEdge, MergeOffset};

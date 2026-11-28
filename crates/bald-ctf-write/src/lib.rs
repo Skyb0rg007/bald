@@ -2,10 +2,11 @@
 //! dictionary is BE.
 #![forbid(unsafe_code)]
 
+use bald_binary_read::endian::{Endian, Int};
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
-use bald_ctf_types::{Binding, Container, Dictionary, Endian, Kind, Limits, Type};
+use bald_ctf_types::{Binding, Container, Dictionary, Kind, Limits, Type};
 
 const HEADER_SIZE: usize = 52;
 const ARCHIVE_MAGIC: u64 = 0x8b47_f2a4_d762_3eeb;
@@ -71,23 +72,18 @@ impl Output {
         }
         self.u32(strings.get(name))
     }
+    /// Append `value` in the container's byte order.
+    fn int<T: Int>(&mut self, value: T) -> Result<()> {
+        self.extend(self.endian.bytes(value).as_ref())
+    }
     fn u16(&mut self, value: u16) -> Result<()> {
-        self.extend(&match self.endian {
-            Endian::Little => value.to_le_bytes(),
-            Endian::Big => value.to_be_bytes(),
-        })
+        self.int(value)
     }
     fn u32(&mut self, value: u32) -> Result<()> {
-        self.extend(&match self.endian {
-            Endian::Little => value.to_le_bytes(),
-            Endian::Big => value.to_be_bytes(),
-        })
+        self.int(value)
     }
     fn u64(&mut self, value: u64) -> Result<()> {
-        self.extend(&match self.endian {
-            Endian::Little => value.to_le_bytes(),
-            Endian::Big => value.to_be_bytes(),
-        })
+        self.int(value)
     }
     fn offset(&self) -> Result<u32> {
         u32::try_from(self.bytes.len()).context("CTF section offset exceeds u32")

@@ -1357,6 +1357,9 @@ dependencies = [
 [[package]]
 name = "bald-ctf-types"
 version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+]
 
 [[package]]
 name = "bald-ctf-validate"
@@ -1371,6 +1374,7 @@ name = "bald-ctf-wire"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-ctf-types",
  "miniz_oxide",
 ]
@@ -1648,6 +1652,7 @@ name = "bald-eh-frame-policy"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-eh-frame-read",
  "bald-eh-frame-rewrite",
  "bald-elf-abi",
@@ -2437,6 +2442,7 @@ version = "1.0.0"
 dependencies = [
  "bald-aarch64-errata",
  "bald-aarch64-errata-types",
+ "bald-binary-read",
  "bald-elf-incr-errata-state",
  "bald-elf-incr-geometry",
  "bald-elf-types",
@@ -2570,6 +2576,7 @@ name = "bald-elf-lto-relink"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-binary-read",
  "bald-elf-abi",
  "bald-env",
  "bald-gcc-lto-discovery",
@@ -4109,6 +4116,7 @@ name = "bald-gc-section-scan"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-types",
@@ -4170,6 +4178,7 @@ name = "bald-gc-why-live"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf-types",
  "bald-input-types",
@@ -4442,6 +4451,7 @@ dependencies = [
 name = "bald-icf-unwind"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-icf-types",
@@ -10320,6 +10330,7 @@ name = "bald-macho-rel-support"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-binary-write",
  "bald-eh-frame-read",
  "bald-error",
@@ -10567,6 +10578,7 @@ dependencies = [
 name = "bald-macho-unwind-graph"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-eh-frame-read",
  "bald-macho-ids",
  "bald-macho-input",
@@ -12287,6 +12299,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-binary-read",
  "bald-cache-metadata-types",
  "bald-eh-frame-read",
  "bald-elf-abi",

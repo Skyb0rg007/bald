@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::Endian;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::SHF_ALLOC;

@@ -1,6 +1,5 @@
 pub mod far_got;
-
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::Endian;
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};

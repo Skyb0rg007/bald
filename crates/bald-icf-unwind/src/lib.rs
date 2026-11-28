@@ -1,4 +1,5 @@
-use bald_eh_frame_read::{Endian, Entry, Format, records};
+use bald_binary_read::endian::Endian;
+use bald_eh_frame_read::{Entry, Format, records};
 use bald_elf_abi::Rela;
 use bald_icf_types::FdeRef;
 use bald_input_types::{ObjectFile, SectionId};

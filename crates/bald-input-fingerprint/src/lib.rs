@@ -1,3 +1,4 @@
+use bald_binary_read::endian::Endian;
 pub mod archive;
 mod branches;
 
@@ -11,7 +12,7 @@ use bald_input_patch_spans::union::WindowUnion;
 use bald_input_window_proof::{ProofInput, WindowProofs};
 
 use bald_binary_read::read_u64_le as rd_u64;
-use bald_eh_frame_read::{Endian, Entry, Format};
+use bald_eh_frame_read::{Entry, Format};
 use bald_elf_abi::Rela;
 use bald_elf64_view::{Elf64View, SectionHeader};
 use bald_input_types::SectionId;

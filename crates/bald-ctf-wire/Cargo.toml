@@ -9,6 +9,7 @@ description.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-binary-read.workspace = true
 bald-ctf-types.workspace = true
 miniz_oxide.workspace = true
 

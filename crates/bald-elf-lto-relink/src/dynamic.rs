@@ -1,3 +1,4 @@
+use bald_binary_read::endian::{Endian, Int};
 pub struct Dynamic<'a> {
     pub needed: Vec<&'a [u8]>,
     pub runpath: Vec<&'a [u8]>,
@@ -18,20 +19,17 @@ struct Reader<'a> {
     big: bool,
 }
 impl Reader<'_> {
-    fn bytes<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
-        self.data.get(at..at.checked_add(N)?)?.try_into().ok()
+    fn int<T: Int>(&self, at: usize) -> Option<T> {
+        if self.big { Endian::Big } else { Endian::Little }.read(self.data, at)
     }
     fn u16(&self, at: usize) -> Option<u16> {
-        let b = self.bytes(at)?;
-        Some(if self.big { u16::from_be_bytes(b) } else { u16::from_le_bytes(b) })
+        self.int(at)
     }
     fn u32(&self, at: usize) -> Option<u32> {
-        let b = self.bytes(at)?;
-        Some(if self.big { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
+        self.int(at)
     }
     fn u64(&self, at: usize) -> Option<u64> {
-        let b = self.bytes(at)?;
-        Some(if self.big { u64::from_be_bytes(b) } else { u64::from_le_bytes(b) })
+        self.int(at)
     }
     /// A class-sized field: an address, offset or dynamic value.
     fn word(&self, at: usize) -> Option<u64> {

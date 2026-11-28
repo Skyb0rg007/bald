@@ -1,5 +1,6 @@
 use anyhow::Result;
-use bald_eh_frame_read::{Endian, Entry, Format, Record, records};
+use bald_binary_read::endian::Endian;
+use bald_eh_frame_read::{Entry, Format, Record, records};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_placement::{Deletions, SectionDels};
 use rustc_hash::FxHashMap;

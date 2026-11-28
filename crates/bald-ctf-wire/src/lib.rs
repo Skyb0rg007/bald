@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail, ensure};
-use bald_ctf_types::{Endian, Limits};
+use bald_binary_read::endian::{Endian, Int};
+use bald_ctf_types::Limits;
 use miniz_oxide::inflate::TINFLStatus;
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
 use std::borrow::Cow;
@@ -81,26 +82,19 @@ impl<'a> Cursor<'a> {
         self.pos += len;
         Ok(value)
     }
+    /// The next `T` in the container's byte order.
+    pub fn int<T: Int>(&mut self) -> Result<T> {
+        let endian = self.endian;
+        endian.read(self.take(T::SIZE)?, 0).context("truncated CTF field")
+    }
     pub fn u16(&mut self) -> Result<u16> {
-        let b: [u8; 2] = self.take(2)?.try_into()?;
-        Ok(match self.endian {
-            Endian::Little => u16::from_le_bytes(b),
-            Endian::Big => u16::from_be_bytes(b),
-        })
+        self.int()
     }
     pub fn u32(&mut self) -> Result<u32> {
-        let b: [u8; 4] = self.take(4)?.try_into()?;
-        Ok(match self.endian {
-            Endian::Little => u32::from_le_bytes(b),
-            Endian::Big => u32::from_be_bytes(b),
-        })
+        self.int()
     }
     pub fn u64(&mut self) -> Result<u64> {
-        let b: [u8; 8] = self.take(8)?.try_into()?;
-        Ok(match self.endian {
-            Endian::Little => u64::from_le_bytes(b),
-            Endian::Big => u64::from_be_bytes(b),
-        })
+        self.int()
     }
 }
 
@@ -391,7 +385,7 @@ pub fn read_id(c: &mut Cursor<'_>, version: u8) -> Result<bald_ctf_types::TypeId
 #[cfg(test)]
 mod tests {
     use super::Header;
-    use bald_ctf_types::Endian;
+    use bald_binary_read::endian::Endian;
     use std::borrow::Cow;
 
     #[test]

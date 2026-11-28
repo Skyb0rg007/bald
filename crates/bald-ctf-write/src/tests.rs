@@ -1,9 +1,9 @@
-use bald_binary_read::endian::{ByteOrder, Le};
+use bald_binary_read::endian::{ByteOrder, Endian, Le};
 use std::process::Command;
 
 use bald_ctf_types::{
-    Binding, CHILD_BIT, Container, Dictionary, Endian, Entry, Enumerator, Kind, Label, Limits, Member, ReadContext,
-    Type, TypeId,
+    Binding, CHILD_BIT, Container, Dictionary, Entry, Enumerator, Kind, Label, Limits, Member, ReadContext, Type,
+    TypeId,
 };
 
 use super::write;

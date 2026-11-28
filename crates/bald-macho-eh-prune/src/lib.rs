@@ -1,5 +1,4 @@
-use bald_binary_read::endian::{ByteOrder, Le};
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::{ByteOrder, Endian, Le};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR};

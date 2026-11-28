@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::Endian;
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{Arch, read_field, write_field};
 use bald_macho_types::{N_SECT, Nlist64, RelocationInfo};

@@ -1,13 +1,7 @@
 #![forbid(unsafe_code)]
 
+use bald_binary_read::endian::Endian;
 pub const CHILD_BIT: u32 = 0x8000_0000;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Endian {
-    #[default]
-    Little,
-    Big,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TypeId(pub u32);

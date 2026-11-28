@@ -1,7 +1,9 @@
 //! Partial links retain EH records only for code that survived collection.
+
 use crate::record_span::last_record_span;
 use anyhow::{Context, Result};
-use bald_eh_frame_read::{Endian, Entry, Format, records};
+use bald_binary_read::endian::Endian;
+use bald_eh_frame_read::{Entry, Format, records};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_placement::{Deletions, SectionDels};
 use bald_resolve_types::{Definition, Resolution};

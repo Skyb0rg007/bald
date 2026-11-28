@@ -7,7 +7,7 @@
 //! and LSDAs are carried through so exception frames resolve their handlers.
 
 use anyhow::{Context, Result, bail};
-use bald_eh_frame_read::Endian;
+use bald_binary_read::endian::Endian;
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_macho_types::UNWIND_SECOND_LEVEL_REGULAR;
 

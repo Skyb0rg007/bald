@@ -5,7 +5,7 @@
 //! branches only on the constant [`ByteOrder::ENDIAN`], so a little-endian
 //! instantiation is exactly a native load or store.
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum Endian {
     #[default]
     Little,
