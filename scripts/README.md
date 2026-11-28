@@ -86,7 +86,10 @@ cargo install cargo-semver-checks --version 0.51.0 --locked
 uv run --script scripts/publish-crate.py bald-msvc-syntax
 ```
 
-The command takes one workspace library crate and defaults to
+It first builds the library with the toolchain its `rust-version` names,
+which must be installed, for example
+`rustup toolchain install 1.88.0 --profile minimal`. The command takes one
+workspace library crate and defaults to
 `cargo publish --dry-run --locked`; append `--publish` to upload. The first
 publication must be `1.0.0`; later versions are checked against the registry
 baseline (default, all and no features; add `--target TRIPLE` for

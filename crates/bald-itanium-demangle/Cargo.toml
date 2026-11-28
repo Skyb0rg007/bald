@@ -5,7 +5,7 @@ license.workspace = true
 description = "Itanium C++ ABI symbol demangling."
 version = "1.0.0"
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.88"
 
 [dependencies]
 bald-itanium-demangle-ast.workspace = true

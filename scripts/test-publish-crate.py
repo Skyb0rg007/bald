@@ -29,7 +29,7 @@ class ReleaseTests(unittest.TestCase):
         self.package = {
             "id": "example-id", "name": "example", "version": "1.0.1",
             "manifest_path": str(self.manifest), "publish": None,
-            "targets": [{"kind": ["lib"]}], "features": {},
+            "targets": [{"kind": ["lib"]}], "features": {}, "rust_version": "1.88",
         }
         self.args = argparse.Namespace(package="example", target=[],
                                        publish=False, allow_dirty=False)
@@ -55,10 +55,11 @@ class ReleaseTests(unittest.TestCase):
     def test_first_release_establishes_baseline_and_only_dry_runs(self):
         self.package["version"] = "1.0.0"
         commands = self.release(None)
-        self.assertEqual(len(commands), 1)
-        self.assertEqual(commands[0][1], "publish")
-        self.assertIn("--dry-run", commands[0])
-        self.assertEqual(commands[0][-3:-1], ["--package", "example"])
+        self.assertEqual(len(commands), 2)
+        self.assertEqual(commands[0][:5], ["rustup", "run", "1.88.0", "cargo", "check"])
+        self.assertEqual(commands[1][1], "publish")
+        self.assertIn("--dry-run", commands[1])
+        self.assertEqual(commands[1][-3:-1], ["--package", "example"])
 
     def test_first_release_requires_one_zero_zero(self):
         with self.assertRaisesRegex(CHECKER.ReleaseError, "1.0.0"):
@@ -67,8 +68,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_existing_release_checks_only_selected_package_then_dry_runs(self):
         commands = self.release([{"num": "1.0.0"}])
-        self.assertEqual([c[1] for c in commands], ["semver-checks", "publish"])
-        self.assertIn("--default-features", commands[0])
+        self.assertEqual([c[1] for c in commands], ["run", "semver-checks", "publish"])
+        self.assertIn("--default-features", commands[1])
         self.assertIn("--dry-run", commands[-1])
         for command in commands:
             self.assertNotIn("--workspace", command)
@@ -82,27 +83,43 @@ class ReleaseTests(unittest.TestCase):
     def test_semver_failure_prevents_upload_even_with_publish_requested(self):
         self.args.publish = True
         with self.assertRaises(subprocess.CalledProcessError):
+            self.release([{"num": "1.0.0"}], fail_at=2)
+        self.assertEqual([c[1] for c in self.commands], ["run", "semver-checks"])
+
+    def test_rust_version_failure_prevents_every_later_step(self):
+        self.args.publish = True
+        with self.assertRaises(subprocess.CalledProcessError):
             self.release([{"num": "1.0.0"}], fail_at=1)
-        self.assertEqual([c[1] for c in self.commands], ["semver-checks"])
+        self.assertEqual([c[1] for c in self.commands], ["run"])
+
+    def test_a_declared_rust_version_is_required(self):
+        del self.package["rust_version"]
+        with self.assertRaisesRegex(CHECKER.ReleaseError, "rust-version"):
+            self.release([{"num": "1.0.0"}])
+        self.assertEqual(self.commands, [])
+
+    def test_two_part_versions_name_their_first_release(self):
+        self.assertEqual(CHECKER.toolchain("1.88"), "1.88.0")
+        self.assertEqual(CHECKER.toolchain("1.88.2"), "1.88.2")
 
     def test_publish_is_explicit_and_runs_after_the_check(self):
         self.args.publish = True
         commands = self.release([{"num": "1.0.0"}])
         self.assertEqual(commands[-1][1], "publish")
         self.assertNotIn("--dry-run", commands[-1])
-        self.assertEqual(commands[0][1], "semver-checks")
+        self.assertEqual(commands[1][1], "semver-checks")
 
     def test_features_and_targets_all_finish_before_publishing(self):
         self.args.target = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
         self.package["features"] = {"default": ["cli"], "cli": []}
         commands = self.release([{"num": "1.0.0"}])
-        self.assertEqual(len(commands), 7)
-        self.assertTrue(all(c[1] == "semver-checks" for c in commands[:-1]))
+        self.assertEqual(len(commands), 8)
+        self.assertTrue(all(c[1] == "semver-checks" for c in commands[1:-1]))
         for target in self.args.target:
-            matching = [c for c in commands[:-1] if c[c.index("--target") + 1] == target]
+            matching = [c for c in commands[1:-1] if c[c.index("--target") + 1] == target]
             self.assertEqual(len(matching), 3)
         with self.assertRaises(subprocess.CalledProcessError):
-            self.release([{"num": "1.0.0"}], fail_at=4)
+            self.release([{"num": "1.0.0"}], fail_at=5)
         self.assertFalse(any(c[1] == "publish" for c in self.commands))
 
     def test_allow_dirty_is_explicit(self):

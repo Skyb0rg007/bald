@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import tomllib
 import urllib.error
 import urllib.parse
@@ -64,6 +65,21 @@ def registry_crate(name):
     return versions
 
 
+def toolchain(rust_version):
+    """The rustup toolchain for a declared minimum: 1.88 means 1.88.0."""
+    return rust_version if rust_version.count(".") == 2 else rust_version + ".0"
+
+
+def check_rust_version(package, root):
+    """Build the library with its declared minimum Rust, which nothing else checks."""
+    version = package.get("rust_version")
+    if not version:
+        raise ReleaseError(f"{package['name']} declares no rust-version")
+    with tempfile.TemporaryDirectory(prefix="bald-msrv-") as target:
+        run(["rustup", "run", toolchain(version), "cargo", "check", "--locked", "--lib",
+             "--package", package["name"], "--target-dir", target], root)
+
+
 def run(command, root):
     print("Running:", " ".join(command), flush=True)
     subprocess.run(command, cwd=root, check=True)
@@ -77,9 +93,11 @@ def release(args, root=ROOT):
         if package["version"] != "1.0.0":
             raise ReleaseError("First publication must be version 1.0.0")
         print(f"{args.package}: first 1.0.0 release establishes its API baseline", flush=True)
+        check_rust_version(package, root)
     else:
         if any(v["num"] == package["version"] for v in versions):
             raise ReleaseError(f"{args.package} {package['version']} is already published; bump this crate's version")
+        check_rust_version(package, root)
         # The tool selects the registry baseline and derives the allowed API
         # changes from this crate's version bump. No workspace-wide override.
         groups = ["--default-features"]

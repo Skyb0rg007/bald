@@ -5,7 +5,7 @@ license.workspace = true
 description = "Call-graph-based function ordering for linker code layout."
 version = "1.0.0"
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.85"
 
 [[bench]]
 name = "c3"

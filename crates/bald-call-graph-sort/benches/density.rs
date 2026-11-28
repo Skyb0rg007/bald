@@ -13,7 +13,7 @@ fn main() {
     let sizes: Vec<_> = (0..count)
         .map(|i| match shape {
             "chain" => 1,
-            "zeros" if i.is_multiple_of(8) => 0,
+            "zeros" if i % 8 == 0 => 0,
             "huge" => (1u64 << 53) + (i % 64) as u64,
             _ => 16 + (i * 37 % 512) as u64,
         })
@@ -27,7 +27,7 @@ fn main() {
         if i == 0 && !matches!(shape, "self" | "huge") {
             continue;
         }
-        if shape == "sparse" && !i.is_multiple_of(100) {
+        if shape == "sparse" && i % 100 != 0 {
             continue;
         }
         let from = match shape {
