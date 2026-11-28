@@ -3,7 +3,7 @@
 mod link;
 mod relink;
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use bald_input_cache_io::output_digest::OutputDigests;
 
 #[cfg(feature = "fuzzing")]
@@ -97,11 +97,10 @@ fn publish(
     if let Some(build_id) = &opts.build_id {
         build_id.append(&mut bytes)?;
     }
-    ensure!(
-        !opts.fatal_warnings || diagnostics.warnings() == 0,
-        "link failed because --fatal-warnings is enabled ({} warnings)",
-        diagnostics.warnings()
-    );
+    if opts.fatal_warnings && diagnostics.warnings() != 0 {
+        let message = format!("link failed because --fatal-warnings is enabled ({} warnings)", diagnostics.warnings());
+        return Err(bald_error::message(bald_error_core::ErrorKind::FatalWarnings, message).into());
+    }
     if let Some(saved) = &opts.saved_lto {
         let full_image = staged.is_none();
         let mut tmp = if let Some(staged) = staged {

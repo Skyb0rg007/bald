@@ -34,7 +34,7 @@ pub enum SymbolSection {
 }
 type Error = bald_error::Diagnostic;
 fn malformed(diagnostic: Error) -> bald_error_core::Error {
-    bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, diagnostic)
+    bald_error::categorize(bald_error_core::ErrorKind::InvalidInput, diagnostic)
 }
 struct Evaluator<'a> {
     env: &'a dyn Env,
@@ -532,7 +532,7 @@ impl<'a> Evaluator<'a> {
                 let v = self.eval(cond)?;
                 if v.value == 0 && env.note_assert(msg) {
                     return Err(bald_error::message_bytes(
-                        bald_error_core::ErrorKind::MalformedInput,
+                        bald_error_core::ErrorKind::InvalidInput,
                         "",
                         msg.as_bytes(),
                     )

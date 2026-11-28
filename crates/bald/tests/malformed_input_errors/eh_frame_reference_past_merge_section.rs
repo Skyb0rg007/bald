@@ -25,7 +25,7 @@ fn eh_frame_reference_past_a_merge_section_is_malformed_input() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains("error[malformed-input]: eh.o:(.rodata.str1.1): offset 0x1e is outside the section"),
+            stderr.contains("error[invalid-input]: eh.o:(.rodata.str1.1): offset 0x1e is outside the section"),
             "{stderr}"
         );
     }

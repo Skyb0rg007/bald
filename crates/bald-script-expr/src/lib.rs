@@ -35,7 +35,7 @@ pub enum Expr {
 pub mod eval;
 pub fn eval(e: &Expr, env: &dyn Env) -> bald_error_core::Result<u64> {
     eval::eval_absolute(e, env)
-        .map_err(|diagnostic| bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, diagnostic))
+        .map_err(|diagnostic| bald_error::categorize(bald_error_core::ErrorKind::InvalidInput, diagnostic))
 }
 #[expect(clippy::wildcard_enum_match_arm)]
 fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {

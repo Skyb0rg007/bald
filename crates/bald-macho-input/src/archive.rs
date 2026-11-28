@@ -18,7 +18,7 @@ pub fn scan_archive_symbols<'data>(
     name: &str,
     data: &'data [u8],
 ) -> bald_error_core::Result<Option<ArchiveSymbols<'data>>> {
-    scan(name, data).with_kind(ErrorKind::MalformedInput)
+    scan(name, data).with_kind(ErrorKind::InvalidInput)
 }
 
 fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'data>>> {

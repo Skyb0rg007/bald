@@ -510,7 +510,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
             if !bald_output_plt_ppc64::thunk_reaches_with_policy(addr, to, kind, policy) {
                 let how = if kind == 1 { "with a 34-bit PC-relative offset" } else { "from the TOC pointer" };
                 return Err(bald_error::message(
-                    bald_error_core::ErrorKind::MalformedInput,
+                    bald_error_core::ErrorKind::InvalidInput,
                     format!(
                         "the ppc64 thunk at {addr:#x} cannot reach the call's target \
                          {to:#x} {how}: it is out of range"

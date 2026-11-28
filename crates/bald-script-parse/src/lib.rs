@@ -102,7 +102,7 @@ pub fn parse_linking_bytes_with_context(
     context: Context<'_>,
 ) -> bald_error_core::Result<Script> {
     parse_with_inner(text, load, linker_version, lld, pages, default_max_page_size, context)
-        .map_err(|diagnostic| bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, diagnostic))
+        .map_err(|diagnostic| bald_error::categorize(bald_error_core::ErrorKind::InvalidInput, diagnostic))
 }
 
 /// One expression with nothing after it: the value of a `--defsym

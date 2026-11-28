@@ -72,7 +72,7 @@ pub fn link<'arg: 'link, 'link>(
     }
     let result =
         link_inner(input_context, diagnostics, output_transaction, configuration, timer, execution, cache_commit)
-            .with_kind(ErrorKind::MalformedInput);
+            .with_kind(ErrorKind::InvalidInput);
     for text in diagnostics.take_retained_warnings() {
         if !input_cache::fast_relink_committed(input_context.cache_read()) {
             input_cache::note_warning(input_context.cache_recorder(), &text);

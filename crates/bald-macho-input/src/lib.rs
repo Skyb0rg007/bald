@@ -369,7 +369,7 @@ impl<'link> MachoObject<'link> {
 // driver; this crate only turns bytes into a MachoObject.
 
 pub fn parse_bytes(name: String, data: &[u8]) -> bald_error_core::Result<MachoObject<'_>> {
-    parse_bytes_impl(name, data).with_kind(ErrorKind::MalformedInput)
+    parse_bytes_impl(name, data).with_kind(ErrorKind::InvalidInput)
 }
 
 fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {

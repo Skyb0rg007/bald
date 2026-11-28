@@ -102,7 +102,7 @@ impl<'a, 'link> EhLayout<'a, 'link> {
             let address = map.map_addr(self.outsecs, offset).map_err(|_| {
                 let name = String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]));
                 let text = format!("{}:({name}): offset {offset:#x} is outside the section", obj.name);
-                bald_error::message(bald_error_core::ErrorKind::MalformedInput, text).into_anyhow()
+                bald_error::message(bald_error_core::ErrorKind::InvalidInput, text).into_anyhow()
             })?;
             return Ok((address, 0));
         }
@@ -304,7 +304,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                 Some(r) if (r as usize) + kind.width() <= original.len() => r as usize,
                 _ => {
                     return Err(bald_error::message(
-                        bald_error_core::ErrorKind::MalformedInput,
+                        bald_error_core::ErrorKind::InvalidInput,
                         format!("{}: .eh_frame relocation offset out of range", obj.name),
                     )
                     .into());

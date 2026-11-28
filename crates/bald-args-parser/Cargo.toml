@@ -7,6 +7,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-error.workspace = true
 bald-args-targets.workspace = true
 bald-env.workspace = true
 bald-args-elf.workspace = true

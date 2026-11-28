@@ -36,7 +36,7 @@ fn validate_elf_id_counts(input_sections: u64, script_commands: u64, emit_relocs
 mod capacity_tests {
     use super::validate_elf_id_counts;
     fn category(error: anyhow::Error) -> bald_error_core::ErrorKind {
-        bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, error).kind()
+        bald_error::categorize(bald_error_core::ErrorKind::InvalidInput, error).kind()
     }
     #[test]
     fn aggregate_id_limits_are_fallible() {

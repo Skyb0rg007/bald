@@ -62,12 +62,12 @@ impl DynamicList {
     }
     pub fn add_str_for(&mut self, pattern: &str, lld: bool) -> bald_error_core::Result<()> {
         self.add(if lld {
-            Pattern::parse_lld(pattern).map_err(|error| message(ErrorKind::MalformedInput, error))?
+            Pattern::parse_lld(pattern).map_err(|error| message(ErrorKind::InvalidInput, error))?
         } else if bald_version_collating::needed(pattern) {
             let mut tokens = [Tok::Word(pattern.as_bytes().into())];
             bald_version_collating::normalize(&mut tokens);
             let Tok::Word(word) = &tokens[0] else { unreachable!() };
-            Pattern::parse_bytes(word, false).map_err(|error| message(ErrorKind::MalformedInput, error))?
+            Pattern::parse_bytes(word, false).map_err(|error| message(ErrorKind::InvalidInput, error))?
         } else {
             Pattern::parse(pattern)
         });
@@ -186,7 +186,7 @@ impl VersionScript {
     pub fn parse_bytes_with(text: &[u8], lld: bool) -> bald_error_core::Result<VersionScript> {
         Self::parse_tokenized(
             text,
-            tokenize_bytes_for(text, lld).map_err(|detail| message(ErrorKind::MalformedInput, detail))?,
+            tokenize_bytes_for(text, lld).map_err(|detail| message(ErrorKind::InvalidInput, detail))?,
             lld,
         )
     }
@@ -350,7 +350,7 @@ impl VersionScript {
         self.append_bytes(text.as_bytes())
     }
     pub fn append_bytes(&mut self, text: &[u8]) -> bald_error_core::Result<()> {
-        let tokens = tokenize_bytes_for(text, self.lld).map_err(|detail| message(ErrorKind::MalformedInput, detail))?;
+        let tokens = tokenize_bytes_for(text, self.lld).map_err(|detail| message(ErrorKind::InvalidInput, detail))?;
         self.append_tokenized(text, tokens)
     }
     /// Append already checked implicit VERSION tokens, preserving merge order.
@@ -669,7 +669,7 @@ enum ParseError {
 impl ParseError {
     fn kind(&self) -> ErrorKind {
         match self {
-            Self::Malformed(_) => ErrorKind::MalformedInput,
+            Self::Malformed(_) => ErrorKind::InvalidInput,
             Self::Unsupported(_) => ErrorKind::UnsupportedFeature,
         }
     }

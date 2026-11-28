@@ -134,6 +134,9 @@ pub type QuickExit = (bald_input_storage::LinkStorage, usize, Vec<(usize, usize)
 
 fn report_error(name: &str, color: bool, error: &bald_error_core::Error) {
     use std::io::Write;
+    if bald_error::already_reported(error) {
+        return;
+    }
     let kind = bald_error::kind(error);
     let bytes = bald_error::display_bytes(error).unwrap_or_else(|| format!("{error:#}").into_bytes());
     // An empty message: the diagnostics already reported the failure.

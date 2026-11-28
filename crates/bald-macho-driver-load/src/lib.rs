@@ -219,7 +219,7 @@ pub fn load<'link>(
     if request.options.arch_errors_fatal
         && let Some(error) = foreign_objects.first()
     {
-        let kind = bald_error_core::ErrorKind::MalformedInput;
+        let kind = bald_error_core::ErrorKind::InvalidInput;
         return Err(bald_error::message(kind, error.clone()).into_anyhow());
     }
     if request.trace {
@@ -496,7 +496,7 @@ fn load_resolved_input<'link>(
     // (unless -arch_errors_fatal); its definitions are then missing.
     let skip = |message: String| -> Result<LoadedInput<'link>> {
         if arch_errors_fatal {
-            return Err(bald_error::message(bald_error_core::ErrorKind::MalformedInput, message).into_anyhow());
+            return Err(bald_error::message(bald_error_core::ErrorKind::InvalidInput, message).into_anyhow());
         }
         diagnostics.warn(format_args!("{message}"));
         Ok(LoadedInput::Archive(Vec::new()))

@@ -17,7 +17,7 @@ fn prefix_and_suffix_patterns_are_distinct_expressions() {
 fn unterminated_comments_are_errors_even_after_a_complete_node() {
     for script in ["V { foo; }; /*", "V { foo; }; /* no end", "V { foo; }; /**"] {
         let error = VersionScript::parse(script).unwrap_err();
-        assert_eq!(bald_error::kind(&error), bald_error_core::ErrorKind::MalformedInput);
+        assert_eq!(bald_error::kind(&error), bald_error_core::ErrorKind::InvalidInput);
         assert!(error.to_string().contains("unterminated comment"), "{error}");
         assert!(VersionScript::check_syntax(script).is_err());
         assert!(bald_version_script::DynamicList::parse_file(script).is_err());

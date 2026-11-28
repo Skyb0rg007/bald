@@ -72,12 +72,12 @@ fn cli_errors_expose_stable_categories() {
     category(&invalid_workers, "invalid-invocation");
     assert!(String::from_utf8_lossy(&invalid_workers.stderr).contains("BALD_THREADS"));
 
-    category(&run(&[malformed.as_os_str(), OsStr::new("-o"), output.as_os_str()]), "malformed-input");
+    category(&run(&[malformed.as_os_str(), OsStr::new("-o"), output.as_os_str()]), "invalid-input");
 
     let malformed_script = t.path("malformed-script.ld");
     std::fs::write(&malformed_script, "GROUP(a.o AS_NEEDED(libx.so)").unwrap();
     let malformed_script_error = run(&[malformed_script.as_os_str(), OsStr::new("-o"), output.as_os_str()]);
-    category(&malformed_script_error, "malformed-input");
+    category(&malformed_script_error, "invalid-input");
     let stderr = String::from_utf8_lossy(&malformed_script_error.stderr);
     assert!(
         stderr.contains("invalid linker script") && stderr.contains("expected"),
@@ -93,7 +93,7 @@ fn cli_errors_expose_stable_categories() {
 
     let malformed_version = t.path("malformed.version");
     std::fs::write(&malformed_version, "VERSION { global:").unwrap();
-    category(&run(&[OsStr::new("--version-script"), malformed_version.as_os_str()]), "malformed-input");
+    category(&run(&[OsStr::new("--version-script"), malformed_version.as_os_str()]), "invalid-input");
 }
 
 /// `--audit`, `--depaudit`, `--filter` and `--auxiliary` are requests to the

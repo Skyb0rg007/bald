@@ -589,6 +589,7 @@ dependencies = [
  "bald-args-values",
  "bald-driver-options",
  "bald-env",
+ "bald-error",
  "bald-native-argv",
  "bald-response",
 ]

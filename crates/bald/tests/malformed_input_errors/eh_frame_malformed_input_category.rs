@@ -19,6 +19,6 @@ fn omitted_pc_begin_is_not_an_internal_error() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("internal-invariant"), "{stderr}");
     if !output.status.success() {
-        assert!(stderr.contains("error[malformed-input]"), "{stderr}");
+        assert!(stderr.contains("error[invalid-input]"), "{stderr}");
     }
 }

@@ -76,7 +76,7 @@ pub fn compute<'link>(
     let branch_to_branch = inputs.options.target.branch_to_branch && !inputs.options.image.relocatable;
     let (files, relax) = (inputs.files, inputs.options.target.relax);
     let script = inputs.options.script.sections;
-    let malformed = ErrorKind::MalformedInput;
+    let malformed = ErrorKind::InvalidInput;
     let kept = KeptBin::default();
     let mut layout = compute_impl(diagnostics, cache, inputs, resolution, pre, (None, &kept)).with_kind(malformed)?;
     let mut far = rustc_hash::FxHashSet::default();
@@ -97,7 +97,7 @@ pub fn compute<'link>(
     }
     if branch_to_branch || !layout.relocations.x86_jump_flips.is_empty() {
         bald_branch_chain::optimize(files, resolution, &mut layout, branch_to_branch)
-            .with_kind(ErrorKind::MalformedInput)?;
+            .with_kind(ErrorKind::InvalidInput)?;
     }
     if inputs.options.target.arch.is_riscv()
         && !inputs.options.script.sections.is_some_and(|script| script.noinhibit_exec && !script.lld)

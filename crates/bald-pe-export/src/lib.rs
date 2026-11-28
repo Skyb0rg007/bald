@@ -11,7 +11,7 @@ type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
 
 #[cold]
 fn malformed(message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(ErrorKind::MalformedInput, message)
+    Diagnostic::new(ErrorKind::InvalidInput, message)
 }
 
 #[cold]
@@ -89,7 +89,7 @@ pub fn plan_with(
     let dll_name = dll_name.as_ref();
     validate_strings(exports, dll_name)
         .and_then(|()| plan_inner(exports, dll_name, duplicate_names, false))
-        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InvalidInput, diagnostic))
 }
 
 /// LLD places the DLL name immediately after IMAGE_EXPORT_DIRECTORY.
@@ -97,7 +97,7 @@ pub fn plan_lld(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error_cor
     let dll_name = dll_name.as_ref();
     validate_strings(exports, dll_name)
         .and_then(|()| plan_inner(exports, dll_name, false, true))
-        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InvalidInput, diagnostic))
 }
 
 // Validate borrowed source strings once, before the allocation/copy loops.

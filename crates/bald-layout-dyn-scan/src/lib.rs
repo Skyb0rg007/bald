@@ -383,7 +383,7 @@ pub fn scan_prepare(
         };
         if !undeclared.is_empty() {
             let text = undeclared.iter().map(report).collect::<Vec<_>>().join("\n");
-            return Err(bald_error::message(bald_error_core::ErrorKind::MalformedInput, text).into_anyhow());
+            return Err(bald_error::message(bald_error_core::ErrorKind::InvalidInput, text).into_anyhow());
         }
     }
     explicit_ver.retain(|_, (version, _)| !version.is_empty());

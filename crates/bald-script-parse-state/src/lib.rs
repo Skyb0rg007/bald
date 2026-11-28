@@ -458,7 +458,7 @@ impl<'a> Parser<'a> {
                     None => {
                         self.st.lex_error.get_or_insert_with(|| {
                             bald_error::Diagnostic::at(
-                                bald_error_core::ErrorKind::MalformedInput,
+                                bald_error_core::ErrorKind::InvalidInput,
                                 self.pos,
                                 "unclosed comment (unterminated comment in linker script)",
                             )
@@ -507,7 +507,7 @@ impl<'a> Parser<'a> {
 
     fn expected(&self, what: &str) -> bald_error::Diagnostic {
         bald_error::Diagnostic::at(
-            bald_error_core::ErrorKind::MalformedInput,
+            bald_error_core::ErrorKind::InvalidInput,
             self.pos,
             format!("expected {what} {}", self.here()),
         )

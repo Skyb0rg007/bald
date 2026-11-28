@@ -204,7 +204,7 @@ def first_line(stderr, word):
 
 
 # bald's error categories, most likely to be a bald defect first.
-CATEGORIES = ("internal-invariant", "malformed-input", "invalid-invocation",
+CATEGORIES = ("internal-invariant", "invalid-input", "invalid-invocation",
               "unsupported-feature", "environment")
 # Failures that come from the machine running the suite, not from bald.
 ENVIRONMENT = ("LTO requires a shared helper", "cannot execute plugin host",

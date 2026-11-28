@@ -361,7 +361,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     }
     if driver == Driver::Coff && state.common.fatal_warnings && diagnostics.warnings() != 0 {
         // lld-link reported each warning as an error and adds nothing more.
-        bail!("");
+        return Err(bald_error::fatal_warnings().into_anyhow());
     }
     if empty_input && state.pe.lld_link {
         state.input.inputs.retain(|input| {

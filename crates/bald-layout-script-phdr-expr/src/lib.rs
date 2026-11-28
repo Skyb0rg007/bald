@@ -56,7 +56,7 @@ fn evaluate_for(
     }
     if layout.lld() && phase.dot_used.get() {
         return Err(bald_error::message(
-            bald_error_core::ErrorKind::MalformedInput,
+            bald_error_core::ErrorKind::InvalidInput,
             "location counter is unavailable in PHDRS expressions",
         ));
     }
@@ -152,7 +152,7 @@ impl Phase<'_> {
         let depth = self.region_depth.get();
         if depth >= 256 {
             *self.region_error.borrow_mut() = Some(bald_error::message(
-                bald_error_core::ErrorKind::MalformedInput,
+                bald_error_core::ErrorKind::InvalidInput,
                 "PHDRS region dependency exceeds 256 levels",
             ));
             return None;

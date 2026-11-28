@@ -27,7 +27,7 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     let base = bald_input_rank::rank_after(preceding);
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, Some(base), &[])
         .map(|expanded| bald_input_dedup::without_preceding_dsos(expanded.units, preceding, input_context.lld()))
-        .with_kind(ErrorKind::MalformedInput)
+        .with_kind(ErrorKind::InvalidInput)
 }
 pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -36,7 +36,7 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     static_mode: bool,
 ) -> bald_error_core::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, None, &[])
-        .with_kind(ErrorKind::MalformedInput)
+        .with_kind(ErrorKind::InvalidInput)
 }
 pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -44,8 +44,7 @@ pub fn expand_inputs_known_lengths_with_stats<'arg: 'link, 'link>(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> bald_error_core::Result<ExpandedInputs<'link>> {
-    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, None, &[])
-        .with_kind(ErrorKind::MalformedInput)
+    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, None, &[]).with_kind(ErrorKind::InvalidInput)
 }
 pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
@@ -56,7 +55,7 @@ pub fn expand_inputs_with_format_events<'arg: 'link, 'link>(
     events: &[bald_script_types::OutputFormatEvent],
 ) -> bald_error_core::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, known_lengths, None, events)
-        .with_kind(ErrorKind::MalformedInput)
+        .with_kind(ErrorKind::InvalidInput)
 }
 #[derive(Clone, Copy)]
 struct ExpansionPath<'link> {

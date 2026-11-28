@@ -16,7 +16,7 @@ pub fn link<'link>(
     let maps: Vec<_> = request.map_files().into_iter().map(std::path::Path::to_path_buf).collect();
     let output = request.output;
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
-    let result = link_inner(input_context, cache_commit, request, timer).with_kind(ErrorKind::MalformedInput);
+    let result = link_inner(input_context, cache_commit, request, timer).with_kind(ErrorKind::InvalidInput);
     // `/lldemit` writes no image for a later link to relink.
     if result.as_ref().is_ok_and(|&linked| linked) {
         bald_pe_relink_artifact::record(input_context, cache_commit, &side_outputs, &maps, output)

@@ -99,7 +99,7 @@ pub fn link(
         diagnostics.retain_warnings();
     }
     let result =
-        link_inner(input_context, cache_commit, diagnostics, request, timer).with_kind(ErrorKind::MalformedInput);
+        link_inner(input_context, cache_commit, diagnostics, request, timer).with_kind(ErrorKind::InvalidInput);
     for text in diagnostics.take_retained_warnings() {
         if !bald_input_cache_state::fast_relink_committed(input_context.cache_read()) {
             bald_input_cache_state::note_warning(input_context.cache_recorder(), &text);

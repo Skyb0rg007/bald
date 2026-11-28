@@ -6,7 +6,7 @@ use bald_script_parse_state::{Parser, State};
 /// error (as text) left behind.
 fn skip(bytes: &[u8], pos: usize, prior: bool) -> (usize, Option<String>) {
     let mut st = State {
-        lex_error: prior.then(|| Diagnostic::at(ErrorKind::MalformedInput, 17, "prior error")),
+        lex_error: prior.then(|| Diagnostic::at(ErrorKind::InvalidInput, 17, "prior error")),
         ..Default::default()
     };
     let mut parser = Parser { src: bytes, pos, st: &mut st, load: None, include_eof: false, output_address: false };
@@ -19,7 +19,7 @@ fn skip(bytes: &[u8], pos: usize, prior: bool) -> (usize, Option<String>) {
 
 fn unclosed(at: usize) -> Option<String> {
     let message = "unclosed comment (unterminated comment in linker script)";
-    Some(format!("{:?}", Diagnostic::at(ErrorKind::MalformedInput, at, message)))
+    Some(format!("{:?}", Diagnostic::at(ErrorKind::InvalidInput, at, message)))
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn overlapping_markers_and_line_endings() {
     ] {
         assert_eq!(skip(input, 0, false), (end, error.and_then(unclosed)), "{input:?}");
         // An earlier lexer error is kept rather than replaced.
-        let prior = format!("{:?}", Diagnostic::at(ErrorKind::MalformedInput, 17, "prior error"));
+        let prior = format!("{:?}", Diagnostic::at(ErrorKind::InvalidInput, 17, "prior error"));
         assert_eq!(skip(input, 0, true), (end, Some(prior)), "{input:?}");
         assert_eq!(skip(input, input.len(), false), (input.len(), None));
     }

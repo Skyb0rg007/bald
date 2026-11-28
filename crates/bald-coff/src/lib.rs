@@ -51,7 +51,7 @@ struct SectionName {
 use bald_coff_types::sections::long_name_offset;
 impl<'a> CoffObject<'a> {
     pub fn parse(name: impl Into<String>, data: &'a [u8]) -> bald_error_core::Result<CoffObject<'a>> {
-        Self::parse_impl(name.into(), data).with_kind(ErrorKind::MalformedInput)
+        Self::parse_impl(name.into(), data).with_kind(ErrorKind::InvalidInput)
     }
     fn parse_impl(name: String, data: &'a [u8]) -> Result<CoffObject<'a>> {
         if data.len() < std::mem::size_of::<FileHeader>() {

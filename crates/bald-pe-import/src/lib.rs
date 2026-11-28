@@ -12,7 +12,7 @@ type DiagnosticResult<T> = std::result::Result<T, Diagnostic>;
 
 #[cold]
 fn malformed(message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(ErrorKind::MalformedInput, message)
+    Diagnostic::new(ErrorKind::InvalidInput, message)
 }
 
 #[cold]
@@ -213,11 +213,11 @@ fn plan_at(
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
 pub fn plan(needed: &[Needed], entry: u64) -> bald_error_core::Result<Idata> {
-    plan_inner(needed, entry, false).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+    plan_inner(needed, entry, false).map_err(|diagnostic| bald_error::categorize(ErrorKind::InvalidInput, diagnostic))
 }
 
 pub fn plan_gnu(needed: &[Needed], entry: u64) -> bald_error_core::Result<Idata> {
-    plan_inner(needed, entry, true).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+    plan_inner(needed, entry, true).map_err(|diagnostic| bald_error::categorize(ErrorKind::InvalidInput, diagnostic))
 }
 
 fn plan_inner(needed: &[Needed], entry: u64, gnu: bool) -> DiagnosticResult<Idata> {
@@ -260,7 +260,7 @@ pub fn plan_mixed(
     entry: u64,
 ) -> bald_error_core::Result<Idata> {
     plan_mixed_inner(needed, dir_off, iat_off, body_off, entry)
-        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::InvalidInput, diagnostic))
 }
 
 fn plan_mixed_inner(

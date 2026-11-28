@@ -9,8 +9,8 @@ fn assert_rejected(out: &Output, expected: &str) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "bald did not fail cleanly: status={:?}\nstderr={stderr}", out.status);
     assert!(
-        stderr.contains("error[malformed-input]") && stderr.contains(expected),
-        "expected a malformed-input error mentioning {expected:?}:\n{stderr}"
+        stderr.contains("error[invalid-input]") && stderr.contains(expected),
+        "expected a invalid-input error mentioning {expected:?}:\n{stderr}"
     );
 }
 

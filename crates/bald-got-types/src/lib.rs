@@ -171,7 +171,7 @@ pub struct GotAddends {
 #[inline(never)]
 fn missing_got_entry() -> anyhow::Error {
     bald_error::message(
-        bald_error_core::ErrorKind::MalformedInput,
+        bald_error_core::ErrorKind::InvalidInput,
         "a GOT relocation in a non-allocated section, which has no GOT entry",
     )
     .into_anyhow()

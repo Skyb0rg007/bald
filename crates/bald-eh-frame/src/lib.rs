@@ -816,7 +816,7 @@ fn resolve_target<'link>(
 pub fn decode_pc_begin_in(bytes: &[u8], enc: u8, field_addr: u64, absptr: usize, big: bool) -> Result<(u64, bool)> {
     if enc == DW_EH_PE_OMIT {
         return Err(bald_error::message(
-            bald_error_core::ErrorKind::MalformedInput,
+            bald_error_core::ErrorKind::InvalidInput,
             "eh_frame: FDE with omitted pc_begin",
         )
         .into());
@@ -881,10 +881,10 @@ mod tests {
     fn unsupported_cies_keep_their_category() {
         let category = |body: &[u8]| {
             let error = fde_encoding(&[&[0; 8][..], body].concat(), 8, AugmentationScan::All).unwrap_err();
-            bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, cie_error(error)).kind()
+            bald_error::categorize(bald_error_core::ErrorKind::InvalidInput, cie_error(error)).kind()
         };
         assert_eq!(category(&[2, 0]), bald_error_core::ErrorKind::UnsupportedFeature);
-        assert_eq!(category(&[1, b'z']), bald_error_core::ErrorKind::MalformedInput);
+        assert_eq!(category(&[1, b'z']), bald_error_core::ErrorKind::InvalidInput);
     }
     #[test]
     fn cie_augmentation_cannot_consume_instructions() {

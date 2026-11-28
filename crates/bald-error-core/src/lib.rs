@@ -12,12 +12,16 @@ use std::fmt;
 pub enum ErrorKind {
     /// The command line or another user-supplied operation request is invalid.
     InvalidInvocation,
-    /// An input file is malformed, or does not suit the requested link, for
-    /// example an object for another architecture.
-    MalformedInput,
+    /// An input file is malformed, or is valid but does not fit this link,
+    /// for example an object for another architecture or a relocation whose
+    /// target is out of range.
+    InvalidInput,
     /// The inputs are well-formed but do not link together: undefined,
     /// duplicate or otherwise conflicting symbol definitions.
     SymbolResolution,
+    /// The link would have succeeded, but an option such as `--fatal-warnings`
+    /// made its warnings errors. The warnings are printed as they occur.
+    FatalWarnings,
     /// The input or request is valid, but Bald does not implement the feature.
     UnsupportedFeature,
     /// The host environment prevented the operation, including filesystem I/O
@@ -25,6 +29,9 @@ pub enum ErrorKind {
     Environment,
     /// Bald detected a violated internal invariant.
     InternalInvariant,
+    /// The link was cancelled before it finished. Nothing returns this yet:
+    /// no current option cancels a link.
+    Cancelled,
 }
 
 impl ErrorKind {
@@ -32,11 +39,13 @@ impl ErrorKind {
     pub const fn code(self) -> &'static str {
         match self {
             Self::InvalidInvocation => "invalid-invocation",
-            Self::MalformedInput => "malformed-input",
+            Self::InvalidInput => "invalid-input",
             Self::SymbolResolution => "symbol-resolution",
+            Self::FatalWarnings => "fatal-warnings",
             Self::UnsupportedFeature => "unsupported-feature",
             Self::Environment => "environment",
             Self::InternalInvariant => "internal-invariant",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -197,7 +206,7 @@ mod tests {
     #[test]
     fn an_inner_category_takes_precedence() {
         let inner = mark(ErrorKind::UnsupportedFeature, anyhow::anyhow!("inner"));
-        let outer = mark(ErrorKind::MalformedInput, inner.into_anyhow().context("outer"));
+        let outer = mark(ErrorKind::InvalidInput, inner.into_anyhow().context("outer"));
         assert_eq!(outer.kind(), ErrorKind::UnsupportedFeature);
         assert_eq!(format!("{outer:#}"), "outer: inner");
         assert_eq!(outer.to_string(), "outer");
@@ -207,12 +216,12 @@ mod tests {
     fn a_boundary_error_wrapped_as_a_cause_keeps_its_category() {
         let inner = mark(ErrorKind::Environment, anyhow::anyhow!("denied"));
         let wrapped = Err::<(), Error>(inner).context("cannot open").unwrap_err();
-        assert_eq!(mark(ErrorKind::MalformedInput, wrapped).kind(), ErrorKind::Environment);
+        assert_eq!(mark(ErrorKind::InvalidInput, wrapped).kind(), ErrorKind::Environment);
     }
 
     #[test]
     fn peek_reaches_inside_markers() {
-        let error = mark(ErrorKind::MalformedInput, anyhow::anyhow!("root"));
+        let error = mark(ErrorKind::InvalidInput, anyhow::anyhow!("root"));
         let as_cause: &(dyn std::error::Error + 'static) = &error;
         assert_eq!(peek(as_cause).map(ToString::to_string), Some("root".to_owned()));
         assert!(peek(&std::io::Error::other("plain")).is_none());
@@ -222,22 +231,26 @@ mod tests {
     fn codes_are_stable() {
         let kinds = [
             ErrorKind::InvalidInvocation,
-            ErrorKind::MalformedInput,
+            ErrorKind::InvalidInput,
             ErrorKind::SymbolResolution,
+            ErrorKind::FatalWarnings,
             ErrorKind::UnsupportedFeature,
             ErrorKind::Environment,
             ErrorKind::InternalInvariant,
+            ErrorKind::Cancelled,
         ];
         let codes = kinds.map(ErrorKind::code);
         assert_eq!(
             codes,
             [
                 "invalid-invocation",
-                "malformed-input",
+                "invalid-input",
                 "symbol-resolution",
+                "fatal-warnings",
                 "unsupported-feature",
                 "environment",
-                "internal-invariant"
+                "internal-invariant",
+                "cancelled"
             ]
         );
     }

@@ -56,7 +56,7 @@ pub fn parse_dylib_bytes(
     cputype: i32,
     subtype: Option<i32>,
 ) -> bald_error_core::Result<MachoDylib> {
-    parse_dylib_bytes_impl(name, whole, cputype, subtype, false).with_kind(ErrorKind::MalformedInput)
+    parse_dylib_bytes_impl(name, whole, cputype, subtype, false).with_kind(ErrorKind::InvalidInput)
 }
 /// `parse_dylib_bytes` for the executable a `-bundle_loader` binds to.
 pub fn parse_loader_bytes(
@@ -65,7 +65,7 @@ pub fn parse_loader_bytes(
     cputype: i32,
     subtype: Option<i32>,
 ) -> bald_error_core::Result<MachoDylib> {
-    parse_dylib_bytes_impl(name, whole, cputype, subtype, true).with_kind(ErrorKind::MalformedInput)
+    parse_dylib_bytes_impl(name, whole, cputype, subtype, true).with_kind(ErrorKind::InvalidInput)
 }
 /// Binary LC_RPATH or target-filtered v5 stub paths, unexpanded. Only a re-export that is not found otherwise
 /// needs them, so they are read on that miss rather than with the exports.
@@ -250,7 +250,7 @@ pub fn parse_tbd_bytes(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> bald_error_core::Result<MachoDylib> {
-    parse_tbd_bytes_impl::<true>(path, data, arch, keep, false).with_kind(ErrorKind::MalformedInput)
+    parse_tbd_bytes_impl::<true>(path, data, arch, keep, false).with_kind(ErrorKind::InvalidInput)
 }
 fn parse_tbd_bytes_impl<const EXPORTS: bool>(
     path: &Path,
@@ -274,10 +274,10 @@ pub fn parse_tbd_implicit(
     } else {
         parse_tbd_bytes_impl::<true>(path, data, arch, &|_| true, true)
     }
-    .with_kind(ErrorKind::MalformedInput)
+    .with_kind(ErrorKind::InvalidInput)
 }
 pub fn parse_tbd_metadata_bytes(path: &Path, data: &[u8], arch: Option<&str>) -> bald_error_core::Result<MachoDylib> {
-    parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, false).with_kind(ErrorKind::MalformedInput)
+    parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false, false).with_kind(ErrorKind::InvalidInput)
 }
 #[doc(hidden)]
 pub fn parse_tbd_text<const EXPORTS: bool>(
@@ -285,7 +285,7 @@ pub fn parse_tbd_text<const EXPORTS: bool>(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> bald_error_core::Result<MachoDylib> {
-    parse_tbd_text_impl::<EXPORTS>(text, arch, keep, false).with_kind(ErrorKind::MalformedInput)
+    parse_tbd_text_impl::<EXPORTS>(text, arch, keep, false).with_kind(ErrorKind::InvalidInput)
 }
 fn parse_tbd_text_impl<const EXPORTS: bool>(
     text: &str,

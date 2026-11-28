@@ -21,6 +21,6 @@ where
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e))?;
         bald_execution::install(|| bald_wasm_frontend::run_impl(argv, false))
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e))?
-            .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, e))
+            .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::InvalidInput, e))
     })
 }

@@ -80,7 +80,7 @@ fn check(inputs: &PassInputs<'_>) -> bald_error_core::Result<()> {
         &|assignment| !inputs.unused_provide(assignment),
         Some(&Inputs(inputs)),
     )
-    .map_err(|error| bald_error::message(bald_error_core::ErrorKind::MalformedInput, error.to_string()))
+    .map_err(|error| bald_error::message(bald_error_core::ErrorKind::InvalidInput, error.to_string()))
 }
 
 /// A zero from a forward placement is not its final arithmetic value. The
