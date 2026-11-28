@@ -40,10 +40,10 @@ fn placing<'a>(
     let mut data = HashMap::new();
     if let Some(record) = pull.record.map(|o| &state.objects[o]) {
         for f in &record.functions {
-            crate::unique(&mut functions, (f.name.as_str(), f.local), f.body);
+            bald_wasm_replace_image::unique(&mut functions, (f.name.as_str(), f.local), f.body);
         }
         for d in &record.data {
-            crate::unique(&mut data, (d.name.as_str(), d.local), d.address);
+            bald_wasm_replace_image::unique(&mut data, (d.name.as_str(), d.local), d.address);
         }
     } else {
         // A member the link did not load: loading it may do no more than
@@ -144,8 +144,8 @@ pub(crate) fn pull<'a>(
                         continue;
                     }
                     let had = match s.kind {
-                        0 => old.functions.contains_key(s.name),
-                        _ => old.data.contains_key(s.name),
+                        0 => bald_wasm_replace_image::kept(&old.functions, &old.replaced, s.name).is_some(),
+                        _ => bald_wasm_replace_image::kept(&old.data, &old.replaced, s.name).is_some(),
                     };
                     if !had {
                         missing = Some(s.name);

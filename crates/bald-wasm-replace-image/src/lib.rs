@@ -274,3 +274,59 @@ impl<'a> Image<'a> {
         Ok(image)
     }
 }
+
+/// Data addresses claimed, as (start, end) by start.
+#[derive(Default)]
+pub struct Claimed(std::collections::BTreeMap<u64, u64>);
+
+impl Claimed {
+    /// Claim `len` bytes at `base` unless another claim overlaps them.
+    pub fn claim(&mut self, base: u64, len: u64) -> bool {
+        let end = base.saturating_add(len.max(1));
+        let before = self.0.range(..end).next_back();
+        if before.is_some_and(|(_, &claimed_end)| claimed_end > base) {
+            return false;
+        }
+        self.0.insert(base, end);
+        true
+    }
+}
+
+/// Record `name`'s definition (place, object) unless one is recorded: an
+/// input that stays outranks a replaced one, whose definition may go.
+pub fn keep_first<'s, T>(
+    map: &mut hashbrown::HashMap<&'s str, Option<(T, usize)>>,
+    replaced: &hashbrown::HashSet<usize>,
+    name: &'s str,
+    definition: (T, usize),
+) {
+    let slot = map.entry(name).or_insert(None);
+    if slot.as_ref().is_none_or(|&(_, o)| replaced.contains(&o) && !replaced.contains(&definition.1)) {
+        *slot = Some(definition);
+    }
+}
+
+/// Move the `writes` at or past `end` (where a rewritten section ended,
+/// when one was) by `shift`, as the bytes after it moved.
+pub fn shifted(writes: &mut [(u64, Vec<u8>)], end: Option<usize>, shift: u64) {
+    let Some(end) = end else { return };
+    for (at, _) in writes.iter_mut().filter(|(at, _)| *at >= end as u64) {
+        *at = at.wrapping_add(shift);
+    }
+}
+
+/// Record `value` for `key`, or that `key` has no one value.
+pub fn unique<K: std::hash::Hash + Eq, V: PartialEq>(map: &mut hashbrown::HashMap<K, Option<V>>, key: K, value: V) {
+    map.entry(key).and_modify(|old| *old = old.take().filter(|old| *old == value)).or_insert(Some(value));
+}
+
+/// `name`'s place in `map` (functions or data, by name: place and object)
+/// where an object not `replaced` defines it: a definition only a replaced
+/// object had is gone.
+pub fn kept<T: Copy>(
+    map: &hashbrown::HashMap<&str, Option<(T, usize)>>,
+    replaced: &hashbrown::HashSet<usize>,
+    name: &str,
+) -> Option<T> {
+    map.get(name).copied().flatten().filter(|&(_, o)| !replaced.contains(&o)).map(|(at, _)| at)
+}

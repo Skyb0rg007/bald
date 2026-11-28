@@ -64,7 +64,14 @@ fn strengths(o: &bald_wasm_replace_state::Object) -> impl Iterator<Item = (&str,
 /// Whether `inputs` may take the place of the `replaced` objects of
 /// `state` with every other input left where it is, as a full link of
 /// them would leave it; else why not.
-pub fn bindings(state: &State, replaced: &HashSet<&str>, inputs: &[&Object<'_>]) -> Result<(), String> {
+/// `exports` are the command line's: (`--export-all`, names it exports).
+pub fn bindings(
+    state: &State,
+    replaced: &HashSet<&str>,
+    inputs: &[&Object<'_>],
+    (all, named): (bool, &[&str]),
+) -> Result<(), String> {
+    exported(all, named, state, replaced, inputs)?;
     let (old, unchanged): (Vec<_>, Vec<_>) = state.objects.iter().partition(|o| replaced.contains(o.name.as_str()));
     let mut before: Vec<u64> = old.iter().flat_map(|o| o.interface.iter().copied()).collect();
     let mut after: Vec<u64> = inputs.iter().flat_map(|o| interface(o)).collect();
@@ -104,6 +111,31 @@ pub fn bindings(state: &State, replaced: &HashSet<&str>, inputs: &[&Object<'_>])
         }
     }
     Ok(())
+}
+
+/// Whether the names the `replaced` objects of `state` define and those
+/// `inputs` define differ in none the command line exports (`all` of them,
+/// or those `named`): a patch neither adds nor drops an export.
+fn exported(
+    all: bool,
+    named: &[&str],
+    state: &State,
+    replaced: &HashSet<&str>,
+    inputs: &[&Object<'_>],
+) -> Result<(), String> {
+    if !all && named.is_empty() {
+        return Ok(());
+    }
+    let before: HashSet<&str> = (state.objects.iter())
+        .filter(|o| replaced.contains(o.name.as_str()))
+        .flat_map(|o| strengths(o).map(|(name, _)| name))
+        .collect();
+    let after: HashSet<&str> = inputs.iter().flat_map(|o| defined(o)).map(|(name, _)| name).collect();
+    let mut differ = before.symmetric_difference(&after).copied();
+    match differ.find(|name| all || named.contains(name)) {
+        Some(name) => Err(format!("the command line exports `{name}`, which the edit adds or removes")),
+        None => Ok(()),
+    }
 }
 
 /// The output type of `object`'s type `ty`: one of the image's `types`, or

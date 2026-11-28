@@ -37,7 +37,9 @@ fn leb_len(value: u64) -> usize {
 }
 
 /// Append `bodies` to CODE and the function and name sections, in the
-/// room after them; returns the output's new size.
+/// room after them; returns the output's new size, and where the rewritten
+/// name section ends in the image as it was, past which every byte moves
+/// by the difference of the sizes.
 pub fn code(
     image: &Image<'_>,
     bytes: &[u8],
@@ -45,9 +47,9 @@ pub fn code(
     named: &[(u64, &str)],
     writes: &mut Writes,
     placed_at: &mut hashbrown::HashMap<u32, usize>,
-) -> Result<u64, String> {
+) -> Result<(u64, Option<usize>), String> {
     if bodies.is_empty() {
-        return Ok(bytes.len() as u64);
+        return Ok((bytes.len() as u64, None));
     }
     let code_index = image.sections.iter().position(|s| s.id == 10).ok_or("no CODE")?;
     let code = image.sections[code_index];
@@ -123,7 +125,7 @@ pub fn code(
     tail.extend_from_slice(&bytes[names.end..]);
     let size = names.start + tail.len();
     writes.push((names.start as u64, tail));
-    Ok(size as u64)
+    Ok((size as u64, Some(names.end)))
 }
 
 /// Append new custom sections `made` (name, contents) at `size`, the

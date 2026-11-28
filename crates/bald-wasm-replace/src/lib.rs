@@ -47,10 +47,6 @@ struct Old<'s> {
     replaced: HashSet<usize>,
 }
 
-fn unique<K: std::hash::Hash + Eq, V: PartialEq>(map: &mut HashMap<K, Option<V>>, key: K, value: V) {
-    map.entry(key).and_modify(|old| *old = old.take().filter(|old| *old == value)).or_insert(Some(value));
-}
-
 impl<'s> Old<'s> {
     fn of(state: &'s State, replaced: &HashSet<&str>, image: &Image<'s>) -> Self {
         let mut old = Old {
@@ -71,12 +67,17 @@ impl<'s> Old<'s> {
             }
             for f in &object.functions {
                 if !f.local {
-                    old.functions.entry(f.name.as_str()).or_insert(Some((f.body, o)));
+                    bald_wasm_replace_image::keep_first(
+                        &mut old.functions,
+                        &old.replaced,
+                        f.name.as_str(),
+                        (f.body, o),
+                    );
                     if replacing {
                         old.owned.entry(f.name.as_str()).or_insert(f.body);
                     }
                 } else if replacing {
-                    unique(&mut old.locals, f.name.as_str(), f.body);
+                    bald_wasm_replace_image::unique(&mut old.locals, f.name.as_str(), f.body);
                 }
             }
             for d in &object.data {
@@ -84,7 +85,7 @@ impl<'s> Old<'s> {
                     room.push((d.address, d.size));
                 }
                 if !d.local {
-                    old.data.entry(d.name.as_str()).or_insert(Some((d.address, o)));
+                    bald_wasm_replace_image::keep_first(&mut old.data, &old.replaced, d.name.as_str(), (d.address, o));
                     if replacing {
                         old.owned_data.entry(d.name.as_str()).or_insert(d.address);
                     }
@@ -158,9 +159,9 @@ impl Resolver<'_, '_> {
                 if let Some(&body) = self.functions.get(s.name) {
                     return Ok(imports + body);
                 }
-                return match self.old.functions.get(s.name) {
-                    Some(Some((body, _))) => Ok(imports + body),
-                    _ => Err(format!("{} is not a function the link has", s.name)),
+                return match bald_wasm_replace_image::kept(&self.old.functions, &self.old.replaced, s.name) {
+                    Some(body) => Ok(imports + body),
+                    None => Err(format!("{} is not a function the link has", s.name)),
                 };
             }
             let ci = index.checked_sub(object.imports.len()).ok_or("an import is defined")?;
@@ -177,10 +178,8 @@ impl Resolver<'_, '_> {
                 if let Some(&address) = self.data.get(s.name) {
                     return Ok(address);
                 }
-                return match self.old.data.get(s.name) {
-                    Some(Some((address, _))) => Ok(*address),
-                    _ => Err(format!("{} is not data the link has", s.name)),
-                };
+                return bald_wasm_replace_image::kept(&self.old.data, &self.old.replaced, s.name)
+                    .ok_or_else(|| format!("{} is not data the link has", s.name));
             }
             let base = placing.segments.get(s.index as usize).copied().flatten();
             base.map(|b| b + s.offset).ok_or_else(|| format!("{} has no address yet", s.name))

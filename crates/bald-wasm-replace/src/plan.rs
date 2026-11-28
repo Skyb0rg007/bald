@@ -53,12 +53,16 @@ pub fn plan<'a>(
             want: (vec![true; code], vec![true; data]),
         });
     }
-    bald_wasm_replace_check::bindings(state, replaced, &placings.iter().map(|p| &p.object).collect::<Vec<_>>())?;
+    let named: Vec<&str> = opts.exports.iter().chain(&opts.export_if_defined).map(String::as_str).collect();
+    let objects: Vec<_> = placings.iter().map(|p| &p.object).collect();
+    bald_wasm_replace_check::bindings(state, replaced, &objects, (opts.export_all, &named))?;
     let owned: HashSet<u32> = old.owned.values().copied().chain(old.locals.values().flatten().copied()).collect();
     // Data that keeps its address, to take its new bytes there.
     let mut kept: Vec<Vec<bool>> = placings.iter().map(|p| vec![false; p.segments.len()]).collect();
     // Functions keep their slots by name; global data its address.
     let mut taken = HashSet::new();
+    // Data addresses claimed: no second datum takes one an old field names.
+    let mut claimed = bald_wasm_replace_image::Claimed::default();
     for (oi, placing) in placings.iter_mut().enumerate() {
         let object = &placing.object;
         for s in object.symbols.iter().filter(|s| !s.undefined() && !s.name.is_empty()) {
@@ -92,6 +96,7 @@ pub fn plan<'a>(
                             .filter(|&base| old.room.fits(base, len))
                             .ok_or_else(|| format!("{} outgrew its data's place", s.name))?;
                         placing.segments[di] = Some(base);
+                        claimed.claim(base, len);
                         kept[oi][di] = true;
                     }
                 }
@@ -141,7 +146,9 @@ pub fn plan<'a>(
                         match *segment {
                             Some(have) => same &= have == base,
                             // Its old place, if this datum fits in what was there.
-                            None if old.room.fits(base, placing.object.data[di].bytes.len() as u64) => {
+                            None if old.room.fits(base, placing.object.data[di].bytes.len() as u64)
+                                && claimed.claim(base, placing.object.data[di].bytes.len() as u64) =>
+                            {
                                 *segment = Some(base);
                                 kept[oi][di] = true;
                             }
@@ -187,7 +194,8 @@ pub fn plan<'a>(
             let chunk = &placing.object.data[di];
             let read_only = placing.object.data_names.get(di).is_some_and(|n| n.starts_with(".rodata"));
             if placing.segments[di].is_none() && read_only && chunk.relocs.is_empty() {
-                placing.segments[di] = old.constants.get(chunk.bytes).copied();
+                let at = old.constants.get(chunk.bytes).copied();
+                placing.segments[di] = at.filter(|&at| claimed.claim(at, chunk.bytes.len() as u64));
             }
         }
     }
@@ -320,7 +328,8 @@ pub fn plan<'a>(
             (index, name)
         })
         .collect();
-    let size = bald_wasm_replace_image::append::code(&image, bytes, &new_bodies, &names, &mut writes, &mut placed_at)?;
+    let (size, names_end) =
+        bald_wasm_replace_image::append::code(&image, bytes, &new_bodies, &names, &mut writes, &mut placed_at)?;
     // Each body's code offset, an outgrown one's where it went.
     let code_payload = image.section(10).ok_or("no CODE")?.payload;
     let offset = |body: u32| -> Option<u64> {
@@ -328,6 +337,7 @@ pub fn plan<'a>(
         let at = placed_at.get(&body).copied().or_else(|| image.bodies.get(body as usize).map(|b| b.0))?;
         Some((at - code_payload) as u64)
     };
+    let debug_writes = writes.len();
     let (customs, made) = crate::dwarf::plan(
         &image,
         bytes,
@@ -338,6 +348,9 @@ pub fn plan<'a>(
         &offset,
         &mut writes,
     )?;
+    // A rewritten name section moves what follows it, the sections a
+    // patch appended among them: their writes go where they went.
+    bald_wasm_replace_image::shifted(&mut writes[debug_writes..], names_end, size.wrapping_sub(bytes.len() as u64));
     let size = bald_wasm_replace_image::append::sections(size, made, &mut writes)?;
     let functions: Vec<u32> = new_bodies.iter().map(|(_, _, ty)| *ty).collect();
     bald_wasm_replace_image::edit::prefix(

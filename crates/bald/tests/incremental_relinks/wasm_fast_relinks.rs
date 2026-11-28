@@ -1545,3 +1545,113 @@ fn re_places_follow_what_the_link_makes_of_a_unit() {
         }
     }
 }
+
+/// Relink `steps` of re-placed units (`*.rcgu.o`, each a list of a unit's
+/// name and source) into `out.wasm`, each against a scratch link of the
+/// same inputs: both link or neither does, and `run()` agrees.
+fn replaced_steps(flags: &[&str], cflags: &[&str], steps: &[&[(&str, &str)]]) {
+    let mut t = Relink::new(&[flags, &["--incremental"]].concat());
+    for (step, units) in steps.iter().enumerate() {
+        t.inputs =
+            units.iter().map(|(name, source)| t.compile(name, source, cflags).to_string_lossy().into_owned()).collect();
+        let (out, scratch) = (t.link("out.wasm", &[]), t.link("scratch/out.wasm", &[]));
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), scratch.status.success(), "step {step}: {log}");
+        if scratch.status.success() {
+            let fresh = run(&t.path("scratch/out.wasm"));
+            assert_eq!(run(&t.path("out.wasm")), fresh, "step {step}: {log}");
+        }
+    }
+}
+
+/// A patch that adds a function rewrites the name section, moving what
+/// follows it: a debug section an earlier patch appended there takes its
+/// writes where it went, and the module stays valid.
+#[test]
+fn a_debug_section_appended_after_the_names_moves_with_them() {
+    if skip() {
+        return;
+    }
+    let main = "int f(int);\n__attribute__((export_name(\"run\"))) int run(void) { return f(5); }\n";
+    let g = "volatile int v;\n__attribute__((noinline)) int g(int y) { int z = y * v; v = z; return z + y; }\n";
+    let h = "__attribute__((noinline)) int h(int y) { int q = y - v; v = q; return q * 2; }\n";
+    let first = "int f(int x) { return x + 1; }\n".to_owned();
+    let second = format!("{g}int f(int x) {{ int t = g(x) * 3; v = t; return g(t) + 2; }}\n");
+    let third = format!("{g}{h}int f(int x) {{ int t = g(x) * 3; v = t; return g(t) + h(t); }}\n");
+    let steps: Vec<Vec<(&str, &str)>> =
+        [&first, &second, &third].map(|a| vec![("main.rcgu.c", main), ("a.rcgu.c", a.as_str())]).into();
+    let steps: Vec<&[(&str, &str)]> = steps.iter().map(Vec::as_slice).collect();
+    replaced_steps(&["--export=run"], &["-O1", "-g"], &steps);
+}
+
+/// A datum keeps its address by name; another of the unit is placed where
+/// an old body's field says, unless that address is the first one's.
+#[test]
+fn a_datum_takes_no_address_another_keeps() {
+    if skip() {
+        return;
+    }
+    let source = |y: u32, f: &str, g: &str| {
+        format!(
+            "int G = 5; static volatile int y = {y};\n__attribute__((noinline)) int f(void) {{ return {f}; }}\n\
+             __attribute__((noinline)) int g(void) {{ return {g}; }}\n\
+             __attribute__((export_name(\"run\"))) int run(void) {{ return f() + g() * 100; }}\n"
+        )
+    };
+    let (first, second) = (source(7, "G", "y"), source(9, "y", "G"));
+    replaced_steps(&["--export=run"], &["-O1"], &[&[("a.rcgu.c", &first)], &[("a.rcgu.c", &second)]]);
+}
+
+/// A definition one replaced unit drops while another still uses it is
+/// not taken from its old copy: the relink fails as a fresh link does.
+#[test]
+fn a_definition_a_replaced_unit_drops_is_gone() {
+    if skip() {
+        return;
+    }
+    let user = |extra: &str| {
+        format!(
+            "int foo(void); int bar(void);\n__attribute__((export_name(\"run\"))) int run(void) {{ return foo() + bar(){extra}; }}\n"
+        )
+    };
+    let (both, one) = (
+        "__attribute__((noinline)) int foo(void) { return 1; } __attribute__((noinline)) int bar(void) { return 2; }\n",
+        "__attribute__((noinline)) int bar(void) { return 3; }\n",
+    );
+    let (b1, b2) = (user(""), user(" + 10"));
+    replaced_steps(
+        &["--export=run"],
+        &["-O1"],
+        &[&[("a.rcgu.c", both), ("b.rcgu.c", &b1)], &[("a.rcgu.c", one), ("b.rcgu.c", &b2)]],
+    );
+}
+
+/// The command line's exports follow the definitions a patch adds and
+/// drops, as a fresh link's do.
+#[test]
+fn command_line_exports_follow_added_and_removed_definitions() {
+    if skip() {
+        return;
+    }
+    let steps: [&[(&str, &str)]; 3] = [
+        &[("a.rcgu.c", "int run(void) { return 1; }\n")],
+        &[("a.rcgu.c", "int run(void) { return 2; } int foo(void) { return 3; }\n")],
+        &[("a.rcgu.c", "int run(void) { return 2; }\n")],
+    ];
+    for flag in ["--export-all", "--export-if-defined=foo"] {
+        let t = Relink::new(&["--export=run", "--incremental", flag]);
+        let mut t = t;
+        for (step, units) in steps.iter().enumerate() {
+            t.inputs = units.iter().map(|(n, s)| t.compile(n, s, &["-O1"]).to_string_lossy().into_owned()).collect();
+            t.link("out.wasm", &[]);
+            t.link("scratch/out.wasm", &[]);
+            let exports = |name: &str| {
+                let script = "const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
+                    console.log(WebAssembly.Module.exports(m).map(e => e.name).sort().join(','))";
+                let out = Command::new("node").args(["-e", script]).arg(t.path(name)).output().ok()?;
+                Some(String::from_utf8_lossy(&out.stdout).into_owned())
+            };
+            assert_eq!(exports("out.wasm"), exports("scratch/out.wasm"), "{flag} step {step}");
+        }
+    }
+}
