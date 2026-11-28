@@ -361,7 +361,13 @@ pub fn section_file_bytes(outsecs: &[bald_layout_merge_types::OutputSection]) ->
 /// leaving the padding between them unallocated (an `--incremental` link's
 /// room after its debug sections). Without it every first store to a page
 /// allocates its block under the inode's lock.
-pub fn allocate_sections(file: &std::fs::File, outsecs: &[bald_layout_merge_types::OutputSection], tail: (u64, u64)) {
+/// A file system without the room fails the link here, before stores to
+/// the mapped output would fault on blocks it cannot have.
+pub fn allocate_sections(
+    file: &std::fs::File,
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    tail: (u64, u64),
+) -> Result<()> {
     #[cfg(target_os = "linux")]
     if bald_output_policy::output::PRODUCTION.late_fallocate(false, false, tail.1)
         && bald_output_prepopulate::prepopulate_supported_on_file_system(file)
@@ -383,12 +389,27 @@ pub fn allocate_sections(file: &std::fs::File, outsecs: &[bald_layout_merge_type
         for (start, end) in merged {
             if let (Ok(start), Ok(len)) = (libc::off_t::try_from(start), libc::off_t::try_from(end - start)) {
                 // SAFETY: the descriptor is the open output's; a failure leaves it as it was.
-                unsafe { libc::fallocate(file.as_raw_fd(), 0, start, len) };
+                if unsafe { libc::fallocate(file.as_raw_fd(), 0, start, len) } != 0 {
+                    no_room()?;
+                }
             }
         }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (file, outsecs, tail);
+    Ok(())
+}
+
+/// After a failed `fallocate`: an error if the file system has no room
+/// for the output, as stores to its mapping would then fault; any other
+/// failure (no support for it) leaves the blocks to be allocated as written.
+#[cfg(target_os = "linux")]
+fn no_room() -> Result<()> {
+    let error = std::io::Error::last_os_error();
+    if matches!(error.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT | libc::EFBIG)) {
+        return Err(anyhow::Error::new(error).context("no room on the file system for the output file"));
+    }
+    Ok(())
 }
 
 pub fn retained_merge_output_bytes(groups: &[bald_layout_merge_types::MergeWriteGroup<'_>]) -> u64 {
@@ -475,7 +496,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     {
         let allocation_len =
             libc::off_t::try_from(total_size).context("output file exceeds the platform file-offset limit")?;
-        unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, allocation_len) };
+        if unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, allocation_len) } != 0 {
+            no_room()?;
+        }
     }
 
     let mut map = match prepared_map {

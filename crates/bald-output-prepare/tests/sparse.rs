@@ -41,7 +41,7 @@ fn a_sparse_outputs_stored_ranges_are_allocated_and_its_padding_is_not() {
     let file = tempfile::NamedTempFile::new().unwrap();
     file.as_file().set_len(256 << 20).unwrap();
     let before = file.as_file().metadata().unwrap().blocks() * 512;
-    bald_output_prepare::allocate_sections(file.as_file(), &[], (100 << 20, 256 << 20));
+    bald_output_prepare::allocate_sections(file.as_file(), &[], (100 << 20, 256 << 20)).unwrap();
     let allocated = file.as_file().metadata().unwrap().blocks() * 512 - before;
     assert!(allocated <= 157 << 20, "{allocated} bytes allocated");
     if bald_output_prepopulate::prepopulate_supported_on_file_system(file.as_file()) {
