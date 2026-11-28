@@ -1,7 +1,7 @@
 //! The `Error`, `ErrorKind` and `Result` types that Bald's linker crates
 //! return. Use them through a linker crate, for example `bald_lib::Error`.
 
-use std::fmt;
+use core::fmt;
 
 /// A machine-readable failure category.
 ///
@@ -82,12 +82,12 @@ impl fmt::Debug for Categorized {
     }
 }
 
-impl std::error::Error for Categorized {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl core::error::Error for Categorized {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         // Display above represents the first error in `source`; continue at
         // its cause so alternate formatting retains the rest of the chain
         // without printing that first message twice.
-        let source: &(dyn std::error::Error + 'static) = self.source.as_ref();
+        let source: &(dyn core::error::Error + 'static) = self.source.as_ref();
         source.source()
     }
 }
@@ -95,7 +95,7 @@ impl std::error::Error for Categorized {
 /// A failure that is guaranteed to carry a stable [`ErrorKind`].
 ///
 /// Only [`kind`](Self::kind) is stable. The message text, and the types in
-/// the [`source`](std::error::Error::source) chain, are for display and may
+/// the [`source`](core::error::Error::source) chain, are for display and may
 /// change in any release, so do not match on them.
 //
 // The field is private so an uncategorized chain cannot cross a typed
@@ -129,7 +129,7 @@ impl fmt::Display for Error {
             // self-contained single message. Match only an outermost marker:
             // `anyhow::Error::downcast_ref` also sees through context added
             // after `into_anyhow`, and taking this path then drops it.
-            let outermost: &(dyn std::error::Error + 'static) = self.0.as_ref();
+            let outermost: &(dyn core::error::Error + 'static) = self.0.as_ref();
             if let Some(error) = outermost.downcast_ref::<Categorized>() {
                 write!(formatter, "{:#}", error.source)
             } else {
@@ -147,18 +147,18 @@ impl fmt::Debug for Error {
     }
 }
 
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl core::error::Error for Error {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         // Display represents the first error in the inner chain. Expose its
         // cause—not the first error itself—when an implementation temporarily
         // wraps this boundary error in more `anyhow` context.
-        let source: &(dyn std::error::Error + 'static) = self.0.as_ref();
+        let source: &(dyn core::error::Error + 'static) = self.0.as_ref();
         source.source()
     }
 }
 
 /// An operation result whose error is guaranteed to carry a stable category.
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T> = core::result::Result<T, Error>;
 
 fn category_in(source: &anyhow::Error) -> Option<ErrorKind> {
     source.chain().find_map(marker_kind)
@@ -178,7 +178,7 @@ pub fn mark(kind: ErrorKind, source: anyhow::Error) -> Error {
 /// The category `cause` carries when it is one of this crate's markers: a
 /// categorized link of a chain, or an [`Error`] wrapped as a typed cause.
 #[doc(hidden)]
-pub fn marker_kind(cause: &(dyn std::error::Error + 'static)) -> Option<ErrorKind> {
+pub fn marker_kind(cause: &(dyn core::error::Error + 'static)) -> Option<ErrorKind> {
     if let Some(error) = cause.downcast_ref::<Categorized>() {
         Some(error.kind)
     } else {
@@ -190,7 +190,7 @@ pub fn marker_kind(cause: &(dyn std::error::Error + 'static)) -> Option<ErrorKin
 /// `source()` skips the error they wrap, so code that searches a chain for a
 /// typed cause must also search here.
 #[doc(hidden)]
-pub fn peek<'a>(cause: &'a (dyn std::error::Error + 'static)) -> Option<&'a anyhow::Error> {
+pub fn peek<'a>(cause: &'a (dyn core::error::Error + 'static)) -> Option<&'a anyhow::Error> {
     if let Some(error) = cause.downcast_ref::<Categorized>() {
         Some(&error.source)
     } else {
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn peek_reaches_inside_markers() {
         let error = mark(ErrorKind::InvalidInput, anyhow::anyhow!("root"));
-        let as_cause: &(dyn std::error::Error + 'static) = &error;
+        let as_cause: &(dyn core::error::Error + 'static) = &error;
         assert_eq!(peek(as_cause).map(ToString::to_string), Some("root".to_owned()));
         assert!(peek(&std::io::Error::other("plain")).is_none());
     }
