@@ -7,11 +7,14 @@ incremental linking, but even without incremental linking it is much faster than
 
 | Format | Bald speedup | Benchmark |
 | --- | --- | --- |
-| ELF | **2.0×** vs Mold, **1.6×** vs Wild | [8 held-out workloads](BENCHMARKS.md#elf-canonical-scorecard) |
+| ELF | **2.0×** vs Mold, **1.6×** vs Wild | [8 workloads](BENCHMARKS.md#elf-canonical-scorecard) |
 | Mach-O | **1.8×** vs Apple `ld`, **3.0×** vs `ld64.lld` | [14 macOS links](BENCHMARKS.md#mach-o) |
 | PE/COFF | **1.3×** vs RAD, **1.8×** vs LLD | [6 Windows applications](BENCHMARKS.md#pecoff-windows) |
 | WebAssembly | **4.28×** vs LLD, **1.43×** vs Wild | [49 workloads vs LLD and 35 vs Wild, at 8 threads](BENCHMARKS.md#webassembly-and-many-core) |
 
+These results were measured natively i.e. Mach-O was benchmarked on macOS and PE was benchmarked on Windows Server.
+
+Headline results for a linker leave out a lot of variance across workloads. But on every workload benchmarked so far, Bald is significantly faster than the competition.
 
 ## Installing
 
