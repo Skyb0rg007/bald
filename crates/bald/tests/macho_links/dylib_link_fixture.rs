@@ -2,11 +2,16 @@
 //! output) and the reference ld64.lld, and the image facts their tests
 //! compare: defined addresses, symbol bodies and bind opcodes.
 
+#[cfg(target_os = "linux")]
 use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_executable;
+#[cfg(target_os = "linux")]
 use bald_test_support_macho::image::symbol_table;
+#[cfg(target_os = "linux")]
 use bald_test_support_macho::lld_pairs::Image;
-use bald_test_support_macho::macho::{Md, ld64, objdump};
+#[cfg(target_os = "linux")]
+use bald_test_support_macho::macho::objdump;
+use bald_test_support_macho::macho::{Md, ld64};
 use std::cell::Cell;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -16,6 +21,7 @@ pub(crate) const ARCHES: [&str; 2] = ["arm64", "x86_64"];
 
 /// The first `name` symbol's address when it is defined in a section and
 /// lies inside one.
+#[cfg(target_os = "linux")]
 pub(crate) fn defined_address(image: &Image, name: &str) -> Option<u64> {
     let symbol = symbol_table(&image.data).into_iter().find(|s| s.n_type & 0xe0 == 0 && s.name == name)?;
     let inside = image.file_offset(symbol.n_value, 1).is_some();
@@ -23,6 +29,7 @@ pub(crate) fn defined_address(image: &Image, name: &str) -> Option<u64> {
 }
 
 /// The first instruction bytes of defined `name`: 8 on arm64, 6 on x86-64.
+#[cfg(target_os = "linux")]
 pub(crate) fn body(image: &Image, name: &str) -> Option<Vec<u8>> {
     let address = defined_address(image, name)?;
     let width = if Le::get_at::<u32>(&image.data, 4) == 0x0100_000c { 8 } else { 6 };
@@ -32,6 +39,7 @@ pub(crate) fn body(image: &Image, name: &str) -> Option<Vec<u8>> {
 
 /// `llvm-objdump --bind` and `--weak-bind` rows naming `symbol`, with each
 /// address rewritten as its section and offset, sorted.
+#[cfg(target_os = "linux")]
 pub(crate) fn binding_program(path: &Path, symbol: &str) -> Vec<(&'static str, Vec<String>)> {
     let image = Image::read(path);
     let mut bindings = Vec::new();
@@ -53,11 +61,13 @@ pub(crate) fn binding_program(path: &Path, symbol: &str) -> Vec<(&'static str, V
     bindings
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn branch(arch: &str) -> &'static str {
     if arch == "arm64" { "bl" } else { "callq" }
 }
 
 /// A function body returning `value`.
+#[cfg(target_os = "linux")]
 pub(crate) fn returning(arch: &str, value: u32) -> String {
     if arch == "arm64" { format!("mov w0, #{value}\nret") } else { format!("movl ${value}, %eax\nret") }
 }
@@ -113,6 +123,7 @@ impl DylibLinks {
     }
 
     /// `llvm-ar rcs` a new archive `name` of `members`.
+    #[cfg(target_os = "linux")]
     pub(crate) fn archive(&self, name: &str, members: &[&Path]) -> PathBuf {
         let path = self.path(name);
         let _ = std::fs::remove_file(&path);
@@ -188,15 +199,18 @@ impl DylibLinks {
         path
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn reference(&self, arch: &str, objects: &[&Path], flags: &[&str]) -> PathBuf {
         self.link(arch, objects, flags, true, false)
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn fresh(&self, arch: &str, objects: &[&Path], flags: &[&str]) -> PathBuf {
         self.link(arch, objects, flags, false, false)
     }
 
     /// bald's retained link with `--stats`.
+    #[cfg(target_os = "linux")]
     pub(crate) fn warm(&self, arch: &str, objects: &[&Path], flags: &[&str]) -> PathBuf {
         self.link(arch, objects, &[flags, &["--stats"]].concat(), false, true)
     }

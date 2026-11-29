@@ -3,7 +3,6 @@ name: WebAssembly acceptance
 # Explicitly opt-in: SDK builds and application checks must not run on each push.
 on:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -222,12 +221,16 @@ jobs:
             --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang" --output "$RUNNER_TEMP/wasm-package"
           uv run --managed-python --script scripts/test-wasm-package.py --package "$RUNNER_TEMP/wasm-package" \
             --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang"
+      - name: Install Windows LLVM 22 tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: . .\scripts\ci-install-windows-llvm.ps1
       - name: Build Windows SDK and package
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           . .\scripts\windows-env.ps1 -Quiet
-          $llvmTools = 'C:\Program Files\LLVM\bin'
+          $llvmTools = Join-Path $env:BALD_NATIVE_LLVM 'bin'
           # Packaging inspects DLL imports with this llvm-readobj.
           $env:PATH = "$llvmTools;$env:PATH"
           # LLVM's DLL build needs the MSVC-style driver.

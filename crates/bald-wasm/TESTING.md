@@ -188,8 +188,7 @@ MSVC packaging.
 
 ## Manual acceptance workflow
 
-**WebAssembly acceptance** (`gh workflow run wasm.yml --ref BRANCH`, or
-**Deep validation** with `-f wasm_only=true`) has jobs `wasm` (crate,
+**WebAssembly acceptance** (`gh workflow run wasm.yml --ref BRANCH`) has jobs `wasm` (crate,
 differential, toolchain, dynamic-linking, GC and package tests), `sdk-lto`
 (the LLVM 22 SDK matching Emscripten 4.0.14, cached by recipe hash) and
 `native-packages` (macOS and Windows).

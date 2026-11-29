@@ -331,7 +331,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin" --no-lto
-          printf 'BC\xc0\xde' >bitcode.o
+          printf 'BC\300\336' >bitcode.o
           if "$RUNNER_TEMP/bald/bin/bald-wasm" --no-entry bitcode.o -o out.wasm 2>lto.log; then
             exit 1
           fi
@@ -430,29 +430,11 @@ jobs:
       - name: Install LLVM 22 tools
         shell: pwsh
         run: |
-          $version = '22.1.8'
-          $root = "$env:RUNNER_TEMP\llvm-$version"
-          $archive = "LLVM-$version-win64.exe"
-          $installer = Join-Path $env:RUNNER_TEMP $archive
-          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archive"
-          Invoke-WebRequest -Uri $url -OutFile $installer
-          $sha256 = '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c'
-          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha256) {
-            throw 'LLVM installer checksum mismatch'
-          }
-          $result = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @('/S', "/D=$root")
-          if ($result.ExitCode -ne 0) {
-            throw "LLVM installer failed with exit code $($result.ExitCode)"
-          }
-          $llvm = Join-Path $root 'bin'
-          Add-Content -Path $env:GITHUB_ENV -Value "BALD_NATIVE_LLVM=$root"
-          Add-Content -Path $env:GITHUB_PATH -Value $llvm
-          $env:PATH = "$llvm;$env:PATH"
-          foreach ($tool in @("clang", "llvm-readobj", "llvm-dlltool", "llvm-lib", "lld-link")) {
+          . .\scripts\ci-install-windows-llvm.ps1
+          foreach ($tool in @('clang', 'llvm-readobj', 'llvm-dlltool', 'llvm-lib', 'lld-link')) {
             $command = Get-Command $tool -ErrorAction Stop
             Write-Host "$tool -> $($command.Source)"
           }
-          clang --version | Select-Object -First 1
           llvm-readobj --version | Select-Object -First 1
       - name: Windows PowerShell development environment
         shell: powershell
