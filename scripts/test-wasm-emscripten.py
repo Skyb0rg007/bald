@@ -64,7 +64,9 @@ with tempfile.TemporaryDirectory(prefix='bald-wasm-emcc-') as tmp:
     for tool in (sdk/'upstream/bin').iterdir():
         (tools/tool.name).symlink_to(linker if tool.name == 'wasm-ld' else tool)
     env = dict(os.environ, EM_LLVM_ROOT=str(tools), EMCC_CORES='2', BINARYEN_CORES='2', BALD_THREADS='2', EMCC_SKIP_SANITY_CHECK='1')
-    lto_flags = ['-O2', '-flto='+a.lto, '-Wl,--thinlto-jobs=2'] if a.lto else []
+    # Emscripten 4.0.14 assumes an older linker defaults to stack-last at -O2.
+    # Select the layout explicitly for both Bald and the reference linker.
+    lto_flags = ['-O2', '-Wl,--stack-first', '-flto='+a.lto, '-Wl,--thinlto-jobs=2'] if a.lto else []
     cases = [
         ('c', 'c', '#include <stdio.h>\n#include <stdlib.h>\nint main(){int *p=malloc(16);p[0]=42;printf("answer=%d\\n",p[0]);free(p);}', []),
         ('em_js', 'c', '#include <emscripten.h>\n#include <stdio.h>\nEM_JS(int, twice, (int n), { return n*2; });\nint main(){printf("answer=%d\\n",twice(21));}', []),

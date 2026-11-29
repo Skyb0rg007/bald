@@ -68,7 +68,7 @@ int main(void){
             'runs':[]},indent=2)+'\n')
     records=[]
     for mode in a.mode or ['native','debug','full','thin']:
-        flags=['-O2', '-DSQLITE_THREADSAFE=0','-DSQLITE_OMIT_LOAD_EXTENSION', '-I'+str(source), '-sENVIRONMENT=node','-sEXIT_RUNTIME=1']
+        flags=['-O2', '-DSQLITE_THREADSAFE=0','-DSQLITE_OMIT_LOAD_EXTENSION', '-I'+str(source), '-sENVIRONMENT=node','-sEXIT_RUNTIME=1', '-Wl,--stack-first']
         if mode=='debug':flags+=['-g']
         if mode in ('full','thin'):flags+=['-flto='+mode,'-Wl,--thinlto-jobs=2']
         tools=d/('tools-'+mode);tools.mkdir(exist_ok=True)
