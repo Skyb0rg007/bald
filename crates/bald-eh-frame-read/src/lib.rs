@@ -2,10 +2,10 @@
 //! length, CIE id or CIE pointer, and bytes. Record contents are left to the
 //! caller, except for the FDE pointer encoding a CIE's augmentation
 //! declares, which [`augmentation::fde_encoding`] reads.
-#![expect(clippy::pub_use, reason = "re-export the byte order `records` takes so users need only this crate")]
+#![expect(clippy::pub_use, reason = "re-export the byte order `records` takes, and the trait its methods use, so users need only this crate")]
 
 #[doc(inline)]
-pub use bald_binary_read::endian::Endian;
+pub use bald_binary_read::endian::{Endian, Int};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use std::fmt;
 
