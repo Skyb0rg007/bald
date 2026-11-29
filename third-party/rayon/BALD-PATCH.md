@@ -14,5 +14,5 @@ external library consumers without asking them for a Cargo patch. Private
 package and `links` identities allow an embedding application's upstream Rayon
 to coexist, with its own worker registry and global pool.
 
-The manifest excludes `Cargo.toml.orig` from the published package, since
-Cargo reserves that name for the manifest it writes.
+The manifest excludes upstream's `Cargo.toml.orig` and `.cargo_vcs_info.json`
+from the published package, since Cargo reserves both names for files it writes.

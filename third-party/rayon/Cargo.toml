@@ -19,6 +19,7 @@ exclude = [
     "/ci/*",
     "/.github/*",
     "/Cargo.toml.orig",
+    "/.cargo_vcs_info.json",
 ]
 autolib = false
 autobins = false
