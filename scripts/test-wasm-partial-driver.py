@@ -26,15 +26,22 @@ class PartialDriver(unittest.TestCase):
                 options = ([f'--lto-backend={backend}', '--thinlto-jobs=2'] if joined else
                            ['--lto-backend', str(backend), '--thinlto-jobs', '2'])
                 options.append('--verbose')
+                exports = ['--export=__heap_base', '--export', '__data_end']
                 codegen = ['-mllvm', '-wasm-enable-sjlj', '-mllvm', '-wasm-use-legacy-eh=false', '-mllvm', '-exception-model=wasm']
                 subprocess.run([sys.executable, str(Path(__file__).with_name('wasm-partial-driver.py')),
-                                *options, *codegen, str(obj), '-o', str(root/'out.wasm')], check=True,
+                                '-flavor', 'wasm', *options, *codegen, *exports,
+                                str(obj), '-o', str(root/'out.wasm')], check=True,
                                env={**os.environ, 'BALD_REAL_LINKER': str(linker), 'CALL_LOG': str(log)})
                 calls = [json.loads(line) for line in log.read_text().splitlines()]
                 self.assertEqual(len(calls), 2)
                 self.assertIn('-r', calls[0]); self.assertNotIn('-r', calls[1])
                 self.assertIn(str(obj), calls[0]); self.assertNotIn(str(obj), calls[1])
+                self.assertIn('--export-if-defined=__heap_base', calls[0])
+                self.assertIn('--export-if-defined=__data_end', calls[0])
+                index = calls[1].index(exports[0])
+                self.assertEqual(calls[1][index:index+len(exports)], exports)
                 for call in calls:
+                    self.assertNotIn('-flavor', call)
                     for token in options + codegen: self.assertIn(token, call)
                     index = call.index('-mllvm')
                     self.assertEqual(call[index:index+len(codegen)], codegen)

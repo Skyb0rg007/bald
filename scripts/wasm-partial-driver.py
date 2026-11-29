@@ -47,6 +47,7 @@ shared_options = {'--verbose', '-m', '-mllvm', '-u', '--undefined', '--export',
 library_options = {'-L', '-l', '--whole-archive', '--no-whole-archive', '-Bstatic', '--Bstatic', '-Bdynamic', '--Bdynamic',
     '--static', '-static', '--non_shared', '-non_shared', '--dn', '-dn',
     '--call_shared', '-call_shared', '--dy', '-dy'}
+synthetic_exports = {'__wasm_call_ctors', '__heap_base', '__data_end'}
 i = 0
 while i < len(args):
     arg = args[i]; key = arg.split('=', 1)[0]; group = [arg]; i += 1
@@ -56,11 +57,11 @@ while i < len(args):
     if library:
         partial.extend(group)
     elif key in shared_options or arg.startswith(('-mwasm', '-u')) and not arg.startswith('--'):
-        # The final linker synthesizes this function. Relocatable links do
-        # not, so Emscripten's required final export is only conditional at
-        # the partial stage (an input definition must still be retained).
-        if key == '--export' and (group[1:] or [arg.partition('=')[2]]) == ['__wasm_call_ctors']:
-            partial.append('--export-if-defined=__wasm_call_ctors')
+        # The final linker supplies these symbols. Keep any input definition
+        # in the partial link without requiring it to exist at that stage.
+        export = group[1] if len(group) == 2 else arg.partition('=')[2]
+        if key == '--export' and export in synthetic_exports:
+            partial.append(f'--export-if-defined={export}')
         else:
             partial.extend(group)
         final.extend(group)
