@@ -134,17 +134,24 @@ jobs:
         run: uv python install
       - name: Install cross and PE toolchains
         run: |
+          sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            clang llvm llvm-dev mingw-w64 wine \
-            g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
+            clang llvm llvm-dev mingw-w64 wine wine32:i386 wine64 \
+            g++-aarch64-linux-gnu g++-riscv64-linux-gnu gcc-arm-linux-gnueabihf \
+            gcc-s390x-linux-gnu gcc-sparc64-linux-gnu gcc-m68k-linux-gnu gcc-sh4-linux-gnu \
+            libc6-dev-armhf-cross libc6-dev-s390x-cross libc6-dev-sparc64-cross \
+            libc6-dev-m68k-cross libc6-dev-sh4-cross \
+            qemu-user-static
       - name: Toolchain preflight
         run: |
           "$(uv run --managed-python --script scripts/reference_lld.py lld-link)" --version
           for tool in \
             clang llvm-mc llvm-readobj llvm-objdump llvm-nm llvm-dlltool \
             x86_64-w64-mingw32-dlltool aarch64-linux-gnu-g++ \
-            riscv64-linux-gnu-g++ qemu-aarch64-static qemu-riscv64-static wine
+            riscv64-linux-gnu-g++ qemu-aarch64-static qemu-riscv64-static wine \
+            arm-linux-gnueabihf-gcc s390x-linux-gnu-gcc sparc64-linux-gnu-gcc \
+            m68k-linux-gnu-gcc sh4-linux-gnu-gcc
           do
             command -v "$tool"
           done
@@ -254,10 +261,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            musl-tools gcc-multilib g++-multilib libc6-dev-i386
+            llvm musl-tools gcc-multilib g++-multilib libc6-dev-i386
       - name: Toolchain preflight
         run: |
           command -v musl-gcc
+          command -v llvm-nm
+          command -v llvm-dwarfdump
           printf 'int main(void) { return 0; }\n' | cc -m32 -x c - -o /tmp/bald-ci-i386
           /tmp/bald-ci-i386
       - name: musl and i386 integration tests
@@ -418,13 +427,25 @@ jobs:
           enable-cache: false
       - name: Install uv-managed Python
         run: uv python install
-      - name: LLVM tools
+      - name: Install LLVM 22 tools
         shell: pwsh
         run: |
-          $llvm = "C:\Program Files\LLVM\bin"
-          if (-not (Test-Path $llvm)) {
-            throw "hosted LLVM installation not found at $llvm"
+          $version = '22.1.8'
+          $root = "$env:RUNNER_TEMP\llvm-$version"
+          $archive = "LLVM-$version-win64.exe"
+          $installer = Join-Path $env:RUNNER_TEMP $archive
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archive"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $sha256 = '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c'
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'LLVM installer checksum mismatch'
           }
+          $result = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @('/S', "/D=$root")
+          if ($result.ExitCode -ne 0) {
+            throw "LLVM installer failed with exit code $($result.ExitCode)"
+          }
+          $llvm = Join-Path $root 'bin'
+          Add-Content -Path $env:GITHUB_ENV -Value "BALD_NATIVE_LLVM=$root"
           Add-Content -Path $env:GITHUB_PATH -Value $llvm
           $env:PATH = "$llvm;$env:PATH"
           foreach ($tool in @("clang", "llvm-readobj", "llvm-dlltool", "llvm-lib", "lld-link")) {
@@ -436,13 +457,13 @@ jobs:
       - name: Windows PowerShell development environment
         shell: powershell
         run: |
-          [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', 'C:\Program Files\LLVM', 'User')
+          [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', $env:BALD_NATIVE_LLVM, 'User')
           . .\scripts\windows-env.ps1 -Quiet
           . .\scripts\windows-env.ps1 -Quiet
           foreach ($tool in @('cl.exe', 'link.exe', 'clang.exe', 'lld-link.exe')) {
             Get-Command $tool -ErrorAction Stop
           }
-          if ((Get-Command clang.exe).Source -ne 'C:\Program Files\LLVM\bin\clang.exe') {
+          if ((Get-Command clang.exe).Source -ne (Join-Path $env:BALD_NATIVE_LLVM 'bin\clang.exe')) {
             throw 'windows-env.ps1 did not prioritize the configured native LLVM'
           }
       - name: Cache PE LTO runtime
@@ -456,9 +477,10 @@ jobs:
         shell: powershell
         run: |
           . .\scripts\windows-env.ps1 -Quiet
-          uv run --managed-python --script scripts/build-pe-llvm-sdk.py --directory "$env:RUNNER_TEMP\pe-lto-llvm" --llvm 'C:\Program Files\LLVM'
+          uv run --managed-python --script scripts/build-pe-llvm-sdk.py --directory "$env:RUNNER_TEMP\pe-lto-llvm" --llvm $env:BALD_NATIVE_LLVM
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\pe-lto-llvm\install\bin"
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_CONFIG=$env:RUNNER_TEMP\pe-lto-llvm\install\bin\llvm-config.exe"
       - name: Toolchain
         run: |
           rustup show active-toolchain
@@ -584,4 +606,4 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnullvm
         run: |
           rustc --version --verbose
-          cargo test --profile ci-test --locked -p bald --test pe_runtime rust_gnullvm_standard_library_program_links_and_runs -- --exact --nocapture
+          cargo test --profile ci-test --locked -p bald --no-default-features --test pe_runtime rust_gnullvm_standard_library_program_links_and_runs -- --exact --nocapture

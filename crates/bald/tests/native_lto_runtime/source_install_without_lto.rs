@@ -8,7 +8,9 @@ fn success(command: &mut Command) {
 
 fn rejected(command: &mut Command, output: &Path) {
     std::fs::write(output, b"previous output").unwrap();
-    let result = command.output().unwrap();
+    // GNU ld compatibility removes stale output on errors. Exercise
+    // preservation under the LLD personality, regardless of Cargo's env.
+    let result = command.env("BALD_PERSONALITY", "lld").output().unwrap();
     assert!(!result.status.success(), "{command:?}: {result:?}");
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("built without LTO support"), "{stderr}");

@@ -48,8 +48,11 @@ gcc -c hello.c -o hello.o
 gcc -flto -c hello.c -o hello-gcc-lto.o
 for linker in bald bald-elf; do
   alias_dir "$linker" "$linker" ld
-  gcc -B "$linker/" -Wl,--version hello.o -o unused 2>gcc.log | grep -q '^bald' \
-    || fail "gcc -B $linker/ did not run $linker"
+  if ! gcc -B "$linker/" -Wl,--version hello.o -o unused >gcc-version.log 2>gcc.log ||
+    ! grep -q '(bald-' gcc-version.log; then
+    cat gcc-version.log gcc.log >&2
+    fail "gcc -B $linker/ did not run $linker"
+  fi
   gcc -B "$linker/" hello.o -o "hello-$linker"
   [ "$(./"hello-$linker")" = hello ] || fail "$linker: wrong output"
   if [ "$lto" = --no-lto ]; then

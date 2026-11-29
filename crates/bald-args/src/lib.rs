@@ -85,9 +85,10 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let lld_version = syntax || program.is_some_and(names_lld_link_or_ld64);
     let render = |request| {
         // Toolchains inspect the traditional help when invoking a compatible driver.
-        let request = match request {
-            PrintRequest::Help if driver != bald_driver_options::Driver::Native => PrintRequest::DetailedHelp,
-            request => request,
+        let request = if matches!(request, PrintRequest::Help) && driver != bald_driver_options::Driver::Native {
+            PrintRequest::DetailedHelp
+        } else {
+            request
         };
         print_text(request)
     };
