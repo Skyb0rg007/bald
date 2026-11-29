@@ -82,8 +82,7 @@ For ELF, Bald follows LLD's behavior by default. Pass
 
 ### Cargo
 
-Add the block for your platform to `.cargo/config.toml` and replace the
-example path with the absolute path to your linker.
+Make your `.cargo/config.toml` look something like this.
 
 ```toml
 [target.'cfg(any(target_os = "linux", target_os = "macos"))']
