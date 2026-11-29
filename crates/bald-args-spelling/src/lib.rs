@@ -444,15 +444,23 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         self.value = Some(value);
     }
 
-    /// Retry `option`, the expansion of an abbreviated option, before reading
-    /// another operand. A value [`Self::split`] took from the abbreviation
-    /// and nothing has read yet is joined back on.
-    pub fn retry_expanded(&mut self, option: String) {
-        let option = match self.value.take() {
+    /// Restore an unread joined operand before retrying the expanded spelling.
+    pub fn retry_expanded(&mut self, option: String) -> String {
+        match self.value.take() {
             Some(value) => format!("{option}={value}"),
             None => option,
-        };
-        self.value = Some(Box::leak(option.into_boxed_str()));
+        }
+    }
+
+    /// Split an expanded option whose operand still borrows the original argv.
+    pub fn split_expanded<'text>(&mut self, arg: &'text str, original: &'arg str) -> &'text str {
+        let Some((name, _)) = arg.split_once('=') else { return arg };
+        if !splits_joined_value(name.trim_start_matches('-'), false) {
+            return arg;
+        }
+        let Some((_, value)) = original.split_once('=') else { return arg };
+        self.value = Some(value);
+        name
     }
 
     /// The option part of a joined `--name=value`, queueing the value as

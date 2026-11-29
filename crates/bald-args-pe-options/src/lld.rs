@@ -19,9 +19,9 @@ pub struct Pending {
     pub(crate) dia_sdk_dir: Option<String>,
     pub(crate) link_repro: bool,
 }
-pub fn handle<'arg>(
-    arg: &'arg str,
-    state: &mut ParseState<'arg>,
+pub fn handle(
+    arg: &str,
+    state: &mut ParseState<'_>,
     diagnostics: &Diagnostics,
     pending: &mut Pending,
     program_is_lld_link: bool,
@@ -36,9 +36,8 @@ pub fn handle<'arg>(
     if value == Some("") && bald_args_pe_compat::empty_joined(key, state) {
         return Ok(true);
     }
-    let required = || -> Result<&'arg str> {
-        value.filter(|s| !s.is_empty()).ok_or_else(|| msg(format!("{arg} requires a value")))
-    };
+    let required =
+        || -> Result<&str> { value.filter(|s| !s.is_empty()).ok_or_else(|| msg(format!("{arg} requires a value"))) };
     let no_value = || -> Result<()> {
         if value.is_some() {
             return Err(msg(format!("unexpected value for {arg}")));
@@ -134,7 +133,7 @@ pub fn handle<'arg>(
             None => pe.whole_archive_all = true,
             Some("") => return Err(msg(format!("{arg} requires a value"))),
             Some(path) => state.input.inputs.push(Input {
-                kind: InputKind::File(path.into()),
+                kind: InputKind::File(path.to_owned().into()),
                 direct: true,
                 script_applied: false,
                 as_needed: false,

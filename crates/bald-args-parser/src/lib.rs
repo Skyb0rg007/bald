@@ -8,6 +8,7 @@ use bald_args_pe_options::slash;
 use bald_args_spelling::canonical_option;
 use bald_args_state::{ParseAction, ParseState, PrintRequest};
 use bald_driver_options::Driver;
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 pub type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
@@ -49,7 +50,11 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     let mut mingw_build_id = pe_lld::BuildId::default();
     let mut short_options = Vec::new();
     let mut mingw_xlink = Vec::new();
-    while let Some(arg) = short_options.pop().or_else(|| argv.next()) {
+    let mut retry = None;
+    while let Some((expanded, source)) =
+        retry.take().or_else(|| short_options.pop().or_else(|| argv.next()).map(|arg| (None, arg)))
+    {
+        let arg = expanded.as_deref().unwrap_or(source);
         if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
             continue;
         }
@@ -70,19 +75,19 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         // Relative files and nested absolute paths cannot be options. Avoid
         // PE option dispatch and lowercasing for ordinary absolute inputs.
         if !arg.starts_with(['-', '/']) || slash::is_nested_absolute_path(arg) {
-            state.input.push_file(arg);
+            state.input.push_file(source);
             continue;
         }
         if arg.starts_with('/') && !matches!(driver, Driver::Native | Driver::Coff) {
-            state.input.push_file(arg);
+            state.input.push_file(source);
             continue;
         }
         let normalized = (driver == Driver::Coff).then(|| bald_driver_options::normalize_coff(arg)).flatten();
-        let arg = normalized.map_or(arg, |text| &*Box::leak(text.into_boxed_str()));
+        let arg = normalized.as_deref().unwrap_or(arg);
         let Some(option) = bald_driver_options::validate(driver, arg) else {
             if driver == Driver::Coff {
                 if arg.starts_with('/') && std::path::Path::new(arg).is_file() {
-                    state.input.push_file(arg);
+                    state.input.push_file(normalized.map_or(Cow::Borrowed(source), Cow::Owned));
                     continue;
                 }
                 if arg.starts_with('/') {
@@ -105,7 +110,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         if matches!(arg, "--stats" | "-stats" | "-print_statistics" | "--no-fork")
             || arg.starts_with("-plugin-opt=-fresolution=")
         {
-            state.relink_ignored_args.push(arg);
+            state.relink_ignored_args.push(source);
         }
         if !syntax
             && !matches!(driver, Driver::Macho | Driver::Coff)
@@ -118,7 +123,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         } else if arg == "-undefined" && matches!(driver, Driver::Gnu | Driver::GnuPe) {
             "--undefined"
         } else if arg.starts_with('-') && !option.short_joined {
-            argv.split(arg)
+            if expanded.is_some() { argv.split_expanded(arg, source) } else { argv.split(source) }
         } else {
             arg
         };
@@ -204,7 +209,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             if matches!(driver, Driver::Native | Driver::Coff) || pe_gnu {
                 slash::check_input(arg)?;
             }
-            state.input.push_file(original_arg);
+            state.input.push_file(normalized.map_or(Cow::Borrowed(source), Cow::Owned));
             continue;
         }
         if !syntax
@@ -222,7 +227,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             })
             .map_err(anyhow::Error::msg)?
         {
-            argv.retry_expanded(expanded);
+            retry = Some((Some(argv.retry_expanded(expanded)), source));
             continue;
         }
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
@@ -328,7 +333,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
                 )
                 .map_err(anyhow::Error::msg)?
             {
-                argv.retry_expanded(expanded);
+                retry = Some((Some(argv.retry_expanded(expanded)), source));
                 continue;
             }
             return Err(error);

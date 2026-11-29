@@ -45,12 +45,7 @@ impl Flags {
 }
 /// Take an lld-link option. A recognised `/option` marks the command line
 /// as an lld-link invocation.
-pub fn handle<'arg>(
-    arg: &'arg str,
-    state: &mut ParseState<'arg>,
-    diagnostics: &Diagnostics,
-    flags: &mut Flags,
-) -> Result<bool> {
+pub fn handle(arg: &str, state: &mut ParseState<'_>, diagnostics: &Diagnostics, flags: &mut Flags) -> Result<bool> {
     // Every form below starts with one of these; an input path does not,
     // and links name thousands.
     if !arg.starts_with(['/', '-']) {
@@ -78,7 +73,7 @@ pub fn handle<'arg>(
     }
     Ok(taken)
 }
-fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) -> Result<bool> {
+fn other(arg: &str, state: &mut ParseState<'_>, flags: &mut Flags) -> Result<bool> {
     if let Some(options) = strip_prefix_ignore_case(arg, "/opt:").or_else(|| strip_prefix_ignore_case(arg, "-opt:")) {
         let named = bald_args_pe_compat::opt(options, state)?;
         flags.explicit_ref |= named.reference;
@@ -107,7 +102,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
         }
         state.pe.definitions.push(PathBuf::from(value));
         state.input.inputs.push(Input {
-            kind: InputKind::File(value.into()),
+            kind: InputKind::File(value.to_owned().into()),
             direct: false,
             script_applied: false,
             as_needed: state.input.as_needed,

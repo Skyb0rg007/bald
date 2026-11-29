@@ -177,7 +177,7 @@ impl<'arg> InputState<'arg> {
         }
     }
     #[inline]
-    pub fn push_file(&mut self, path: &'arg str) {
+    pub fn push_file(&mut self, path: impl Into<std::borrow::Cow<'arg, str>>) {
         self.inputs.push(self.input(InputKind::File(path.into()), true));
     }
     pub fn push_transported_file(&mut self, path: &str) -> anyhow::Result<bool> {
