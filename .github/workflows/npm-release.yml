@@ -37,6 +37,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Set up Rust
+        run: rustup toolchain install
       - name: Check release metadata and Cargo versions
         id: plan
         env:
@@ -44,9 +46,11 @@ jobs:
         run: |
           mkdir -p target
           gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease > target/github-release.json
-          node npm/release.cjs plan target/github-release.json
+          cargo run --locked -q -p bald-npm-release -- plan target/github-release.json
       - name: Test npm distribution tools
-        run: npm test --prefix npm
+        run: |
+          cargo test --locked -p bald-npm-release
+          npm test --prefix npm
 
   build:
     needs: plan
@@ -142,6 +146,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Set up Rust
+        run: rustup toolchain install
       - uses: actions/download-artifact@v8
         with:
           pattern: npm-native-*
@@ -156,7 +162,7 @@ jobs:
             --platform linux-x64-gnu --platform linux-arm64-gnu \
             --platform linux-x64-musl --platform linux-arm64-musl \
             --platform darwin-x64 --platform darwin-arm64 --platform win32-x64
-          node npm/release.cjs pack target/npm-packages target/npm-tarballs
+          cargo run --locked -q -p bald-npm-release -- pack target/npm-packages target/npm-tarballs
       - uses: actions/upload-artifact@v7
         with:
           name: npm-release-tarballs
@@ -188,14 +194,18 @@ jobs:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
+      - name: Build the Rust release tool
+        run: |
+          rustup toolchain install
+          cargo build --locked -p bald-npm-release --target-dir target
       - uses: actions/download-artifact@v8
         with:
           name: npm-release-tarballs
           path: target/npm-tarballs
-      - name: Publish payloads before launchers
+      - name: Publish payloads before installer packages
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           NPM_TAG: ${{ needs.plan.outputs.npm_tag }}
           # Optional bootstrap fallback; omit after configuring npm OIDC trust.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: node npm/release.cjs publish target/npm-tarballs "$NPM_SCOPE" "$VERSION" "$NPM_TAG"
+        run: target/debug/bald-npm-release publish target/npm-tarballs "$NPM_SCOPE" "$VERSION" "$NPM_TAG"

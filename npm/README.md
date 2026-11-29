@@ -1,13 +1,14 @@
 # npm distribution setup
 
 This directory prepares npm packages from prebuilt release artifacts for
-`.github/workflows/npm-release.yml`. The provisional scope is `@bald-linker`
-(not yet owned); set the repository variable `NPM_SCOPE` or pass
-`--scope @your-scope`.
+`.github/workflows/npm-release.yml`. The installer packages use unscoped names, so users can
+install them with commands such as `npm install -g bald`. The platform packages
+use the provisional `@bald-linker` scope. Set the repository variable
+`NPM_SCOPE` or pass `--scope @your-scope` to choose their scope.
 
-Each frontend has its own launcher package and payloads for each selected host:
+Each frontend has its own installer package and payloads for each selected host:
 
-| Package (under the selected scope) | Command | Native payload |
+| Installer package | Command | Native payload |
 | --- | --- | --- |
 | `bald` | `bald` (all formats) | `bald` |
 | `bald-elf` | `bald-elf` | `bald-elf` |
@@ -15,9 +16,12 @@ Each frontend has its own launcher package and payloads for each selected host:
 | `bald-pe` | `bald-pe` | `bald-pe` |
 | `bald-wasm` | `bald-wasm` | `bald-wasm` and `bald-wasm-lto` |
 
-Each launcher depends only on its own `<package>-<platform>` payloads, pinned
-to its exact version, selected by npm through `os`, `cpu` and `libc` metadata.
-There are no lifecycle scripts.
+Each installer depends on its own `@scope/<package>-<platform>` payloads, pinned
+to its exact version. npm filters those through `os`, `cpu` and `libc` metadata.
+The installer runs a `preinstall` script to stage the matching native executable
+and its companion files before npm links the command. The installed command
+does not start Node.js. Each platform package can also be installed directly
+with `--ignore-scripts` and exposes the same native command.
 
 ## Stage a release
 
@@ -49,7 +53,7 @@ to that frontend's payload; there is no shared payload dependency.
 targets. Linux musl payloads use `x86_64-unknown-linux-musl` and
 `aarch64-unknown-linux-musl`; stage them in the same frontend layout under
 `artifacts/linux-x64-musl/` and `artifacts/linux-arm64-musl/`.
-The launcher uses Node.js's diagnostic report to distinguish glibc from musl.
+The install script uses Node.js's diagnostic report to distinguish glibc from musl.
 Windows binaries use `.exe`. Platform mappings are not a claim that release
 builds were validated there. The entire `bin/`, `lib/` and `licenses/` trees
 are copied, following symlinks, so include only intended release files.
@@ -82,32 +86,33 @@ npm pack --ignore-scripts
 
 Repeat `--package` to prepare only selected frontends. Versions are SemVer
 without build metadata or a `v` prefix. All of a frontend's payloads must be
-published before its launcher.
+published before its installer package.
 
 ## Release through GitHub
 
-Publishing a GitHub release starts **npm release** automatically (the
-authorized exception to the manual-only workflow rule). It builds and attaches
-the tarballs; **npm publication runs only when the Actions variable
-`NPM_PUBLISH_ENABLED` is exactly `true`**.
+Run **npm release** manually with the tag of a published GitHub release.
+The workflow builds and attaches the tarballs. **npm publication runs only
+when the Actions variable `NPM_PUBLISH_ENABLED` is exactly `true`**.
 
 1. Update the Cargo version of all five frontend crates to the release version.
 2. Commit the release tooling and changes before creating the tag. The workflow
    checks out the tag, validates versions, and pins subsequent jobs to that commit.
 3. Publish a GitHub release tagged `v1.0.0` or `1.0.0`. For a prerelease such as
    `v1.0.0-rc.1`, also mark the GitHub release as a prerelease.
+4. Dispatch **npm release** with the release tag.
 
 The workflow builds seven host variants (Ubuntu 24.04, Alpine 3.22, macOS 15,
 Windows Server 2025 with MSYS2 CLANG64; deliberate baselines, not promises of
 older OS compatibility), smoke-tests LTO on each, and attaches 40 tarballs
 plus `npm-release.json` (SHA-512 integrity) to the release. Publishing
-verifies those bytes and publishes payloads before launchers; stable releases
-use `latest`, prereleases `next`.
+verifies those bytes and publishes payloads before installer packages. Stable
+releases use `latest` and prereleases use `next`.
 
 ### npm account setup
 
-For the initial publication, supply a granular npm token with publishing
-access to the scope as the Actions secret `NPM_TOKEN`.
+For the initial publication, supply a granular npm token as the Actions secret
+`NPM_TOKEN`. The token needs publishing access for both the unscoped installers
+and the scoped platform packages.
 
 After bootstrapping, configure an
 [npm trusted publisher](https://docs.npmjs.com/trusted-publishers/) for each of
@@ -127,6 +132,7 @@ first.
 ## Validate locally
 
 ```sh
+cargo test --locked -p bald-npm-release
 npm test --prefix npm
 ```
 

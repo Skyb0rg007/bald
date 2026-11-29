@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const { prepare } = require('../prepare.cjs');
-const { platformKey } = require('../launcher.cjs');
+const { platformKey } = require('../install.cjs');
 const { packages, commands, platforms } = require('../platforms.cjs');
 
 function fixture(t, selected = Object.keys(platforms), frontends = commands) {
@@ -21,8 +21,7 @@ function fixture(t, selected = Object.keys(platforms), frontends = commands) {
       fs.mkdirSync(bin, { recursive: true });
       for (const command of packages[frontend]) {
         const file = command + (platforms[key].os === 'win32' ? '.exe' : '');
-        // Fixtures exercise packaging and argument/stdio behavior, not native linking.
-        fs.writeFileSync(path.join(bin, file), '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)));\nconsole.error("fixture stderr");\nprocess.exit(Number(process.env.BALD_NPM_TEST_EXIT || 0));\n');
+        fs.writeFileSync(path.join(bin, file), 'fixture binary');
       }
     }
   }
@@ -58,8 +57,9 @@ test('stages exact platform dependencies, Windows executables, libraries and not
   prepare(input);
   for (const frontend of commands) {
     const manifest = JSON.parse(fs.readFileSync(path.join(input.output, frontend, 'package.json')));
-    assert.deepEqual(Object.keys(manifest.bin), [frontend]);
-    assert.equal(manifest.scripts, undefined);
+    assert.equal(manifest.name, frontend);
+    assert.deepEqual(manifest.bin, { [frontend]: `native/bin/${frontend}.exe` });
+    assert.deepEqual(manifest.scripts, { preinstall: 'node install.cjs' });
     assert.deepEqual(manifest.optionalDependencies, Object.fromEntries(input.selected.map(key => [`@bald-linker/${frontend}-${key}`, input.version])));
     for (const key of input.selected) {
       const bin = path.join(input.output, `${frontend}-${key}`, 'bin');
@@ -67,6 +67,8 @@ test('stages exact platform dependencies, Windows executables, libraries and not
       if (frontend === 'bald-pe' && key === 'linux-x64-gnu') expected.push('runtime.dll');
       assert.deepEqual(fs.readdirSync(bin).sort(), expected.sort());
       const payload = JSON.parse(fs.readFileSync(path.join(input.output, `${frontend}-${key}`, 'package.json')));
+      assert.deepEqual(payload.bin, { [frontend]: `bin/${frontend}${platforms[key].os === 'win32' ? '.exe' : ''}` });
+      assert.equal(payload.scripts, undefined);
       if (key.startsWith('linux-')) {
         assert.deepEqual(payload.libc, [key.endsWith('-musl') ? 'musl' : 'glibc']);
       }
@@ -81,7 +83,7 @@ test('stages exact platform dependencies, Windows executables, libraries and not
   assert.throws(() => prepare(input), /already exists/);
 });
 
-test('Linux launchers resolve musl payloads for every frontend', { skip: process.platform !== 'linux' }, t => {
+test('Linux installers select musl payloads for every frontend', { skip: process.platform !== 'linux' }, t => {
   const key = `linux-${process.arch}-musl`;
   const input = fixture(t, [key]);
   prepare(input);
@@ -90,8 +92,9 @@ test('Linux launchers resolve musl payloads for every frontend', { skip: process
     const modules = path.join(wrapper, 'node_modules/@bald-linker');
     fs.mkdirSync(modules, { recursive: true });
     fs.cpSync(path.join(input.output, `${command}-${key}`), path.join(modules, `${command}-${key}`), { recursive: true });
-    const script = `process.report.getReport = () => ({header: {}}); process.argv = [process.execPath, 'launcher', ...process.argv.slice(1)]; require(${JSON.stringify(path.join(wrapper, 'launcher.cjs'))}).run(${JSON.stringify(command)});`;
-    assert.deepEqual(JSON.parse(run(process.execPath, ['-e', script, '--', 'musl argument'])), ['musl argument']);
+    const script = `process.report.getReport = () => ({ header: {} }); require(${JSON.stringify(path.join(wrapper, 'install.cjs'))}).install();`;
+    run(process.execPath, ['-e', script]);
+    assert.equal(fs.readFileSync(path.join(wrapper, 'native/bin', `${command}.exe`), 'utf8'), 'fixture binary');
   }
 });
 
@@ -119,7 +122,7 @@ test('a standalone native release needs only its own binary and accepts a custom
     '--output', input.output, '--platform', 'linux-x64-gnu', '--package', 'bald-elf']);
   assert.deepEqual(fs.readdirSync(input.output).sort(), ['bald-elf', 'bald-elf-linux-x64-gnu']);
   const manifest = JSON.parse(fs.readFileSync(path.join(input.output, 'bald-elf/package.json')));
-  assert.equal(manifest.name, '@example/bald-elf');
+  assert.equal(manifest.name, 'bald-elf');
   assert.deepEqual(manifest.optionalDependencies, { '@example/bald-elf-linux-x64-gnu': input.version });
 });
 
@@ -130,47 +133,120 @@ test('rejects an unrelated linker in a frontend artifact tree', t => {
   assert.ok(!fs.existsSync(input.output));
 });
 
-test('packed tarballs install offline without scripts and forward every command', { skip: process.platform === 'win32' }, t => {
+function npm(args, options) {
+  const cli = process.env.npm_execpath;
+  return cli ? run(process.execPath, [cli, ...args], options) : run('npm', args, options);
+}
+
+function pack(directory) {
+  const packed = JSON.parse(npm(['pack', '--json', '--ignore-scripts', '--offline'], { cwd: directory }));
+  const [result] = Array.isArray(packed) ? packed : Object.values(packed);
+  const files = result.files.map(file => file.path);
+  assert.ok(files.includes('LICENSE'));
+  assert.ok(files.includes('README.md'));
+  assert.ok(!files.some(file => file.startsWith('test/') || file.startsWith('native/')));
+  return path.join(directory, result.filename);
+}
+
+function compileFixture(root) {
+  const source = path.join(root, 'fixture.rs');
+  const executable = path.join(root, 'fixture.exe');
+  fs.writeFileSync(source, `
+fn main() {
+    for arg in std::env::args().skip(1) {
+        println!("{arg}");
+    }
+    eprintln!("fixture stderr");
+    if let Ok(code) = std::env::var("BALD_NPM_TEST_EXIT") {
+        std::process::exit(code.parse().unwrap());
+    }
+}
+`);
+  run('rustc', [source, '-o', executable]);
+  return executable;
+}
+
+const windows = process.platform === 'win32';
+
+function runInstalled(prefix, command, args, exitCode) {
+  const bin = windows ? prefix : path.join(prefix, 'bin');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+  env.PATH = bin;
+  env.BALD_NPM_TEST_EXIT = String(exitCode);
+  const options = { env, encoding: 'utf8' };
+  let result;
+  if (windows) {
+    const shim = path.join(bin, `${command}.cmd`);
+    const commandLine = [shim, ...args].map(arg => `"${arg}"`).join(' ');
+    assert.doesNotMatch(fs.readFileSync(shim, 'utf8'), /\bnode(?:\.exe)?\b(?!_modules)/i);
+    result = spawnSync(process.env.ComSpec, ['/d', '/s', '/c', `"${commandLine}"`], {
+      ...options, windowsVerbatimArguments: true,
+    });
+  } else {
+    const executable = path.join(bin, command);
+    assert.ok(fs.lstatSync(executable).isSymbolicLink());
+    result = spawnSync(executable, args, options);
+  }
+  assert.ifError(result.error);
+  assert.equal(result.status, exitCode, result.stderr);
+  assert.deepEqual(result.stdout.trimEnd().split(/\r?\n/), args);
+  assert.match(result.stderr, /fixture stderr/);
+}
+
+test('tarballs install native commands globally without using Node at runtime', t => {
   const key = platformKey();
   const input = fixture(t, [key]);
-  prepare(input);
-  const wrapper = path.join(input.output, 'bald');
-  const missing = spawnSync(process.execPath, [path.join(wrapper, 'bin/bald.cjs')], { encoding: 'utf8' });
-  assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /optional dependencies enabled/);
+  const scope = '@example';
+  const nativeFixture = compileFixture(input.root);
   for (const command of commands) {
-    const tarballs = [`${command}-${key}`, command].map(dir => {
-      const packed = JSON.parse(run('npm', ['pack', '--json', '--ignore-scripts', '--offline'], {
-        cwd: path.join(input.output, dir),
-      }))[0];
-      const files = packed.files.map(file => file.path);
-      assert.ok(files.includes('LICENSE'));
-      assert.ok(files.includes('README.md'));
-      assert.ok(!files.some(file => file.startsWith('test/')));
-      if (dir === `${command}-${key}`) {
-        assert.deepEqual(files.filter(file => file.startsWith('bin/')).sort(), packages[command].map(binary => `bin/${binary}`).sort());
-      }
-      return path.join(input.output, dir, packed.filename);
-    });
-    const consumer = path.join(input.root, `consumer ${command} with spaces`);
-    fs.mkdirSync(consumer);
-    fs.writeFileSync(path.join(consumer, 'package.json'), '{"private":true}');
-    run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', ...tarballs], { cwd: consumer });
-    const args = ['--version', 'argument with spaces', '$(literal)', '--flag=a&b'];
-    const executable = path.join(consumer, 'node_modules/.bin', command);
-    assert.deepEqual(JSON.parse(run(executable, args)), args);
-    const failed = spawnSync(executable, [], {
-      encoding: 'utf8', env: { ...process.env, BALD_NPM_TEST_EXIT: '37' },
-    });
-    assert.equal(failed.status, 37);
-    assert.match(failed.stderr, /fixture stderr/);
-    assert.deepEqual(fs.readdirSync(path.join(consumer, 'node_modules/@bald-linker')).sort(), [command, `${command}-${key}`].sort());
-    assert.deepEqual(fs.readdirSync(path.join(consumer, 'node_modules/.bin')), [command]);
-    const installed = path.join(consumer, 'node_modules/@bald-linker', `${command}-${key}`, 'package.json');
-    const manifest = JSON.parse(fs.readFileSync(installed));
-    fs.writeFileSync(installed, JSON.stringify({ ...manifest, version: '0.0.0' }));
-    const mismatch = spawnSync(executable, [], { encoding: 'utf8' });
-    assert.equal(mismatch.status, 1);
-    assert.match(mismatch.stderr, /found 0.0.0/);
+    const bin = path.join(input.artifacts, key, command, 'bin');
+    const source = path.join(bin, command + (windows ? '.exe' : ''));
+    fs.copyFileSync(nativeFixture, source);
+  }
+  const wasm = path.join(input.artifacts, key, 'bald-wasm');
+  fs.mkdirSync(path.join(wasm, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(wasm, 'lib', 'helper'), 'fixture library');
+  prepare({ ...input, scope });
+  const args = ['--version', 'argument with spaces', '$(literal)', '--flag=a&b'];
+
+  for (const command of commands) {
+    const payload = `${command}-${key}`;
+    const name = `${scope}/${payload}`;
+    const payloadTarball = pack(path.join(input.output, payload));
+    const directory = path.join(input.output, command);
+    const installScript = path.join(directory, 'install.cjs');
+    const missing = spawnSync(process.execPath, [installScript], { encoding: 'utf8' });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /optional dependencies enabled/);
+    assert.ok(missing.stderr.includes(`${name}@${input.version}`));
+
+    // Resolve the optional dependency from a local tarball for the offline install.
+    const file = path.join(directory, 'package.json');
+    const manifest = JSON.parse(fs.readFileSync(file));
+    manifest.optionalDependencies[name] = `file:${payloadTarball.replaceAll('\\', '/')}`;
+    fs.writeFileSync(file, JSON.stringify(manifest));
+    const prefix = path.join(input.root, `global ${command} with spaces`);
+    const flags = ['install', '--global', '--offline', '--no-audit', '--no-fund'];
+    const tarball = pack(directory);
+    const allowScript = `--allow-scripts=file:${tarball.replaceAll('\\', '/')}`;
+    npm([...flags, '--prefix', prefix, allowScript, tarball]);
+    const modules = path.join(prefix, ...(windows ? [] : ['lib']), 'node_modules');
+    const installed = path.join(modules, command);
+    const executable = path.join(installed, manifest.bin[command]);
+    assert.ok(fs.readFileSync(executable).equals(fs.readFileSync(nativeFixture)));
+    runInstalled(prefix, command, args, 37);
+    if (command === 'bald-wasm') {
+      const worker = 'bald-wasm-lto' + (windows ? '.exe' : '');
+      assert.ok(fs.existsSync(path.join(installed, 'native', 'bin', worker)));
+      assert.equal(fs.readFileSync(path.join(installed, 'native', 'lib', 'helper'), 'utf8'), 'fixture library');
+
+      // A rebuild repeats the install without leaving a second copy or losing the worker.
+      npm(['rebuild', '--global', '--prefix', prefix, '--offline', allowScript, command]);
+      assert.ok(fs.existsSync(path.join(installed, 'native', 'bin', worker)));
+
+      const direct = path.join(input.root, 'direct platform package');
+      npm([...flags, '--prefix', direct, '--ignore-scripts', payloadTarball]);
+      runInstalled(direct, command, args, 0);
+    }
   }
 });

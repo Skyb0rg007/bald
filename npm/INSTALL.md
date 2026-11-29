@@ -2,13 +2,20 @@
 
 Each npm package installs its matching command: `bald`, `bald-elf`, `bald-macho`,
 `bald-pe`, or `bald-wasm`. Choose `bald` for the universal linker, or a standalone
-frontend for a smaller download. Node.js 22 or newer is required. Your package
-manager installs the matching native payload through optional dependencies; keep those enabled.
-No install scripts, Rust toolchain, or downloads outside the npm registry are
-needed to install the package.
+frontend for a smaller download. npm needs Node.js 22 or newer for installation.
+The unscoped package uses a one-time install script to place the executable and
+any companion files from its optional platform dependency. After installation,
+the command runs the native linker directly, without starting Node.js. npm uses
+its standard command shims on Windows.
+
+If npm requires script approval, allow the installer by name with
+`npm install -g --allow-scripts=bald bald`. If you keep lifecycle scripts or
+optional dependencies disabled, install the platform package directly, for example
+`npm install -g --ignore-scripts @bald-linker/bald-darwin-arm64` on Apple Silicon.
+All packages install from the npm registry and require no Rust toolchain.
 
 Linux payloads cover glibc and musl (including Alpine) on x64 and ARM64.
-The launcher selects the libc variant used by Node.js. Available host
+The install script selects the libc variant used by Node.js. Available host
 architectures and libc variants depend on the platforms included in this release.
 Releases use the default LTO-enabled build. `bald`, `bald-macho`, and `bald-pe`
 embed Bald's LLVM helper. `bald-elf` loads the compiler's GNU LTO plugin.

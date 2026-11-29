@@ -54,13 +54,14 @@ function prepare({ version, scope = '@bald-linker', artifacts, output, selected,
     fs.copyFileSync(path.join(__dirname, '../LICENSE'), path.join(dir, 'LICENSE'));
   }
   for (const frontend of frontends) {
-    const name = `${scope}/${frontend}`;
+    const payloadBase = `${scope}/${frontend}`;
     for (const key of selected) {
       const platform = platforms[key];
       const dir = path.join(output, `${frontend}-${key}`);
       writePackage(dir, {
-        ...common, name: `${name}-${key}`, description: `Prebuilt ${frontend} for ${key}`,
+        ...common, name: `${payloadBase}-${key}`, description: `Prebuilt ${frontend} for ${key}`,
         os: [platform.os], cpu: [platform.cpu], ...(platform.libc ? { libc: [platform.libc] } : {}),
+        bin: { [frontend]: `bin/${frontend}${platform.os === 'win32' ? '.exe' : ''}` },
         files: ['bin/', 'lib/', 'licenses/', 'NOTICE'],
       });
       const source = path.join(artifacts, key, frontend);
@@ -78,20 +79,17 @@ function prepare({ version, scope = '@bald-linker', artifacts, output, selected,
           fs.cpSync(path.join(source, entry), path.join(dir, entry), { recursive: true, dereference: true });
         }
       }
-      fs.writeFileSync(path.join(dir, 'README.md'), `# ${name}-${key}\n\nNative payload for ${name}@${version}. Install the main package to use its commands.\n`);
+      fs.writeFileSync(path.join(dir, 'README.md'), `# ${payloadBase}-${key}\n\nThis package installs the native ${frontend} command for ${key} without lifecycle scripts. See the [installation guide](https://github.com/kevinheavey/bald#installing) for LTO runtime requirements.\n`);
     }
     const dir = path.join(output, frontend);
     writePackage(dir, {
-      ...common, name, description: `Prebuilt ${frontend} linker with LTO support`,
-      bin: { [frontend]: `bin/${frontend}.cjs` },
-      files: ['bin/', 'launcher.cjs', 'platforms.cjs'],
-      optionalDependencies: Object.fromEntries(selected.map(key => [`${name}-${key}`, version])),
+      ...common, name: frontend, description: `Prebuilt ${frontend} linker with LTO support`,
+      bin: { [frontend]: `native/bin/${frontend}.exe` },
+      scripts: { preinstall: 'node install.cjs' },
+      files: ['install.cjs', 'platforms.cjs'],
+      optionalDependencies: Object.fromEntries(selected.map(key => [`${payloadBase}-${key}`, version])),
     });
-    fs.mkdirSync(path.join(dir, 'bin'));
-    const file = path.join(dir, 'bin', `${frontend}.cjs`);
-    fs.writeFileSync(file, `#!/usr/bin/env node\nrequire('../launcher.cjs').run('${frontend}');\n`);
-    fs.chmodSync(file, 0o755);
-    for (const file of ['launcher.cjs', 'platforms.cjs']) fs.copyFileSync(path.join(__dirname, file), path.join(dir, file));
+    for (const file of ['install.cjs', 'platforms.cjs']) fs.copyFileSync(path.join(__dirname, file), path.join(dir, file));
     fs.copyFileSync(path.join(__dirname, 'INSTALL.md'), path.join(dir, 'README.md'));
   }
 }
