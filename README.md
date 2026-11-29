@@ -80,7 +80,7 @@ For ELF, Bald follows LLD's behavior by default. Pass
 
 ### Cargo
 
-Make your `.cargo/config.toml` look something like this.
+Make your `.cargo/config.toml` look something like this:
 
 ```toml
 [target.'cfg(any(target_os = "linux", target_os = "macos"))']
