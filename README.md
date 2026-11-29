@@ -38,8 +38,6 @@ If you are only linking a particular format (eg ELF) you can install a smaller b
 
 ### Build from source
 
-Build with Cargo. To link native objects without installing LLVM, disable
-link-time optimization (LTO).
 
 ```sh
 cargo install --locked --git https://github.com/kevinheavey/bald
