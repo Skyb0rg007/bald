@@ -46,11 +46,14 @@ cargo install --locked --git https://github.com/kevinheavey/bald
 ```
 
  The full `bald` build needs a
-shared LLVM development SDK and a compatible C++17 compiler (if you don't want LTO you can install with --no-default-features). On Debian or
-Ubuntu, install the `clang` and `llvm-dev` packages. On macOS, run
-`brew install llvm`. On Windows, install the MSYS2 CLANG64 packages
-`mingw-w64-clang-x86_64-clang` and `mingw-w64-clang-x86_64-llvm`, then set
-`LLVM_CONFIG` to the SDK's `llvm-config.exe` when running Cargo.
+shared LLVM development SDK and a compatible C++17 compiler (if you don't want LTO you can install with --no-default-features).
+
+| Platform | LLVM setup |
+| --- | --- |
+| Debian or Ubuntu | Install `clang` and `llvm-dev`. |
+| macOS | Run `brew install llvm`. |
+| Windows | Install the MSYS2 CLANG64 packages `mingw-w64-clang-x86_64-clang` and `mingw-w64-clang-x86_64-llvm`. Set `LLVM_CONFIG` to the SDK's `llvm-config.exe` when running Cargo. |
+
 See [LTO build and runtime requirements](crates/bald-wasm/LTO.md#build-time-and-runtime-requirements)
 for details.
 
@@ -76,6 +79,26 @@ clang --ld-path=/path/to/bald main.c -o app
 
 For ELF, Bald follows LLD's behavior by default. Pass
 `-Wl,--personality=gnu` through the compiler driver to select GNU ld behavior.
+
+### Cargo
+
+Add the block for your platform to `.cargo/config.toml` and replace the
+example path with the absolute path to your linker.
+
+```toml
+[target.'cfg(any(target_os = "linux", target_os = "macos"))']
+linker = "clang"
+rustflags = ["-C", "link-arg=--ld-path=/path/to/bald"]
+
+[target.x86_64-pc-windows-msvc]
+linker = "C:/tools/bald/lld-link.exe"
+```
+
+On Windows, use a copy of `bald.exe` or `bald-pe.exe` named `lld-link.exe`.
+Run `cargo build` in Visual Studio Developer PowerShell to pick up the MSVC
+and Windows SDK libraries.
+
+Other languages such as Go are also supported.
 
 ## Usage
 
