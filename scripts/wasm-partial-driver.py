@@ -29,15 +29,19 @@ def shared_library(path):
 
 real = os.environ['BALD_REAL_LINKER']
 args = list(expand_response_files(sys.argv[1:]))
+if args[:2] == ['-flavor', 'wasm']:
+    # rustc passes a leading LLD flavor. Each invocation below selects
+    # the Wasm backend explicitly.
+    args = args[2:]
 if any(arg in ('--version', '-v', '--help', '-h', '-r', '--relocatable') for arg in args):
     raise SystemExit(subprocess.call([real, '--wasm', *args]))
 partial, final = [], []
 # Options with a separate value must be consumed before identifying input files.
-value_options = {'-o', '--output', '-L', '-l', '-u', '--undefined', '-m', '-mllvm', '-flavor',
+value_options = {'-o', '--output', '-L', '-l', '-u', '--undefined', '-m', '-mllvm',
     '-z', '--rpath', '-rpath', '--export', '--export-if-defined', '--entry', '-e', '--initial-memory',
     '--max-memory', '--initial-heap', '--global-base', '--table-base', '--threads',
     '--lto-library', '--lto-backend', '--thinlto-jobs', '--thinlto-cache-dir', '--allow-undefined-file', '--unresolved-symbols'}
-shared_options = {'--verbose', '-m', '-mllvm', '-flavor', '-u', '--undefined', '--export',
+shared_options = {'--verbose', '-m', '-mllvm', '-u', '--undefined', '--export',
     '--export-if-defined', '--export-all', '--export-dynamic', '--no-export-dynamic',
     '--strip-debug', '-S', '--lto-library', '--lto-backend', '--thinlto-jobs', '--thinlto-cache-dir', '--threads', '--no-threads'}
 library_options = {'-L', '-l', '--whole-archive', '--no-whole-archive', '-Bstatic', '--Bstatic', '-Bdynamic', '--Bdynamic',

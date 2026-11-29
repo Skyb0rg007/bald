@@ -83,12 +83,13 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
 #[cfg(test)]
 mod tests {
     use super::HashMemo;
-    use bald_binary_read::endian::{ByteOrder, Le};
     use bald_input_name::NoteTime;
     use bald_input_note::Note;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
     fn borrowed_deferred_digests_cannot_publish_after_the_source_moves() {
+        use bald_binary_read::endian::{ByteOrder, Le};
+
         if !std::is_x86_feature_detected!("avx512f") {
             return;
         }

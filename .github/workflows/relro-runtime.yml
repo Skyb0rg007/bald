@@ -63,11 +63,25 @@ jobs:
             echo 'A required native loader test skipped' >&2
             exit 1
           fi
-      - name: Linker-script semantic regressions
+      - name: Cache pinned GNU binutils
         if: matrix.runner == 'ubuntu-24.04'
+        uses: actions/cache@v5
+        id: binutils
+        with:
+          path: ${{ runner.temp }}/bald-test
+          key: binutils-2.44-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-gnu-ld.sh') }}
+      - name: Linker-script semantic regressions with GNU ld 2.44
+        if: matrix.runner == 'ubuntu-24.04'
+        shell: bash
         run: |
+          if [ "${{ steps.binutils.outputs.cache-hit }}" != true ]; then
+            sudo apt-get install -y bison flex texinfo
+          fi
+          scripts/build-gnu-ld.sh "$RUNNER_TEMP/bald-test" > "$RUNNER_TEMP/binutils-paths"
+          mapfile -t built < "$RUNNER_TEMP/binutils-paths"
           cargo test --profile ci-test --locked -p bald-script -p bald-script-expr -p bald-layout-script-state
-          cargo test --profile ci-test --locked -p bald --test elf_linker_scripts --test elf_linker_script_semantics
+          BALD_REFERENCE_GNU_LD="${built[0]}" cargo test --profile ci-test --locked -p bald \
+            --test elf_linker_scripts --test elf_linker_script_semantics
       - name: System VM prerequisites
         if: matrix.runner == 'ubuntu-24.04-arm'
         run: |

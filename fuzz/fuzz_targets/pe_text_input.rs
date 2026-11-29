@@ -12,24 +12,10 @@ fn quoted(out: &mut Vec<u8>, value: &[u8]) -> bool {
     true
 }
 
-fn export_signature(
-    export: &bald_pe_export_request::ExportRequest,
-) -> (&[u8], &[u8], bool, Option<u16>, bool, bool, bool) {
-    (
-        export.name.as_ref(),
-        export.target.as_ref(),
-        export.forwarder,
-        export.ordinal,
-        export.noname,
-        export.data,
-        export.private,
-    )
-}
-
 fn check_round_trip(definition: &bald_pe_definition_types::ModuleDefinition) {
     let mut canonical = Vec::new();
-    if definition.name.is_some() || definition.image_base.is_some() {
-        canonical.extend_from_slice(b"LIBRARY ");
+    if definition.library || definition.name.is_some() || definition.image_base.is_some() {
+        canonical.extend_from_slice(if definition.library { b"LIBRARY " } else { b"NAME " });
         let name = definition.name.as_ref().map_or(&[][..], |name| name.as_slice());
         if !quoted(&mut canonical, name) {
             return;
@@ -56,10 +42,10 @@ fn check_round_trip(definition: &bald_pe_definition_types::ModuleDefinition) {
     if let Some((major, minor)) = definition.image_version {
         writeln!(canonical, "VERSION {major}.{minor}").unwrap();
     }
-    canonical.extend_from_slice(b"EXPORTS\n");
-
     for export in &definition.exports {
-        canonical.extend_from_slice(b"  ");
+        // LLVM's DEF grammar can consume a quoted @number as the previous
+        // export's ordinal. Start a statement for each export.
+        canonical.extend_from_slice(b"EXPORTS\n  ");
         if !quoted(&mut canonical, export.name.as_ref()) {
             return;
         }
@@ -81,20 +67,33 @@ fn check_round_trip(definition: &bald_pe_definition_types::ModuleDefinition) {
         if export.private {
             canonical.extend_from_slice(b" PRIVATE");
         }
+        if export.constant {
+            canonical.extend_from_slice(b" CONSTANT");
+        }
+        if let Some(name) = export.import_name() {
+            canonical.extend_from_slice(b" == ");
+            if !quoted(&mut canonical, name.as_ref()) {
+                return;
+            }
+        }
+        if let Some(name) = export.export_as() {
+            canonical.extend_from_slice(b" EXPORTAS ");
+            if !quoted(&mut canonical, name.as_ref()) {
+                return;
+            }
+        }
         canonical.push(b'\n');
     }
 
     let reparsed = bald_pe_definition::parse_module_definition("roundtrip.def", &canonical, false)
         .expect("canonical module definition must reparse");
     assert_eq!(reparsed.name, definition.name);
+    assert_eq!(reparsed.library, definition.library);
     assert_eq!(reparsed.image_base, definition.image_base);
     assert_eq!(reparsed.stack, definition.stack);
     assert_eq!(reparsed.heap, definition.heap);
     assert_eq!(reparsed.image_version, definition.image_version);
-    assert_eq!(reparsed.exports.len(), definition.exports.len());
-    for (actual, expected) in reparsed.exports.iter().zip(&definition.exports) {
-        assert_eq!(export_signature(actual), export_signature(expected));
-    }
+    assert_eq!(reparsed.exports, definition.exports);
 }
 
 fuzz_target!(|data: &[u8]| {
