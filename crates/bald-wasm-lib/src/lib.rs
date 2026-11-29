@@ -1,8 +1,23 @@
-//! Synchronous embedded wasm32/wasm64 linking. See `bald-link-api` for host controls.
+//! Embedded WebAssembly (wasm32 and wasm64) linking.
 //!
-//! Arguments exclude the executable name and must already have response files
-//! expanded. Like the command line's, they are OS strings, so input paths need
-//! not be UTF-8.
+//! [`link`] runs one link with a command line, as the `bald-wasm` executable
+//! would. The arguments exclude the program name and must have response files
+//! already expanded. They are OS strings, so paths need not be UTF-8.
+//! [`LinkOptions`] sets the program name, a thread limit, and whether the link
+//! runs in a separate process.
+//!
+//! Warnings and reports go to stderr, as on the command line. Calls may run at
+//! the same time if their outputs differ.
+//!
+//! # LTO
+//!
+//! The default `lto` feature builds Bald's LLVM LTO helper when this crate is
+//! built. That needs an LLVM development SDK and a C++17 compiler, found
+//! through `LLVM_CONFIG` or `llvm-config` on `PATH`; links that use LTO then
+//! load that SDK's `libLTO` at run time. See the
+//! [LTO requirements](https://github.com/kevinheavey/bald/blob/main/crates/bald-wasm/LTO.md#build-time-and-runtime-requirements).
+//! With `default-features = false`, no LLVM is needed, and a link that needs
+//! LTO fails.
 #![expect(clippy::pub_use, reason = "re-export the types `link` names so users need only this crate")]
 #[doc(inline)]
 pub use bald_error_core::{Error, ErrorKind, Result};
