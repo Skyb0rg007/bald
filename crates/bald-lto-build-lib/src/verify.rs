@@ -69,7 +69,7 @@ pub fn check(path: &Path, expected: &str, _sdk_bin: &Path) -> Result<()> {
         symbol(&library, name)?;
     }
     let exported = symbol(&library, c"bald_llvm_lookup_intrinsic")?;
-    // SAFETY: this exported data symbol contains LLVM's C function pointer.
+    // SAFETY: this exported data symbol contains a C ABI function pointer.
     let address = unsafe { exported.cast::<*const c_void>().read() };
     ensure!(!address.is_null(), "missing LLVM intrinsic lookup address");
     let lookup: unsafe extern "C" fn(*const c_char, usize) -> u32 = unsafe { std::mem::transmute(address) };

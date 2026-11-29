@@ -88,9 +88,11 @@ def main():
     install = d/'install'; stamp = install/'bald-sdk.json'
     windows = os.name == 'nt'
     suffix = '.exe' if windows else ''
+    machine = platform.machine()
+    windows_arch = {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(machine.lower(), machine.lower())
     recipe_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     identity = {'revision': revision, 'source_sha256': source_sha256,
-                'host': platform.system(), 'machine': platform.machine(), 'recipe_sha256': recipe_sha256,
+                'host': platform.system(), 'machine': machine, 'recipe_sha256': recipe_sha256,
                 'version_suffix': version_suffix,
                 'host_lto': a.host_lto, 'linker': a.linker, 'instrumented': a.instrument,
                 'profile_sha256': profile_sha256, 'cc': a.cc, 'cxx': a.cxx}
@@ -131,6 +133,10 @@ def main():
                     *(['-DLLVM_VERSION_SUFFIX='+version_suffix] if version_suffix is not None else []),
                     *(['-DCMAKE_OSX_DEPLOYMENT_TARGET='+os.environ['MACOSX_DEPLOYMENT_TARGET']] if platform.system()=='Darwin' and 'MACOSX_DEPLOYMENT_TARGET' in os.environ else []),
                     '-DLLVM_TARGETS_TO_BUILD=WebAssembly',
+                    # llvm-config reports the default target as the host. A
+                    # Wasm-only build otherwise leaves it empty, hiding the
+                    # MSVC ABI from the helper build.
+                    *([f'-DLLVM_DEFAULT_TARGET_TRIPLE={windows_arch}-pc-windows-msvc'] if windows else []),
                     *(llvm_windows_dll.CMAKE_OPTIONS if windows else
                       ['-DLLVM_BUILD_LLVM_DYLIB=ON', '-DLLVM_LINK_LLVM_DYLIB=ON', '-DLLVM_DYLIB_COMPONENTS=LTO;WebAssembly']),
                     '-DLLVM_ENABLE_ZLIB=OFF', '-DLLVM_ENABLE_ZSTD=OFF', '-DLLVM_ENABLE_LIBXML2=OFF',

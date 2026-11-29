@@ -147,7 +147,7 @@ class SourceExtraction(unittest.TestCase):
                     self.assertIn('-DLLVM_ENABLE_LTO=Thin', configure)
                     self.assertIn('-DLLVM_USE_LINKER=ld.lld-18', configure)
                     self.assertIn('-DLLVM_BUILD_INSTRUMENTED='+('IR' if instrumented else 'OFF'), configure)
-                    self.assertIn('-DLLVM_PROFDATA_FILE='+('' if instrumented else str(profile)), configure)
+                    self.assertIn('-DLLVM_PROFDATA_FILE='+('' if instrumented else str(profile.resolve())), configure)
                     stamp = json.loads((root/'install/bald-sdk.json').read_text())
                     self.assertEqual(stamp['instrumented'], instrumented)
                     self.assertEqual(stamp['profile_sha256'], None if instrumented else hashlib.sha256(profile.read_bytes()).hexdigest())

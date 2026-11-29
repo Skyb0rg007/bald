@@ -3,7 +3,8 @@
 #include "llvm/Config/llvm-config.h"
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Object/IRSymtab.h"
-#include "llvm-c/Core.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/Intrinsics.h"
 #include "llvm/LTO/LTO.h"
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Support/MemoryBufferRef.h"
@@ -44,10 +45,19 @@ BALD_EXPORT void bald_wasm_runtime_libcalls(const char *triple, size_t size,
   }
 }
 
-// Export the C API address from this exact runtime. Windows GetProcAddress
-// does not search dependency DLLs, and static SDKs embed LLVM in this library.
-BALD_EXPORT decltype(&LLVMLookupIntrinsicID) const bald_llvm_lookup_intrinsic =
-    &LLVMLookupIntrinsicID;
+// LLVM packages may put the C API in a separate library. Keep the helper's
+// exported function-pointer ABI and call the C++ API in the linked runtime.
+extern "C" {
+static unsigned lookupIntrinsic(const char *name, size_t size) {
+#if LLVM_VERSION_MAJOR >= 20
+  return llvm::Intrinsic::lookupIntrinsicID(llvm::StringRef(name, size));
+#else
+  return llvm::Function::lookupIntrinsicID(llvm::StringRef(name, size));
+#endif
+}
+}
+BALD_EXPORT decltype(&lookupIntrinsic) const bald_llvm_lookup_intrinsic =
+    &lookupIntrinsic;
 
 // Reconstruct symbols for inputs without a compatible serialized table.
 // Rust handles compatible tables and decides when reconstruction is needed.
