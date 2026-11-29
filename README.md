@@ -107,11 +107,13 @@ common options, `bald --help-all` for the native option reference, or
 `bald --wasm --help` for WebAssembly options. Pass `--stats` to print link
 timings.
 
+Incremental linking is opt-out for debug-like builds (`--no-incremental`)
+and opt-in for release-like builds (`--incremental`). Bald uses debug information
+and the link options to choose the default.
 See the [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
-for when Bald reuses a previous link and how to control it.
+for details.
 
-Each of these environment variables sets the option beside it, with the same
-values. An option on the command line overrides the variable.
+Below is a table of env vars and command line options read by Bald:
 
 | Variable | Option | Effect |
 |---|---|---|
