@@ -127,11 +127,6 @@ fn link_program() -> Result<(), Error> {
 }
 ```
 
-Pass arguments without the executable name and expand response files before
-calling `link`. Concurrent calls need separate outputs, including map, PDB, and
-cache files. Use [`with_isolated_linker`](crates/bald-link-api/src/lib.rs) when
-linking with GNU LTO plugins or LLVM backend command-line options.
-
 ## Development
 
 See the [developer scripts](scripts/README.md) for setup, builds, tests, and
