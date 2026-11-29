@@ -80,10 +80,11 @@ fn stage(
 ) -> Result<()> {
     for frontend in frontends {
         let name = &frontend.name;
+        let installer = format!("{scope}/{name}");
         let mut dependencies = Map::new();
         for platform in platforms {
             let key = &platform.key;
-            let package = format!("{scope}/{name}-{key}");
+            let package = format!("{installer}-{key}");
             let directory = output.join(format!("{name}-{key}"));
             let mut manifest = json!({
                 "name": package, "description": format!("Prebuilt {name} for {key}"),
@@ -118,7 +119,7 @@ fn stage(
             &directory,
             version,
             json!({
-                "name": name, "description": format!("Prebuilt {name} linker with LTO support"),
+                "name": installer, "description": format!("Prebuilt {name} linker with LTO support"),
                 "bin": { name: format!("native/bin/{name}.exe") },
                 "scripts": { "preinstall": "node install.cjs" },
                 "files": ["install.cjs", "platforms.json"], "optionalDependencies": dependencies,
@@ -126,7 +127,7 @@ fn stage(
         )?;
         fs::write(directory.join("install.cjs"), include_bytes!("../../../npm/install.cjs"))?;
         fs::write(directory.join("platforms.json"), PLATFORM_DATA)?;
-        fs::write(directory.join("README.md"), include_bytes!("../../../npm/INSTALL.md"))?;
+        fs::write(directory.join("README.md"), include_str!("../../../npm/INSTALL.md").replace("@bald-linker", scope))?;
     }
     Ok(())
 }

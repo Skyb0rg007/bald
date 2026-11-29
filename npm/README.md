@@ -1,20 +1,22 @@
 # npm distribution setup
 
 This directory prepares npm packages from prebuilt release artifacts for
-`.github/workflows/npm-release.yml`. The installer packages use unscoped names, so users can
-install them with commands such as `npm install -g bald`. The platform packages
-use the provisional `@bald-linker` scope. Set the repository variable
-`NPM_SCOPE` or pass `--scope @your-scope` to choose their scope.
+`.github/workflows/npm-release.yml`. Installer and platform packages share the
+same scope, with `@bald-linker` as the default. Set the repository variable
+`NPM_SCOPE` or pass `--scope @your-scope` to use another scope. Install the
+default package with `npm install -g @bald-linker/bald` when npm permits its
+install script. See the [install guide](INSTALL.md) for script approval and
+direct platform installs.
 
 Each frontend has its own installer package and payloads for each selected host:
 
 | Installer package | Command | Native payload |
 | --- | --- | --- |
-| `bald` | `bald` (all formats) | `bald` |
-| `bald-elf` | `bald-elf` | `bald-elf` |
-| `bald-macho` | `bald-macho` | `bald-macho` |
-| `bald-pe` | `bald-pe` | `bald-pe` |
-| `bald-wasm` | `bald-wasm` | `bald-wasm` and `bald-wasm-lto` |
+| `@bald-linker/bald` | `bald` (all formats) | `bald` |
+| `@bald-linker/bald-elf` | `bald-elf` | `bald-elf` |
+| `@bald-linker/bald-macho` | `bald-macho` | `bald-macho` |
+| `@bald-linker/bald-pe` | `bald-pe` | `bald-pe` |
+| `@bald-linker/bald-wasm` | `bald-wasm` | `bald-wasm` and `bald-wasm-lto` |
 
 Each installer depends on its own `@scope/<package>-<platform>` payloads, pinned
 to its exact version. npm filters those through `os`, `cpu` and `libc` metadata.
@@ -114,8 +116,7 @@ releases use `latest` and prereleases use `next`.
 ### npm account setup
 
 For the initial publication, supply a granular npm token as the Actions secret
-`NPM_TOKEN`. The token needs publishing access for both the unscoped installers
-and the scoped platform packages.
+`NPM_TOKEN`. The token needs publishing access to the selected npm scope.
 
 After bootstrapping, configure an
 [npm trusted publisher](https://docs.npmjs.com/trusted-publishers/) for each of

@@ -3,13 +3,13 @@
 Each npm package installs its matching command: `bald`, `bald-elf`, `bald-macho`,
 `bald-pe`, or `bald-wasm`. Choose `bald` for the universal linker, or a standalone
 frontend for a smaller download. npm needs Node.js 22 or newer for installation.
-The unscoped package uses a one-time install script to place the executable and
+The installer package uses a one-time install script to place the executable and
 any companion files from its optional platform dependency. After installation,
 the command runs the native linker directly, without starting Node.js. npm uses
 its standard command shims on Windows.
 
 If npm requires script approval, allow the installer by name with
-`npm install -g --allow-scripts=bald bald`. If you keep lifecycle scripts or
+`npm install -g --allow-scripts=@bald-linker/bald @bald-linker/bald`. If you keep lifecycle scripts or
 optional dependencies disabled, install the platform package directly, for example
 `npm install -g --ignore-scripts @bald-linker/bald-darwin-arm64` on Apple Silicon.
 All packages install from the npm registry and require no Rust toolchain.

@@ -17,13 +17,13 @@ function platformKey(os = process.platform, cpu = process.arch, report) {
 
 function install() {
   const manifest = require('./package.json');
-  const command = manifest.name;
+  const command = manifest.name.split('/').pop();
   if (!frontends.some(frontend => frontend.name === command)) throw new Error(`Unknown Bald command: ${command}`);
   const key = platformKey();
-  const payload = `${command}-${key}`;
-  const name = Object.keys(manifest.optionalDependencies)
-    .find(dependency => dependency.endsWith(`/${payload}`));
-  if (!name) throw new Error(`${manifest.name}@${manifest.version} does not include a build for ${key}. Install from source with Cargo.`);
+  const name = `${manifest.name}-${key}`;
+  if (!Object.hasOwn(manifest.optionalDependencies, name)) {
+    throw new Error(`${manifest.name}@${manifest.version} does not include a build for ${key}. Install from source with Cargo.`);
+  }
   let packageFile;
   try {
     packageFile = require.resolve(`${name}/package.json`);

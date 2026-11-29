@@ -33,7 +33,8 @@ test('real npm packs all 40 prepared packages from paths with spaces', t => {
 
   const entries = JSON.parse(fs.readFileSync(path.join(output, 'npm-release.json')));
   const expected = commands.flatMap(command =>
-    Object.keys(platforms).map(key => `@bald-linker/${command}-${key}`)).concat(commands);
+    Object.keys(platforms).map(key => `@bald-linker/${command}-${key}`))
+    .concat(commands.map(command => `@bald-linker/${command}`));
   assert.deepEqual(entries.map(entry => entry.name), expected);
   for (const entry of entries) {
     assert.equal(entry.version, '1.0.0');

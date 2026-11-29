@@ -57,7 +57,7 @@ test('stages exact platform dependencies, Windows executables, libraries and not
   prepare(input);
   for (const frontend of commands) {
     const manifest = JSON.parse(fs.readFileSync(path.join(input.output, frontend, 'package.json')));
-    assert.equal(manifest.name, frontend);
+    assert.equal(manifest.name, `@bald-linker/${frontend}`);
     assert.deepEqual(manifest.bin, { [frontend]: `native/bin/${frontend}.exe` });
     assert.deepEqual(manifest.scripts, { preinstall: 'node install.cjs' });
     assert.deepEqual(manifest.optionalDependencies, Object.fromEntries(input.selected.map(key => [`@bald-linker/${frontend}-${key}`, input.version])));
@@ -126,8 +126,9 @@ test('a standalone native release needs only its own binary and accepts a custom
     '--output', input.output, '--platform=linux-x64-gnu', '--package=bald-elf');
   assert.deepEqual(fs.readdirSync(input.output).sort(), ['bald-elf', 'bald-elf-linux-x64-gnu']);
   const manifest = JSON.parse(fs.readFileSync(path.join(input.output, 'bald-elf/package.json')));
-  assert.equal(manifest.name, 'bald-elf');
+  assert.equal(manifest.name, '@example/bald-elf');
   assert.deepEqual(manifest.optionalDependencies, { '@example/bald-elf-linux-x64-gnu': input.version });
+  assert.ok(fs.readFileSync(path.join(input.output, 'bald-elf/README.md'), 'utf8').includes('@example/bald'));
 });
 
 test('rejects an unrelated linker in a frontend artifact tree', t => {
@@ -235,7 +236,7 @@ test('tarballs install native commands globally without using Node at runtime', 
     const allowScript = `--allow-scripts=file:${tarball.replaceAll('\\', '/')}`;
     npm([...flags, '--prefix', prefix, allowScript, tarball]);
     const modules = path.join(prefix, ...(windows ? [] : ['lib']), 'node_modules');
-    const installed = path.join(modules, command);
+    const installed = path.join(modules, scope, command);
     const executable = path.join(installed, manifest.bin[command]);
     assert.ok(fs.readFileSync(executable).equals(fs.readFileSync(nativeFixture)));
     runInstalled(prefix, command, args, 37);
@@ -245,7 +246,7 @@ test('tarballs install native commands globally without using Node at runtime', 
       assert.equal(fs.readFileSync(path.join(installed, 'native', 'lib', 'helper'), 'utf8'), 'fixture library');
 
       // A rebuild repeats the install without leaving a second copy or losing the worker.
-      npm(['rebuild', '--global', '--prefix', prefix, '--offline', allowScript, command]);
+      npm(['rebuild', '--global', '--prefix', prefix, '--offline', allowScript, `${scope}/${command}`]);
       assert.ok(fs.existsSync(path.join(installed, 'native', 'bin', worker)));
 
       const direct = path.join(input.root, 'direct platform package');

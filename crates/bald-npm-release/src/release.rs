@@ -28,8 +28,10 @@ struct Package {
     integrity: String,
 }
 
-fn platform_packages() -> impl Iterator<Item = String> {
-    frontend_names().flat_map(|frontend| platform_names().map(move |platform| format!("{frontend}-{platform}")))
+fn package_directories() -> impl Iterator<Item = String> {
+    frontend_names()
+        .flat_map(|frontend| platform_names().map(move |platform| format!("{frontend}-{platform}")))
+        .chain(frontend_names().map(str::to_owned))
 }
 
 fn tarball_path(directory: &Path, file: &str) -> Result<PathBuf> {
@@ -63,7 +65,7 @@ pub(crate) fn pack(input: &Path, output: &Path) -> Result<()> {
     let output = std::path::absolute(output)?;
     let mut packages = Vec::new();
     // Publish order: all the native packages, then the installer packages.
-    for package in platform_packages().chain(frontend_names().map(str::to_owned)) {
+    for package in package_directories() {
         let input = input.join(package);
         let manifest_path = input.join("package.json");
         let manifest: Manifest = serde_json::from_reader(File::open(&manifest_path)?)
@@ -79,8 +81,7 @@ pub(crate) fn pack(input: &Path, output: &Path) -> Result<()> {
 }
 
 fn validate_packages(packages: &[Package], directory: &Path, scope: &str, version: &str) -> Result<()> {
-    let expected =
-        platform_packages().map(|package| format!("{scope}/{package}")).chain(frontend_names().map(str::to_owned));
+    let expected = package_directories().map(|package| format!("{scope}/{package}"));
     ensure!(
         packages.iter().map(|package| package.name.as_str()).eq(expected),
         "Release inventory must contain all platform payloads followed by all installer packages"
@@ -130,7 +131,7 @@ mod tests {
 
     use anyhow::{Result, bail};
 
-    use super::{INVENTORY, Package, integrity, platform_packages, publish_packages, validate_packages};
+    use super::{INVENTORY, Package, integrity, package_directories, publish_packages, validate_packages};
     use bald_npm_build::distribution::frontend_names;
 
     const SCOPE: &str = "@bald-linker";
@@ -138,12 +139,8 @@ mod tests {
 
     fn inventory(directory: &Path) -> Result<Vec<Package>> {
         let mut packages = Vec::new();
-        for package in platform_packages().chain(frontend_names().map(str::to_owned)) {
-            let name = if frontend_names().any(|name| name == package) {
-                package.clone()
-            } else {
-                format!("{SCOPE}/{package}")
-            };
+        for package in package_directories() {
+            let name = format!("{SCOPE}/{package}");
             let file = format!("{package}.tgz");
             let path = directory.join(&file);
             fs::write(&path, name.as_bytes())?;
