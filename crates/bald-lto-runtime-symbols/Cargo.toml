@@ -1,6 +1,6 @@
 [package]
 name = "bald-lto-runtime-symbols"
-include = ["/src/**", "/runtime-data/**", "/LICENSE"]
+include.workspace = true
 license.workspace = true
 description.workspace = true
 version = "1.0.0"

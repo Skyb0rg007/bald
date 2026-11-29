@@ -24,12 +24,12 @@ fn profile(triple: &[u8]) -> Option<usize> {
             "unknown"
         };
         let key = format!("{arch}-unknown-{os}");
-        return include_str!("../runtime-data/profiles.txt").lines().position(|profile| profile == key);
+        return include_str!("runtime-data/profiles.txt").lines().position(|profile| profile == key);
     }
     if triple.split('-').any(|part| part == "windows") {
         let env = if triple.ends_with("gnu") { "gnu" } else { "msvc" };
         let key = format!("{arch}-unknown-windows-{env}");
-        return include_str!("../runtime-data/profiles.txt").lines().position(|profile| profile == key);
+        return include_str!("runtime-data/profiles.txt").lines().position(|profile| profile == key);
     }
     let os = ["linux", "freebsd", "openbsd", "netbsd", "solaris", "fuchsia"]
         .into_iter()
@@ -55,14 +55,14 @@ fn profile(triple: &[u8]) -> Option<usize> {
         _ => os.into(),
     };
     let key = format!("{arch}-unknown-{suffix}");
-    include_str!("../runtime-data/profiles.txt").lines().position(|profile| profile == key)
+    include_str!("runtime-data/profiles.txt").lines().position(|profile| profile == key)
 }
 
 /// The pinned membership corrections for profile `index`: each runtime name
 /// and whether the target provides it. Without a profile, only the memory
 /// functions are added, and only when the compiler listed no names.
 fn corrections(index: Option<usize>, no_api: bool) -> impl Iterator<Item = (&'static str, bool)> {
-    include_str!("../runtime-data/membership.txt").lines().filter_map(move |line| {
+    include_str!("runtime-data/membership.txt").lines().filter_map(move |line| {
         let (name, bits) = line.split_once(' ').unwrap();
         let Some(index) = index else {
             return (no_api && matches!(name, "memcpy" | "memmove" | "memset" | "memcmp")).then_some((name, true));
@@ -121,7 +121,7 @@ mod tests {
     use super::{profile, runtime_names, runtime_names_ordered};
     fn contains(triple: &[u8], name: &str) -> bool {
         let index = profile(triple).unwrap();
-        let bits = include_str!("../runtime-data/membership.txt")
+        let bits = include_str!("runtime-data/membership.txt")
             .lines()
             .find_map(|line| {
                 let (candidate, bits) = line.split_once(' ')?;

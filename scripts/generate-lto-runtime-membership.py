@@ -13,7 +13,7 @@ import tempfile
 from reference_lld import reference_lld
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / 'crates/bald-lto-runtime-symbols/runtime-data'
+DATA = ROOT / 'crates/bald-lto-runtime-symbols/src/runtime-data'
 
 
 def generate(library, linker, directory, coff_linker, wasm_linker):
