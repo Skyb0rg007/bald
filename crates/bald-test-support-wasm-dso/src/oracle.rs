@@ -5,6 +5,9 @@ use bald_wasm_binary::binary;
 pub fn expression(bytes: &[u8]) {
     let mut old = wasmparser::BinaryReader::new(bytes, 0);
     let a = old.read::<wasmparser::ConstExpr<'_>>();
+    if a.as_ref().err().is_some_and(bald_test_support_wasm_instructions::unsupported_fp16) {
+        return;
+    }
     let mut new = binary::Reader::new(bytes);
     let b = bald_wasm_instructions::skip_expression(&mut new);
     assert_eq!(a.is_ok(), b.is_ok(), "expression={bytes:02x?}, old={a:?}, new={b:?}");

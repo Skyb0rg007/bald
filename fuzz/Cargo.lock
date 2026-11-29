@@ -4134,6 +4134,7 @@ name = "bald-test-support-wasm-dso"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-test-support-wasm-instructions",
  "bald-wasm-binary",
  "bald-wasm-dso",
  "bald-wasm-instructions",

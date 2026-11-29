@@ -36,6 +36,32 @@ fn assert_string(image: &Path, address: u64) {
 }
 
 #[test]
+fn local_constant_after_a_weak_definition_keeps_its_own_data() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let target = "arm64-apple-macos11";
+    let winner = t.cc_for(
+        target,
+        "winner.s",
+        ".text\n.globl _main\n_main: ret\n.section __DATA,__const\n\
+         .globl _weak_value\n.weak_definition _weak_value\n_weak_value: .quad 1\n.quad 2\n.subsections_via_symbols\n",
+    );
+    let local = t.cc_for(
+        target,
+        "local.s",
+        ".section __DATA,__const\n.globl _weak_value\n.weak_definition _weak_value\n_weak_value: .quad 1\n\
+         l_payload: .quad 42\n.data\n.globl _ptr\n_ptr: .quad l_payload\n.subsections_via_symbols\n",
+    );
+    let image =
+        linked(&t, "local-constant", "arm64", &[&winner, &local], &["-static", "-e", "_main", "--no-incremental"]);
+    let bytes = std::fs::read(&image).unwrap();
+    let payload = read_at_vmaddr(&bytes, pointer(&image, "_ptr", 0), 8).unwrap();
+    assert_eq!(Le::get_at::<u64>(&payload, 0), 42);
+}
+
+#[test]
 fn arm64e_final_images_advertise_the_versioned_userland_abi() {
     if !have_tools() {
         return;

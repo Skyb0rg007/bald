@@ -507,8 +507,7 @@ fn with_symbolnum(r_info: u32, value: u32) -> u32 {
     (r_info & !0x00ff_ffff) | (value & 0x00ff_ffff)
 }
 
-/// Cuts around each weak function in a code section: at its start, and at
-/// the next symbol, where it ends.
+/// Cuts around weak definitions: at their start and at the next atom.
 fn weak_function_cuts(
     obj: &MachoObject,
     narrow: Narrow,
@@ -530,7 +529,9 @@ fn weak_function_cuts(
         if sym.n_value < sec.addr || sym.n_value > sec.addr + sec.size {
             continue;
         }
-        if !sym.is_ext() && obj.sym_name(sym).starts_with(b"l") {
+        // Local code labels can sit inside a function. In data, they also
+        // name standalone constants after a weak definition.
+        if sec.is_code() && !sym.is_ext() && obj.sym_name(sym).starts_with(b"l") {
             continue;
         }
         starts[si].push((sym.n_value - sec.addr, narrow.wants(obj, sym), sym.is_ext()));

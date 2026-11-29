@@ -520,6 +520,9 @@ def main():
 
         libdir = f"{sdk}/usr/lib"
         common = [obj, *spec["libs"], "-lSystem", "-L", libdir, "-F", f"{sdk}/System/Library/Frameworks"]
+        min_version = native_macos_min if spec["ext"] == "swift" else "11.0"
+        platform_flags = ["-arch", "arm64", "-platform_version", "macos", min_version, sdk_version]
+        bald = [BALD, "--no-fork", *platform_flags]
 
         # The companion object gives __text, __data and __cstring a second
         # contributor at a non-zero offset; with one input nothing moves.
@@ -534,7 +537,7 @@ def main():
         pr = subprocess.run([apple_clang, "-target", "arm64-apple-macos11",
                              "-isysroot", sdk, "-O1", "-c", pad_src, "-o", pad_obj],
                             capture_output=True, text=True)
-        rr = subprocess.run([BALD, "--no-fork", "-r", obj, pad_obj, "-o", partial],
+        rr = subprocess.run([*bald, "-r", obj, pad_obj, "-o", partial],
                             capture_output=True, text=True)
         partial_common = None
         if pr.returncode == 0 and rr.returncode == 0 and os.path.exists(partial):
@@ -545,21 +548,18 @@ def main():
             new_bugs.append(name + " (-r)")
 
         runs = {}
-        min_version = native_macos_min if spec["ext"] == "swift" else "11.0"
         for label, argv in (
-            ("ref", [apple_ld, "-arch", "arm64", "-platform_version", "macos",
-                     min_version, sdk_version,
-                     "-syslibroot", sdk, "-o", os.path.join(d, "ref"), *common]),
-            ("bald", [BALD, "--no-fork", "-syslibroot", sdk, "-o", os.path.join(d, "bald"), *common]),
+            ("ref", [apple_ld, *platform_flags, "-syslibroot", sdk, "-o", os.path.join(d, "ref"), *common]),
+            ("bald", [*bald, "-syslibroot", sdk, "-o", os.path.join(d, "bald"), *common]),
             # The ObjC runtime finds classes by scanning sections, so a
             # wrongly dead-stripped list fails only at load.
-            ("bald-strip", [BALD, "--no-fork", "-dead_strip", "-syslibroot", sdk,
+            ("bald-strip", [*bald, "-dead_strip", "-syslibroot", sdk,
                             "-o", os.path.join(d, "stripped"), *common]),
-            ("bald-nochain", [BALD, "--no-fork", "-no_fixup_chains", "-syslibroot", sdk,
+            ("bald-nochain", [*bald, "-no_fixup_chains", "-syslibroot", sdk,
                               "-o", os.path.join(d, "nochain"), *common]),
             # The inputs are appended below, because they are the PARTIAL
             # object rather than the program's own.
-            ("bald-partial", [BALD, "--no-fork", "-syslibroot", sdk,
+            ("bald-partial", [*bald, "-syslibroot", sdk,
                               "-o", os.path.join(d, "partial_exe")]),
         ):
             if label == "bald-partial":

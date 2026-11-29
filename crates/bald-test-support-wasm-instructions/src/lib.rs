@@ -114,16 +114,23 @@ pub fn scan(bytes: &[u8]) -> Result<Vec<Operand>> {
     }
     Ok(output.into_inner())
 }
+/// The pinned parser predates FP16. Dedicated scanner tests cover those
+/// instructions and their immediates.
+pub fn unsupported_fp16(error: &wasmparser::BinaryReaderError) -> bool {
+    matches!(error.message(), "unknown 0xfc subopcode: 0x30" | "unknown 0xfc subopcode: 0x31")
+        || error.message().strip_prefix("unknown 0xfd subopcode: 0x").is_some_and(|opcode| {
+            u32::from_str_radix(opcode, 16).is_ok_and(|opcode| matches!(opcode, 0x120..=0x122 | 0x130..=0x14f))
+        })
+}
+
 pub fn compare(bytes: &[u8]) {
     let old = scan(bytes);
-    // The pinned parser predates FP16. Dedicated scanner tests cover these
-    // instructions and their immediates.
-    if old.as_ref().err().and_then(|error| error.downcast_ref::<wasmparser::BinaryReaderError>()).is_some_and(|error| {
-        matches!(error.message(), "unknown 0xfc subopcode: 0x30" | "unknown 0xfc subopcode: 0x31")
-            || error.message().strip_prefix("unknown 0xfd subopcode: 0x").is_some_and(|opcode| {
-                u32::from_str_radix(opcode, 16).is_ok_and(|opcode| matches!(opcode, 0x120..=0x122 | 0x130..=0x14f))
-            })
-    }) {
+    if old
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<wasmparser::BinaryReaderError>())
+        .is_some_and(unsupported_fp16)
+    {
         return;
     }
     let mut refs = Vec::new();

@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
+bald-test-support-wasm-instructions = { path = "../bald-test-support-wasm-instructions" }
 bald-wasm-binary.workspace = true
 bald-wasm-dso.workspace = true
 bald-wasm-instructions.workspace = true

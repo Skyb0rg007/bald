@@ -16,6 +16,14 @@ pub fn module(sections: &[(u8, &[u8])]) -> Vec<u8> {
 pub fn compare(bytes: &[u8]) {
     let path = Path::new("fixture.so");
     let old = old::Library::parse(path, bytes);
+    if old
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<wasmparser::BinaryReaderError>())
+        .is_some_and(bald_test_support_wasm_instructions::unsupported_fp16)
+    {
+        return;
+    }
     let new = Library::parse(path, bytes);
     assert_eq!(
         old.is_ok(),
