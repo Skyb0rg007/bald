@@ -16,7 +16,7 @@ Each frontend has its own installer package and payloads for each selected host:
 | `@bald-linker/bald-elf` | `bald-elf` | `bald-elf` |
 | `@bald-linker/bald-macho` | `bald-macho` | `bald-macho` |
 | `@bald-linker/bald-pe` | `bald-pe` | `bald-pe` |
-| `@bald-linker/bald-wasm` | `bald-wasm` | `bald-wasm` and `bald-wasm-lto` |
+| `@bald-linker/bald-wasm` | `bald-wasm` | `bald-wasm`, and `bald-wasm-lto` on glibc Linux |
 
 Each installer depends on its own `@scope/<package>-<platform>` payloads, pinned
 to its exact version. npm filters those through `os`, `cpu` and `libc` metadata.
