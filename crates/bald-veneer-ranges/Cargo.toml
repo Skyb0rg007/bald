@@ -2,6 +2,7 @@
 name = "bald-veneer-ranges"
 include.workspace = true
 license.workspace = true
+repository.workspace = true
 description.workspace = true
 version = "1.0.0"
 edition.workspace = true

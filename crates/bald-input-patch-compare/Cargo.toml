@@ -1,5 +1,6 @@
 [package]
 license.workspace = true
+repository.workspace = true
 description.workspace = true
 name = "bald-input-patch-compare"
 version = "1.0.0"

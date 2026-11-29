@@ -2,6 +2,7 @@
 name = "bald-lto-build-lib"
 include.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Internal LLVM LTO helper build support. External use is unsupported."
 version = "1.0.0"
 edition.workspace = true

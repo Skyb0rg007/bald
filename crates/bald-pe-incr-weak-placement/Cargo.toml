@@ -1,5 +1,6 @@
 [package]
 license.workspace = true
+repository.workspace = true
 name = "bald-pe-incr-weak-placement"
 description.workspace = true
 version = "1.0.0"

@@ -2,6 +2,7 @@
 name = "bald-coff-directives"
 include.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Tokenize linker options from COFF .drectve sections."
 version = "1.0.0"
 edition.workspace = true
