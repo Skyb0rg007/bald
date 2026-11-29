@@ -88,3 +88,6 @@ The rotated victim traversal splits out the caller's queue before walking
 contiguous slices. Each other worker is visited once in the original cyclic
 order, without repeating the owner comparison for every victim. Exhaustive
 owner/start tests cover narrow and wide pool sizes.
+
+The manifest excludes `Cargo.toml.orig` from the published package, since
+Cargo reserves that name for the manifest it writes.
