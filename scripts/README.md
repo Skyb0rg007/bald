@@ -97,6 +97,31 @@ platform-dependent APIs). Network failures and rate limits stop the release
 rather than skipping checks. `--allow-dirty` forwards Cargo's option.
 Binary-only packages need their own CLI/ABI checks.
 
+To release the whole workspace, pass `--all` in place of a crate name:
+
+```sh
+uv run --script scripts/publish-crate.py --all
+uv run --script scripts/publish-crate.py --all --publish
+```
+
+It takes every publishable crate in dependency order (normal, build, and
+dev-dependencies that keep a version in the published manifest) and skips
+versions already on crates.io, so it can be rerun after an interruption. Each
+crate gets the checks above; binary-only crates are accepted for their first
+release, which has no API baseline. A dry run can only check crates whose
+dependencies are already published, and reports how many wait. With
+`--publish`, a crates.io rate limit is waited out and the upload retried;
+any other failure stops the batch. Install the toolchain for every declared
+`rust-version` first (1.85.0, 1.87.0, 1.88.0 and 1.97.0).
+
+The rayon forks live outside the workspace, so publish them first, core
+first, as the batch refuses to start without them:
+
+```sh
+cargo publish --locked --manifest-path third-party/rayon-core/Cargo.toml
+cargo publish --locked --manifest-path third-party/rayon/Cargo.toml
+```
+
 ## Relink fuzzing
 
 `crates/bald-test-support-relink-program` generates a C program and edits to

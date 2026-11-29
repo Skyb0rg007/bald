@@ -2,6 +2,7 @@
 """Exercise publication boundaries; also run real API-break probes when installed."""
 
 import argparse
+import datetime
 import io
 import json
 import os
@@ -151,6 +152,110 @@ class ReleaseTests(unittest.TestCase):
         self.manifest.write_text('[package]\nname = "example"\nversion.workspace = true\n')
         with self.assertRaisesRegex(CHECKER.ReleaseError, "own version"):
             self.metadata_package()
+
+
+def batch_package(root, name, deps=(), publish=None, version="1.0.0"):
+    manifest = root / name / "Cargo.toml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(f'[package]\nname = "{name}"\nversion = "{version}"\n')
+    return {
+        "id": name, "name": name, "version": version, "manifest_path": str(manifest),
+        "publish": publish, "targets": [{"kind": ["lib"]}], "features": {},
+        "rust_version": "1.97",
+        "dependencies": [{"name": d, "kind": kind, "req": req} for d, kind, req in deps],
+    }
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+    def package(self, name, deps=(), **kwargs):
+        return batch_package(self.root, name, deps, **kwargs)
+
+    def test_order_puts_each_dependency_first_including_versioned_dev_dependencies(self):
+        packages = [
+            self.package("top", [("middle", None, "^1.0.0")]),
+            self.package("middle", [("base", "build", "^1.0.0"), ("tested", "dev", "^1.0.0"),
+                                    ("path-only", "dev", "*")]),
+            self.package("tested"), self.package("base"),
+            self.package("path-only", [("top", None, "^1.0.0")]),
+        ]
+        order = [p["name"] for p in CHECKER.publish_order(packages)]
+        for before, after in [("base", "middle"), ("tested", "middle"), ("middle", "top"),
+                              ("top", "path-only")]:
+            self.assertLess(order.index(before), order.index(after))
+
+    def test_order_rejects_cycles_and_unpublishable_dependencies(self):
+        with self.assertRaisesRegex(CHECKER.ReleaseError, "cycle"):
+            CHECKER.publish_order([self.package("a", [("b", None, "^1")]),
+                                   self.package("b", [("a", None, "^1")])])
+        with self.assertRaisesRegex(CHECKER.ReleaseError, "not publishable"):
+            CHECKER.publish_order([self.package("a", [("support", None, "^1")]),
+                                   self.package("support", publish=[])])
+        # A publish=false crate is fine as a path-only dev-dependency.
+        order = CHECKER.publish_order([self.package("a", [("support", "dev", "*")]),
+                                       self.package("support", publish=[])])
+        self.assertEqual([p["name"] for p in order], ["a"])
+
+    def test_outside_first_party_crates_are_prerequisites(self):
+        packages = [self.package("bald-a", [("bald-rayon", None, "^1.12.0"),
+                                            ("anyhow", None, "^1"), ("bald-b", None, "^1")]),
+                    self.package("bald-b", [("bald-rayon-core", "dev", "^1.13")])]
+        self.assertEqual(CHECKER.outside_prerequisites(packages), {"bald-rayon": "^1.12.0"})
+
+    def test_retry_delay_reads_crates_io_time(self):
+        now = datetime.datetime(2026, 11, 29, 10, 0, tzinfo=datetime.timezone.utc)
+        limited = ("the remote server responded with an error (status 429 Too Many Requests): "
+                   "You have published too many new crates in a short period of time. "
+                   "Please try again after Sun, 29 Nov 2026 10:10:00 GMT or email help@crates.io")
+        self.assertEqual(CHECKER.retry_delay(limited, now), 605)
+        self.assertEqual(CHECKER.retry_delay("status 429 Too Many Requests", now), 600)
+        self.assertIsNone(CHECKER.retry_delay("error: failed to verify package tarball", now))
+
+    def test_upload_waits_out_the_rate_limit_then_retries(self):
+        results = [subprocess.CompletedProcess([], 101, "", "status 429 Too Many Requests"),
+                   subprocess.CompletedProcess([], 0, "", "")]
+        sleeps = []
+        with mock.patch.object(CHECKER.subprocess, "run", side_effect=results) as run:
+            CHECKER.upload_waiting(["cargo", "publish"], self.root, sleep=sleeps.append)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(sleeps, [600.0])
+        failure = [subprocess.CompletedProcess([], 101, "", "error: invalid manifest")]
+        with mock.patch.object(CHECKER.subprocess, "run", side_effect=failure):
+            with self.assertRaises(subprocess.CalledProcessError):
+                CHECKER.upload_waiting(["cargo", "publish"], self.root, sleep=sleeps.append)
+
+    def batch(self, packages, registry, publish=False):
+        args = argparse.Namespace(package=None, all=True, target=[], publish=publish, allow_dirty=False)
+        commands = []
+        upload = lambda command, root: commands.append(command)
+        with mock.patch.object(CHECKER, "workspace_packages", return_value=packages), \
+             mock.patch.object(CHECKER, "registry_crate", side_effect=lambda n: registry.get(n)), \
+             mock.patch.object(CHECKER, "run", side_effect=upload), \
+             mock.patch.object(CHECKER, "upload_waiting", side_effect=upload):
+            CHECKER.release_all(args, self.root, pause=0)
+        return [(c[c.index("--package") + 1], "dry-run" if "--dry-run" in c else c[1] if c[0] != "rustup" else "msrv")
+                for c in commands]
+
+    def test_dry_run_checks_only_crates_whose_dependencies_are_published(self):
+        packages = [self.package("done"), self.package("ready", [("done", None, "^1")]),
+                    self.package("later", [("ready", None, "^1")])]
+        steps = self.batch(packages, {"done": [{"num": "1.0.0"}]})
+        self.assertEqual(steps, [("ready", "msrv"), ("ready", "dry-run")])
+
+    def test_publish_goes_through_every_unpublished_crate_in_order(self):
+        packages = [self.package("later", [("ready", None, "^1")]), self.package("ready")]
+        steps = self.batch(packages, {}, publish=True)
+        self.assertEqual(steps, [("ready", "msrv"), ("ready", "publish"),
+                                 ("later", "msrv"), ("later", "publish")])
+
+    def test_missing_outside_prerequisite_stops_before_anything_runs(self):
+        packages = [self.package("bald-a", [("bald-rayon", None, "^1.12.0")])]
+        with self.assertRaisesRegex(CHECKER.ReleaseError, "publish bald-rayon"):
+            self.batch(packages, {}, publish=True)
 
 
 class RegistryTests(unittest.TestCase):
