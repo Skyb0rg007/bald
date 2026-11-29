@@ -24,6 +24,6 @@ jobs:
       - name: Test the Rust release tool
         run: |
           rustup toolchain install
-          cargo test --locked -p bald-npm-release
+          cargo test --locked -p bald-npm-build -p bald-npm-release
       - name: Test packaging and offline installation
         run: npm test --prefix npm

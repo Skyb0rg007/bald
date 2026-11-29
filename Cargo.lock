@@ -10821,10 +10821,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-npm-build"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-npm-release"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-npm-build",
  "base64",
  "semver",
  "serde",

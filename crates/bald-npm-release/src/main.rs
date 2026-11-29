@@ -9,17 +9,7 @@ use std::process::{Command, ExitCode};
 use std::{fs, str};
 
 use anyhow::{Context, Result, bail};
-
-const FRONTENDS: [&str; 5] = ["bald", "bald-elf", "bald-macho", "bald-pe", "bald-wasm"];
-const PLATFORMS: [&str; 7] = [
-    "linux-x64-gnu",
-    "linux-arm64-gnu",
-    "linux-x64-musl",
-    "linux-arm64-musl",
-    "darwin-x64",
-    "darwin-arm64",
-    "win32-x64",
-];
+use bald_npm_build::{native, prepare};
 
 fn run_plan(release_json: &Path) -> Result<()> {
     let tag = env::var("RELEASE_TAG").context("RELEASE_TAG is required")?;
@@ -38,6 +28,8 @@ fn run_plan(release_json: &Path) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        [mode, key] if mode == "build" => native::build(key.to_str().context("Platform must be UTF-8")?),
+        [mode, args @ ..] if mode == "prepare" => prepare::prepare(args),
         [mode, input] if mode == "plan" => run_plan(input.as_ref()),
         [mode, input, output] if mode == "pack" => release::pack(input.as_ref(), output.as_ref()),
         [mode, directory, scope, version, tag] if mode == "publish" => {
@@ -46,7 +38,9 @@ fn run() -> Result<()> {
             let tag = tag.to_str().context("npm tag must be UTF-8")?;
             release::publish(directory.as_ref(), scope, version, tag)
         }
-        _ => bail!("Usage: bald-npm-release plan RELEASE_JSON | pack INPUT OUTPUT | publish DIR SCOPE VERSION TAG"),
+        _ => bail!(
+            "Usage: bald-npm-release plan RELEASE_JSON | build PLATFORM | prepare --version VERSION --artifacts DIR --output DIR --platform KEY ... | pack INPUT OUTPUT | publish DIR SCOPE VERSION TAG"
+        ),
     }
 }
 

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use semver::Version;
 use serde::Deserialize;
 
-use crate::FRONTENDS;
+use bald_npm_build::distribution::frontend_names;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,7 +29,7 @@ pub(crate) fn plan(tag: &str, release: &GitHubRelease, root: &Path) -> Result<(V
         release.is_prerelease == !version.pre.is_empty(),
         "GitHub prerelease status must match the SemVer prerelease suffix"
     );
-    for frontend in FRONTENDS {
+    for frontend in frontend_names() {
         let manifest = root.join("crates").join(frontend).join("Cargo.toml");
         let cargo = fs::read_to_string(&manifest).with_context(|| format!("Reading {}", manifest.display()))?;
         let current = cargo.lines().find_map(|line| {
@@ -57,10 +57,10 @@ mod tests {
     use anyhow::Result;
 
     use super::{GitHubRelease, plan};
-    use crate::FRONTENDS;
+    use bald_npm_build::distribution::frontend_names;
 
     fn write_versions(root: &Path, version: &str) -> Result<()> {
-        for frontend in FRONTENDS {
+        for frontend in frontend_names() {
             let directory = root.join("crates").join(frontend);
             fs::create_dir_all(&directory)?;
             fs::write(directory.join("Cargo.toml"), format!("[package]\nversion = \"{version}\"\n"))?;

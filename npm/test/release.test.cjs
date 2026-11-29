@@ -1,15 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { collectLicenses } = require('../build-native.cjs');
-const { commands, packages, platforms } = require('../platforms.cjs');
-const { prepare } = require('../prepare.cjs');
+const { commands, packages, platforms, prepare, release } = require('./support.cjs');
 
 function temporary(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bald-npm-release-'));
@@ -32,11 +29,7 @@ test('real npm packs all 40 prepared packages from paths with spaces', t => {
     }
   }
   prepare({ version: '1.0.0', artifacts, output: input, selected: Object.keys(platforms) });
-  const result = spawnSync('cargo', [
-    'run', '--locked', '-q', '-p', 'bald-npm-release', '--', 'pack', input, output,
-  ], { cwd: path.join(__dirname, '../..'), encoding: 'utf8' });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr || result.stdout);
+  release('pack', input, output);
 
   const entries = JSON.parse(fs.readFileSync(path.join(output, 'npm-release.json')));
   const expected = commands.flatMap(command =>
@@ -48,26 +41,4 @@ test('real npm packs all 40 prepared packages from paths with spaces', t => {
     assert.equal(entry.integrity, `sha512-${createHash('sha512').update(bytes).digest('base64')}`);
   }
   assert.equal(fs.readdirSync(output).length, 41);
-});
-
-test('dependency notices include production and build dependencies, excluding dev-only dependencies', t => {
-  const root = temporary(t);
-  const dependencies = ['normal', 'build', 'dev'];
-  for (const name of dependencies) {
-    fs.mkdirSync(path.join(root, name));
-    fs.writeFileSync(path.join(root, name, name === 'build' ? 'MIT-LICENSE' : 'LICENSE-MIT'), name + ' license');
-  }
-  const metadata = {
-    packages: [{ id: 'root', name: 'bald' }, ...dependencies.map(name => ({ id: name, name, version: '1.0.0', manifest_path: path.join(root, name, 'Cargo.toml'), license: 'MIT' }))],
-    workspace_members: ['root'],
-    resolve: { nodes: [
-      { id: 'root', deps: dependencies.map(name => ({ pkg: name, dep_kinds: [{ kind: name === 'normal' ? null : name }] })) },
-      ...dependencies.map(name => ({ id: name, deps: [] })),
-    ] },
-  };
-  const output = path.join(root, 'notices');
-  collectLicenses(metadata, output);
-  assert.equal(fs.readFileSync(path.join(output, 'normal-1.0.0/LICENSE-MIT'), 'utf8'), 'normal license');
-  assert.equal(fs.readFileSync(path.join(output, 'build-1.0.0/MIT-LICENSE'), 'utf8'), 'build license');
-  assert.ok(!fs.existsSync(path.join(output, 'dev-1.0.0')));
 });

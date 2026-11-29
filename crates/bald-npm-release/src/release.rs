@@ -8,7 +8,9 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 
-use crate::{FRONTENDS, PLATFORMS, npm, plan};
+use bald_npm_build::distribution::{frontend_names, platform_names};
+
+use crate::{npm, plan};
 
 const INVENTORY: &str = "npm-release.json";
 
@@ -27,7 +29,7 @@ struct Package {
 }
 
 fn platform_packages() -> impl Iterator<Item = String> {
-    FRONTENDS.into_iter().flat_map(|frontend| PLATFORMS.map(|platform| format!("{frontend}-{platform}")))
+    frontend_names().flat_map(|frontend| platform_names().map(move |platform| format!("{frontend}-{platform}")))
 }
 
 fn tarball_path(directory: &Path, file: &str) -> Result<PathBuf> {
@@ -61,7 +63,7 @@ pub(crate) fn pack(input: &Path, output: &Path) -> Result<()> {
     let output = std::path::absolute(output)?;
     let mut packages = Vec::new();
     // Publish order: all the native packages, then the installer packages.
-    for package in platform_packages().chain(FRONTENDS.map(str::to_owned)) {
+    for package in platform_packages().chain(frontend_names().map(str::to_owned)) {
         let input = input.join(package);
         let manifest_path = input.join("package.json");
         let manifest: Manifest = serde_json::from_reader(File::open(&manifest_path)?)
@@ -77,7 +79,8 @@ pub(crate) fn pack(input: &Path, output: &Path) -> Result<()> {
 }
 
 fn validate_packages(packages: &[Package], directory: &Path, scope: &str, version: &str) -> Result<()> {
-    let expected = platform_packages().map(|package| format!("{scope}/{package}")).chain(FRONTENDS.map(str::to_owned));
+    let expected =
+        platform_packages().map(|package| format!("{scope}/{package}")).chain(frontend_names().map(str::to_owned));
     ensure!(
         packages.iter().map(|package| package.name.as_str()).eq(expected),
         "Release inventory must contain all platform payloads followed by all installer packages"
@@ -128,16 +131,19 @@ mod tests {
     use anyhow::{Result, bail};
 
     use super::{INVENTORY, Package, integrity, platform_packages, publish_packages, validate_packages};
-    use crate::FRONTENDS;
+    use bald_npm_build::distribution::frontend_names;
 
     const SCOPE: &str = "@bald-linker";
     const VERSION: &str = "0.0.0-rc.1";
 
     fn inventory(directory: &Path) -> Result<Vec<Package>> {
         let mut packages = Vec::new();
-        for package in platform_packages().chain(FRONTENDS.map(str::to_owned)) {
-            let name =
-                if FRONTENDS.contains(&package.as_str()) { package.clone() } else { format!("{SCOPE}/{package}") };
+        for package in platform_packages().chain(frontend_names().map(str::to_owned)) {
+            let name = if frontend_names().any(|name| name == package) {
+                package.clone()
+            } else {
+                format!("{SCOPE}/{package}")
+            };
             let file = format!("{package}.tgz");
             let path = directory.join(&file);
             fs::write(&path, name.as_bytes())?;
@@ -172,7 +178,7 @@ mod tests {
         assert_eq!(checked, expected_specs);
         let expected_files: Vec<_> = packages[1..].iter().map(|package| package.file.as_str()).collect();
         assert_eq!(published, expected_files);
-        assert!(published.ends_with(&FRONTENDS.map(|name| format!("{name}.tgz"))));
+        assert!(published.ends_with(&frontend_names().map(|name| format!("{name}.tgz")).collect::<Vec<_>>()));
         Ok(())
     }
 

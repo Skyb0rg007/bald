@@ -19,6 +19,7 @@ EXEMPT_CRATES = {
     "bald-build-runtime",
     "bald-lto-build",
     "bald-lto-build-lib",
+    "bald-npm-build",
     "bald-npm-release",
     # Benchmark and test harnesses.
     "bald-bench",

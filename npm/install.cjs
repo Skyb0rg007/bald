@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { platforms, commands } = require('./platforms.cjs');
+const { platforms, frontends } = require('./platforms.json');
 
 function platformKey(os = process.platform, cpu = process.arch, report) {
   let suffix = '';
@@ -11,14 +11,14 @@ function platformKey(os = process.platform, cpu = process.arch, report) {
     suffix = report.header?.glibcVersionRuntime ? '-gnu' : '-musl';
   }
   const key = `${os}-${cpu}${suffix}`;
-  if (!Object.hasOwn(platforms, key)) throw new Error(`Unsupported Bald npm host: ${key}. Install from source with Cargo.`);
+  if (!platforms.some(platform => platform.key === key)) throw new Error(`Unsupported Bald npm host: ${key}. Install from source with Cargo.`);
   return key;
 }
 
 function install() {
   const manifest = require('./package.json');
   const command = manifest.name;
-  if (!commands.includes(command)) throw new Error(`Unknown Bald command: ${command}`);
+  if (!frontends.some(frontend => frontend.name === command)) throw new Error(`Unknown Bald command: ${command}`);
   const key = platformKey();
   const payload = `${command}-${key}`;
   const name = Object.keys(manifest.optionalDependencies)

@@ -6,9 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
-const { prepare } = require('../prepare.cjs');
 const { platformKey } = require('../install.cjs');
-const { packages, commands, platforms } = require('../platforms.cjs');
+const { packages, commands, platforms, prepare, release } = require('./support.cjs');
 
 function fixture(t, selected = Object.keys(platforms), frontends = commands) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bald-npm-'));
@@ -52,6 +51,7 @@ test('stages exact platform dependencies, Windows executables, libraries and not
   const source = path.join(input.artifacts, 'linux-x64-gnu/bald-pe');
   fs.mkdirSync(path.join(source, 'lib/bald'), { recursive: true });
   fs.writeFileSync(path.join(source, 'lib/bald/helper.so'), 'helper');
+  if (process.platform !== 'win32') fs.symlinkSync('helper.so', path.join(source, 'lib/bald/alias.so'));
   fs.writeFileSync(path.join(source, 'bin/runtime.dll'), 'runtime');
   fs.writeFileSync(path.join(source, 'NOTICE'), 'third-party notices');
   prepare(input);
@@ -75,6 +75,11 @@ test('stages exact platform dependencies, Windows executables, libraries and not
     }
   }
   assert.equal(fs.readFileSync(path.join(input.output, 'bald-pe-linux-x64-gnu/lib/bald/helper.so'), 'utf8'), 'helper');
+  if (process.platform !== 'win32') {
+    const alias = path.join(input.output, 'bald-pe-linux-x64-gnu/lib/bald/alias.so');
+    assert.ok(fs.lstatSync(alias).isFile());
+    assert.equal(fs.readFileSync(alias, 'utf8'), 'helper');
+  }
   assert.equal(fs.readFileSync(path.join(input.output, 'bald-pe-linux-x64-gnu/NOTICE'), 'utf8'), 'third-party notices');
   assert.ok(!fs.existsSync(path.join(input.output, 'bald-elf-linux-x64-gnu/lib')));
   const linux = JSON.parse(fs.readFileSync(path.join(input.output, 'bald-linux-x64-gnu/package.json')));
@@ -109,17 +114,16 @@ test('rejects invalid releases and incomplete inputs before writing output', t =
   assert.throws(() => prepare({ ...input, selected: ['unknown'] }), /Unknown platform/);
   assert.throws(() => prepare({ ...input, selected: [] }), /at least one/);
   assert.throws(() => prepare({ ...input, frontends: ['unknown'] }), /Unknown package/);
-  assert.throws(() => prepare({ ...input, frontends: [] }), /at least one/);
+  assert.throws(() => prepare({ ...input, frontends: ['bald', 'bald'] }), /at least one unique/);
   fs.unlinkSync(path.join(input.artifacts, 'linux-x64-gnu/bald-wasm/bin/bald-wasm-lto'));
-  assert.throws(() => prepare(input), /ENOENT/);
+  assert.throws(() => prepare(input), /Missing binary/);
   assert.ok(!fs.existsSync(input.output));
 });
 
 test('a standalone native release needs only its own binary and accepts a custom scope', t => {
   const input = fixture(t, ['linux-x64-gnu'], ['bald-elf']);
-  run(process.execPath, [path.join(__dirname, '../prepare.cjs'),
-    '--version', input.version, '--scope', '@example', '--artifacts', input.artifacts,
-    '--output', input.output, '--platform', 'linux-x64-gnu', '--package', 'bald-elf']);
+  release('prepare', `--version=${input.version}`, '--scope=@example', '--artifacts', input.artifacts,
+    '--output', input.output, '--platform=linux-x64-gnu', '--package=bald-elf');
   assert.deepEqual(fs.readdirSync(input.output).sort(), ['bald-elf', 'bald-elf-linux-x64-gnu']);
   const manifest = JSON.parse(fs.readFileSync(path.join(input.output, 'bald-elf/package.json')));
   assert.equal(manifest.name, 'bald-elf');

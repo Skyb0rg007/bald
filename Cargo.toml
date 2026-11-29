@@ -709,6 +709,7 @@ bald-native-dispatch = { path = "crates/bald-native-dispatch", version = "1.0.0"
 bald-native-process = { path = "crates/bald-native-process", version = "1.0.0" }
 bald-native-runtime = { path = "crates/bald-native-runtime", version = "1.0.0" }
 bald-native-types = { path = "crates/bald-native-types", version = "1.0.0" }
+bald-npm-build = { path = "crates/bald-npm-build", version = "0.1.0" }
 bald-output = { path = "crates/bald-output", version = "1.0.0" }
 bald-output-apply = { path = "crates/bald-output-apply", version = "1.0.0" }
 bald-output-apply-aarch64 = { path = "crates/bald-output-apply-aarch64", version = "1.0.0" }

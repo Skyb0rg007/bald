@@ -48,7 +48,7 @@ Each frontend directory may also contain `lib/` (release libraries and helper
 catalogs), `licenses/` (dependency license texts), and `NOTICE`. These stay local
 to that frontend's payload; there is no shared payload dependency.
 
-`platforms.cjs` also maps `linux-arm64-gnu`, `linux-x64-musl`,
+`platforms.json` also maps `linux-arm64-gnu`, `linux-x64-musl`,
 `linux-arm64-musl`, `darwin-x64`, `darwin-arm64`, and `win32-x64` to Rust
 targets. Linux musl payloads use `x86_64-unknown-linux-musl` and
 `aarch64-unknown-linux-musl`; stage them in the same frontend layout under
@@ -58,11 +58,14 @@ Windows binaries use `.exe`. Platform mappings are not a claim that release
 builds were validated there. The entire `bin/`, `lib/` and `licenses/` trees
 are copied, following symlinks, so include only intended release files.
 
-Build all five frontend packages with matching features and version. For a
-native host with the required LLVM SDK, the existing build entry point is:
+Build all five frontends with matching features and version. On a native host
+with the required LLVM SDK, the release tool builds and stages the binaries
+under `target/npm-artifacts`, collects dependency licenses, and checks LTO.
+For example, on Apple Silicon:
 
 ```sh
-scripts/build-release.sh -p bald -p bald-elf -p bald-macho -p bald-pe -p bald-wasm
+cargo build --locked -p bald-npm-release
+./target/debug/bald-npm-release build darwin-arm64
 ```
 
 Ship the default LTO-enabled builds; only `bald-wasm` needs the extra
@@ -77,7 +80,7 @@ support. The release workflow builds musl inside Alpine containers.
 Generate into a new output directory, selecting only platforms ready to ship:
 
 ```sh
-node npm/prepare.cjs --version 1.0.0 \
+cargo run --locked -q -p bald-npm-release -- prepare --version 1.0.0 \
   --artifacts artifacts --output target/npm \
   --platform linux-x64-gnu --platform linux-x64-musl --platform darwin-arm64
 cd target/npm/bald-elf-linux-x64-gnu
@@ -132,7 +135,7 @@ first.
 ## Validate locally
 
 ```sh
-cargo test --locked -p bald-npm-release
+cargo test --locked -p bald-npm-build -p bald-npm-release
 npm test --prefix npm
 ```
 

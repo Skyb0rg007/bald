@@ -49,7 +49,7 @@ jobs:
           cargo run --locked -q -p bald-npm-release -- plan target/github-release.json
       - name: Test npm distribution tools
         run: |
-          cargo test --locked -p bald-npm-release
+          cargo test --locked -p bald-npm-build -p bald-npm-release
           npm test --prefix npm
 
   build:
@@ -79,10 +79,6 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          package-manager-cache: false
       - name: Linux GNU SDK
         if: endsWith(matrix.platform, '-gnu')
         run: |
@@ -115,7 +111,17 @@ jobs:
           echo "$prefix/bin" >> "$GITHUB_PATH"
       - name: Build native linkers and verify LTO
         if: ${{ !endsWith(matrix.platform, '-musl') }}
-        run: node npm/build-native.cjs "${{ matrix.platform }}"
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          rustup toolchain install
+          cargo build --locked -p bald-npm-release --target-dir target
+          if [ "$RUNNER_OS" = Windows ]; then
+            ./target/debug/bald-npm-release.exe build "$PLATFORM"
+          else
+            ./target/debug/bald-npm-release build "$PLATFORM"
+          fi
       - name: Build musl linkers and verify LTO natively in Alpine
         if: endsWith(matrix.platform, '-musl')
         env:
@@ -157,7 +163,7 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          node npm/prepare.cjs --version "$VERSION" --scope "$NPM_SCOPE" \
+          cargo run --locked -q -p bald-npm-release -- prepare --version "$VERSION" --scope "$NPM_SCOPE" \
             --artifacts target/npm-artifacts --output target/npm-packages \
             --platform linux-x64-gnu --platform linux-arm64-gnu \
             --platform linux-x64-musl --platform linux-arm64-musl \
