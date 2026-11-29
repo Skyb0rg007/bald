@@ -62,14 +62,6 @@ This disables LLVM LTO, ELF's GNU linker-plugin LTO and the `bald-wasm-lto`
 worker; bitcode inputs then report that the linker was built without LTO. The
 `-lib` crates expose the same `lto` feature (`default-features = false`).
 
-`bald-elf` needs no SDK: its LTO loads the compiler's GNU linker plugin
-(LLVMgold or GCC's `liblto_plugin`).
-
-LLVM's shared libraries remain runtime dependencies; using a different LLVM
-than the build SDK may require a matching helper. See
-[LTO.md](crates/bald-wasm/LTO.md). Do not force
-`-C target-feature=+crt-static`: static glibc cannot safely load LLVM's dynamic
-thread-local storage.
 
 ### Using it from a compiler
 
