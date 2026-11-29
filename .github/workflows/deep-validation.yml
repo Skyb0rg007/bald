@@ -41,6 +41,19 @@ jobs:
             gcc-s390x-linux-gnu gcc-sparc64-linux-gnu gcc-m68k-linux-gnu gcc-sh4-linux-gnu \
             libc6-dev-armhf-cross libc6-dev-s390x-cross libc6-dev-sparc64-cross \
             libc6-dev-m68k-cross libc6-dev-sh4-cross qemu-user-static
+      - name: Cache pinned GNU binutils
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/bald-test
+          key: binutils-2.44-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-gnu-ld.sh') }}
+      - name: Pinned GNU binutils
+        shell: bash
+        run: |
+          scripts/build-gnu-ld.sh "$RUNNER_TEMP/bald-test" > "$RUNNER_TEMP/binutils-paths"
+          mapfile -t built < "$RUNNER_TEMP/binutils-paths"
+          echo "BALD_REFERENCE_GNU_LD=${built[0]}" >> "$GITHUB_ENV"
+          echo "BALD_REFERENCE_MINGW_LD=${built[1]}" >> "$GITHUB_ENV"
+          echo "BALD_REFERENCE_LIBCTF=${built[2]}" >> "$GITHUB_ENV"
       - name: Full differential and semantic campaign
         env:
           FUZZ_SECS: 20
