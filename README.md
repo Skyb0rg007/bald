@@ -1,203 +1,110 @@
-# bald
+# Bald
 
-Bald is the world's most aerodynamic linker. It supports ELF, Mach-O, PE/COFF, and WebAssembly. Bald supports incremental linking, but even without incremental linking it is faster than the competition by considerable margins.
-
-## Supported formats
-
-| Format | Targets | Outputs |
-|---|---|---|
-| ELF | x86-64, i386, AArch64, RISC-V 64, RISC-V 32, LoongArch 64/32, 32-bit ARM (EABI5, little-endian), SuperH SH-4 (little-endian), ppc64le (ELFv2), ppc64 (big-endian ELFv1 and ELFv2), 32-bit PowerPC (big-endian), s390x (big-endian), m68k (big-endian), SPARC V9 (sparc64, big-endian), and the big-endian forms of AArch64, 32-bit ARM (BE8), RISC-V 64/32 and SH-4 | Static and dynamic executables, shared libraries, relocatable objects |
-| Mach-O | arm64, x86-64 | Executables, dylibs, relocatable objects |
-| PE/COFF | x86-64, ARM64 | Executables and DLLs |
-| WebAssembly | wasm32, wasm64 | See the [backend guide](crates/bald-wasm/README.md) |
-
-The [compatibility reference](clanker-docs/compatibility.md) describes supported
-options and limitations. See [BENCHMARKS.md](BENCHMARKS.md) for performance.
+Bald is an aeordynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It supports
+incremental linking, but even without incremental linking it is much faster than existing competitors. See the [benchmarks](BENCHMARKS.md) for timings.
 
 ## Installing
 
-npm packages are not published yet; see [npm packaging](npm/README.md).
-
-Install with Cargo (Rust 1.100 or newer) from the repository, or with
-`--path crates/<package>` from a checkout:
-
-```
-cargo install --locked --git https://github.com/kevinheavey/bald bald
-```
-
-| Package | Installs | Links |
-|---|---|---|
-| `bald` | `bald` | ELF, Mach-O, PE/COFF and WebAssembly (`--wasm`) |
-| `bald-elf` | `bald-elf` | ELF |
-| `bald-macho` | `bald-macho` | Mach-O |
-| `bald-pe` | `bald-pe` | PE/COFF |
-| `bald-wasm` | `bald-wasm` and `bald-wasm-lto` | WebAssembly |
-| `bald-lto-build` (internal tooling) | `bald-lto-build` | Builds the LTO helper |
-
-The default `lto` feature enables link-time optimization. For `bald`,
-`bald-macho`, `bald-pe` and `bald-wasm`, install a shared LLVM development SDK
-and a C++17 compiler first; Cargo builds and embeds the matching LTO helper:
-
-- Debian/Ubuntu: `sudo apt-get install clang llvm-dev`.
-- macOS: `brew install llvm`; Xcode alone does not supply the SDK.
-- Windows: in the MSYS2 CLANG64 terminal run
-  `pacman -S --needed mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-llvm`,
-  then in PowerShell set
-  `$env:LLVM_CONFIG = 'C:/msys64/clang64/bin/llvm-config.exe'` and run the
-  `cargo install` above (MSVC host toolchain). MSYS2's shared LLVM and
-  `libLTO.dll` must stay installed for LTO. The standard LLVM Windows installer
-  does not supply this SDK; `scripts/setup-windows.ps1` builds an MSVC SDK
-  instead.
-
-`LLVM_CONFIG` selects the `llvm-config`; `CXX` overrides the C++ compiler (it
-must match the SDK's C++ ABI). A static-only LLVM fails the build.
-
-Without LTO, no LLVM installation is needed:
+### npm
 
 ```sh
-cargo install --locked --git https://github.com/kevinheavey/bald bald --no-default-features
+npm install -g --allow-scripts=@bald-linker/bald @bald-linker/bald
 ```
 
-This disables LLVM LTO, ELF's GNU linker-plugin LTO and the `bald-wasm-lto`
-worker; bitcode inputs then report that the linker was built without LTO. The
-`-lib` crates expose the same `lto` feature (`default-features = false`).
+Installation requires Node.js 22 or newer.
+
+If you are only linking a particular format (eg ELF) you can install a smaller binary:
+
+| Package | Command | Format |
+| --- | --- | --- |
+| `@bald-linker/bald-elf` | `bald-elf` | ELF |
+| `@bald-linker/bald-macho` | `bald-macho` | Mach-O |
+| `@bald-linker/bald-pe` | `bald-pe` | PE/COFF |
+| `@bald-linker/bald-wasm` | `bald-wasm` | WebAssembly |
 
 
-### Using it from a compiler
+### Build from source
 
-Keep the compiler's usual link and LTO options and give the linker's absolute
-path:
+Build with Cargo. To link native objects without installing LLVM, disable
+link-time optimization (LTO).
 
-| Compiler and target | Option |
-|---|---|
-| clang: ELF, Mach-O, MinGW | `--ld-path=/path/to/bald` (or `bald-elf`, `bald-macho`, `bald-pe`) |
-| clang: WebAssembly | `-fuse-ld=/path/to/bald-wasm` (or `bald`); its Wasm driver ignores `--ld-path` |
-| clang: MSVC (`*-windows-msvc`) | `-fuse-ld=lld -B<dir>`, where `<dir>/lld-link` is a symbolic link to `bald-pe` or `bald` |
-| gcc: ELF | `-B<dir>`, where `<dir>/ld` is a symbolic link to `bald` or `bald-elf` (or `-fuse-ld=lld -B<dir>` with `<dir>/ld.lld`) |
+```sh
+cargo install --locked --git https://github.com/kevinheavey/bald
+```
 
-A symbolic link on `PATH` is not enough for clang: it prefers the `lld-link`
-or `wasm-ld` beside itself. A cross MinGW gcc runs its configured `ld` by
-absolute path, ignoring `-B`; use clang's
-`--target=x86_64-w64-mingw32 --ld-path=...`.
+ The full `bald` build needs a
+shared LLVM development SDK and a compatible C++17 compiler (if you don't want LTO you can install with --no-default-features). On Debian or
+Ubuntu, install the `clang` and `llvm-dev` packages. On macOS, run
+`brew install llvm`. On Windows, install the MSYS2 CLANG64 packages
+`mingw-w64-clang-x86_64-clang` and `mingw-w64-clang-x86_64-llvm`, then set
+`LLVM_CONFIG` to the SDK's `llvm-config.exe` when running Cargo.
+See [LTO build and runtime requirements](crates/bald-wasm/LTO.md#build-time-and-runtime-requirements)
+for details.
 
-The program name chooses the command-line conventions. As `bald` or `ld` it
-takes GNU ld's options (ld64's for Mach-O inputs). As `ld.lld`, `ld64.lld`,
-`lld-link` (or `link`) or `wasm-ld` it takes that LLD driver's options. The
-native linkers' `--version` reports "compatible with GNU linkers", which build
-systems look for.
+For a single-format build, replace the Cargo package name `bald` with
+`bald-elf`, `bald-macho`, `bald-pe`, or `bald-wasm`. Each installs a command
+with the same name.
 
-ELF links behave as LLD 23 by default. Where GNU ld and LLD differ (archive
-member choice, `--as-needed` read order, COMMON symbols, linker-script
-placement), select GNU ld's behaviour with `--personality=gnu`
-(`-Wl,--personality=gnu` through a driver), by running as `ld.bfd` (or
-`<target>-ld.bfd`), or with `BALD_PERSONALITY=gnu`; each overrides the next,
-and `lld` or `ld.lld` selects LLD's.
+## Using it from a compiler
+
+Let your compiler driver add startup files and standard libraries. For example,
+with Clang on Linux or macOS:
+
+```sh
+clang --ld-path=/path/to/bald main.c -o app
+```
+
+| Compiler and target | How to select Bald |
+| --- | --- |
+| Clang targeting ELF, Mach-O, or MinGW | Use `--ld-path=/path/to/bald`. |
+| Clang targeting WebAssembly | Use `-fuse-ld=/path/to/bald-wasm` (or point it at `bald`). |
+| Clang targeting MSVC | Use `-fuse-ld=lld -B<dir>`, with `lld-link` in that directory pointing to `bald-pe` or `bald`. |
+| GCC targeting ELF | Use `-B<dir>`, with `ld` in that directory pointing to `bald-elf` or `bald`. |
+
+For ELF, Bald follows LLD's behavior by default. Pass
+`-Wl,--personality=gnu` through the compiler driver to select GNU ld behavior.
 
 ## Usage
 
-```
-bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives>...
-```
+For direct linking, run `bald [options] <input>...`. Use `bald --help` for
+common options, `bald --help-all` for the native option reference, or
+`bald --wasm --help` for WebAssembly options. Pass `--stats` to print link
+timings.
 
-`--stats` prints per-phase wall times to stderr.
+See the [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
+for when Bald reuses a previous link and how to control it.
 
-Links are incremental by default except for release builds; see
-[incremental layout](clanker-docs/compatibility.md#incremental-layout).
-`--no-incremental` and `--incremental` override that.
+## Supported formats
 
-Each environment variable below stands for the option beside it, takes the
-same values, and applies only where the command line does not give that
-option: an option always wins.
+| Format | Targets |
+| --- | --- |
+| ELF | x86-64, i386, AArch64, ARM, RISC-V, LoongArch, PowerPC, s390x, m68k, SPARC V9, and SuperH SH-4 |
+| Mach-O | arm64 and x86-64 |
+| PE/COFF | x86-64 and ARM64 |
+| WebAssembly | wasm32 and wasm64 |
 
-| Variable | Option | Effect |
-|---|---|---|
-| `BALD_CACHE` | `--cache=0\|PATH` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only. |
-| `BALD_INCREMENTAL` | `--incremental` (`1`), `--no-incremental` (`0`) | The incremental layout on or off. Unset: the default above. |
-| `BALD_PERSONALITY` | `--personality=gnu\|lld` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
-| `BALD_THREADS` | `--threads=N` | Worker-pool size, from 1 to 4096. |
-| `BALD_LTO_ADAPTER` | `--lto-adapter=PATH` | LLVM LTO helper path (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |
-| `BALD_LARGE_PAGES` | none | `0` disables large pages on Windows; `1` is the default. It has no option because the allocator reads it before the command line. |
-
-Values are exact: a link refuses an empty value, a word in another case,
-`BALD_THREADS=+4`, and `BALD_CACHE=on` or `--cache=on` (rather than make a
-cache file named `on`), naming the variable or option. Unset one to take its default. Variables named
-`BALD_INTERNAL_*` are for Bald's own tests and diagnostics, and may change or
-go in any release. A shipped build ignores the test hooks among them, which
-change what a link writes or run a program after it.
-
-On Windows, Bald uses large pages when the account holds *Lock pages in
-memory* (`SeLockMemoryPrivilege`, granted under Local Security Policy → User
-Rights Assignment, effective at next sign-in).
+The [compatibility reference](clanker-docs/compatibility.md) lists the
+supported variants and limitations for each target.
 
 ## Using Bald as a library
 
-Supported libraries: `bald-call-graph-sort`, `bald-msvc-demangle`,
-`bald-itanium-demangle`, `bald-eh-frame-read`, `bald-elf-relr`,
-`bald-coff-directives`, `bald-wasm-sections`, and the linker frontends below.
-Other crates are internal and their APIs will break. Every crate follows
-[Semantic Versioning](https://semver.org/) from `1.0.0` and is versioned
-independently.
+Rust applications can call `link` through `bald-lib` or the format-specific
+crates `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib`, and `bald-wasm-lib`.
 
-`bald-lib`, `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib` and `bald-wasm-lib`
-expose the same synchronous `link` API and re-export what it names: host
-controls are `LinkOptions` and errors are `Error`, with a stable `kind()`. Name
-them through the linker crate: the crates defining them are internal.
+```rust
+use bald_elf_lib::{Error, LinkOptions};
 
-```rust,no_run
-use bald_elf_lib::LinkOptions;
-use std::num::NonZeroUsize;
-
-let options = LinkOptions::default()
-    .with_max_threads(NonZeroUsize::new(4).unwrap());
-bald_elf_lib::link(&["input.o", "-o", "program"], &options)?;
-# Ok::<(), bald_elf_lib::Error>(())
+fn link_program() -> Result<(), Error> {
+    bald_elf_lib::link(["input.o", "-o", "program"], &LinkOptions::default())
+}
 ```
 
-- Arguments exclude the executable name and must have response files expanded.
-  They are any OS strings (`&str`, `String`, `OsString`, `PathBuf`, ...), so
-  input paths need not be UTF-8.
-  `with_program("lld-link")` or `with_program("ld.lld")` selects that driver's
-  conventions; universal dispatch uses `--wasm` for WebAssembly.
-- `--threads` overrides `BALD_THREADS`; the per-call maximum caps both and
-  LLVM backend jobs. Concurrent calls have independent budgets and can run
-  inside a host Rayon pool.
-- Embedded links leave affinity and process settings alone and release
-  link-owned resources before returning; LLVM libraries may stay loaded.
-- Warnings keep their CLI streams; returned errors are not printed. Do not
-  change the working directory or environment while links run. Concurrent
-  calls must use distinct outputs, including map, PDB and cache files. There
-  is no promise to preserve prior outputs after writing begins.
-- GNU LTO plugins and LLVM backend command-line options must run in a separate
-  process (LLVM's option parser may terminate its process): configure
-  `options.with_isolated_linker("/path/to/bald-elf")`. A maximum is passed to
-  the child as a fixed worker request. The fallback libLTO ThinLTO C API has no
-  per-call thread control: capped embedded ThinLTO needs a matching helper or
-  isolation.
+Pass arguments without the executable name and expand response files before
+calling `link`. Concurrent calls need separate outputs, including map, PDB, and
+cache files. Use [`with_isolated_linker`](crates/bald-link-api/src/lib.rs) when
+linking with GNU LTO plugins or LLVM backend command-line options.
 
 ## Development
 
-`cargo build` builds everything, including the LTO helper (same SDK
-prerequisites as [Installing](#installing); `scripts/windows-env.ps1` loads the
-`setup-windows.ps1` SDK). Build Bald natively: cross-compiling Bald itself
-requires `--no-default-features`.
-
-Install uv, then provision the pinned Python once:
-
-```
-uv python install
-scripts/test-all.sh   # project gate: tests, skip census, harnesses, fuzz build
-scripts/build-release.sh -p bald # release executables land in target/release/
-scripts/bench.sh      # synthetic benchmark vs system linkers
-```
-
-Tests that compare with LLD use the pinned Rust toolchain's `rust-lld` (see
-`rust-toolchain.toml`), so every machine checks against the same LLD; bumping
-the toolchain moves the reference. `BALD_REFERENCE_LLD` names another
-`rust-lld` (LLD 23 or newer).
-
-Standalone single-format linkers: `cargo build --release -p bald-elf` (or
-`bald-macho`, `bald-pe`, `bald-wasm`). Native standalone linkers reject other
-native formats.
-
-See [scripts/README.md](scripts/README.md) for developer tooling and
-[fuzz/corpus/README.md](fuzz/corpus/README.md) for fuzz corpora.
+See the [developer scripts](scripts/README.md) for setup, builds, tests, and
+benchmarks, and the [npm packaging guide](npm/README.md) for release tooling.
