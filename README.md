@@ -1,7 +1,17 @@
 # Bald
 
 Bald is an aeordynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It supports
-incremental linking, but even without incremental linking it is much faster than existing competitors. See the [benchmarks](BENCHMARKS.md) for timings.
+incremental linking, but even without incremental linking it is much faster than existing competitors.
+
+## Cold link benchmarks
+
+| Format | Bald speedup | Benchmark |
+| --- | --- | --- |
+| ELF | **2.0×** vs Mold, **1.6×** vs Wild | [8 held-out workloads](BENCHMARKS.md#elf-canonical-scorecard) |
+| Mach-O | **1.8×** vs Apple `ld`, **3.0×** vs `ld64.lld` | [14 macOS links](BENCHMARKS.md#mach-o) |
+| PE/COFF | **1.3×** vs RAD, **1.8×** vs LLD | [6 Windows applications](BENCHMARKS.md#pecoff-windows) |
+| WebAssembly | **4.28×** vs LLD, **1.43×** vs Wild | [49 workloads vs LLD and 35 vs Wild, at 8 threads](BENCHMARKS.md#webassembly-and-many-core) |
+
 
 ## Installing
 
