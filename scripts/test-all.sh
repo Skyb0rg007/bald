@@ -7,6 +7,7 @@
 # --full additionally runs the native and cross-architecture differential
 # sweeps, fuzzers, the incremental soak, and the self-host build (bald links
 # bald, byte-identical to the reference link).
+# CI runs --release-checks and --workspace-tests on separate runners.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -32,8 +33,11 @@ if [ "$(uname -s)" = Linux ] && [ "${BALD_TEST_SUBREAPER:-}" != 1 ]; then
     exec uv run --managed-python --script scripts/test-subreaper.py bash scripts/test-all.sh "$@"
 fi
 
-FULL=0
-[ "${1:-}" = "--full" ] && FULL=1
+MODE=${1:-}
+case "$MODE" in
+    ""|--full|--release-checks|--workspace-tests) ;;
+    *) echo "usage: $0 [--full|--release-checks|--workspace-tests]" >&2; exit 2 ;;
+esac
 # Per-fuzzer budget in the --full sweep. Short by default so the gate stays
 # runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
 FUZZ_SECS=${FUZZ_SECS:-20}
@@ -50,6 +54,45 @@ trap cleanup_test_all EXIT
 source scripts/test-tmpdir.sh
 select_test_tmpdir || exit 1
 LOG=$(mktemp) || exit 1
+
+workspace_tests() {
+    echo "== test suite =="
+    # Finish every target, then report failed tests and skipped test bodies.
+    cargo test --profile ci-test --locked --no-fail-fast -- --nocapture 2>&1 | tee "$LOG" \
+        | grep -aE "^(test result|running [0-9]+ tests|error)"
+    local suite_rc=${PIPESTATUS[0]}
+
+    echo
+    echo "== skip census =="
+    local skips
+    skips=$(grep -ac "skipping:" "$LOG" || true)
+    echo "test bodies that skip-passed: $skips"
+    grep -a "skipping:" "$LOG" | sed 's/.*skipping/skipping/' | sort | uniq -c | sort -rn | sed 's/^/  /'
+
+    if [ "$suite_rc" -ne 0 ]; then
+        echo
+        echo "SUITE FAILED (exit $suite_rc)"
+        grep -aE "^test .* FAILED|^error: test failed|^error: [0-9]+ targets" "$LOG"
+    fi
+    return "$suite_rc"
+}
+
+linux_portability_tests() {
+    if [ "$(uname -s)" = Linux ]; then
+        echo "== required cross-format portability regressions =="
+        uv run --managed-python --script scripts/test-linux-portability.py || return
+        echo
+    fi
+}
+
+if [ "$MODE" = "--workspace-tests" ]; then
+    export BALD_REQUIRE_NATIVE_LTO=1
+    # The portability checks reuse the workspace test build.
+    workspace_tests
+    workspace_rc=$?
+    linux_portability_tests || exit 1
+    exit "$workspace_rc"
+fi
 
 if [ "$(uname -s)" = Linux ]; then
     echo "== test process reaping =="
@@ -159,11 +202,7 @@ echo
 
 # These are Linux-capable checks for failures first found on macOS. The gate
 # deliberately uses a symlinked temporary directory and rejects skip-passes.
-if [ "$(uname -s)" = Linux ]; then
-    echo "== required cross-format portability regressions =="
-    uv run --managed-python --script scripts/test-linux-portability.py || exit 1
-    echo
-fi
+[ "$MODE" = "--release-checks" ] || linux_portability_tests || exit 1
 
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
@@ -179,28 +218,10 @@ echo "== Wasm semantic regressions =="
 uv run --managed-python --script scripts/test-wasm-lto-companion.py target/release/bald-wasm || exit 1
 echo
 
-echo "== test suite =="
-# Finish every target so one validation run reports the complete failure set.
-# Capture Cargo's status immediately: later commands overwrite PIPESTATUS.
-# Without set -e, a failing pipeline still reaches the skip census below.
-cargo test --profile ci-test --locked --no-fail-fast -- --nocapture 2>&1 | tee "$LOG" \
-    | grep -aE "^(test result|running [0-9]+ tests|error)"
-suite_rc=${PIPESTATUS[0]}
+[ "$MODE" != "--release-checks" ] || exit 0
+workspace_tests || exit $?
 
-echo
-echo "== skip census =="
-skips=$(grep -ac "skipping:" "$LOG" || true)
-echo "test bodies that skip-passed: $skips"
-grep -a "skipping:" "$LOG" | sed 's/.*skipping/skipping/' | sort | uniq -c | sort -rn | sed 's/^/  /'
-
-if [ "$suite_rc" -ne 0 ]; then
-    echo
-    echo "SUITE FAILED (exit $suite_rc)"
-    grep -aE "^test .* FAILED|^error: test failed|^error: [0-9]+ targets" "$LOG"
-    exit "$suite_rc"
-fi
-
-if [ "$FULL" = 1 ]; then
+if [ "$MODE" = "--full" ]; then
     echo
     echo "== differential sweep (7 semantic + 50 randomized vs GNU ld) =="
     uv run --managed-python --script scripts/difftest.py 50 || exit 1

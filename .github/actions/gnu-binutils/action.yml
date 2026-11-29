@@ -1,0 +1,25 @@
+name: Pinned GNU binutils
+description: Set up the GNU 2.44 tools and libctf used by differential tests
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v5
+      id: cache
+      with:
+        path: ${{ runner.temp }}/bald-test
+        key: binutils-2.44-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-gnu-ld.sh') }}
+    - shell: bash
+      run: |
+        if [ "${{ steps.cache.outputs.cache-hit }}" != true ]; then
+          sudo apt-get install -y bison flex texinfo
+        fi
+        scripts/build-gnu-ld.sh "$RUNNER_TEMP/bald-test" > "$RUNNER_TEMP/binutils-paths"
+        mapfile -t built < "$RUNNER_TEMP/binutils-paths"
+        echo "BALD_REFERENCE_GNU_LD=${built[0]}" >> "$GITHUB_ENV"
+        echo "BALD_REFERENCE_MINGW_LD=${built[1]}" >> "$GITHUB_ENV"
+        echo "BALD_REFERENCE_LIBCTF=${built[2]}" >> "$GITHUB_ENV"
+    - uses: actions/cache/save@v5
+      if: steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ runner.temp }}/bald-test
+        key: ${{ steps.cache.outputs.cache-primary-key }}

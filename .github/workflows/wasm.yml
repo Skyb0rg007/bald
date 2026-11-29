@@ -127,13 +127,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y clang-18 cmake ninja-build patchelf
-      - name: Cache matching LLVM development runtime
-        uses: actions/cache@v5
+      - name: Restore matching LLVM development runtime
+        id: llvm-cache
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/wasm-llvm/install
           key: wasm-llvm22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-wasm-llvm-sdk.py') }}
       - name: Build matching LLVM runtime
         run: uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --directory "$RUNNER_TEMP/wasm-llvm" --cc clang-18 --cxx clang++-18 --jobs 2
+      - name: Save matching LLVM development runtime
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/wasm-llvm/install
+          key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
       - name: Install pinned Emscripten SDK
         run: |
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
@@ -201,17 +208,40 @@ jobs:
           enable-cache: false
       - name: Install uv-managed Python
         run: uv python install
-      - name: Cache native LLVM development runtime
-        uses: actions/cache@v5
+      - name: Restore native LLVM development runtime
+        id: llvm-cache
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/wasm-llvm/install
           key: wasm-llvm22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-wasm-llvm-sdk.py') }}
-      - name: Build macOS SDK and package
+      - name: Build macOS SDK
         if: runner.os == 'macOS'
         shell: bash
         run: |
           brew install ninja
           uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --directory "$RUNNER_TEMP/wasm-llvm" --jobs 2
+      - name: Install Windows LLVM 22 tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: . .\scripts\ci-install-windows-llvm.ps1
+      - name: Build Windows SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . .\scripts\windows-env.ps1 -Quiet
+          $llvmTools = Join-Path $env:BALD_NATIVE_LLVM 'bin'
+          uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --directory "$env:RUNNER_TEMP/wasm-llvm" --jobs 2 --cc "$llvmTools/clang-cl.exe" --cxx "$llvmTools/clang-cl.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Save native LLVM development runtime
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/wasm-llvm/install
+          key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
+      - name: Build and test macOS package
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
           "$RUNNER_TEMP/emsdk/emsdk" install 4.0.14
           "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.14
@@ -221,11 +251,7 @@ jobs:
             --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang" --output "$RUNNER_TEMP/wasm-package"
           uv run --managed-python --script scripts/test-wasm-package.py --package "$RUNNER_TEMP/wasm-package" \
             --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang"
-      - name: Install Windows LLVM 22 tools
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: . .\scripts\ci-install-windows-llvm.ps1
-      - name: Build Windows SDK and package
+      - name: Build and test Windows package
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -233,9 +259,6 @@ jobs:
           $llvmTools = Join-Path $env:BALD_NATIVE_LLVM 'bin'
           # Packaging inspects DLL imports with this llvm-readobj.
           $env:PATH = "$llvmTools;$env:PATH"
-          # LLVM's DLL build needs the MSVC-style driver.
-          uv run --managed-python --script scripts/build-wasm-llvm-sdk.py --directory "$env:RUNNER_TEMP/wasm-llvm" --jobs 2 --cc "$llvmTools/clang-cl.exe" --cxx "$llvmTools/clang-cl.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$env:RUNNER_TEMP/emsdk"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/emsdk/emsdk.bat" install 4.0.14

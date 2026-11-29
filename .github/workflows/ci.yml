@@ -43,8 +43,7 @@ jobs:
 
   check:
     runs-on: ubuntu-24.04
-    # The full workspace test build follows the release build and toolchain checks.
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
@@ -83,22 +82,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.19.0'
-      - name: Cache pinned GNU binutils
-        id: binutils
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/bald-test
-          key: binutils-2.44-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-gnu-ld.sh') }}
-      - name: Pinned GNU binutils
-        run: |
-          if [ "${{ steps.binutils.outputs.cache-hit }}" != true ]; then
-            sudo apt-get install -y bison flex texinfo
-          fi
-          scripts/build-gnu-ld.sh "$RUNNER_TEMP/bald-test" > "$RUNNER_TEMP/binutils-paths"
-          mapfile -t built < "$RUNNER_TEMP/binutils-paths"
-          echo "BALD_REFERENCE_GNU_LD=${built[0]}" >> "$GITHUB_ENV"
-          echo "BALD_REFERENCE_MINGW_LD=${built[1]}" >> "$GITHUB_ENV"
-          echo "BALD_REFERENCE_LIBCTF=${built[2]}" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/gnu-binutils
       - name: Apple-target Rust compilation (no Apple linker or SDK required)
         run: |
           rustup target add aarch64-apple-darwin
@@ -117,8 +101,36 @@ jobs:
           cargo check --manifest-path third-party/wasmparser/Cargo.toml --locked --no-default-features
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-oracle" --modules 2000
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-rollback" --modules 200 --try-op
-      - name: Validation suite
-        run: scripts/test-all.sh
+      - name: Release builds and validation harnesses
+        run: scripts/test-all.sh --release-checks
+
+  workspace:
+    name: Workspace tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - run: uv python install
+      - name: Linux LLVM tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+      - name: macOS LLVM tools
+        if: runner.os == 'macOS'
+        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.19.0'
+      - uses: ./.github/actions/gnu-binutils
+        if: runner.os == 'Linux'
+      - name: Workspace tests and portability regressions
+        run: scripts/test-all.sh --workspace-tests
 
   linux-cross:
     # Separate from the multilib job: Ubuntu's cross-GCC and multilib packages
@@ -402,11 +414,10 @@ jobs:
           llvm-config --version
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Validation suite
-        run: scripts/test-all.sh
+      - name: Release builds and validation harnesses
+        run: scripts/test-all.sh --release-checks
       - name: Real Mach-O applications
         run: |
-          cargo build --release --locked -p bald
           uv run --script scripts/real-macho.py \
             --require rust \
             --require llvm \
@@ -449,8 +460,9 @@ jobs:
           if ((Get-Command clang.exe).Source -ne (Join-Path $env:BALD_NATIVE_LLVM 'bin\clang.exe')) {
             throw 'windows-env.ps1 did not prioritize the configured native LLVM'
           }
-      - name: Cache PE LTO runtime
-        uses: actions/cache@v5
+      - name: Restore PE LTO runtime
+        id: pe-lto-cache
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/pe-lto-llvm/install
           key: pe-lto-llvm22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-pe-llvm-sdk.py') }}
@@ -464,6 +476,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\pe-lto-llvm\install\bin"
           Add-Content -Path $env:GITHUB_ENV -Value "LLVM_CONFIG=$env:RUNNER_TEMP\pe-lto-llvm\install\bin\llvm-config.exe"
+      - name: Save PE LTO runtime
+        if: steps.pe-lto-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/pe-lto-llvm/install
+          key: ${{ steps.pe-lto-cache.outputs.cache-primary-key }}
       - name: Toolchain
         run: |
           rustup show active-toolchain
