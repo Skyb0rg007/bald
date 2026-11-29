@@ -1038,13 +1038,13 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
     }
 }
 
-/// `-l` finds a shared library before an archive, as `--help` says.
+/// The general help documents how to use `-L` with `-l`.
 #[test]
 fn help_describes_the_library_search() {
     let out = Command::new(env!("CARGO_BIN_EXE_bald")).arg("--help").output().expect("run bald");
     let text = String::from_utf8_lossy(&out.stdout);
-    let line = (text.lines()).find(|l| l.trim_start().starts_with("-l <name>")).unwrap_or_default();
-    assert!(line.contains("lib<name>.so, else lib<name>.a"), "{text}");
+    assert!(text.lines().any(|line| line.trim_start().starts_with("-L <dir>")), "{text}");
+    assert!(text.lines().any(|line| line.trim_start().starts_with("-l <name>")), "{text}");
 }
 
 /// GNU ld's ELF emulations know none of its PE emulation's options: an

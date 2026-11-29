@@ -7,7 +7,7 @@
 # --full additionally runs the native and cross-architecture differential
 # sweeps, fuzzers, the incremental soak, and the self-host build (bald links
 # bald, byte-identical to the reference link).
-# CI runs --release-checks and --workspace-tests on separate runners.
+# CI can run the release checks, workspace tests, and deep tests independently.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -35,8 +35,8 @@ fi
 
 MODE=${1:-}
 case "$MODE" in
-    ""|--full|--release-checks|--workspace-tests) ;;
-    *) echo "usage: $0 [--full|--release-checks|--workspace-tests]" >&2; exit 2 ;;
+    ""|--full|--release-checks|--workspace-tests|--deep-tests) ;;
+    *) echo "usage: $0 [--full|--release-checks|--workspace-tests|--deep-tests]" >&2; exit 2 ;;
 esac
 # Per-fuzzer budget in the --full sweep. Short by default so the gate stays
 # runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
@@ -59,7 +59,7 @@ workspace_tests() {
     echo "== test suite =="
     # Finish every target, then report failed tests and skipped test bodies.
     cargo test --profile ci-test --locked --no-fail-fast -- --nocapture 2>&1 | tee "$LOG" \
-        | grep -aE "^(test result|running [0-9]+ tests|error)"
+        | grep --line-buffered -aE '^(test result|running [0-9]+ tests|error|test .* FAILED|thread .* panicked at)'
     local suite_rc=${PIPESTATUS[0]}
 
     echo
@@ -72,7 +72,6 @@ workspace_tests() {
     if [ "$suite_rc" -ne 0 ]; then
         echo
         echo "SUITE FAILED (exit $suite_rc)"
-        grep -aE "^test .* FAILED|^error: test failed|^error: [0-9]+ targets" "$LOG"
     fi
     return "$suite_rc"
 }
@@ -93,6 +92,12 @@ if [ "$MODE" = "--workspace-tests" ]; then
     linux_portability_tests || exit 1
     exit "$workspace_rc"
 fi
+
+if [ "$MODE" = "--deep-tests" ]; then
+    cargo build --release --locked -p bald || exit 1
+    cargo run --quiet --locked -p bald-lto-build -- || exit 1
+    export BALD_REQUIRE_NATIVE_LTO=1
+else
 
 if [ "$(uname -s)" = Linux ]; then
     echo "== test process reaping =="
@@ -220,8 +225,9 @@ echo
 
 [ "$MODE" != "--release-checks" ] || exit 0
 workspace_tests || exit $?
+fi
 
-if [ "$MODE" = "--full" ]; then
+if [ "$MODE" = "--full" ] || [ "$MODE" = "--deep-tests" ]; then
     echo
     echo "== differential sweep (7 semantic + 50 randomized vs GNU ld) =="
     uv run --managed-python --script scripts/difftest.py 50 || exit 1
