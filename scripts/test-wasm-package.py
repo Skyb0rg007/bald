@@ -41,6 +41,7 @@ def main():
         env['PATH'] = str(empty)
         node_options = subprocess.check_output([node, '--v8-options'], text=True)
         for wide in [False, True]:
+            emulation = ['-mwasm64'] if wide else []
             flags = ['--experimental-wasm-memory64'] if wide and '--experimental-wasm-memory64' in node_options else []
             for mode in ['full', 'thin']:
                 source = root/'source.c'
@@ -55,7 +56,7 @@ def main():
                 for name in ['bald-wasm', 'bald']:
                     binary = relocated/'bin'/(name+suffix)
                     command = [str(binary), *(['--wasm'] if name == 'bald' else []),
-                               '--no-entry', '--export=result', str(obj), str(native)]
+                               *emulation, '--no-entry', '--export=result', str(obj), str(native)]
                     # Ordinary LTO, advanced LTO, and explicit backend selection
                     # all use the same packaged reader/compiler pair.
                     for controls in [[], ['--lto-CGO3', '--lto-partitions=2', '--save-temps'],
@@ -78,12 +79,12 @@ def main():
                             str(out)], check=True)
                 # Verify a partial output can be consumed without LTO components.
                 partial = root/'partial.o'
-                subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), '-r', '--lto-CGO2',
+                subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), *emulation, '-r', '--lto-CGO2',
                                 str(obj), str(native), '-o', str(partial)], env=env, check=True)
                 saved = worker.with_suffix('.saved')
                 worker.rename(saved)
                 try:
-                    subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), '--no-entry', '--export=result',
+                    subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), *emulation, '--no-entry', '--export=result',
                                     str(partial), '-o', str(root/'partial.wasm')], env=env, check=True)
                 finally:
                     saved.rename(worker)
@@ -96,7 +97,7 @@ def main():
         try:
             protected = root/'missing-library.wasm'
             protected.write_bytes(b'previous output')
-            failed = subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), '--no-entry',
+            failed = subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), *emulation, '--no-entry',
                                      str(obj), '-o', str(protected)], env=env, text=True, capture_output=True)
             assert failed.returncode != 0, failed.stderr
             assert protected.read_bytes() == b'previous output'
@@ -107,7 +108,7 @@ def main():
         binary = relocated/'bin'/('bald-wasm'+suffix)
         out = root/'protected.wasm'
         original_manifest = manifest.read_bytes()
-        command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
+        command = [str(binary), *emulation, '--no-entry', str(obj), '-o', str(out)]
         original_worker = worker.read_bytes()
         try:
             worker.write_bytes(original_worker+b'changed')
@@ -133,19 +134,19 @@ def main():
         for changes, expected in malformed:
             manifest.write_text(json.dumps({**definition, **changes}))
             out.write_bytes(b'previous output')
-            result = subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)],
+            result = subprocess.run([str(binary), *emulation, '--no-entry', str(obj), '-o', str(out)],
                                     env=env, text=True, capture_output=True)
             assert result.returncode != 0 and expected in result.stderr, result.stderr
             assert out.read_bytes() == b'previous output'
         manifest.write_bytes(original_manifest)
         outside = root/('standalone'+suffix)
         shutil.copy2(binary, outside)
-        subprocess.run([str(outside), '--no-entry', '--export=result',
+        subprocess.run([str(outside), *emulation, '--no-entry', '--export=result',
                         '--lto-backend='+str(backend), str(obj), str(native),
                         '-o', str(root/'explicit.wasm')], env=env, check=True)
         manifest.write_text(json.dumps({**definition, 'helper': 'missing-helper'}))
         try:
-            subprocess.run([str(binary), '--no-entry', '--export=result',
+            subprocess.run([str(binary), *emulation, '--no-entry', '--export=result',
                             '--lto-library='+str(backend/definition['library']),
                             '--lto-adapter='+str(worker), str(obj), str(native),
                             '-o', str(root/'override.wasm')], env=env, check=True)
@@ -169,11 +170,11 @@ def main():
         for override in ['--lto-library='+str(root/'missing.so'),
                          '--lto-adapter='+str(root/'missing-worker'),
                          '--lto-backend='+str(root/'missing-backend')]:
-            result = subprocess.run([str(binary), '--no-entry', override, str(obj), '-o', str(out)],
+            result = subprocess.run([str(binary), *emulation, '--no-entry', override, str(obj), '-o', str(out)],
                                     env=env, text=True, capture_output=True)
             assert result.returncode != 0, override
             assert out.read_bytes() == b'previous output'
-        result = subprocess.run([str(binary), '--no-entry', '--lto-backend='+str(backend),
+        result = subprocess.run([str(binary), *emulation, '--no-entry', '--lto-backend='+str(backend),
                                  '--lto-adapter='+str(worker), str(obj), '-o', str(out)],
                                 env=env, text=True, capture_output=True)
         assert result.returncode != 0 and 'cannot be combined' in result.stderr, result.stderr

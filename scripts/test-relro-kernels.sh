@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the ARM loader regressions on real Linux kernels, rather than QEMU-user.
-# Usage: scripts/test-relro-kernels.sh TARGET_PROFILE OUTPUT_DIRECTORY
+# Usage: scripts/test-relro-kernels.sh TARGET_PROFILE OUTPUT_DIRECTORY TEST_EXECUTABLE
 # Requires an aarch64 Linux host, gcc/binutils, static busybox, QEMU, and the
 # ordinary Linux kernel build tools. The VM has no network and mounts only a
 # staged compiler/test root read-only; /tmp is guest-local RAM.
@@ -8,6 +8,8 @@ set -euo pipefail
 
 profile=$(realpath "${1:?pass a built Cargo profile directory}")
 work=$(realpath -m "${2:?pass a scratch/output directory}")
+harness=$(realpath "${3:?pass the Cargo-built elf_shared test executable}")
+test -x "$harness"
 test "$(uname -m)" = aarch64
 mkdir -p "$work"
 version=6.8.12
@@ -71,13 +73,11 @@ for name in crt1.o Scrt1.o crti.o crtn.o libc.so libc_nonshared.a libdl.a libgcc
     test "$file" != "$name"
     copy_file "$file"
 done
-mapfile -t harnesses < <(find "$profile/deps" -maxdepth 1 -type f -name 'elf_shared-*' -executable)
-test "${#harnesses[@]}" -eq 1
-cp "${harnesses[0]}" "$root/opt/bald/deps/elf_shared"
+cp "$harness" "$root/opt/bald/deps/elf_shared"
 cp "$profile/bald" "$root/opt/bald/bald"
-copy_deps "${harnesses[0]}"
+copy_deps "$harness"
 copy_deps "$profile/bald"
-sha256sum "${harnesses[0]}" "$profile/bald" > "$work/binaries.sha256"
+sha256sum "$harness" "$profile/bald" > "$work/binaries.sha256"
 cat > "$ramfs/init" <<'INIT'
 #!/bin/sh
 /bin/busybox mount -t proc proc /proc

@@ -109,6 +109,7 @@ def main():
 
         native_inputs = {}
         for wide in [False, True]:
+            emulation = ['-mwasm64'] if wide else []
             target = '--target='+('wasm64' if wide else 'wasm32')
             subprocess.run([clang, target, '-O2', '-x', 'c', '-c', '-',
                             '-o', str(root/'work'/f'native-{wide}.o')],
@@ -125,7 +126,7 @@ def main():
                                     *(['-flto='+mode] if lto else [])], input=source, text=True, check=True)
                     objects.append('/work/'+obj.name)
                 for name in ['bald-wasm', 'bald']:
-                    base = ['--no-entry', '--export=result']
+                    base = [*emulation, '--no-entry', '--export=result']
                     for controls in [[], ['--lto-CGO3', '--lto-partitions=2', '--save-temps'],
                                      ['--lto-backend=/opt/bald/lib/bald/wasm-lto']]:
                         link(name, objects, base+controls)
@@ -140,7 +141,7 @@ def main():
                         assert (root/(objects[0].lstrip('/')+'.thinlto.bc')).is_file()
                         assert (root/(objects[0].lstrip('/')+'.imports')).is_file()
                     partial = f'/work/partial-{name}-{mode}-{wide}.o'
-                    link(name, objects, ['-r', '--lto-CGO2'], partial)
+                    link(name, objects, [*emulation, '-r', '--lto-CGO2'], partial)
                     native_inputs[name, mode, wide] = partial
 
         # Prove the dynamic loader cannot fill a missing packaged LLVM DSO from
@@ -154,7 +155,7 @@ def main():
             for name in ['bald-wasm', 'bald']:
                 protected = root/'work/missing-runtime.wasm'
                 protected.write_bytes(b'previous output')
-                result = link(name, objects, ['--no-entry', '--export=result'],
+                result = link(name, objects, ['-mwasm64', '--no-entry', '--export=result'],
                               '/work/missing-runtime.wasm', ok=False)
                 assert 'libLLVM' in result.stderr, result.stderr
                 assert protected.read_bytes() == b'previous output'
@@ -165,15 +166,16 @@ def main():
         shutil.rmtree(installed/'lib/bald/wasm-lto')
         for name in ['bald-wasm', 'bald']:
             for wide in [False, True]:
-                link(name, [f'/work/native-{wide}.o'], ['--no-entry', '--export=result'])
+                emulation = ['-mwasm64'] if wide else []
+                link(name, [f'/work/native-{wide}.o'], [*emulation, '--no-entry', '--export=result'])
                 execute('/work/result.wasm', wide)
                 for mode in ['full', 'thin']:
                     partial = native_inputs[name, mode, wide]
-                    link(name, [partial], ['--no-entry', '--export=result'])
+                    link(name, [partial], [*emulation, '--no-entry', '--export=result'])
                     execute('/work/result.wasm', wide)
             protected = root/'work/protected.wasm'
             protected.write_bytes(b'previous output')
-            result = link(name, objects, ['--no-entry', '--export=result'], '/work/protected.wasm', ok=False)
+            result = link(name, objects, ['-mwasm64', '--no-entry', '--export=result'], '/work/protected.wasm', ok=False)
             assert 'bitcode' in result.stderr and 'libLTO' in result.stderr, result.stderr
             assert protected.read_bytes() == b'previous output'
     report = {'llvm_version': metadata['llvm_version'], 'host': metadata['host'],
