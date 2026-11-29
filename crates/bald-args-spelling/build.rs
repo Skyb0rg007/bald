@@ -1,56 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-fn scan(path: &Path, names: &mut BTreeSet<String>, single: &mut BTreeSet<String>, skip_pe: bool) {
-    println!("cargo:rerun-if-changed={}", path.display());
-    let entries: Vec<_> = if path.is_file() {
-        vec![path.to_path_buf()]
-    } else {
-        std::fs::read_dir(path).unwrap().map(|entry| entry.unwrap().path()).collect()
-    };
-    for path in entries {
-        if path.is_dir() {
-            scan(&path, names, single, skip_pe);
-        } else if path.extension().is_some_and(|extension| extension == "rs")
-            && (!skip_pe || path.file_name().unwrap() != "pe.rs")
-        {
-            let source = std::fs::read_to_string(&path).unwrap();
-            for rest in source.split("\"-").skip(1).filter(|rest| !rest.starts_with('-')) {
-                let length = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || b"-_".contains(b)).count();
-                if length > 1 && matches!(rest.as_bytes().get(length), Some(b'"' | b'=' | b':')) {
-                    single.insert(rest[..length].to_owned());
-                }
-            }
-            for rest in source.split("\"--").skip(1) {
-                let length = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || b"-_".contains(b)).count();
-                if length > 1 && matches!(rest.as_bytes().get(length), Some(b'"' | b'=')) {
-                    names.insert(rest[..length].to_string());
-                }
-            }
-        }
-    }
-}
-
 fn main() {
-    let crates = Path::new("..");
+    // tests/parsed_options.rs scans the parsers' sources and keeps this current.
+    let parsed_file = Path::new("src/parsed-options.txt");
+    println!("cargo:rerun-if-changed={}", parsed_file.display());
     let mut names = BTreeSet::new();
     let mut single = BTreeSet::new();
-    for name in [
-        "bald-args",
-        "bald-args-parser",
-        "bald-args-parse-a",
-        "bald-args-parse-b",
-        "bald-args-parse-c",
-        "bald-args-lto",
-        "bald-lld-lto-options",
-    ] {
-        scan(&crates.join(name).join("src"), &mut names, &mut single, true);
+    for line in std::fs::read_to_string(parsed_file).unwrap().lines().filter(|line| !line.starts_with('#')) {
+        match line.split_once(' ') {
+            Some(("long", name)) => names.insert(name.to_owned()),
+            Some(("single", name)) => single.insert(name.to_owned()),
+            _ => panic!("malformed line in {}: {line}", parsed_file.display()),
+        };
     }
-    // Preserve exact cross-format options before attempting GNU abbreviations.
-    let mut other = BTreeSet::new();
-    scan(&crates.join("bald-args-parse-macho/src"), &mut other, &mut single, true);
-    scan(&crates.join("bald-args-parse-b/src/pe.rs"), &mut other, &mut single, false);
-    single.extend(other);
     let option_file = Path::new("src/gnu-options.txt");
     println!("cargo:rerun-if-changed={}", option_file.display());
     let options = std::fs::read_to_string(option_file).unwrap();
