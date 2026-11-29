@@ -26,8 +26,8 @@ os.environ["BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL"] = "0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
 TARGET = "arm64-apple-macos11"
-LLD = [reference_lld("ld64.lld"), "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
-       "-e", "_main", "-ignore_optimization_hints"]
+LINK_FLAGS = ["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
+              "-e", "_main", "-ignore_optimization_hints"]
 
 
 def find_tool(name):
@@ -215,6 +215,7 @@ def main():
     root = tempfile.mkdtemp(prefix="bald-diffmacho-")
     bad = 0
     skipped = 0
+    lld = [reference_lld("ld64.lld")]
     for it in range(iters):
         d = os.path.join(root, f"it{it}")
         os.makedirs(d, exist_ok=True)
@@ -234,11 +235,11 @@ def main():
             continue
         be, le = os.path.join(d, "bald.out"), os.path.join(d, "lld.out")
         libs = system_libs()
-        rl = subprocess.run(LLD + ["-o", le] + objs + libs, capture_output=True)
+        rl = subprocess.run(lld + LINK_FLAGS + ["-o", le] + objs + libs, capture_output=True)
         if rl.returncode != 0:
             skipped += 1
             continue  # reference declined this shape
-        rb = subprocess.run([bald, "--no-fork", "-ignore_optimization_hints", "-o", be] + objs + libs,
+        rb = subprocess.run([bald, "--no-fork"] + LINK_FLAGS + ["-o", be] + objs + libs,
                             capture_output=True)
         if rb.returncode != 0:
             print(f"[{it}] bald FAILED where ld64.lld succeeded ({opt})\n"

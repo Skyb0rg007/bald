@@ -41,12 +41,25 @@ DECLARATION = re.compile(r"^(?:TEST|SKIP)\((\w+)\)", re.MULTILINE)
 STATUS = re.compile(r"\x1b\[(?:31|32|33)m(PASS|FAIL|CRASH|SKIP)\x1b\[0m")
 
 
+def flush_windows_test_listing(tree):
+    source = tree / "src/torture/torture.c"
+    text = source.read_bytes()
+    exit_line = b"      abort_self(0);"
+    if text.count(exit_line) != 1:
+        raise SystemExit("pinned RAD test-list exit has changed")
+    newline = b"\r\n" if b"\r\n" in text else b"\n"
+    # The upstream exit skips flushing redirected stdout on Windows.
+    source.write_bytes(text.replace(exit_line, b"      fflush(stdout);" + newline + exit_line))
+
+
 def build(source, work, timeout):
     tree = work / "build-tree"
     if tree.exists():
         shutil.rmtree(tree)
     subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--shared",
                     str(source), str(tree)], check=True)
+    if os.name == "nt":
+        flush_windows_test_listing(tree)
     # Upstream metagen can rewrite generated files. Never build in --source.
     command = (["cmd", "/d", "/c", "build.bat", "meta", "clang", "debug"] if os.name == "nt"
                else ["bash", "build.sh", "clang", "debug"])
@@ -164,6 +177,7 @@ def main():
              if (path := shutil.which(name))}
     listing = subprocess.run([tree / "build" / ("torture" + EXE), "-list"],
                              cwd=tree / "build", capture_output=True, text=True, timeout=args.timeout, check=True)
+    (work / "test-list.log").write_text(listing.stderr + listing.stdout)
     available = {line.strip() for line in listing.stdout.splitlines() if re.fullmatch(r"\s*\w+\s*", line)}
     if not available.intersection(names):
         raise SystemExit("upstream runner registered none of the selected linker tests")
@@ -176,6 +190,7 @@ def main():
                 "bald_binary": identity(bald), "reference_binary": reference_identity,
                 "runner_binary": identity(tree / "build" / ("torture" + EXE)),
                 "source": str(source), "assertion_edits": [],
+                "runner_edits": ["flush redirected test list"] if os.name == "nt" else [],
                 "trace": "upstream torture -verbose CMDL/WDIR/Exit records"}
     return report(work, baseline, candidate, metadata, args)
 

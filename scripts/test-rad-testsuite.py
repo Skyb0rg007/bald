@@ -67,6 +67,13 @@ class RadSuiteChecks(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "no upstream RAD"):
             rad.cases(self.work, ["typo"])
 
+    def test_windows_runner_flushes_the_list_before_exiting(self):
+        source = self.work / "src/torture/torture.c"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"      abort_self(0);\r\n")
+        rad.flush_windows_test_listing(self.work)
+        self.assertEqual(source.read_bytes(), b"      fflush(stdout);\r\n      abort_self(0);\r\n")
+
     def test_runs_selected_linker_in_fresh_artifacts_and_retains_failed_links(self):
         # A tiny process runner exercises the actual subprocess/log path on
         # every host, without needing a Windows SDK or the upstream build.

@@ -176,11 +176,12 @@ def main():
             continue
 
         libs = ["-lSystem", "-L", f"{sdkp}/usr/lib"] + (["-lc++"] if use_cxx else [])
+        link = [bald, "--no-fork", "-arch", arch, "-platform_version", "macos", "11.0", "11.0"]
         results = {}
         for label, extra in (("plain", []), ("icf", ["--icf=all"])):
             out = os.path.join(d, f"{label}.out")
             r = subprocess.run(
-                [bald, "--no-fork"] + extra + ["-o", out] + objs + libs, capture_output=True
+                link + extra + ["-o", out] + objs + libs, capture_output=True
             )
             if r.returncode != 0:
                 print(f"[{it}] bald FAILED ({label}, {arch}, {opt}, "
