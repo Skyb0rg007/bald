@@ -1,6 +1,5 @@
 #![cfg(not(windows))]
 
-use bald_binary_read::endian::{Be, ByteOrder};
 use bald_input_cache_state::CacheHandles;
 use bald_input_load::InputContext;
 #[cfg(target_os = "linux")]
@@ -200,6 +199,7 @@ fn small_raw_generation_changes_preserve_private_normal_bytes() {
 #[cfg(target_os = "linux")]
 #[test]
 fn small_raw_sharing_cannot_supply_transcoded_bytes_or_input_notes() {
+    use bald_binary_read::endian::{Be, ByteOrder};
     use bald_env::CacheMode;
     use bald_input_cache_state::open_for_output;
     use bald_input_load::mmap_input_meta;
