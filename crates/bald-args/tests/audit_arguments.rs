@@ -85,6 +85,13 @@ fn info_waits_for_the_selected_emulation_and_uses_recognisable_versions() {
 #[test]
 fn help_and_abbreviations_share_the_parser_catalogue() {
     let help = printed("ld", &["--help"]);
+    let detailed_help = printed("bald", &["--help-all"]);
+    // libtool looks for an ELF target in the supported-targets line of ld --help.
+    assert!(help.contains(": supported targets: elf64-x86-64"), "{help}");
+    let summary = printed("bald", &["--help"]);
+    assert!(summary.contains("--help-all"));
+    assert!(summary.lines().count() < 40, "{summary}");
+    assert_eq!(help, detailed_help);
     for option in [
         "--build-id",
         "--sysroot",

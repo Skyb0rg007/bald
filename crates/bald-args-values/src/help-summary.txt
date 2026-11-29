@@ -1,0 +1,24 @@
+bald — a fast ELF linker
+
+USAGE: bald [OPTIONS] <input>...
+
+Inputs can include object files, archives and shared libraries.
+When linking C or C++, let the compiler add startup files and standard
+libraries. For example, with Clang on Linux or macOS:
+
+    clang --ld-path=/path/to/bald main.c -o app
+
+Common options:
+    -o <file>       Write the output to <file>
+    -L <dir>        Add a directory to the library search path
+    -l <name>       Search for and link a library by name
+    -e <symbol>     Set the entry point
+    -h <name>       Set the ELF shared library name (same as --soname)
+    -Map <file>     Write a link map (ELF)
+    --stats         Print link timings
+    --version       Print the version
+    --help-all      Show the detailed option reference
+
+Compiler setup and target-specific options:
+    https://github.com/kevinheavey/bald#using-it-from-a-compiler
+    https://github.com/kevinheavey/bald/blob/main/clanker-docs/compatibility.md

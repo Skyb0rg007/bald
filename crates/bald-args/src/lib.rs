@@ -83,6 +83,14 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     };
     // All LLD-named frontends expose their compatibility level to build tools.
     let lld_version = syntax || program.is_some_and(names_lld_link_or_ld64);
+    let render = |request| {
+        // Toolchains inspect the traditional help when invoking a compatible driver.
+        let request = match request {
+            PrintRequest::Help if driver != bald_driver_options::Driver::Native => PrintRequest::DetailedHelp,
+            request => request,
+        };
+        print_text(request)
+    };
     if !lld && matches!(driver, bald_driver_options::Driver::Native | bald_driver_options::Driver::Gnu) {
         gnu_emulation_prescan(&argv)?;
     }
@@ -176,7 +184,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 Some(PrintRequest::Version) => {
                     return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)));
                 }
-                Some(request) => return Ok(ControlFlow::Break(print_text(request))),
+                Some(request) => return Ok(ControlFlow::Break(render(request))),
                 None => {}
             }
             if state.input.default_dirlist.is_some() {
@@ -208,7 +216,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         ControlFlow::Break(PrintRequest::Version) => {
             Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)))
         }
-        ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
+        ControlFlow::Break(request) => Ok(ControlFlow::Break(render(request))),
     }
 }
 

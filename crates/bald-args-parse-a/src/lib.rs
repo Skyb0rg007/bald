@@ -32,9 +32,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
-    // ld64.lld's --help-hidden lists its hidden options too; Bald has none.
-    if arg == "--help-hidden" {
-        return Ok(ParseAction::Print(bald_args_state::PrintRequest::Help));
+    if matches!(arg, "--help-all" | "--help-hidden") {
+        return Ok(ParseAction::Print(bald_args_state::PrintRequest::DetailedHelp));
     }
     // Parse ld64 options before the generic prefixes that could also claim them.
     if (state.common.cross_driver_options || state.macho.ld64_syntax)

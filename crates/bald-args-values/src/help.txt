@@ -100,5 +100,3 @@ OPTIONS:
     -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
     --version       Print version and exit
     -v, -V          Print version, then link any inputs
-
-bald: supported targets: elf64-x86-64 elf32-i386 elf64-littleaarch64 elf64-bigaarch64 elf32-littlearm elf32-bigarm elf64-littleriscv elf64-bigriscv elf32-littleriscv elf32-bigriscv elf64-loongarch elf32-loongarch elf64-powerpcle elf64-powerpc elf32-powerpc elf64-s390 elf64-sparc elf32-m68k elf32-sh-linux elf32-shbig-linux

@@ -15,6 +15,7 @@ pub enum ParseAction {
 }
 pub enum PrintRequest {
     Help,
+    DetailedHelp,
     Version,
     TargetHelp,
     OutputFormat,

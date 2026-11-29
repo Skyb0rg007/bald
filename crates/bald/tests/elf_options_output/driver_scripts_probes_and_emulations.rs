@@ -106,7 +106,8 @@ fn help_feature_probes_match_accepted_options() {
         "--enable-new-dtags",
     ];
     for mode in ["bald", "ld.lld"] {
-        let help = String::from_utf8_lossy(&t.run_ok(&t.bald(mode), &["--help"]).stdout).into_owned();
+        let help_flag = if mode == "bald" { "--help-all" } else { "--help" };
+        let help = String::from_utf8_lossy(&t.run_ok(&t.bald(mode), &[help_flag]).stdout).into_owned();
         for option in listed {
             assert!(help.contains(option), "{mode} --help lacks {option}");
         }

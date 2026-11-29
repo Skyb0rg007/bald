@@ -972,8 +972,10 @@ mod tests {
     use bald_input_format::InputFormat;
 
     #[test]
-    fn help_names_each_executable_and_keeps_libtools_targets_line() {
-        let help = format!("{}\n", bald_args_values::HELP);
+    fn help_names_each_executable() {
+        let std::ops::ControlFlow::Break(help) = bald_args::parse(["--help"].into_iter()).unwrap() else {
+            panic!("--help did not return text");
+        };
         for (target, title) in [
             (None, "bald — a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n"),
             (Some(InputFormat::Elf), "bald-elf — a fast ELF linker\n"),
@@ -984,7 +986,6 @@ mod tests {
             assert!(text.starts_with(title), "{text}");
             let name = title.split(' ').next().unwrap();
             assert!(text.contains(&format!("\nUSAGE: {name} [OPTIONS]")), "{text}");
-            assert!(text.contains(": supported targets: elf64-x86-64"), "{text}");
         }
         // Other informational output is left alone.
         let version = format!("{}\n", bald_args_values::VERSION);

@@ -842,8 +842,10 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
     h
 }
 
-/// Includes the supported-targets line required by libtool.
-pub const HELP: &str = include_str!("help.txt");
+const HELP: &str = include_str!("help-summary.txt");
+const DETAILED_HELP: &str = include_str!("help.txt");
+// libtool looks for this line in the help of compatible linker drivers.
+const SUPPORTED_TARGETS: &str = "bald: supported targets: elf64-x86-64 elf32-i386 elf64-littleaarch64 elf64-bigaarch64 elf32-littlearm elf32-bigarm elf64-littleriscv elf64-bigriscv elf32-littleriscv elf32-bigriscv elf64-loongarch elf32-loongarch elf64-powerpcle elf64-powerpc elf32-powerpc elf64-s390 elf64-sparc elf32-m68k elf32-sh-linux elf32-shbig-linux";
 
 /// Includes GNU compatibility for Meson and libtool detection.
 pub const VERSION: &str = concat!("bald ", env!("CARGO_PKG_VERSION"), " (compatible with GNU linkers)");
@@ -851,7 +853,11 @@ pub const VERSION: &str = concat!("bald ", env!("CARGO_PKG_VERSION"), " (compati
 /// The stdout response to an informational option.
 pub fn print_text(request: PrintRequest) -> String {
     let text = match request {
-        PrintRequest::Help => format!("{HELP}\n{}", bald_args_spelling::LONG_OPTIONS_HELP),
+        PrintRequest::Help => return HELP.to_string(),
+        PrintRequest::DetailedHelp => format!(
+            "{DETAILED_HELP}\n{SUPPORTED_TARGETS}\n\nLong option names (availability varies by driver and target):\n{}",
+            bald_args_spelling::LONG_OPTIONS_HELP
+        ),
         PrintRequest::Version => return bald_args_gnu_defaults::version(false),
         PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
         PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {
