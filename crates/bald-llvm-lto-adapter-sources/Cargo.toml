@@ -1,0 +1,11 @@
+[package]
+name = "bald-llvm-lto-adapter-sources"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

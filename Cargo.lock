@@ -8328,6 +8328,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-lto-adapter-sources"
+version = "1.0.0"
+
+[[package]]
 name = "bald-llvm-lto-bridge"
 version = "1.0.0"
 dependencies = [
@@ -8500,6 +8504,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-adapter-sources",
  "bald-sha256",
  "serde_json",
  "shlex",

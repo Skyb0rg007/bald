@@ -8,6 +8,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-llvm-lto-adapter-sources.workspace = true
 anyhow.workspace = true
 bald-dynamic-library.workspace = true
 shlex = "2.0.1"

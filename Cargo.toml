@@ -548,6 +548,7 @@ bald-llvm-glob = { path = "crates/bald-llvm-glob", version = "1.0.0" }
 bald-llvm-irsymtab = { path = "crates/bald-llvm-irsymtab", version = "1.0.0" }
 bald-llvm-locate = { path = "crates/bald-llvm-locate", version = "1.0.0" }
 bald-llvm-lto = { path = "crates/bald-llvm-lto", version = "1.0.0" }
+bald-llvm-lto-adapter-sources = { path = "crates/bald-llvm-lto-adapter-sources", version = "1.0.0" }
 bald-llvm-lto-adapter = { path = "crates/bald-llvm-lto-adapter", version = "1.0.0" }
 bald-llvm-lto-bridge = { path = "crates/bald-llvm-lto-bridge", version = "1.0.0" }
 bald-llvm-lto-capi = { path = "crates/bald-llvm-lto-capi", version = "1.0.0" }

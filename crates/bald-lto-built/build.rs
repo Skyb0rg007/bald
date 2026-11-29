@@ -9,12 +9,7 @@ fn run() -> Result<()> {
     for name in ["LLVM_CONFIG", "CXX", "PATH"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    let sources =
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").context("Cargo did not set CARGO_MANIFEST_DIR")?)
-            .join("../bald-llvm-lto/adapter");
-    for (name, _) in bald_lto_build_lib::sources::SOURCES {
-        println!("cargo:rerun-if-changed={}", sources.join(name).display());
-    }
+    // The adapter sources belong to a build-dependency, so editing them reruns this.
     let out = PathBuf::from(std::env::var_os("OUT_DIR").context("Cargo did not set OUT_DIR")?);
     std::fs::write(out.join("sources.sha256"), bald_lto_build_lib::sources::fingerprint())?;
     if std::env::var_os("CARGO_FEATURE_LTO").is_none() {
@@ -43,7 +38,7 @@ fn run() -> Result<()> {
         output: None,
         install_dir: Some(out.clone()),
         bundle_dir: None,
-        sources: Some(sources),
+        sources: None,
         quiet: false,
     };
     // Cargo runs this script in a dedicated process; LLVM globals stay here.

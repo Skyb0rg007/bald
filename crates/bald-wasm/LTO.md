@@ -3,7 +3,7 @@
 Wasm full LTO and ThinLTO load two libraries built from the same LLVM: the
 compiler's libLTO and bald's shared helper (`libbald-lto-<LLVM major>.so`,
 `.dylib`, or `bald-lto-<major>.dll`, built from
-[`crates/bald-llvm-lto/adapter`](../bald-llvm-lto/adapter)). The helper runs in
+[`crates/bald-llvm-lto-adapter-sources/src`](../bald-llvm-lto-adapter-sources/src)). The helper runs in
 process through a C interface and shares libLTO's LLVM runtime; it borrows
 bitcode and returns object bytes directly. There is no subprocess route. Input
 selection, symbol resolution and final linking stay in bald.

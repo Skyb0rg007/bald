@@ -1,6 +1,6 @@
 [package]
 name = "bald-llvm-lto"
-include = ["/src/**", "/LICENSE", "/build.rs", "/adapter/**"]
+include.workspace = true
 license.workspace = true
 description.workspace = true
 version = "1.0.0"

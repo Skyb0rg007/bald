@@ -140,7 +140,7 @@ fn stamp(root: &Path, program: &OsStr, version: &str) -> String {
         root.join("crates/bald-lto-build/Cargo.toml"),
         root.join("crates/bald-lto-build-lib/Cargo.toml"),
     ];
-    for directory in ["crates/bald-lto-build/src", "crates/bald-lto-build-lib/src", "crates/bald-llvm-lto/adapter"] {
+    for directory in ["crates/bald-lto-build/src", "crates/bald-lto-build-lib/src", "crates/bald-llvm-lto-adapter-sources/src"] {
         files.extend(std::fs::read_dir(root.join(directory)).unwrap().map(|entry| entry.unwrap().path()));
     }
     files.sort();
