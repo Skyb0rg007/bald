@@ -43,7 +43,8 @@ jobs:
 
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The full workspace test build follows the release build and toolchain checks.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
@@ -381,7 +382,7 @@ jobs:
   macos:
     # Apple silicon: arm64 output runs natively, x86-64 through Rosetta.
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
