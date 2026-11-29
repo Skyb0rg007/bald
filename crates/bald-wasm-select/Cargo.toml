@@ -12,7 +12,6 @@ rust-version.workspace = true
 bald-error.workspace = true
 bald-wasm-definition-cache.workspace = true
 bald-input-archive.workspace = true
-bald-wasm-inputs.workspace = true
 bald-wasm-resolution.workspace = true
 bald-wasm-variants.workspace = true
 bald-wasm-values.workspace = true
@@ -31,6 +30,9 @@ bald-arithmetic.workspace = true
 bald-input-storage.workspace = true
 bald-pool.workspace = true
 bald-env.workspace = true
+
+[dev-dependencies]
+bald-wasm-inputs.workspace = true
 
 [lints]
 workspace = true

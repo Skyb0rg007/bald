@@ -26,7 +26,6 @@ bald-input-storage.workspace = true
 bald-input-format.workspace = true
 bald-env.workspace = true
 bald-driver-reports.workspace = true
-bald-fast-relink-plan.workspace = true
 tempfile.workspace = true
 
 [lints]
@@ -34,4 +33,5 @@ workspace = true
 
 [dev-dependencies]
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
+bald-fast-relink-plan.workspace = true
 bald-input-note = { path = "../bald-input-note" }

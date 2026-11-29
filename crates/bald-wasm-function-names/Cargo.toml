@@ -9,11 +9,13 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-wasm-parse.workspace = true
 bald-wasm-object.workspace = true
 bald-wasm-binary.workspace = true
 rayon.workspace = true
 bald-ragged-table.workspace = true
+
+[dev-dependencies]
+bald-wasm-parse.workspace = true
 
 [lints]
 workspace = true

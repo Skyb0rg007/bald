@@ -13,7 +13,6 @@ bald-error-core.workspace = true
 bald-macho-reexport-memo.workspace = true
 bald-macho-core.workspace = true
 bald-macho-types.workspace = true
-bald-archive-extract.workspace = true
 bald-archive-providers.workspace = true
 bald-args-common.workspace = true
 bald-args-macho.workspace = true
@@ -22,6 +21,9 @@ bald-macho-input.workspace = true
 bald-name-table.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
+
+[dev-dependencies]
+bald-archive-extract.workspace = true
 
 [lints]
 workspace = true

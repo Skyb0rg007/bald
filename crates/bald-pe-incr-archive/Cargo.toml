@@ -13,7 +13,6 @@ bald-binary-read.workspace = true
 bald-coff-types.workspace = true
 bald-coff-archive.workspace = true
 bald-pe-incr-state.workspace = true
-bald-pe-incremental.workspace = true
 bald-pe-write-plan.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
@@ -21,6 +20,7 @@ twox-hash.workspace = true
 
 [dev-dependencies]
 bald-pe-implib = { path = "../bald-pe-implib" }
+bald-pe-incremental.workspace = true
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [lints]

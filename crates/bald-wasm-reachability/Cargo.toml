@@ -11,11 +11,13 @@ rust-version.workspace = true
 [dependencies]
 bald-wasm-resolution.workspace = true
 bald-wasm-values.workspace = true
-bald-wasm-parse.workspace = true
 bald-wasm-object.workspace = true
 bald-wasm-definitions.workspace = true
 bald-wasm-binary.workspace = true
 rayon.workspace = true
+
+[dev-dependencies]
+bald-wasm-parse.workspace = true
 
 [lints]
 workspace = true
