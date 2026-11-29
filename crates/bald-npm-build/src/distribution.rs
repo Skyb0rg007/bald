@@ -20,7 +20,23 @@ impl Platform {
 #[derive(Deserialize)]
 pub(crate) struct Frontend {
     pub(crate) name: String,
-    pub(crate) binaries: Vec<String>,
+    binaries: Vec<String>,
+    /// Shipped only to glibc Linux, the one platform that runs them.
+    #[serde(default)]
+    glibc_binaries: Vec<String>,
+}
+
+impl Frontend {
+    /// The binaries this frontend ships to `platform`.
+    pub(crate) fn binaries(&self, platform: &Platform) -> impl Iterator<Item = &String> {
+        let glibc = platform.libc.as_deref() == Some("glibc");
+        self.binaries.iter().chain(self.glibc_binaries.iter().filter(move |_| glibc))
+    }
+
+    /// The binaries this frontend ships to any platform.
+    pub(crate) fn all_binaries(&self) -> impl Iterator<Item = &String> {
+        self.binaries.iter().chain(&self.glibc_binaries)
+    }
 }
 
 #[derive(Deserialize)]

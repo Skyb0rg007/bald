@@ -46,9 +46,9 @@ fn parse(args: &[OsString]) -> Result<Options> {
 
 fn validate_binary_tree(source: &Path, platform: &Platform, frontend: &Frontend) -> Result<()> {
     let bin = source.join("bin");
-    for binary in DISTRIBUTION.frontends.iter().flat_map(|frontend| &frontend.binaries) {
+    for binary in DISTRIBUTION.frontends.iter().flat_map(Frontend::all_binaries) {
         let file = bin.join(platform.executable(binary));
-        if frontend.binaries.contains(binary) {
+        if frontend.binaries(platform).any(|shipped| shipped == binary) {
             let metadata = fs::metadata(&file).with_context(|| format!("Missing binary: {}", file.display()))?;
             ensure!(metadata.is_file() && metadata.len() != 0, "Missing or empty binary: {}", file.display());
         } else {
@@ -98,7 +98,7 @@ fn stage(
             write_package(&directory, version, manifest)?;
             let source = artifacts.join(key).join(name);
             copy_tree(&source.join("bin"), &directory.join("bin"))?;
-            for binary in &frontend.binaries {
+            for binary in frontend.binaries(platform) {
                 make_executable(&directory.join("bin").join(platform.executable(binary)))?;
             }
             for entry in ["lib", "licenses", "NOTICE"] {

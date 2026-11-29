@@ -68,7 +68,7 @@ pub fn build(key: &str) -> Result<()> {
         let bin = directory.join("bin");
         fs::create_dir_all(&bin)?;
         copy_tree(&notices, &directory.join("licenses"))?;
-        for binary in &frontend.binaries {
+        for binary in frontend.binaries(platform) {
             let file = platform.executable(binary);
             let destination = bin.join(&file);
             fs::copy(metadata.target_directory.join("release").join(file), &destination)?;

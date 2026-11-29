@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const { platformKey } = require('../install.cjs');
-const { packages, commands, platforms, prepare, release } = require('./support.cjs');
+const { binaries, commands, platforms, prepare, release } = require('./support.cjs');
 
 function fixture(t, selected = Object.keys(platforms), frontends = commands) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bald-npm-'));
@@ -18,7 +18,7 @@ function fixture(t, selected = Object.keys(platforms), frontends = commands) {
     for (const frontend of frontends) {
       const bin = path.join(artifacts, key, frontend, 'bin');
       fs.mkdirSync(bin, { recursive: true });
-      for (const command of packages[frontend]) {
+      for (const command of binaries(frontend, key)) {
         const file = command + (platforms[key].os === 'win32' ? '.exe' : '');
         fs.writeFileSync(path.join(bin, file), 'fixture binary');
       }
@@ -63,7 +63,7 @@ test('stages exact platform dependencies, Windows executables, libraries and not
     assert.deepEqual(manifest.optionalDependencies, Object.fromEntries(input.selected.map(key => [`@bald-linker/${frontend}-${key}`, input.version])));
     for (const key of input.selected) {
       const bin = path.join(input.output, `${frontend}-${key}`, 'bin');
-      const expected = packages[frontend].map(command => command + (platforms[key].os === 'win32' ? '.exe' : ''));
+      const expected = binaries(frontend, key).map(command => command + (platforms[key].os === 'win32' ? '.exe' : ''));
       if (frontend === 'bald-pe' && key === 'linux-x64-gnu') expected.push('runtime.dll');
       assert.deepEqual(fs.readdirSync(bin).sort(), expected.sort());
       const payload = JSON.parse(fs.readFileSync(path.join(input.output, `${frontend}-${key}`, 'package.json')));
@@ -241,13 +241,15 @@ test('tarballs install native commands globally without using Node at runtime', 
     assert.ok(fs.readFileSync(executable).equals(fs.readFileSync(nativeFixture)));
     runInstalled(prefix, command, args, 37);
     if (command === 'bald-wasm') {
+      // Only glibc Linux runs the LTO worker, so only it gets one.
+      const shipsWorker = binaries(command, key).includes('bald-wasm-lto');
       const worker = 'bald-wasm-lto' + (windows ? '.exe' : '');
-      assert.ok(fs.existsSync(path.join(installed, 'native', 'bin', worker)));
+      assert.equal(fs.existsSync(path.join(installed, 'native', 'bin', worker)), shipsWorker);
       assert.equal(fs.readFileSync(path.join(installed, 'native', 'lib', 'helper'), 'utf8'), 'fixture library');
 
       // A rebuild repeats the install without leaving a second copy or losing the worker.
       npm(['rebuild', '--global', '--prefix', prefix, '--offline', allowScript, `${scope}/${command}`]);
-      assert.ok(fs.existsSync(path.join(installed, 'native', 'bin', worker)));
+      assert.equal(fs.existsSync(path.join(installed, 'native', 'bin', worker)), shipsWorker);
 
       const direct = path.join(input.root, 'direct platform package');
       npm([...flags, '--prefix', direct, '--ignore-scripts', payloadTarball]);

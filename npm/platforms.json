@@ -75,7 +75,9 @@
     {
       "name": "bald-wasm",
       "binaries": [
-        "bald-wasm",
+        "bald-wasm"
+      ],
+      "glibc_binaries": [
         "bald-wasm-lto"
       ]
     }

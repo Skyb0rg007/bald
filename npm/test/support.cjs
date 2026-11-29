@@ -5,8 +5,14 @@ const { spawnSync } = require('node:child_process');
 const distribution = require('../platforms.json');
 
 const platforms = Object.fromEntries(distribution.platforms.map(platform => [platform.key, platform]));
-const packages = Object.fromEntries(distribution.frontends.map(({ name, binaries }) => [name, binaries]));
-const commands = Object.keys(packages);
+const frontends = Object.fromEntries(distribution.frontends.map(frontend => [frontend.name, frontend]));
+const commands = Object.keys(frontends);
+
+// The binaries a frontend ships to one platform.
+function binaries(command, key) {
+  const { binaries, glibc_binaries = [] } = frontends[command];
+  return platforms[key].libc === 'glibc' ? [...binaries, ...glibc_binaries] : binaries;
+}
 const root = path.join(__dirname, '../..');
 const target = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target');
 const executable = path.join(target, 'debug', process.platform === 'win32' ? 'bald-npm-release.exe' : 'bald-npm-release');
@@ -33,4 +39,4 @@ function prepare({ version, scope, artifacts, output, selected, frontends }) {
     ...(scope === undefined ? [] : ['--scope', String(scope)]));
 }
 
-module.exports = { platforms, packages, commands, release, prepare };
+module.exports = { platforms, binaries, commands, release, prepare };

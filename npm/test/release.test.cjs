@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { commands, packages, platforms, prepare, release } = require('./support.cjs');
+const { binaries, commands, platforms, prepare, release } = require('./support.cjs');
 
 function temporary(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bald-npm-release-'));
@@ -23,7 +23,7 @@ test('real npm packs all 40 prepared packages from paths with spaces', t => {
     for (const command of commands) {
       const bin = path.join(artifacts, key, command, 'bin');
       fs.mkdirSync(bin, { recursive: true });
-      for (const binary of packages[command]) {
+      for (const binary of binaries(command, key)) {
         fs.writeFileSync(path.join(bin, binary + (platform.os === 'win32' ? '.exe' : '')), 'fixture binary');
       }
     }
