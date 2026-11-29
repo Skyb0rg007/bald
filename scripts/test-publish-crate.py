@@ -228,8 +228,8 @@ class BatchTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 CHECKER.upload_waiting(["cargo", "publish"], self.root, sleep=sleeps.append)
 
-    def batch(self, packages, registry, publish=False):
-        args = argparse.Namespace(package=None, all=True, target=[], publish=publish, allow_dirty=False)
+    def batch(self, packages, registry, publish=False, limit=None):
+        args = argparse.Namespace(package=None, all=True, target=[], publish=publish, allow_dirty=False, limit=limit)
         commands = []
         upload = lambda command, root: commands.append(command)
         with mock.patch.object(CHECKER, "workspace_packages", return_value=packages), \
@@ -251,6 +251,17 @@ class BatchTests(unittest.TestCase):
         steps = self.batch(packages, {}, publish=True)
         self.assertEqual(steps, [("ready", "msrv"), ("ready", "publish"),
                                  ("later", "msrv"), ("later", "publish")])
+
+    def test_limit_stops_after_that_many_releases_and_skips_published_ones(self):
+        packages = [self.package("done"), self.package("first", [("done", None, "^1")]),
+                    self.package("second", [("first", None, "^1")]), self.package("third")]
+        steps = self.batch(packages, {"done": [{"num": "1.0.0"}]}, publish=True, limit=2)
+        self.assertEqual([name for name, step in steps if step == "publish"], ["third", "first"])
+
+    def test_limit_needs_all_and_a_positive_number(self):
+        for argv in (["bald-error", "--limit", "2"], ["--all", "--limit", "0"]):
+            with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                CHECKER.main(argv)
 
     def test_missing_outside_prerequisite_stops_before_anything_runs(self):
         packages = [self.package("bald-a", [("bald-rayon", None, "^1.12.0")])]

@@ -233,7 +233,11 @@ def release_all(args, root=ROOT, pause=1.0):
     names = {p["name"] for p in packages}
     published, waiting, targets = set(), [], {}
     upload = upload_waiting if args.publish else run
+    released = 0
     for package in publish_order(packages):
+        if args.limit is not None and released >= args.limit:
+            print(f"Stopped after {released} crates (--limit); rerun to continue", flush=True)
+            break
         check_manifest(package)
         versions = registry_crate(package["name"])
         time.sleep(pause)  # crates.io asks API clients for at most one request a second
@@ -244,6 +248,7 @@ def release_all(args, root=ROOT, pause=1.0):
             waiting.append(package["name"])
             continue
         release_package(package, versions, args, root, cargo, upload, targets)
+        released += 1
         if args.publish:
             published.add(package["name"])
     if waiting:
@@ -255,6 +260,8 @@ def main(argv=None):
     parser.add_argument("package", nargs="?", help="One exact workspace library package name")
     parser.add_argument("--all", action="store_true",
                         help="Every publishable crate not yet on crates.io, in dependency order")
+    parser.add_argument("--limit", type=int, metavar="N",
+                        help="With --all, stop after releasing N crates; a rerun continues")
     parser.add_argument("--target", action="append", default=[],
                         help="Rust API target to check; repeat for multiple targets (default: host)")
     parser.add_argument("--allow-dirty", action="store_true",
@@ -264,6 +271,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if bool(args.package) == args.all:
         parser.error("name one package, or pass --all")
+    if args.limit is not None and (not args.all or args.limit < 1):
+        parser.error("--limit needs --all and a positive number")
     try:
         release_all(args) if args.all else release(args)
     except (ReleaseError, subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:

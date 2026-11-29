@@ -111,7 +111,8 @@ crate gets the checks above; binary-only crates are accepted for their first
 release, which has no API baseline. A dry run can only check crates whose
 dependencies are already published, and reports how many wait. With
 `--publish`, a crates.io rate limit is waited out and the upload retried;
-any other failure stops the batch. Install the toolchain for every declared
+any other failure stops the batch. `--limit N` stops after releasing N crates; a
+rerun with a larger limit, or none, continues from there. Install the toolchain for every declared
 `rust-version` first (1.85.0, 1.87.0, 1.88.0 and 1.97.0).
 
 The rayon forks live outside the workspace, so publish them first, core
