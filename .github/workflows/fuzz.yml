@@ -39,6 +39,12 @@ jobs:
         run: |
           rustup toolchain install nightly --profile minimal
           cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+      - name: Build fuzz targets
+        run: |
+          for target in ${{ matrix.targets }}
+          do
+            cargo +nightly fuzz build "$target" --target x86_64-unknown-linux-gnu
+          done
       - name: Run bounded fuzz targets
         run: |
           # libFuzzer's max_total_time starts after corpus initialization, so

@@ -25,6 +25,19 @@ jobs:
         run: uv python install
       - name: Native build prerequisites
         run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+      - name: Install the selected crate's minimum Rust toolchain
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          version=$(uv run --managed-python python - <<'PY'
+          import os
+          import runpy
+          release = runpy.run_path("scripts/publish-crate.py")
+          package = release["workspace_package"](release["ROOT"], "cargo", os.environ["PACKAGE"])
+          print(release["toolchain"](package["rust_version"]))
+          PY
+          )
+          rustup toolchain install "$version" --profile minimal
       - name: Install SemVer checker
         run: cargo install cargo-semver-checks --version 0.51.0 --locked
       - name: Test the release gate

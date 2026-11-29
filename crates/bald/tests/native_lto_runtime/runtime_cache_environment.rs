@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 use crate::support::success;
 use bald_test_support_lto::audit::Toolchain;
-use std::process::{Command, Output};
+use std::process::Command;
 
 #[test]
 fn macho_lto_without_helper_cache_keeps_fallback_and_strict_overrides() {
