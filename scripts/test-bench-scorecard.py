@@ -256,35 +256,37 @@ def main() -> None:
                 wall, wall, wall, wall, 0.0, wall, None, None, 1.0
             )
 
-    cell = scorecard.benchmark_cell(FakeRunner(), workload, 3, None, "test")
+    with mock.patch.object(scorecard.bench_host, "wait_for_quiet_host", return_value=0.0):
+        cell = scorecard.benchmark_cell(FakeRunner(), workload, 3, None, "test")
+        fixed_cell = scorecard.benchmark_cell(
+            FakeRunner(), workload, 3, scorecard.HEADLINE_THREADS, "headline"
+        )
+        clear = scorecard.benchmark_cell(
+            FakeRunner(), workload, scorecard.HEADLINE_ROUNDS, scorecard.HEADLINE_THREADS, "clear"
+        )
     assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
     assert math.isclose(cell["comparisons"]["mold"]["speedup_over_bald"], 4.0)
     assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
     mold_aggregate = scorecard.aggregate_speedup([cell], "test", "mold")
     assert math.isclose(mold_aggregate["geomean_over_bald"], 4.0)
-    fixed_cell = scorecard.benchmark_cell(
-        FakeRunner(), workload, 3, scorecard.HEADLINE_THREADS, "headline"
-    )
     assert fixed_cell["threads"] == 4
     # A clear row stops after its first balanced block of four rounds.
-    clear = scorecard.benchmark_cell(
-        FakeRunner(), workload, scorecard.HEADLINE_ROUNDS, scorecard.HEADLINE_THREADS, "clear"
-    )
     assert (clear["rounds"], clear["max_rounds"]) == (4, scorecard.HEADLINE_ROUNDS)
     assert all(sorted(order) == sorted(scorecard.LINKERS) for order in clear["arm_orders"])
     assert {order[0] for order in clear["arm_orders"]} == set(scorecard.LINKERS)
 
     with tempfile.TemporaryDirectory() as temporary_text:
         temporary = Path(temporary_text)
-        trace = temporary / "true.strace"
-        rc, diagnostic, inputs = bench_manifest.trace_command_inputs(
-            ["/bin/true"],
-            cwd=Path("/"),
-            environment=scorecard.bench_env.cold_link_environment(),
-            trace=trace,
-        )
-        assert rc == 0, diagnostic
-        assert inputs and all(path.is_file() for path in inputs)
+        if sys.platform == "linux":
+            trace = temporary / "true.strace"
+            rc, diagnostic, inputs = bench_manifest.trace_command_inputs(
+                ["/bin/true"],
+                cwd=Path("/"),
+                environment=scorecard.bench_env.cold_link_environment(),
+                trace=trace,
+            )
+            assert rc == 0, diagnostic
+            assert inputs and all(path.is_file() for path in inputs)
 
         pgo_key = load_script("pgo-training-key.py")
         library = temporary / "libexample.so"
