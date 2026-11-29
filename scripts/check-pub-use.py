@@ -1,8 +1,9 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Keep `pub use` out of first-party crates except the public link crates.
+"""Keep `pub use` out of first-party crates except a few public ones.
 
 The workspace denies `clippy::pub_use` rather than forbidding it so that the
-embeddable linker crates can re-export the types their `link` signature names.
+embeddable linker crates can re-export the types their `link` signature names,
+and bald-eh-frame-read the byte order its `records` takes.
 Only those crates may mention the lint, and only as a crate-level
 `#![expect(clippy::pub_use, reason = ...)]` (clippy ignores lint attributes on
 `use` items). Every other crate must import items from their defining crate,
@@ -14,7 +15,7 @@ import re
 import tomllib
 from pathlib import Path
 
-PUBLIC_LINK_CRATES = {"bald-lib", "bald-elf-lib", "bald-macho-lib", "bald-pe-lib", "bald-wasm-lib"}
+REEXPORTING_CRATES = {"bald-lib", "bald-elf-lib", "bald-macho-lib", "bald-pe-lib", "bald-wasm-lib", "bald-eh-frame-read"}
 MENTION = re.compile(r"clippy\s*::\s*pub_use")
 ALLOWED = re.compile(r"^#!\[expect\(clippy::pub_use, reason = \"[^\"]+\"\)\]\s*$")
 DENIED = re.compile(r"#!?\[\s*forbid\(clippy::pub_use\)\]")
@@ -45,7 +46,7 @@ def main() -> int:
         for source in sorted((root / directory).rglob("*.rs")):
             if "target" in source.relative_to(root).parts:
                 continue
-            public = crate_of(root, source) in PUBLIC_LINK_CRATES
+            public = crate_of(root, source) in REEXPORTING_CRATES
             text = source.read_text("utf-8")
             if not public:
                 for reexport in REEXPORT.finditer(text):
@@ -65,7 +66,7 @@ def main() -> int:
         print(entry)
     if found:
         print(
-            "pub-use: only the public link crates may re-export, each with "
+            "pub-use: only the crates in REEXPORTING_CRATES may re-export, each with "
             '#![expect(clippy::pub_use, reason = "...")]; see scripts/check-pub-use.py'
         )
         return 1
