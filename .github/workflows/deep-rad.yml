@@ -2,12 +2,21 @@ name: RAD Linker upstream suite
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to run
+        type: choice
+        default: all
+        options:
+          - all
+          - linux
+          - windows
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
   cancel-in-progress: true
 
 # Steps that run bald outside scripts/test-all.sh compare its links with
@@ -17,6 +26,7 @@ env:
 
 jobs:
   linux:
+    if: inputs.platform != 'windows'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -34,7 +44,8 @@ jobs:
       - name: RAD Linker upstream suite on Linux
         run: |
           uv run --managed-python --script scripts/difftest-rad-testsuite.py "$RUNNER_TEMP/rad-suite" \
-            --expect scripts/expectations/rad-testsuite/bald-passes-linux.txt
+            --expect scripts/expectations/rad-testsuite/bald-passes-linux.txt \
+            --check-pe-compatibility
       - name: Preserve RAD Linux suite evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -47,8 +58,10 @@ jobs:
             ${{ runner.temp }}/rad-suite/bald-passes.txt
             ${{ runner.temp }}/rad-suite/reference/**
             ${{ runner.temp }}/rad-suite/bald/**
+            ${{ runner.temp }}/rad-suite/pe-compatibility/**/*.log
 
   windows:
+    if: inputs.platform != 'linux'
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

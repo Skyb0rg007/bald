@@ -3,7 +3,7 @@
 
     uv run --script scripts/difftest-rad-testsuite.py WORK [--report-only]
         [--source CHECKOUT] [--reference PATH] [--test GLOB ...]
-        [--expect FILE [--update]]
+        [--expect FILE [--update]] [--check-pe-compatibility]
 
 Pins v0.9.28-alpha. Builds radlink, radbin and torture in a fresh private
 clone, without editing tests or assertions. Each case runs in its own process
@@ -150,6 +150,8 @@ def main():
     parser.set_defaults(bald=Path(__file__).resolve().parent.parent / ("target/release/bald" + EXE))
     parser.add_argument("--reference", type=Path, help="native PE linker; default: built RAD")
     parser.add_argument("--test", action="append", default=[], help="case name glob; repeatable")
+    parser.add_argument("--check-pe-compatibility", action="store_true",
+                        help="check the PE behavior of fixtures with divergent RAD expectations")
     parser.add_argument("--timeout", type=int, default=60, help="seconds per test process")
     parser.add_argument("--build-timeout", type=int, default=1800)
     args = parser.parse_args()
@@ -194,7 +196,22 @@ def main():
                 "source": str(source), "assertion_edits": [],
                 "runner_edits": ["flush redirected test list"] if os.name == "nt" else [],
                 "trace": "upstream torture -verbose CMDL/WDIR/Exit records"}
-    return report(work, baseline, candidate, metadata, args)
+    status = report(work, baseline, candidate, metadata, args)
+    if args.check_pe_compatibility:
+        from rad_pe_compatibility import CASES, check as check_pe
+
+        selected = CASES.keys() & set(names)
+        missing = sorted(name for name in selected if baseline["linker/" + name]["status"] != "PASS")
+        if missing:
+            raise SystemExit("RAD reference failed the compatibility fixtures: " + ", ".join(missing))
+        invalid = sorted(name for name in selected if candidate["linker/" + name]["status"] not in ("PASS", "FAIL"))
+        if invalid:
+            raise SystemExit("Bald did not complete the compatibility fixtures: " + ", ".join(invalid))
+        if selected:
+            pe_status = check_pe(work, bald, selected, args.timeout,
+                                 dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu"))
+            status = status or pe_status
+    return status
 
 
 if __name__ == "__main__":

@@ -13,8 +13,6 @@ linker/comdat_largest_external_symbol_uses_selected_offset
 linker/comdat_no_duplicates
 linker/comdat_same_size
 linker/comdat_with_offset
-linker/communal_var_vs_regular
-linker/communal_var_vs_regular_comdat
 linker/defer_impl_link_to_second_search_pass
 linker/empty_section
 linker/fail_if_mismatch
@@ -24,7 +22,6 @@ linker/flag_conf
 linker/guard_cf_pulls_load_config
 linker/guardsym_directive
 linker/icf_associative_child_prevents_fold
-linker/icf_comdat_symlink_chain
 linker/icf_cyclic_icf
 linker/icf_fold_diamond
 linker/icf_fold_with_largest_align
@@ -32,9 +29,7 @@ linker/icf_identical_bytes_different_color_spaces_do_not_fold
 linker/icf_multihop_reloc_target_colors_do_not_fold
 linker/icf_pdata_differs_by_function_color
 linker/icf_pdata_xdata_fold
-linker/icf_reloc_target_symbol_types_do_not_fold
 linker/icf_same_but_different
-linker/icf_unresolved_reloc_targets_do_not_fold
 linker/icf_vftable_and_vbtable_policy
 linker/icf_vftable_external_symbol_at_nonzero_offset
 linker/image_base
@@ -48,7 +43,6 @@ linker/opt_ref_dangling_section
 linker/opt_ref_weak_alias_comdat
 linker/out_of_bounds_section_number
 linker/pch_sig_fallback
-linker/reloc_against_removed_comdat
 linker/removed_section
 linker/second_member_header
 linker/sect_align
@@ -71,6 +65,5 @@ linker/weak_cycle
 linker/weak_lib_vs_weak_antidep
 linker/weak_nolib_vs_weak_antidep
 linker/weak_tag
-linker/weak_vs_common
 linker/whole_archive
 linker/zero_length_comdat_referenced_by_reloc
