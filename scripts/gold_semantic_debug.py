@@ -29,12 +29,17 @@ def mixed_debug(c):
 
 
 def split_stack(c):
-    """Reject unsupported split-stack inputs instead of publishing an unsafe image."""
+    """Check the LLD-mode rejection of split-stack final links and preservation in -r."""
     for target in ["split_x86_64_1", "split_x86_64_2", "split_x86_64_3", "split_x86_64_4", "split_x86_64_r"]:
-        # Gold implements rewriting, while Bald deliberately rejects the input
-        # feature. Gold itself rejects malformed prologues and mixed -r.
-        reject = c.side == "bald" or target in ("split_x86_64_3", "split_x86_64_r")
-        result = c.replay(target, expected=None if reject else 0)
+        bald = c.side == "bald"
+        partial = target == "split_x86_64_r"
+        # Gold rejects malformed prologues and its partial link of mixed inputs.
+        reject = not partial if bald else target in ("split_x86_64_3", "split_x86_64_r")
+        extra = ["--personality=lld"] if bald else []
+        result = c.replay(target, extra=extra, expected=None if reject else 0)
+        if bald and partial:
+            require(any(s["name"] == ".note.GNU-split-stack" for s in c.elf(result).sections),
+                    "partial link lost its split-stack marker")
         if reject:
             require(any(word in result.lower() for word in ["split-stack", "split stack", "failed to match", "cannot mix"]),
                     "split-stack requirement not diagnosed")
@@ -48,11 +53,12 @@ def split_stack(c):
                        'for(int i=0;i<131072;i++)x[i]=i; return x[126]+x[1];}\n',
                        name="nonsplit.c", flags=["-O0"])
     image = c.output / "split-runtime"
+    flags = ["-Wl,--personality=lld"] if c.side == "bald" else []
     output = c.command(["gcc", "-fsplit-stack", "-B"+str(c.linker.parent)+"/",
-                        caller, callee, "-o", image], expected=None if c.side == "bald" else 0)
+                        *flags, caller, callee, "-o", image], expected=None if c.side == "bald" else 0)
     if c.side == "bald":
-        require("split-stack objects are not supported" in output, "unsupported mixed stack link not diagnosed")
+        require("does not support split-stack objects" in output, "unsupported mixed stack link not diagnosed")
         require(not image.exists(), "unsupported split-stack link published an executable")
     else:
         c.inspect(image); c.execute(image)
-    c.observations.append({"split_stacks": "implemented by gold; explicitly rejected by Bald"})
+    c.observations.append({"split_stacks": "implemented by gold; final links rejected by Bald in LLD mode"})
