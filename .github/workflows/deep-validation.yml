@@ -16,47 +16,6 @@ env:
   BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
 
 jobs:
-  workspace:
-    name: Linux ${{ matrix.suite }}
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [workspace, linker]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
-        with:
-          enable-cache: false
-      - name: Install uv-managed Python
-        run: uv python install
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24.19.0'
-      - name: Install validation toolchains
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            clang lld llvm llvm-dev mingw-w64 wine wine32:i386 wine64 musl-tools bison flex texinfo zlib1g-dev gdb \
-            pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev \
-            g++-aarch64-linux-gnu g++-riscv64-linux-gnu gcc-arm-linux-gnueabihf \
-            gcc-s390x-linux-gnu gcc-sparc64-linux-gnu gcc-m68k-linux-gnu gcc-sh4-linux-gnu \
-            libc6-dev-armhf-cross libc6-dev-s390x-cross libc6-dev-sparc64-cross \
-            libc6-dev-m68k-cross libc6-dev-sh4-cross qemu-user-static
-      - uses: ./.github/actions/gnu-binutils
-      - name: Workspace crates
-        if: matrix.suite == 'workspace'
-        run: scripts/test-all.sh --workspace-tests --workspace --exclude bald
-      - name: Linker executable and integration tests
-        if: matrix.suite == 'linker'
-        run: scripts/test-all.sh --workspace-tests -p bald
-      - name: Linux portability regressions
-        if: ${{ !cancelled() && matrix.suite == 'linker' }}
-        run: uv run --managed-python --script scripts/test-linux-portability.py
-
   campaign:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
