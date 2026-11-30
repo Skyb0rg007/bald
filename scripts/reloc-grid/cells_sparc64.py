@@ -277,8 +277,21 @@ EPILOGUE = [
 
 
 def cell_source(c):
-    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS,
-                            align="    .balign 8")
+    narrow_object = (c["fam"] == "field" and c["rtype"] in ("8", "16", "UA16")
+                     and c["sym"] == "go_d" and c["out"] == "shared")
+    epilogue = EPILOGUE
+    if narrow_object:
+        # Compare the observed field to the low bits of the actual address
+        # from a GOT lookup, which accounts for the linker's image layout.
+        shift = 64 - 8 * FIELD[c["rtype"]][0]
+        epilogue = [
+            KPIC.rstrip(), "    sethi %hi(go_d), %o1", "    or %o1, %lo(go_d), %o1",
+            "    ldx [%l7 + %o1], %o1", f"    sllx %o1, {shift}, %o1", f"    srlx %o1, {shift}, %o1",
+            "    cmp %o0, %o1", "    clr %o0", "    move %xcc, 1, %o0", *EPILOGUE,
+        ]
+    source, expected = K.observe_source(c, field_cell, insn_cell, PROLOGUE, epilogue, SAME_OBJECT_DEFS,
+                                        align="    .balign 8")
+    return source, 1 if narrow_object else expected
 
 
 def data_def(name, vis=None, glob=True):

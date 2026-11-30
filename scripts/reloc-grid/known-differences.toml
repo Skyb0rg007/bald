@@ -1884,6 +1884,24 @@ reason = "A PIC output refuses narrow absolute fields against a movable symbol o
 ref = "clanker-docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
 
 [[rule]]
+id = "EQ-sparc64-lld-mode-loader-bound-text-word"
+class = "equivalent"
+kind = "shape"
+arch = "sparc64"
+type = ["64", "UA64"]
+sym = ["dso_d", "dso_f"]
+out = "nopie"
+place = "text"
+personality = "lld"
+ref_sig = "ok"
+bald_sig = "ok"
+lld = "ref"
+lld_msg = 'libc\.so\.6 .*--no-allow-shlib-undefined'
+shape_diff = '^\+SYM:S@text -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
+reason = "The LLD-mode loader-bound word has the same runtime target as GNU ld's copy or PLT in the fixture. The grid uses GNU ld for the shape comparison because the standalone LLD link fails on the sysroot"
+ref = "clanker-docs/compatibility.md#sparc-v9-elf-sparc64-big-endian"
+
+[[rule]]
 id = "REF-gnu-sparc64-ifunc-unaligned-word"
 class = "reference-bug"
 arch = "sparc64"

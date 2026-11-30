@@ -473,13 +473,15 @@ def cell_source(c):
             # reads as the image base. The address of the latter varies with ASLR.
             code += ("    .hidden __ehdr_start\n    lea __ehdr_start(%rip), %rdx\n"
                      "    cmp %rdx, %rax\n    jne 6f\n    mov $-1, %rax\n6:\n")
-        if c["out"] in ("pie", "shared") and c["place"] == "data" and c["sym"] == "abs_sym" and c["rtype"] == "PC32":
+        wrapped_target = c["out"] == "shared" and c["sym"] in ("abs_sym", "wu") or (
+            c["out"] == "pie" and c["sym"] == "abs_sym")
+        if wrapped_target and c["place"] == "data" and c["rtype"] == "PC32":
             # A signed 32-bit PC displacement can wrap when the absolute
             # value is out of reach. Check the complete runtime address this
             # exact wrapped displacement produces, including its high bits.
-            code += (f"    mov ${ABS_VALUE:#x}, %edx\n    sub %esi, %edx\n"
+            code += (f"    mov ${expected:#x}, %edx\n    sub %esi, %edx\n"
                      "    movslq %edx, %rdx\n    add %rsi, %rdx\n"
-                     f"    cmp %rdx, %rax\n    jne 6f\n    mov ${ABS_VALUE:#x}, %eax\n6:\n")
+                     f"    cmp %rdx, %rax\n    jne 6f\n    mov ${expected:#x}, %eax\n6:\n")
     elif c["fam"] == "insn":
         code, tsite, dsite, expected = insn_cell(c["form"], c["sym"], c["out"])
     else:
