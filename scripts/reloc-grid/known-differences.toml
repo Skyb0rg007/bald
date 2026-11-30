@@ -1524,6 +1524,23 @@ reason = "bald keeps a PIE's GOT slot for its own symbol where GNU ld relaxes la
 ref = "missed relaxation (not a correctness issue)"
 
 [[rule]]
+id = "EQ-loongarch-same-section-got-address"
+class = "equivalent"
+kind = "shape"
+arch = "loongarch64"
+type = ["got", "got_norelax"]
+sym = ["gs_f", "loc_f"]
+out = ["pie", "shared"]
+place = "text"
+addend = "zero"
+personality = "lld"
+ref_sig = "ok"
+bald_sig = "ok"
+shape_diff = "^-RELATIVE@got$"
+reason = "A direct PC-relative sequence gets the same non-preemptible function address without materializing it in a GOT slot"
+ref = "clanker-docs/compatibility.md#loongarch-elf (relaxation)"
+
+[[rule]]
 id = "DOC-loongarch-desc-relaxed"
 class = "documented"
 kind = "shape"
