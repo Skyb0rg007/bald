@@ -227,6 +227,7 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
     let Some(lib) = t.import_lib("provider", &["values DATA"]) else {
         return;
     };
+    let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).expect("kernel32 import library");
     let dll = t.cc("provider.c", "__declspec(dllexport) int values[2] = {7, 42};");
     run(Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["--no-fork", "/machine:x64", "/dll", "/noentry", "/nodefaultlib"])
@@ -241,6 +242,7 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
         extern char __ImageBase;
         extern unsigned __RUNTIME_PSEUDO_RELOC_LIST__[], __RUNTIME_PSEUDO_RELOC_LIST_END__[];
         extern int values[];
+        __declspec(dllimport) __declspec(noreturn) void ExitProcess(unsigned);
         int *volatile pointer = values + 1;
         __declspec(noinline) void _pei386_runtime_relocator(void) {
             char *base = &__ImageBase;
@@ -252,10 +254,10 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
                 *site += *(uintptr *)(base + p[0]) - (uintptr)(base + p[0]);
             }
         }
-        int entry(void) { _pei386_runtime_relocator(); return *pointer; }
+        void entry(void) { _pei386_runtime_relocator(); ExitProcess(*pointer); }
     ",
     );
-    let incremental = || link(&t, &[&root, &lib], &["/incremental", "--stats"]);
+    let incremental = || link(&t, &[&root, &lib, &kernel32], &["/incremental", "--stats"]);
     let exe = t.path("auto.exe");
     run(&mut incremental());
     let cached = link_log(&mut incremental());
