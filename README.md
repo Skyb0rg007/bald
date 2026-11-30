@@ -16,7 +16,7 @@ These results were measured natively i.e. Mach-O was benchmarked on macOS and PE
 
 Headline results for a linker leave out a lot of variance across workloads. But on every workload benchmarked so far, Bald is significantly faster than the competition.
 
-## Installing
+## Installation
 
 ### npm
 
