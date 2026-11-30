@@ -1,6 +1,6 @@
 # Bald
 
-Bald is an aerodynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It achieves much betrer performance than competitors by:
+Bald is an aerodynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It achieves much better performance than competitors by:
 
 1. Supporting incremental linking.
 2. Being significantly faster than competitors even when incremental linking is disabled.
