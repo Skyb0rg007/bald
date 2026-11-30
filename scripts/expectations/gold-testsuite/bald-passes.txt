@@ -1,3 +1,11 @@
+# The suite runs Bald with the GNU ld personality. These gold-only verdicts
+# stay in the report. GNU ld 2.44 reproduces the differences on x86-64.
+# exclude_libs_test.sh requires HIDDEN even for symbols localized in .symtab.
+# many_sections_test exports symbols beyond the .dynsym section-index limit.
+# retain.sh expects numbered preinit orphans to supply preinit dynamic tags.
+# script_test_15c.sh requires gold's placement of an orphan .bss.
+# script_test_3.sh requires a 1 MiB p_align even when only .bss needs that address alignment.
+# weak_alias_test requires linking a default-version self alias that GNU ld rejects.
 basic_pic_test
 basic_pie_test
 basic_static_pic_test
@@ -30,7 +38,6 @@ exception_shared_2_test
 exception_static_test
 exception_test
 exclude_libs_test
-exclude_libs_test.sh
 file_in_many_sections_test.sh
 flagstest_compress_debug_sections
 flagstest_compress_debug_sections_and_build_id_tree
@@ -87,7 +94,6 @@ initpri2
 large_symbol_alignment
 local_labels_test
 many_sections_r_test
-many_sections_test
 merge_string_literals.sh
 no_version_test.sh
 package_metadata_test
@@ -112,15 +118,12 @@ relro_now_test
 relro_script_test
 relro_strip_test
 relro_test
-retain.sh
 retain_symbols_file_test.sh
 script_test_11
 script_test_12
 script_test_13.sh
 script_test_15a.sh
 script_test_15b.sh
-script_test_15c.sh
-script_test_3.sh
 script_test_4.sh
 script_test_5.sh
 script_test_6.sh
@@ -178,7 +181,6 @@ ver_test_8.sh
 ver_test_9
 ver_test_pr31830.sh
 ver_test_pr31830_lto.sh
-weak_alias_test
 weak_as_needed.sh
 weak_plt
 weak_plt.sh

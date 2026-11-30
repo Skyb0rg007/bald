@@ -74,10 +74,30 @@ def memory(c):
 def script_image(c,target):
     """Original scripted image maps its bytes, interpreter and entry and executes."""
     image=c.replay(target);c.inspect(image);c.execute(image)
-    if target=="script_test_8":
-        e=c.elf(image)
+    e=c.elf(image)
+    if target=="script_test_3":
+        require(section(e, ".bss")["addr"] % 0x100000 == 0, "script did not align .bss to 1 MiB")
+    elif target=="script_test_8":
         for name,address in [(".text",0x20001000),(".data",0x20200000),(".bss",0x20400000)]:
             require(section(e,name)["addr"]==address,"explicit address ignored: "+name)
+
+
+def orphan_bss(c):
+    """The scripted data bytes and zero-filled orphan .bss are loadable."""
+    image = c.replay("script_test_15c")
+    c.inspect(image)
+    e = c.elf(image)
+    for name, count in ((".data", 8), (".data.extra", 4)):
+        data = e.body(section(e, name))
+        require(data == struct.pack(e.e + "i" * count, *range(1, count + 1)), "incorrect contents: " + name)
+    bss = section(e, ".bss")
+    require(bss["type"] == 8 and bss["size"] == 4096, "orphan .bss lost its NOBITS storage")
+    require(any(
+        p["type"] == 1 and p["flags"] & 2
+        and p["vaddr"] + p["filesz"] <= bss["addr"]
+        and bss["addr"] + bss["size"] <= p["vaddr"] + p["memsz"]
+        for p in e.segments
+    ), "orphan .bss is not in zero-filled writable memory")
 
 
 def interp_stress(c):

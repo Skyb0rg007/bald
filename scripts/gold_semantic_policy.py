@@ -20,6 +20,44 @@ def defsym(c):
     c.observations.append({"alias_binding":s["bar"]["bind"]});c.inspect(image);c.execute(image)
 
 
+def archive_exclusion(c):
+    """Excluded archive symbols stay private while eligible library symbols export."""
+    image = c.replay("exclude_libs_test", extra=["--export-dynamic"])
+    e = c.elf(image)
+    regular = symbols(e)
+    exported = {s["name"] for table in e.sections if table["type"] == 11 for s in e.symbols(table) if s["shndx"]}
+    for library in (1, 2, 3):
+        for visibility in ("default", "protected", "hidden", "internal"):
+            name = f"lib{library}_{visibility}"
+            require(name in regular, "missing archive definition: " + name)
+            should_export = library == 2 and visibility in ("default", "protected")
+            require((name in exported) == should_export, "wrong dynamic export policy: " + name)
+    c.execute(image)
+
+
+def retained_sections(c):
+    """GC keeps retained symbols and numbered preinit data in either layout."""
+    names = symbols(c.elf(c.replay("retain_1")))
+    required = {
+        "fnretain1", "lsretain0.2", "lsretain1.1", "lsretain2.0",
+        "retain0", "retain1", "retain2", "sretain0", "sretain1", "sretain2",
+    }
+    require(required <= names.keys(), "garbage collection lost retained symbols")
+    require(not any("discard" in name for name in names), "garbage collection kept discarded symbols")
+
+    image = c.replay("retain_2")
+    e = c.elf(image)
+    dynamic = c.command(["readelf", "-dW", image])
+    for tag in ("INIT_ARRAY", "INIT_ARRAYSZ", "FINI_ARRAY", "FINI_ARRAYSZ"):
+        require(dynamic.count(f"({tag})") == 1, "missing or duplicate " + tag)
+    merged = any(s["name"] == ".preinit_array" for s in e.sections)
+    name = ".preinit_array" if merged else ".preinit_array.01000"
+    preinit = section(e, name)
+    require(preinit["type"] == 16 and preinit["size"] >= (8 if e.is64 else 4), "lost retained preinit data")
+    for tag in ("PREINIT_ARRAY", "PREINIT_ARRAYSZ"):
+        require(dynamic.count(f"({tag})") == int(merged), "wrong dynamic tags for " + name)
+
+
 def header(c):
     """A weak header symbol is null or points at mapped ELF headers; the original program runs."""
     image=c.replay("ehdr_start_test_4");e=c.elf(image);s=symbols(e).get("__ehdr_start")
