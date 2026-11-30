@@ -121,7 +121,10 @@ fn verdict(out: &Output) -> Verdict {
 #[track_caller]
 fn relink(t: &Relink, extra: &[&str], want: Verdict) {
     assert_eq!(verdict(&t.link("out.wasm", extra)), want);
-    assert_eq!(verdict(&t.link("scratch/out.wasm", extra)), Verdict::Full);
+    let scratch_map = format!("--Map={}", t.path("scratch/map.txt").display());
+    let scratch_args: Vec<_> =
+        extra.iter().map(|&arg| if arg.starts_with("--Map=") { scratch_map.as_str() } else { arg }).collect();
+    assert_eq!(verdict(&t.link("scratch/out.wasm", &scratch_args)), Verdict::Full);
     let read = |name| std::fs::read(t.path(name)).unwrap();
     assert!(read("out.wasm") == read("scratch/out.wasm"), "relinked output differs from a scratch link");
 }
