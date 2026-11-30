@@ -254,9 +254,12 @@ fn coff(file: &mut (impl Read + Seek), head: &[u8]) -> Option<bool> {
     let first = count.saturating_sub(if count * 40 > WHOLE_NAMES { TAIL_SECTIONS } else { count });
     let table = read_at(file, 20 + first * 40, (count - first) * 40)?;
     let strings = symbols.checked_add(nsyms.checked_mul(18)?)?;
-    for name in table.as_chunks::<40>().0.iter().map(|header| &header[..8]) {
+    for header in table.as_chunks::<40>().0 {
+        let name = &header[..8];
         let name = &name[..name.iter().position(|&byte| byte == 0).unwrap_or(8)];
-        if name == b".debug$S" {
+        if (name == b".debug$T" && field.u32(header, 16)? > 4)
+            || (name == b".debug$S" && codeview_debug(file, field, header))
+        {
             return Some(true);
         }
         // A long name is `/offset` into the string table after the symbols.
@@ -270,6 +273,43 @@ fn coff(file: &mut (impl Read + Seek), head: &[u8]) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+fn codeview_debug(file: &mut (impl Read + Seek), field: Fields, header: &[u8]) -> bool {
+    let size = u64::from(field.u32(header, 16).unwrap_or(0));
+    // Clang can emit compiler identification alone at -g0. Inspect a
+    // bounded prefix for line tables or symbols beyond that identification.
+    let offset = u64::from(field.u32(header, 20).unwrap_or(0));
+    let Some(bytes) = read_at(file, offset, size.min(4096)) else { return false };
+    if field.u32(&bytes, 0) != Some(4) {
+        return false;
+    }
+    let mut subsection = 4;
+    while let (Some(kind), Some(len)) = (field.u32(&bytes, subsection), field.u32(&bytes, subsection + 4)) {
+        let start = subsection + 8;
+        let Some(end) = start.checked_add(len as usize) else { break };
+        if end as u64 > size {
+            break;
+        }
+        if matches!(kind, 0xf2 | 0xf6) && len != 0 {
+            return true;
+        }
+        if kind == 0xf1 {
+            let mut symbol = start;
+            while symbol + 4 <= end.min(bytes.len()) {
+                let len = usize::from(field.u16(&bytes, symbol).unwrap_or(0));
+                if len < 2 || symbol + 2 + len > end {
+                    break;
+                }
+                if !matches!(field.u16(&bytes, symbol + 2), Some(0x1101 | 0x1116 | 0x113c)) {
+                    return true;
+                }
+                symbol += 2 + len;
+            }
+        }
+        subsection = end.next_multiple_of(4);
+    }
+    false
 }
 
 /// A WebAssembly object keeps DWARF in custom sections; its few dozen

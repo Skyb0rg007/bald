@@ -34,9 +34,10 @@ if [ "$(uname -s)" = Linux ] && [ "${BALD_TEST_SUBREAPER:-}" != 1 ]; then
 fi
 
 MODE=${1:-}
+[ "$#" -eq 0 ] || shift
 case "$MODE" in
     ""|--full|--release-checks|--workspace-tests|--deep-tests) ;;
-    *) echo "usage: $0 [--full|--release-checks|--workspace-tests|--deep-tests]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--full|--release-checks|--workspace-tests [cargo test options]|--deep-tests]" >&2; exit 2 ;;
 esac
 # Per-fuzzer budget in the --full sweep. Short by default so the gate stays
 # runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
@@ -58,8 +59,8 @@ LOG=$(mktemp) || exit 1
 workspace_tests() {
     echo "== test suite =="
     # Finish every target, then report failed tests and skipped test bodies.
-    cargo test --profile ci-test --locked --no-fail-fast -- --nocapture 2>&1 | tee "$LOG" \
-        | grep --line-buffered -aE '^(test result|running [0-9]+ tests|error|test .* FAILED|thread .* panicked at)'
+    cargo test --profile ci-test --locked --no-fail-fast "$@" -- --nocapture 2>&1 | tee "$LOG" \
+        | grep --line-buffered -aE '^(test result|running [0-9]+ tests|error|test .* FAILED|thread .* panicked at|test .* has been running for)'
     local suite_rc=${PIPESTATUS[0]}
 
     echo
@@ -72,6 +73,7 @@ workspace_tests() {
     if [ "$suite_rc" -ne 0 ]; then
         echo
         echo "SUITE FAILED (exit $suite_rc)"
+        awk '/^---- .* stdout ----$/ { show = 1 } /^failures:$/ { show = 0 } show' "$LOG"
     fi
     return "$suite_rc"
 }
@@ -87,9 +89,11 @@ linux_portability_tests() {
 if [ "$MODE" = "--workspace-tests" ]; then
     export BALD_REQUIRE_NATIVE_LTO=1
     # The portability checks reuse the workspace test build.
-    workspace_tests
+    workspace_tests "$@"
     workspace_rc=$?
-    linux_portability_tests || exit 1
+    if [ "$#" -eq 0 ]; then
+        linux_portability_tests || exit 1
+    fi
     exit "$workspace_rc"
 fi
 

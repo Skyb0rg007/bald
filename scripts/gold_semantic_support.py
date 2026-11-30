@@ -74,7 +74,7 @@ class Case:
     def __init__(self, work, source, side, linker, name):
         self.work, self.source, self.side = work, source, side
         self.suite = work / (side + "-testsuite")
-        self.output = work / "semantic" / side / name
+        self.output = work / "semantic" / side / name.replace(":", "/")
         self.output.mkdir(parents=True, exist_ok=True)
         self.log = self.output / "commands.log"
         self.observations, self.adaptations, self.inputs = [], [], {}
@@ -85,7 +85,7 @@ class Case:
     def command(self, args, *, cwd=None, expected=0):
         self.counter += 1
         log = self.output / f"command-{self.counter}.log"
-        status = run(args, cwd or self.suite, log, env=dict(os.environ, BALD_CACHE="0"), timeout=30)
+        status = run(args, cwd or self.suite, log, env=dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu"), timeout=30)
         text = log.read_text(errors="replace")
         with self.log.open("a") as stream:
             stream.write(json.dumps({"args": list(map(str, args)), "exit": status}) + "\n" + text + "\n")

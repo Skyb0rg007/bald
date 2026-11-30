@@ -44,9 +44,10 @@ fn every_object_format_reports_its_debug_information() {
         ("wasm64-unknown-unknown", "-g"),
     ] {
         let name = target.replace('-', "_");
-        let (Some(with), Some(without)) =
-            (object(dir.path(), &format!("{name}_g"), target, &[debug, "-g"]), object(dir.path(), &name, target, &[]))
-        else {
+        let (Some(with), Some(without)) = (
+            object(dir.path(), &format!("{name}_g"), target, &["-g", debug]),
+            object(dir.path(), &name, target, &["-g0"]),
+        ) else {
             eprintln!("skipping {target}: no clang for it");
             continue;
         };
@@ -129,8 +130,8 @@ fn many_sections_are_read_from_the_end() {
         let name = target.replace('-', "_");
         let flags = ["-ffunction-sections"];
         let (Some(with), Some(without)) = (
-            compiled(dir.path(), &format!("{name}_g"), &text, target, &[&flags[..], &[debug, "-g"]].concat()),
-            compiled(dir.path(), &name, &text, target, &flags),
+            compiled(dir.path(), &format!("{name}_g"), &text, target, &[&flags[..], &["-g", debug]].concat()),
+            compiled(dir.path(), &name, &text, target, &["-ffunction-sections", "-g0"]),
         ) else {
             eprintln!("skipping {target}: no clang for it");
             continue;

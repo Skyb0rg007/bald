@@ -110,7 +110,7 @@ def check(tree, work, side, linker, jobs, timeout):
     # The fresh shim must be newer than gold's objects, preventing make from
     # replacing it. Refuse to report if that assumption ever stops holding.
     os.utime(shim, None)
-    env = dict(os.environ, BALD_CACHE="0")
+    env = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu")
     build_code = run(["make", "-k", f"-j{jobs}", "MAKEINFO=true", "check"], directory,
                      work / f"{side}-build-tests.log", env=env, timeout=timeout)
     # check-am depends on all fixtures: a failed fixture can prevent check-TESTS.

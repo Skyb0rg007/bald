@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [workspace, campaign]
+        suite: [workspace, linker, campaign]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -47,9 +47,15 @@ jobs:
             libc6-dev-armhf-cross libc6-dev-s390x-cross libc6-dev-sparc64-cross \
             libc6-dev-m68k-cross libc6-dev-sh4-cross qemu-user-static
       - uses: ./.github/actions/gnu-binutils
-      - name: Workspace tests and portability regressions
+      - name: Workspace crates
         if: matrix.suite == 'workspace'
-        run: scripts/test-all.sh --workspace-tests
+        run: scripts/test-all.sh --workspace-tests --workspace --exclude bald
+      - name: Linker executable and integration tests
+        if: matrix.suite == 'linker'
+        run: scripts/test-all.sh --workspace-tests -p bald
+      - name: Linux portability regressions
+        if: ${{ !cancelled() && matrix.suite == 'linker' }}
+        run: uv run --managed-python --script scripts/test-linux-portability.py
       - name: Release builds and validation harnesses
         if: matrix.suite == 'campaign'
         run: scripts/test-all.sh --release-checks
@@ -155,6 +161,19 @@ jobs:
             ${{ runner.temp }}/rad-suite/bald/**
 
   reloc-grid:
+    name: Relocation grid (${{ matrix.shard.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - {name: x86, arches: "x86_64,i386"}
+          - {name: arm, arches: "aarch64,arm,aarch64_be,armeb"}
+          - {name: riscv, arches: "riscv64,riscv32"}
+          - {name: powerpc, arches: "ppc64le,ppc64,ppc32"}
+          - {name: loongarch, arches: loongarch64}
+          - {name: s390x, arches: s390x}
+          - {name: sparc, arches: sparc64}
+          - {name: m68k-sh4, arches: "m68k,sh4"}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -174,15 +193,16 @@ jobs:
         run: scripts/reloc-grid/fetch-binutils.sh
       - name: Relocation grid
         env:
+          GRID_ARCHES: ${{ matrix.shard.arches }}
           RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
         run: |
           export RELOC_GRID_LLD="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
-          scripts/reloc-grid/run.sh --fail-on-untriaged
+          scripts/reloc-grid/run.sh --arch "$GRID_ARCHES" --fail-on-untriaged
       - name: Preserve grid report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: reloc-grid
+          name: reloc-grid-${{ matrix.shard.name }}
           path: |
             ${{ runner.temp }}/reloc-grid/results/report.txt
             ${{ runner.temp }}/reloc-grid/results/*.jsonl
