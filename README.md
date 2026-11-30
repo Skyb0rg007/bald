@@ -1,6 +1,6 @@
-p# Bald
+# Bald
 
-Bald is an aeordynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It achieves much betrer performance than competitors by:
+Bald is an aerodynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It achieves much betrer performance than competitors by:
 
 1. Supporting incremental linking.
 2. Being significantly faster than competitors even when incremental linking is disabled.
@@ -60,7 +60,7 @@ for details.
 For a single-format build, replace the Cargo package name `bald` with
 `bald-elf`, `bald-macho`, `bald-pe`, or `bald-wasm`.
 
-## Usage
+## Using Bald from a compiler
 
 ### Clang and GCC
 
@@ -94,7 +94,7 @@ and Windows SDK libraries.
 
 Other languages such as Go are also supported.
 
-## Command line usage
+## Using Bald from the command line
 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
 common options, `bald --help-all` for the native option reference, or
