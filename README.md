@@ -56,8 +56,7 @@ See [LTO build and runtime requirements](crates/bald-wasm/LTO.md#build-time-and-
 for details.
 
 For a single-format build, replace the Cargo package name `bald` with
-`bald-elf`, `bald-macho`, `bald-pe`, or `bald-wasm`. Each installs a command
-with the same name.
+`bald-elf`, `bald-macho`, `bald-pe`, or `bald-wasm`.
 
 ## Usage
 
@@ -93,7 +92,7 @@ and Windows SDK libraries.
 
 Other languages such as Go are also supported.
 
-## Usage
+## Command line usage
 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
 common options, `bald --help-all` for the native option reference, or
