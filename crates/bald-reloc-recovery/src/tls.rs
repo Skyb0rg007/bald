@@ -11,11 +11,11 @@ pub fn retain(
     sites: &mut Vec<SectionRelocationId>,
 ) {
     let object = files[file];
+    let arch = bald_elf_types::Arch::from_machine(object.e_machine);
     sites.retain(|site| {
         let relocation = object.relas_for(site.section().index()).unwrap().at(site.relocation().index());
-        // i386 IE names the GOT slot's address, not the TLS offset held in
-        // that slot. Its address field still needs the image's load bias.
-        if object.e_machine == bald_elf_types::EM_386 && relocation.rtype() == bald_elf_types::R_386_TLS_IE {
+        // Absolute IE operands name the GOT slot and still need load bias.
+        if arch.is_some_and(|arch| bald_reloc::got_address_site(arch, relocation.rtype())) {
             return true;
         }
         let symbol = relocation.sym() as usize;

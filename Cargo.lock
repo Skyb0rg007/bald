@@ -16023,6 +16023,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply-routing",
  "bald-output-apply-types",
+ "bald-reloc",
  "bald-reloc-recovery-records",
  "bald-reloc-scan",
  "bald-resolve-types",

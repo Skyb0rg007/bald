@@ -14,6 +14,7 @@ bald-output-apply-routing.workspace = true
 bald-args-diagnostics.workspace = true
 bald-input-storage.workspace = true
 bald-reloc-recovery-records.workspace = true
+bald-reloc.workspace = true
 bald-reloc-scan.workspace = true
 bald-input-types.workspace = true
 bald-input-relocations.workspace = true
