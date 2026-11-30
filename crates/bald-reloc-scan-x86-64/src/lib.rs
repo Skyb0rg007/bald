@@ -194,13 +194,22 @@ impl RelocScan for X86<'_> {
         {
             return Err(direct_binding_error(s.cx, s.rela));
         }
+        // GNU ld uses the PLT here. glibc cannot apply dynamic PC64 to an IFUNC.
+        if s.rtype() == R_X86_64_PC64
+            && let Some(local) = self.options.symbolic_ifuncs
+            && let Some(global) = s.interposable().filter(|id| !local.contains(id))
+            && s.cx.common.preemptible.contains(&global)
+            && s.cx.common.resolution.defined_ifunc(self.options.files, global)
+        {
+            out.import(global, ImportKind::PltCall);
+            return Ok(0);
+        }
         if class & (RC_FULL | RC_PIE_ABS) == 0 {
             let Some(global) = s.interposable() else {
                 return Ok(0);
             };
             let kind = (class >> RK_SHIFT) & RK_MASK;
-            // Non-PIC weak fields settle locally. GNU code references also
-            // force every view of the weak symbol to zero in a PIE.
+            // Non-PIC and GNU PIE code references settle weak symbols locally.
             if (!s.cx.common.pic
                 || (!s.shared()
                     && !s.cx.common.lld
@@ -222,7 +231,6 @@ impl RelocScan for X86<'_> {
                     if s.rtype() == R_X86_64_PC32
                         && self.options.symbolic_ifuncs.is_some_and(|ids| ids.contains(&global)) =>
                 {
-                    // Data words retain loader lookup; direct addresses name the PLT.
                     out.import(global, ImportKind::PltCall);
                 }
                 RK_DIRECT if local_relative(s.flags(), s.rtype()) => {}

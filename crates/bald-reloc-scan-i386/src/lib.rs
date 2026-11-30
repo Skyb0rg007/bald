@@ -191,7 +191,9 @@ impl RelocScan for I386<'_, '_> {
             R_386_GOTOFF | R_386_PC32 | R_386_PC16 | R_386_PC8
                 if s.cx.common.pic
                     && !s.cx.common.lld
-                    && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_some() =>
+                    && (ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_some()
+                        || rtype == R_386_GOTOFF
+                            && s.gidx().is_some_and(|global| s.cx.common.resolution.defined_ifunc(self.0, global))) =>
             {
                 return Err(relative_ifunc_error(*s, rtype));
             }

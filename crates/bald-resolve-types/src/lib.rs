@@ -650,6 +650,12 @@ impl<'link> Resolution<'link> {
         !self.defsym_aliases.is_empty() && self.defsym_aliases.binary_search(&global).is_ok()
     }
 
+    pub fn defined_ifunc(&self, files: &[bald_input_types::FileRef<'_>], global: GlobalId) -> bool {
+        self.globals[global.index()].def.section().is_some_and(|origin| {
+            files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC
+        })
+    }
+
     /// The COMMON a chain of `--defsym` aliases starting at `name` ends at.
     pub fn aliased_common(&self, name: &'link [u8]) -> Option<GlobalId> {
         let index = self.aliased_layout_target(name)?;

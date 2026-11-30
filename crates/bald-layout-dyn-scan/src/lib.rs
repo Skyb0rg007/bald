@@ -662,6 +662,7 @@ pub fn scan_pre(
         },
         x86: X86ScanOptions {
             symbolic_ifuncs: symbolic_ifuncs.as_ref(),
+            files,
             has_interposable,
             publish_weak: opts.prepare.dynamic_undefined_weak == Some(true),
             has_absolute,

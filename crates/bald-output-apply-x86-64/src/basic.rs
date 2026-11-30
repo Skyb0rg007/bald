@@ -43,7 +43,21 @@ pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
             };
             unsafe { write64_at_off(dst, off, value as u64) };
         }
-        Kind::PcRelative64 => unsafe { write64_at_off(dst, off, s.wrapping_add(a).wrapping_sub(p) as u64) },
+        Kind::PcRelative64 => {
+            let mut target = s;
+            if !layout.lld
+                && let Some(dynamic) = shared_dyn
+                && let Some(global) = sym_idx
+                    .checked_sub(obj.first_global)
+                    .and_then(|index| resolution.file_globals[job.section.file().index()].get(index))
+                && dynamic.preemptible.contains(global)
+                && resolution.defined_ifunc(layout.files, *global)
+                && let Some(address) = dynamic.plt_addr(layout.outsecs, *global)
+            {
+                target = address as i64;
+            }
+            unsafe { write64_at_off(dst, off, target.wrapping_add(a).wrapping_sub(p) as u64) };
+        }
         Kind::Absolute32 => {
             let v = if layout.symbolic_rela_word(obj, resolution, job, sym_idx) { 0 } else { s.wrapping_add(a) };
             if v as u64 > u32::MAX as u64 {
