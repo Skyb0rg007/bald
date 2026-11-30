@@ -33,7 +33,15 @@ jobs:
       - run: uv python install
       - name: Linux LLVM tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+        env:
+          TEST_SUITE: ${{ matrix.suite }}
+        run: |
+          tools=(clang llvm llvm-dev lld)
+          if [[ "$TEST_SUITE" == linker ]]; then
+            tools+=(sccache)
+          fi
+          sudo apt-get update
+          sudo apt-get install -y "${tools[@]}"
       - name: macOS LLVM tools
         if: runner.os == 'macOS'
         run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
@@ -45,9 +53,31 @@ jobs:
       - name: Workspace crates
         if: matrix.suite == 'workspace'
         run: scripts/test-all.sh --workspace-tests --workspace --exclude bald
+      - name: Restore linker compiler cache
+        if: runner.os == 'Linux' && matrix.suite == 'linker'
+        id: linker-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/bald-sccache
+          key: bald-linker-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-${{ github.sha }}
+          restore-keys: |
+            bald-linker-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-
       - name: Linker executable and integration tests
         if: matrix.suite == 'linker'
-        run: scripts/test-all.sh --workspace-tests -p bald
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export RUSTC_WRAPPER=sccache
+            export SCCACHE_DIR="$RUNNER_TEMP/bald-sccache"
+            export SCCACHE_CACHE_SIZE=2G
+            trap 'sccache --show-stats || true; sccache --stop-server || true' EXIT
+          fi
+          scripts/test-all.sh --workspace-tests -p bald
+      - name: Save linker compiler cache
+        if: runner.os == 'Linux' && matrix.suite == 'linker' && steps.linker-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/bald-sccache
+          key: ${{ steps.linker-cache.outputs.cache-primary-key }}
       - name: Linux portability regressions
         if: ${{ !cancelled() && runner.os == 'Linux' && matrix.suite == 'linker' }}
         run: uv run --managed-python --script scripts/test-linux-portability.py
