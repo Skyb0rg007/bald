@@ -130,7 +130,7 @@ impl RelocScan for I386<'_, '_> {
     }
 
     #[inline(always)]
-    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         Ok(Some(rtype))
     }

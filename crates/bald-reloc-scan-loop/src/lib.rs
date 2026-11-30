@@ -52,7 +52,7 @@ pub trait RelocScan {
     /// Per-section state, before the section's first relocation.
     fn section<'a>(&self, cx: &FileCx<'a>, shndx: usize, relas: &'a Relocations<'a>) -> Result<Self::Section<'a>>;
     /// The relocation class, None to skip, or an unconditional refusal.
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<Self::Class>>;
+    fn classify<const IFUNCS: bool>(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<Self::Class>>;
     /// Is this an absolute pointer-sized word, whose site layout and the
     /// writers revisit for RELATIVE and symbolic dynamic relocations? Asked
     /// only in allocated sections.
@@ -548,7 +548,7 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
         if loose && rela.sym() as usize >= cx.obj.symbols.len() {
             anyhow::bail!("{}: relocation references bad symbol index {}", cx.obj.name, rela.sym());
         }
-        let Some(class) = arch.classify(cx, rela, alloc)? else {
+        let Some(class) = arch.classify::<IFUNCS>(cx, rela, alloc)? else {
             index += 1;
             continue;
         };

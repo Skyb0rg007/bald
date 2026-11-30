@@ -160,7 +160,7 @@ impl RelocScan for X86<'_> {
     }
 
     #[inline(always)]
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u8>> {
+    fn classify<const IFUNCS: bool>(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u8>> {
         let rtype = rela.rtype();
         let class = if rtype < 256 { self.classes[rtype as usize] } else { 0 };
         if class & RC_KNOWN == 0 {

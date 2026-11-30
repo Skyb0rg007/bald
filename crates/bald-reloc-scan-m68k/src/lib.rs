@@ -57,7 +57,7 @@ impl RelocScan for M68k {
     }
 
     #[inline(always)]
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<(Op, usize)>> {
+    fn classify<const IFUNCS: bool>(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<(Op, usize)>> {
         let rtype = rela.rtype();
         if rtype == R_68K_NONE {
             return Ok(None);

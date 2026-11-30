@@ -58,7 +58,7 @@ impl RelocScan for Sh4 {
     }
 
     #[inline(always)]
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         if relaxation_marker(rtype) {
             return Ok(None);

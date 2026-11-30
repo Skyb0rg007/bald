@@ -64,7 +64,7 @@ impl<const NOCOPY: bool> RelocScan for S390x<NOCOPY> {
     }
 
     #[inline(always)]
-    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         Ok((!matches!(rtype, R_390_NONE | R_390_TLS_LOAD | R_390_TLS_GDCALL | R_390_TLS_LDCALL)).then_some(rtype))
     }

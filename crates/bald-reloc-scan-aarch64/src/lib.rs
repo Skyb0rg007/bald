@@ -138,7 +138,7 @@ impl RelocScan for Aarch64<'_> {
     }
 
     #[inline(always)]
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         let inert = match rtype {
             R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 => {

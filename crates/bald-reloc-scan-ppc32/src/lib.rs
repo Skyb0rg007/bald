@@ -72,7 +72,7 @@ impl RelocScan for Ppc32 {
     }
 
     #[inline(always)]
-    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         Ok((!matches!(rtype, R_PPC_NONE | R_PPC_TLS | R_PPC_TLSGD | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL))
             .then_some(rtype))

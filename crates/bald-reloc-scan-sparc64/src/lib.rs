@@ -100,7 +100,7 @@ impl RelocScan for Sparc64 {
     }
 
     #[inline(always)]
-    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         let rtype = r_type(rtype);
         Ok((!matches!(

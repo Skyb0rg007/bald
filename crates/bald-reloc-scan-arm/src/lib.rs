@@ -59,7 +59,7 @@ impl RelocScan for Arm {
     }
 
     #[inline(always)]
-    fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         // TARGET1 and TARGET2 classify as the type they read as.
         let rtype = self.options.effective(rela.rtype());
         Ok((rtype != R_ARM_V4BX && (rtype != R_ARM_NONE || rela.sym() != 0)).then_some(rtype))

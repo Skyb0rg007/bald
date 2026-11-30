@@ -2564,6 +2564,83 @@ ref = "clanker-docs/compatibility.md (BE8: -r output stays BE32 without the flag
 # answer where they apply, triage.TWIN/TWIN_RULES)
 
 [[rule]]
+id = "DOC-riscv-set32-unsigned-field"
+class = "documented"
+arch = ["riscv32", "riscv64"]
+type = "SET32"
+sym = "abs_sym"
+addend = "extreme"
+personality = "lld"
+ref_sig = "ref"
+ref_msg = "R_RISCV_SET32 out of range"
+bald_sig = ["ok", "linked"]
+reason = "SET32 writes the low 32 bits. LLD applies a signed range check even when the field can hold the result"
+ref = "clanker-docs/compatibility.md#risc-v-elf"
+
+[[rule]]
+id = "DOC-riscv32-shared-preemptible-ifunc-addend"
+class = "documented"
+arch = "riscv32"
+type = "32"
+sym = ["if_o", "if_s", "dso_if"]
+out = "shared"
+addend = ["small", "extreme"]
+ref_sig = "linked"
+bald_sig = "ref"
+bald_msg = "R_RISCV_32 against STT_GNU_IFUNC symbol .* with a non-zero addend"
+reason = "Bald diagnoses addended pointers to loader-bound IFUNCs. The RV32 fixture links its reference without exercising a runtime loader"
+ref = "clanker-docs/compatibility.md#risc-v-elf"
+
+[[rule]]
+id = "REF-gnu-riscv32-jal-to-ifunc"
+class = "reference-bug"
+arch = "riscv32"
+type = "jal"
+sym = "if_s"
+out = "pie"
+addend = "zero"
+personality = "ld"
+gnu = "ref"
+gnu_msg = "R_RISCV_JAL against STT_GNU_IFUNC symbol .* isn't supported"
+lld = "linked"
+bald_sig = "linked"
+reason = "GNU ld refuses this direct jump. Bald and LLD link it through the resolver-backed stub"
+ref = "RISC-V ELF IFUNC jump relocation"
+
+[[rule]]
+id = "EQ-riscv-ifunc-word-without-unused-slot"
+class = "equivalent"
+kind = "shape"
+arch = ["riscv32", "riscv64"]
+type = ["32", "64"]
+sym = ["if_l", "if_o", "if_s"]
+out = ["pie", "shared"]
+place = "text"
+addend = "zero"
+personality = "ld"
+ref_sig = ["ok", "linked"]
+bald_sig = ["ok", "linked"]
+shape_diff = "^-IRELATIVE@got$"
+reason = "The word's own IRELATIVE fills it with the resolver result. It needs no separate GOT slot"
+ref = "RISC-V ELF IRELATIVE"
+
+[[rule]]
+id = "H-riscv-uleb128-absolute-minus-pie"
+class = "harness"
+arch = ["riscv32", "riscv64"]
+type = "SET_ULEB128+SUB_ULEB128"
+sym = "abs_sym"
+out = "pie"
+place = "text"
+addend = ["small", "zero"]
+personality = "lld"
+ref_sig = "ref"
+ref_msg = "ULEB128 value .* exceeds available space"
+bald_sig = ["val", "linked"]
+reason = "Whether the absolute symbol minus the PIE label fits the ULEB128 depends on the reference's image layout"
+ref = "RISC-V grid label-difference fixture"
+
+[[rule]]
 id = "H-riscv32-extreme-pc-word"
 class = "harness"
 arch = "riscv32"

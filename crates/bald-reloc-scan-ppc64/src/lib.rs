@@ -517,7 +517,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     }
 
     #[inline(always)]
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         // Classic relative branches are valid in both ABIs and personalities;
         // they need none of the extended instruction-family validation below.

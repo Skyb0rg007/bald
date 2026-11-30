@@ -191,7 +191,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
     /// IFUNC discovery, PC-relative fields in PIC and local-exec fields still
     /// take the general path.
     #[inline(always)]
-    fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
+    fn classify<const IFUNCS: bool>(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         if rela.r_addend != 0 && matches!(rtype, R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_GOT_HI20) {
             addend_policy(cx, rela, self.diagnostics)?;
@@ -202,17 +202,29 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
             R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL | R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH
             | R_RISCV_RVC_JUMP => {
                 if PIC && !cx.common.lld && matches!(rtype, R_RISCV_JAL | R_RISCV_RVC_JUMP) && alloc {
-                    // A jump may use a PLT requested elsewhere, but never creates one.
-                    // Its final binding is checked by apply after all calls are known.
-                    if PIC
-                        && cx.global(rela.sym() as usize).map_or_else(
-                            || cx.obj.symbols[rela.sym() as usize].is_abs(),
-                            |g| absolute_global(cx.global_flags[g.index()]),
-                        )
+                    // Ordinary jumps may use an existing PLT entry.
+                    // Apply checks their binding after all calls are known.
+                    let index = rela.sym() as usize;
+                    let global = cx.global(index);
+                    if global
+                        .map_or_else(|| cx.obj.symbols[index].is_abs(), |g| absolute_global(cx.global_flags[g.index()]))
                     {
-                        return Err(absolute_pc_error(rtype_name, cx.obj, rtype, rela.sym() as usize));
+                        return Err(absolute_pc_error(rtype_name, cx.obj, rtype, index));
                     }
-                    return Ok(None);
+                    // A local IFUNC needs its resolver-backed stub even
+                    // when no other relocation calls it.
+                    return Ok((IFUNCS
+                        && bald_reloc_scan::ifunc_target(
+                            cx.obj,
+                            cx.global_flags,
+                            global,
+                            bald_input_types::InputSymbolId::new(
+                                cx.file,
+                                bald_input_types::SymbolId::from_u32(rela.sym()),
+                            ),
+                        )
+                        .is_some())
+                    .then_some(rtype));
                 }
                 // Specialize PIC once per file so static scans keep their
                 // old loop. Repeated labels reuse an exact successful check.
@@ -251,7 +263,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
             }
             _ => false,
         };
-        Ok((cx.has_ifuncs || !inert).then_some(rtype))
+        Ok((IFUNCS || !inert).then_some(rtype))
     }
 
     #[inline(always)]
