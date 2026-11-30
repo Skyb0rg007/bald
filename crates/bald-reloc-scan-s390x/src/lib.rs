@@ -90,6 +90,15 @@ impl<const NOCOPY: bool> RelocScan for S390x<NOCOPY> {
             {
                 out.loader_word(s, global);
             }
+            // With -z notext LLD keeps a loader-bound PC64 word, including
+            // references to protected imports that cannot use a copy or PLT.
+            R_390_PC64
+                if s.cx.common.lld
+                    && s.cx.common.notext_words
+                    && let Some(global) = s.dso() =>
+            {
+                out.loader_word(s, global);
+            }
             R_390_PC32 | R_390_PC64
                 if !pic
                     && !s.cx.common.lld
