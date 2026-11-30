@@ -2395,6 +2395,39 @@ shape_diff = '^\+DTPMOD@got( -DTPMOD:S@got -DTPOFF:S@got)?$'
 reason = "Executables keep general- and local-dynamic sequences (no TLS rewriting, as mold), so they need a module slot; GNU ld relaxes them"
 ref = "clanker-docs/compatibility.md#m68k-elf-big-endian-32-bit (TLS: ... static executables keep GD with module 1)"
 
+[[rule]]
+id = "EQ-m68k-sh4-loader-bound-text-word"
+class = "equivalent"
+kind = "shape"
+arch = ["m68k", "sh4"]
+type = ["32", "abs32", "jsr_abs", "DIR32", "call_abs"]
+sym = ["dso_d", "dso_f"]
+out = "nopie"
+place = "text"
+personality = "lld"
+ref_sig = "ok"
+bald_sig = "ok"
+lld_msg = 'unknown emulation: (m68kelf|shlelf_linux)'
+shape_diff = '^\+SYM:S@text -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
+reason = "The loader-bound word reaches the same target as the GNU ld copy or PLT in the fixture"
+ref = "GNU ld runtime result on m68k and SuperH"
+
+[[rule]]
+id = "EQ-m68k-sh4-executable-tls-module"
+class = "equivalent"
+kind = "shape"
+arch = ["m68k", "sh4"]
+type = ["gd", "gd16", "ld", "ld16"]
+sym = ["tg_o", "tg_s", "th_o", "tl_loc"]
+out = ["nopie", "pie"]
+personality = "lld"
+ref_sig = "ok"
+bald_sig = "ok"
+lld_msg = 'unknown emulation: (m68kelf|shlelf_linux)'
+shape_diff = '^(-DTPMOD@got|-DTPMOD:S@got -DTPOFF:S@got)$'
+reason = "The executable can settle its own TLS module and offset at link time. Both emitted programs read the expected thread-local value"
+ref = "Executable TLS module 1 on m68k and SuperH"
+
 # ---- sh4 (GNU ld is the only reference; shapes compare against GNU's)
 
 [[rule]]

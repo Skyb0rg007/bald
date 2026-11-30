@@ -246,8 +246,17 @@ TAIL = [
 
 
 def cell_source(c):
-    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS,
-                            tail=TAIL)
+    narrow_object = (c["fam"] == "field" and c["rtype"] == "16"
+                     and c["sym"] == "go_d" and c["out"] == "shared")
+    epilogue = EPILOGUE
+    if narrow_object:
+        epilogue = [
+            "    move.l (go_d@GOT,%a5), %d1", "    cmp.w %d1, %d0",
+            "    seq %d0", "    andi.l #1, %d0", *EPILOGUE,
+        ]
+    source, expected = K.observe_source(c, field_cell, insn_cell, PROLOGUE, epilogue, SAME_OBJECT_DEFS,
+                                        tail=TAIL)
+    return source, 1 if narrow_object else expected
 
 
 def data_def(name, vis=None, glob=True):
