@@ -1541,6 +1541,36 @@ reason = "A direct PC-relative sequence gets the same non-preemptible function a
 ref = "clanker-docs/compatibility.md#loongarch-elf (relaxation)"
 
 [[rule]]
+id = "EQ-loongarch-protected-data-word"
+class = "equivalent"
+kind = "shape"
+arch = "loongarch64"
+type = "64"
+sym = "po_d"
+out = "shared"
+personality = "ld"
+ref_sig = "ok"
+bald_sig = "ok"
+shape_diff = '^\+SYM:S@(data|text) -RELATIVE@\1$'
+reason = "Both forms bind the word to the defining shared object's protected data and yield the same value"
+ref = "LoongArch ELF protected symbol binding"
+
+[[rule]]
+id = "DOC-loongarch-shared-pcaddi-function-plt"
+class = "documented"
+arch = "loongarch64"
+type = "pcaddi"
+sym = ["dso_f", "dso_if", "dso_pf", "go_f", "gs_f"]
+out = "shared"
+personality = "ld"
+ref_sig = "ref"
+bald_sig = "ok"
+gnu_msg = "R_LARCH_PCREL20_S2.*can not be used when making a shared object"
+lld_msg = "R_LARCH_PCREL20_S2.*cannot be used against symbol"
+reason = "GNU mode routes the direct address through a PLT entry and the fixture reaches the expected function"
+ref = "bald-reloc-scan-loongarch64 GNU shared address routing"
+
+[[rule]]
 id = "DOC-loongarch-desc-relaxed"
 class = "documented"
 kind = "shape"

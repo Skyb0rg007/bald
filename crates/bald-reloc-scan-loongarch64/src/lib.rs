@@ -439,9 +439,7 @@ impl RelocScan for LoongArch<'_> {
                     | Definition::DeferredUndef
                     | Definition::DiscardedCommon { .. } => false,
                 });
-                // GNU's PLT routing for the long address forms does not
-                // apply to a direct PCADDI displacement.
-                if shared && !s.cx.common.lld && function && rtype != R_LARCH_PCREL20_S2 {
+                if shared && !s.cx.common.lld && function {
                     out.call(s);
                     return Ok(0);
                 }
