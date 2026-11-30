@@ -302,6 +302,9 @@ def check_run_value(cell, linker, value, path):
     # The probe removes the addend and adds back P. AAELF32 sets S=P for
     # an undefined weak PC-relative reference. Each ELF has its own P.
     address = elfshape.symbol_address(path, label)
+    if address is not None and cell.get("form") == "thm_movw_prel":
+        # GNU as can give an internal Thumb label the function-state bit.
+        address &= ~1
     if address is not None and int(value, 16) == address:
         return "0000000000000000"
     return f"BAD_WEAK_PREL:{linker}:{value}"
