@@ -651,9 +651,8 @@ fn direct_ifunc_word(site: Site<'_>) -> Result<bool> {
     }
     Ok(match site.cx.obj.e_machine {
         EM_X86_64 | EM_RISCV => true,
-        EM_PPC | EM_PPC64 if site.cx.obj.e_machine == EM_PPC || site.cx.obj.e_flags & 3 == 2 => {
-            site.gidx().is_some_and(|id| site.cx.common.preemptible.contains(&id))
-        }
+        EM_PPC64 if site.cx.obj.e_flags & 3 == 2 => true,
+        EM_PPC => site.gidx().is_some_and(|id| site.cx.common.preemptible.contains(&id)),
         EM_386 | EM_ARM => {
             let bytes = site.section_bytes()?;
             let offset = usize::try_from(site.rela.r_offset).unwrap_or(usize::MAX);
