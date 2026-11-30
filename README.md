@@ -1,7 +1,9 @@
-# Bald
+p# Bald
 
-Bald is an aeordynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It supports
-incremental linking, but even without incremental linking it is much faster than existing competitors.
+Bald is an aeordynamic linker for ELF, Mach-O, PE/COFF, and WebAssembly. It achieves much betrer performance than competitors by:
+
+1. Supporting incremental linking.
+2. Being significantly faster than competitors even when incremental linking is disabled.
 
 ## Cold link benchmarks
 
