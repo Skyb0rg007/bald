@@ -209,7 +209,12 @@ class Ctx:
             return f"RUN:SIG{-rc}"
         if rc >= 128 and self.arch.runner:  # qemu reports a guest signal as 128+n
             return f"RUN:SIG{rc - 128}"
-        return f"RUN:EXIT{rc}:{(out + err).strip()[:80]}"
+        diagnostic = (out + err).strip()
+        # QEMU prints register contents and guest addresses after this trap
+        # header. Compare the trap number, independent of image placement.
+        if self.arch.runner and (trap := re.match(r"Unhandled trap: (0x[0-9a-fA-F]+)\b", diagnostic)):
+            diagnostic = trap[0]
+        return f"RUN:EXIT{rc}:{diagnostic[:80]}"
 
     def do_cell(self, cell, keep=False):
         d = os.path.join(self.work, cell["id"])
