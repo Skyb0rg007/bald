@@ -102,6 +102,19 @@ pub fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> R
     {
         s = address as i64;
         via_plt = true;
+    } else if rtype == bald_elf_arm::R_ARM_REL32
+        && s == 0
+        && !layout.lld
+        && !layout.pie
+        && !layout.shared
+        && let Some(global) = global
+        && let Some(dynamic) = &layout.dynamic
+        && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+    {
+        // GNU REL32 reaches the ordinary PLT entry without publishing a
+        // canonical function address in the executable's dynamic table.
+        s = address as i64 | i64::from(layout.arm_thumb_only);
+        via_plt = true;
     }
     let plt_entry = branch
         && s & 1 == 0
