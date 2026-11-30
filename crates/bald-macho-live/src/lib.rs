@@ -81,7 +81,7 @@ pub fn compute_rooted(
                 aliases
                     .iter()
                     .filter(|(_, alias)| {
-                        globals.all || globals.exported.is_none_or(|exported| exported(alias.as_bytes()))
+                        globals.all || globals.exported.is_some_and(|exported| exported(alias.as_bytes()))
                     })
                     .map(|(_, alias)| alias.as_bytes()),
             )

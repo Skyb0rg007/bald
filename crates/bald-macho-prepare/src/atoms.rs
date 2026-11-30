@@ -154,10 +154,6 @@ pub fn plan(
                     all: dylib && !listed,
                     exported: if listed && (dylib || opts.exported.is_some()) { Some(&exported) } else { None },
                 };
-                roots.extend(opts.aliases.iter().filter_map(|(_, alias)| {
-                    (globals.all || globals.exported.is_some_and(|keep| keep(alias.as_bytes())))
-                        .then_some(alias.as_bytes())
-                }));
                 Some(bald_macho_live::compute_rooted(
                     objects_view,
                     &roots,

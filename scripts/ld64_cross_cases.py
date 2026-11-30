@@ -137,7 +137,8 @@ def align_modulus(r):
 
 def cstring_custom(r):
     """Custom cstrings remain separate from standard strings in final dylibs."""
-    image = r.link([r.cc("foo.s"), r.cc("bar.s")], dylib=True)
+    # The pinned Apple linker used separate namespaces by default.
+    image = r.link([r.cc("foo.s"), r.cc("bar.s")], ["--separate-cstring-literal-sections"], dylib=True)
     for name, size in (("__cstring", 13), ("__mystring", 15)):
         section = image.sections["__TEXT", name]
         require(section["size"] == size, f"{name} size {section['size']}, expected {size}")
