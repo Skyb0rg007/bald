@@ -74,6 +74,7 @@ pub struct PrepareOptions<'a> {
     /// `-static`: an executable may load no dylib.
     pub static_executable: bool,
     pub aliases: &'a [(String, String)],
+    pub explicit_alias_roots: &'a [String],
     pub init: Option<&'a str>,
     /// See `MachoOpts::max_default_common_align`.
     pub max_default_common_align: u8,
@@ -146,6 +147,7 @@ pub fn prepare<'link>(
         static_executable: opts.static_executable,
         init: opts.init,
         aliases: opts.aliases,
+        explicit_alias_roots: opts.explicit_alias_roots,
         why_live: opts.why_live,
         undefined: opts.undefined,
         exported: opts.exported,

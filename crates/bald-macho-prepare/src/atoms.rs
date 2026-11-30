@@ -16,6 +16,7 @@ pub struct AtomOptions<'a> {
     pub static_executable: bool,
     pub init: Option<&'a str>,
     pub aliases: &'a [(String, String)],
+    pub explicit_alias_roots: &'a [String],
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
     /// `-u`: names dead stripping keeps.
@@ -143,7 +144,7 @@ pub fn plan(
                 if let Some(init) = opts.init {
                     roots.push(init.as_bytes());
                 }
-                roots.extend(opts.undefined.iter().map(|name| name.as_bytes()));
+                roots.extend(opts.undefined.iter().chain(opts.explicit_alias_roots).map(|name| name.as_bytes()));
                 // Explicit exports root executable definitions too. Export
                 // lists localize the other dylib definitions, which may die.
                 let listed = opts.exported.is_some() || opts.unexported.is_some();

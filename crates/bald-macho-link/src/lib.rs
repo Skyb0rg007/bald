@@ -58,6 +58,7 @@ pub fn link<'link>(
     let mut alias_positions = vec![0; aliases.len()];
     let mut hidden_aliases = Vec::new();
     let mut hidden_sources = Vec::new();
+    let mut explicit_alias_roots = Vec::new();
     for (position, object) in objects.iter().enumerate().filter(|(_, object)| object.has_indirect_symbols) {
         for symbol in object
             .symbols
@@ -98,6 +99,9 @@ pub fn link<'link>(
             |name| definitions.get(name.as_bytes()).copied(),
             opts.demangle,
         )?;
+        explicit_alias_roots.extend(
+            selected.iter().filter(|&&index| alias_positions[index] == 0).map(|&index| aliases[index].1.clone()),
+        );
         aliases = selected.into_iter().map(|index| aliases[index].clone()).collect();
         hidden_aliases
             .extend(hidden_sources.into_iter().filter(|pair| aliases.contains(pair)).map(|(_, name)| name.into()));
@@ -163,6 +167,7 @@ pub fn link<'link>(
             unexported: opts.unexported_symbols,
             static_executable: opts.static_executable,
             aliases: opts.aliases,
+            explicit_alias_roots: &explicit_alias_roots,
             init: opts.init,
             max_default_common_align: opts.max_default_common_align,
         },
