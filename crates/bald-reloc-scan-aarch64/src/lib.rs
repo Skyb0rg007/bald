@@ -54,6 +54,7 @@ pub fn scan_file_aarch64(
 ) -> Result<ScanResult> {
     let pic = pie || context.common.shared;
     let mut arch = Aarch64 {
+        files: context.files,
         tls_models: 0,
         pic,
         lld,
@@ -82,6 +83,7 @@ fn rtype_name(rtype: u32) -> String {
 /// Non-alloc (debug) sections are skipped without reading their relocation
 /// records, which are also exempt from parse's symbol-index validation.
 struct Aarch64<'a> {
+    files: &'a [bald_input_types::FileRef<'a>],
     tls_models: u8,
     /// A PIE or a shared library: the image moves as a whole.
     pic: bool,
@@ -334,12 +336,14 @@ impl RelocScan for Aarch64<'_> {
                             && shared
                             && matches!(rtype, R_AARCH64_PREL32 | R_AARCH64_PREL64)
                             && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
+                            // A direct displacement would bypass the loader's IFUNC binding.
                             && s.gidx().is_some_and(|g| {
+                                let resolution = s.cx.common.resolution;
                                 matches!(
-                                    s.cx.common.resolution.globals[g.index()].def,
+                                    resolution.globals[g.index()].def,
                                     bald_resolve_types::Definition::Section(_)
                                         | bald_resolve_types::Definition::Common { .. }
-                                )
+                                ) && (!s.cx.has_ifuncs || !resolution.defined_ifunc(self.files, g))
                             }))
                         || target_is_absolute(s.cx.obj, s.cx.common.resolution, s.flags(), s.gidx(), s.si())) =>
             {
