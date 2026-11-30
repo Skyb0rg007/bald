@@ -153,6 +153,24 @@ fn arm_dynamic_executable_writes_own_tls_module_id_statically() {
 }
 
 #[test]
+fn x86_64_gnu_protected_size_words_work_with_text_relocations_disabled() {
+    if !tools_available(&["llvm-mc", "llvm-readelf"]) {
+        return;
+    }
+    let t = TestDir::new();
+    let obj = mc(
+        &t,
+        "x86_64-linux-gnu",
+        "protected-size",
+        ".data\n.globl value\n.protected value\n.type value,@object\nvalue: .quad 0\n.size value,8\n+         .text\n.reloc ., R_X86_64_SIZE64, value\n.quad 0\n.reloc ., R_X86_64_SIZE32, value\n.long 0\n",
+    );
+    let library = link(&t, None, "sizes.so", &["-shared", "-z", "text"], &[&obj]);
+    assert!(dyn_relocs(&library).is_empty());
+    let contents = readelf(&["-x", ".text"], &library);
+    assert!(contents.contains("08000000 00000000 08000000"), "{contents}");
+}
+
+#[test]
 fn x86_64_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_copy() {
     if !tools_available(&["llvm-mc", "llvm-readelf"]) {
         return;

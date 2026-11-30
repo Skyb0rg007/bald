@@ -194,16 +194,6 @@ impl RelocScan for X86<'_> {
         {
             return Err(direct_binding_error(s.cx, s.rela));
         }
-        // GNU ld uses the PLT here. glibc cannot apply dynamic PC64 to an IFUNC.
-        if s.rtype() == R_X86_64_PC64
-            && let Some(local) = self.options.symbolic_ifuncs
-            && let Some(global) = s.interposable().filter(|id| !local.contains(id))
-            && s.cx.common.preemptible.contains(&global)
-            && s.cx.common.resolution.defined_ifunc(self.options.files, global)
-        {
-            out.import(global, ImportKind::PltCall);
-            return Ok(0);
-        }
         if class & (RC_FULL | RC_PIE_ABS) == 0 {
             let Some(global) = s.interposable() else {
                 return Ok(0);
@@ -228,8 +218,11 @@ impl RelocScan for X86<'_> {
             }
             match kind {
                 RK_DIRECT
-                    if s.rtype() == R_X86_64_PC32
-                        && self.options.symbolic_ifuncs.is_some_and(|ids| ids.contains(&global)) =>
+                    if match s.rtype() {
+                        R_X86_64_PC32 => self.options.symbolic_ifuncs.is_some_and(|ids| ids.contains(&global)),
+                        R_X86_64_PC64 => s.cx.x86_pc64_uses_plt(&self.options, global),
+                        _ => false,
+                    } =>
                 {
                     out.import(global, ImportKind::PltCall);
                 }
@@ -653,6 +646,13 @@ impl X86<'_> {
                 s.cx.common.lld,
                 absolute_pc_error(rtype_name, s.cx.obj, s.rtype, s.si),
             )?;
+        }
+        if s.rtype == R_X86_64_PC64
+            && let Some(global) = s.gidx
+            && s.cx.x86_pc64_uses_plt(&self.options, global)
+        {
+            out.import(global, ImportKind::PltCall);
+            return Ok(0);
         }
         if let Some(global) = s.interposable() {
             record_interposable_import(s, section, global, out, site)?;

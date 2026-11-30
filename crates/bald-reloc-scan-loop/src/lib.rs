@@ -123,6 +123,13 @@ impl<'a> FileCx<'a> {
     pub fn with_flag(&self, global: Option<GlobalId>, flag: u8) -> Option<GlobalId> {
         global.filter(|g| self.global_flags[g.index()] & flag != 0)
     }
+    /// glibc cannot apply a dynamic PC64 relocation to an x86-64 IFUNC.
+    #[inline]
+    pub fn x86_pc64_uses_plt(&self, opts: &bald_reloc_scan::X86ScanOptions<'_>, global: GlobalId) -> bool {
+        opts.symbolic_ifuncs.is_some_and(|local| !local.contains(&global))
+            && self.common.preemptible.contains(&global)
+            && self.common.resolution.defined_ifunc(opts.files, global)
+    }
     #[cold]
     fn symbol_name(&self, si: usize) -> String {
         self.obj.sym_display_name(si).into_owned()
