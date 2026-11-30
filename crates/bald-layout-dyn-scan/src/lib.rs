@@ -310,7 +310,6 @@ pub fn scan_prepare(
                     remember_nonexported(gidx, g, None);
                     return None;
                 }
-                // A definition from a string table without '@' has an unversioned name.
                 let unversioned = matches!(g.def, Definition::Section(o) if !files[o.file.index()].versioned_globals);
                 let symver = if unversioned { None } else { split_symver(g.name()).1 };
                 let version = if lld_exports
@@ -638,7 +637,9 @@ pub fn scan_pre(
         no_dynamic_linker: opts.prepare.no_dynamic_linker,
         inputs: ScanInputs {
             files,
-            ifunc_dsos: (opts.arch.is_riscv() && dsos.iter().any(|dso| dso.has_ifunc_definitions)).then_some(dsos),
+            ifunc_dsos: ((opts.arch.is_riscv() || opts.arch == Arch::Ppc32 && !pic && lld)
+                && dsos.iter().any(|dso| dso.has_ifunc_definitions))
+            .then_some(dsos),
             common: ScanCommonInputs {
                 gnu_hidden_calls: opts.emit_symtab && !lld && opts.pie && !opts.prepare.shared,
                 defer_global_got: true,

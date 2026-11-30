@@ -51,7 +51,47 @@ pub fn scan_file_ppc32(
 ) -> Result<ScanResult> {
     let pic = context.x86.pie || context.inputs.common.shared;
     let dynamic_weak = context.x86.publish_weak;
-    scan_file(&mut Ppc32 { pic, dynamic_weak }, &context.inputs.common, file_idx, obj, placements)
+    let mut result = scan_file(&mut Ppc32 { pic, dynamic_weak }, &context.inputs.common, file_idx, obj, placements)?;
+    if let Some(dsos) = context.inputs.ifunc_dsos {
+        add_ifunc_plt_demands(&mut result, dsos, context.inputs.common.resolution, file_idx, obj)?;
+    }
+    Ok(result)
+}
+
+/// A symbolic word with an addend would call resolver + addend in glibc.
+#[cold]
+#[inline(never)]
+fn add_ifunc_plt_demands(
+    result: &mut ScanResult,
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    file: FileId,
+    obj: &ObjectFile<'_>,
+) -> Result<()> {
+    for &site in &result.absolute_sites {
+        let section = site.section().index();
+        if obj.sections[section].sh_flags & bald_elf_types::SHF_WRITE != 0 {
+            continue;
+        }
+        let rela = obj.relas_for(section)?.at(site.relocation().index());
+        if rela.rtype() != R_PPC_UADDR32 || rela.r_addend == 0 {
+            continue;
+        }
+        let Some(index) = (rela.sym() as usize).checked_sub(obj.first_global) else {
+            continue;
+        };
+        let global = resolution.file_globals[file.index()][index];
+        let symbol = &resolution.globals[global.index()];
+        if matches!(symbol.def, bald_resolve_types::Definition::Dynamic { source, .. }
+            if source.dso().and_then(|id| dsos.get(id.index()))
+                .filter(|dso| dso.has_ifunc_definitions)
+                .and_then(|dso| dso.definition(symbol.name()))
+                .is_some_and(|entry| entry.sym_type == bald_elf_types::STT_GNU_IFUNC))
+        {
+            result.imports.push((global, ImportKind::Direct));
+        }
+    }
+    Ok(())
 }
 
 /// Debug sections resolve to link-time values only; the writer refuses
