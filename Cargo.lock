@@ -3996,6 +3996,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-performance-policy",
+ "libc",
  "memmap2",
  "tempfile",
 ]

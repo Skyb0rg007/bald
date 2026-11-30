@@ -244,6 +244,13 @@ fn write_exact_at(file: &std::fs::File, bytes: &[u8], offset: usize) -> bool {
 /// the commit marker is written, the riskiest point for a crash.
 fn crash_point() {
     if bald_env::commit_crash() {
+        #[cfg(target_os = "linux")]
+        {
+            // The recovery test needs SIGABRT. Dump handlers can stall the parent waiting on it.
+            let zero: libc::c_ulong = 0;
+            // SAFETY: PR_SET_DUMPABLE takes an integer flag and no pointers.
+            unsafe { libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero) };
+        }
         std::process::abort();
     }
 }

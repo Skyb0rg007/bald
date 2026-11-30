@@ -21,6 +21,9 @@ bald-input-cache-store.workspace = true
 bald-performance-policy.workspace = true
 bald-env.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
 [lints]
 workspace = true
 
