@@ -59,14 +59,9 @@ For a single-format build, replace the Cargo package name `bald` with
 `bald-elf`, `bald-macho`, `bald-pe`, or `bald-wasm`. Each installs a command
 with the same name.
 
-## Using it from a compiler
+## Usage
 
-Let your compiler driver add startup files and standard libraries. For example,
-with Clang on Linux or macOS:
-
-```sh
-clang --ld-path=/path/to/bald main.c -o app
-```
+### Clang and GCC
 
 | Compiler and target | How to select Bald |
 | --- | --- |
@@ -87,6 +82,7 @@ Make your `.cargo/config.toml` look something like this:
 linker = "clang"
 rustflags = ["-C", "link-arg=--ld-path=/path/to/bald"]
 
+# Windows only
 [target.x86_64-pc-windows-msvc]
 linker = "C:/tools/bald/lld-link.exe"
 ```
