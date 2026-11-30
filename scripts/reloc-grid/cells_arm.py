@@ -315,7 +315,10 @@ def insn_cell(name, sym, a):
     _, _, tmpl, how, _, thumb = INSN[name]
     code = tmpl.replace("{E}", expr(sym, a)).replace("{S}", sym)
     if sym == "wu" and name in ("movw_prel", "thm_movw_prel"):
-        code = "weak_prel_base:\n" + code
+        # Thumb's PC operand is word-aligned. Keep the pair and the
+        # following ADD aligned so its PC bias matches the encoded addend.
+        alignment = "    .balign 4\n" if thumb else ""
+        code = alignment + "weak_prel_base:\n" + code
     if thumb:
         code = ("    blx 71f\n    b 72f\n    .thumb\n    .thumb_func\n71: push {r4-r7, lr}\n" + code
                 + "    pop {r4-r7, pc}\n    .arm\n    .balign 4\n72:\n")
