@@ -127,9 +127,12 @@ impl<'a> BindingPolicy<'a> {
         if !self.lld
             && global.visibility() == 3
             && sym_type == Some(STT_OBJECT)
-            && files
-                .first()
-                .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64))
+            && files.first().is_some_and(|file| {
+                matches!(
+                    file.e_machine,
+                    bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64 | bald_elf_types::EM_LOONGARCH
+                )
+            })
         {
             return false;
         }
