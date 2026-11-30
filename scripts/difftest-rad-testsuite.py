@@ -129,7 +129,9 @@ def check(tree, work, side, linker, names, available, timeout, tools):
         command = [tree / "build" / ("torture" + EXE), "-verbose", f"-linker:{linker}",
                    f"-out:{artifacts}", *[f"-{name}:{path}" for name, path in tools.items()], key]
         log = directory / "torture.log"
-        code = run(command, tree / "build", log, env=dict(os.environ, BALD_CACHE="0"), timeout=timeout)
+        # Use the same PE image defaults on every host for these layout assertions.
+        env = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu")
+        code = run(command, tree / "build", log, env=env, timeout=timeout)
         output = log.read_text(errors="replace")
         trace = invocations(output, linker)
         (directory / "links.json").write_text(json.dumps(trace, indent=2) + "\n")

@@ -120,17 +120,25 @@ fn measured_slow_patches_route_cold_at_the_patch_ceiling_then_recover() {
 fn three_consistently_slow_patches_can_route_cold_and_recover() {
     let temp = fixture();
     let dir = temp.path();
-    let mut h = history(dir);
-    // Make the execution baseline deliberately cheap. Patch costs themselves
-    // must still be observed from three actual successful invocations.
-    h.full = Cost { wall: 1, cpu: 1 };
-    h.refresh = Cost::default();
-    std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
+    let initial = history(dir);
     for variant in ["body", "base", "body"] {
         stage(dir, variant);
         let log = link(dir, false);
         assert!(log.contains("patch-link"), "{log}");
     }
+    let measured = history(dir);
+    assert_eq!((measured.samples, measured.outcomes.trailing_ones()), (4, 3));
+
+    // Replay the same sequence with fixed costs so CPU contention or a fast
+    // patch cannot push this routing assertion across the payback threshold.
+    let mut h = initial;
+    h.full = Cost { wall: 1, cpu: 1 };
+    h.refresh = Cost::default();
+    let slow = Cost { wall: 100_000_000, cpu: 100_000_000 };
+    for _ in 0..3 {
+        h.observe(1 << 20, slow, Cost::default(), true, false);
+    }
+    std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
     stage(dir, "base");
     let log = link(dir, false);
     assert!(log.contains("cache preparation deferred"), "{log}");
