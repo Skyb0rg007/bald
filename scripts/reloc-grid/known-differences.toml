@@ -1259,6 +1259,22 @@ ref = "clanker-docs/compatibility.md#core-linking (writable pointer is symbolic 
 # ppc64le / ppc64
 
 [[rule]]
+id = "REF-ppc64-conditional-branch-through-stub"
+class = "reference-bug"
+arch = ["ppc64", "ppc64le"]
+type = "branch14"
+sym = "go_f"
+out = "shared"
+addend = "zero"
+gnu = "ref"
+lld = "ref"
+gnu_msg = "lacks nop, can't restore toc"
+lld_msg = "lacks nop, can't restore toc"
+bald_sig = "ok"
+reason = "Bald's conditional branch reaches a stub and the test observes the function's return value. Both references refuse the sequence"
+ref = "PowerPC ELFv2 REL14"
+
+[[rule]]
 id = "EQ-ppc64-canonical-plt-for-function-field"
 class = "equivalent"
 kind = "shape"
