@@ -51,7 +51,7 @@ catalogs), `licenses/` (dependency license texts), and `NOTICE`. These stay loca
 to that frontend's payload; there is no shared payload dependency.
 
 `platforms.json` also maps `linux-arm64-gnu`, `linux-x64-musl`,
-`linux-arm64-musl`, `darwin-x64`, `darwin-arm64`, and `win32-x64` to Rust
+`linux-arm64-musl`, `darwin-x64`, `darwin-arm64`, `win32-x64`, and `win32-arm64` to Rust
 targets. Linux musl payloads use `x86_64-unknown-linux-musl` and
 `aarch64-unknown-linux-musl`; stage them in the same frontend layout under
 `artifacts/linux-x64-musl/` and `artifacts/linux-arm64-musl/`.
@@ -106,9 +106,9 @@ when the Actions variable `NPM_PUBLISH_ENABLED` is exactly `true`**.
    `v1.0.0-rc.1`, also mark the GitHub release as a prerelease.
 4. Dispatch **npm release** with the release tag.
 
-The workflow builds seven host variants (Ubuntu 24.04, Alpine 3.22, macOS 15,
-Windows Server 2025 with MSYS2 CLANG64; deliberate baselines, not promises of
-older OS compatibility), smoke-tests LTO on each, and attaches 40 tarballs
+The workflow builds eight host variants using Ubuntu 24.04, Alpine 3.22, macOS 15,
+Windows Server 2025 with MSYS2 CLANG64, and Windows 11 on Arm with MSYS2 CLANGARM64.
+It smoke-tests LTO on each and attaches 45 tarballs
 plus `npm-release.json` (SHA-512 integrity) to the release. Publishing
 verifies those bytes and publishes payloads before installer packages. Stable
 releases use `latest` and prereleases use `next`.

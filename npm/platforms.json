@@ -45,6 +45,12 @@
       "os": "win32",
       "cpu": "x64",
       "target": "x86_64-pc-windows-msvc"
+    },
+    {
+      "key": "win32-arm64",
+      "os": "win32",
+      "cpu": "arm64",
+      "target": "aarch64-pc-windows-msvc"
     }
   ],
   "frontends": [

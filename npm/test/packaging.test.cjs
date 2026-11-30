@@ -39,11 +39,12 @@ test('host selection distinguishes glibc and musl and rejects unsupported archit
   assert.equal(platformKey('linux', 'arm64', { header: { glibcVersionRuntime: '2.39' } }), 'linux-arm64-gnu');
   assert.equal(platformKey('darwin', 'x64'), 'darwin-x64');
   assert.equal(platformKey('win32', 'x64'), 'win32-x64');
+  assert.equal(platformKey('win32', 'arm64'), 'win32-arm64');
   assert.equal(platformKey('linux', 'x64', { header: {} }), 'linux-x64-musl');
   assert.equal(platformKey('linux', 'arm64', { header: {} }), 'linux-arm64-musl');
   assert.throws(() => platformKey('linux', 'ia32', { header: {} }), /Unsupported/);
   assert.throws(() => platformKey('freebsd', 'x64'), /Unsupported/);
-  assert.throws(() => platformKey('win32', 'arm64'), /Unsupported/);
+  assert.throws(() => platformKey('win32', 'ia32'), /Unsupported/);
 });
 
 test('stages exact platform dependencies, Windows executables, libraries and notices', t => {
@@ -68,6 +69,8 @@ test('stages exact platform dependencies, Windows executables, libraries and not
       assert.deepEqual(fs.readdirSync(bin).sort(), expected.sort());
       const payload = JSON.parse(fs.readFileSync(path.join(input.output, `${frontend}-${key}`, 'package.json')));
       assert.deepEqual(payload.bin, { [frontend]: `bin/${frontend}${platforms[key].os === 'win32' ? '.exe' : ''}` });
+      assert.deepEqual(payload.os, [platforms[key].os]);
+      assert.deepEqual(payload.cpu, [platforms[key].cpu]);
       assert.equal(payload.scripts, undefined);
       if (key.startsWith('linux-')) {
         assert.deepEqual(payload.libc, [key.endsWith('-musl') ? 'musl' : 'glibc']);

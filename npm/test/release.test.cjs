@@ -14,7 +14,7 @@ function temporary(t) {
   return root;
 }
 
-test('real npm packs all 40 prepared packages from paths with spaces', t => {
+test('real npm packs all prepared packages from paths with spaces', t => {
   const root = path.join(temporary(t), 'release with spaces');
   const artifacts = path.join(root, 'artifacts');
   const input = path.join(root, 'packages');
@@ -41,5 +41,5 @@ test('real npm packs all 40 prepared packages from paths with spaces', t => {
     const bytes = fs.readFileSync(path.join(output, entry.file));
     assert.equal(entry.integrity, `sha512-${createHash('sha512').update(bytes).digest('base64')}`);
   }
-  assert.equal(fs.readdirSync(output).length, 41);
+  assert.equal(fs.readdirSync(output).length, expected.length + 1);
 });

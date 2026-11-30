@@ -72,6 +72,12 @@ jobs:
             runner: macos-15
           - platform: win32-x64
             runner: windows-2025
+            msystem: CLANG64
+            msys2-package-prefix: mingw-w64-clang-x86_64
+          - platform: win32-arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+            msys2-package-prefix: mingw-w64-clang-aarch64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
@@ -96,16 +102,16 @@ jobs:
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         if: runner.os == 'Windows'
         with:
-          msystem: CLANG64
+          msystem: ${{ matrix.msystem }}
           update: true
           install: >-
-            mingw-w64-clang-x86_64-clang
-            mingw-w64-clang-x86_64-llvm
+            ${{ matrix.msys2-package-prefix }}-clang
+            ${{ matrix.msys2-package-prefix }}-llvm
       - name: Windows shared LLVM SDK
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          prefix=$(cygpath -m /clang64)
+          prefix=$(cygpath -m "$MSYSTEM_PREFIX")
           echo "LLVM_CONFIG=$prefix/bin/llvm-config.exe" >> "$GITHUB_ENV"
           echo "CLANG=$prefix/bin/clang.exe" >> "$GITHUB_ENV"
           echo "$prefix/bin" >> "$GITHUB_PATH"
@@ -115,6 +121,9 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
+          if [ "$PLATFORM" = win32-arm64 ]; then
+            rustup set default-host aarch64-pc-windows-msvc
+          fi
           rustup toolchain install
           cargo build --locked -p bald-npm-release --target-dir target
           if [ "$RUNNER_OS" = Windows ]; then
@@ -159,7 +168,7 @@ jobs:
           pattern: npm-native-*
           path: target/npm-artifacts
           merge-multiple: true
-      - name: Prepare and pack all five frontends for all seven hosts
+      - name: Prepare and pack all five frontends for all eight hosts
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
@@ -167,7 +176,7 @@ jobs:
             --artifacts target/npm-artifacts --output target/npm-packages \
             --platform linux-x64-gnu --platform linux-arm64-gnu \
             --platform linux-x64-musl --platform linux-arm64-musl \
-            --platform darwin-x64 --platform darwin-arm64 --platform win32-x64
+            --platform darwin-x64 --platform darwin-arm64 --platform win32-x64 --platform win32-arm64
           cargo run --locked -q -p bald-npm-release -- pack target/npm-packages target/npm-tarballs
       - uses: actions/upload-artifact@v7
         with:

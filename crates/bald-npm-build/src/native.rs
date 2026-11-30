@@ -92,6 +92,7 @@ fn smoke(platform: &Platform, artifacts: &Path) -> Result<()> {
         command.env("XDG_CACHE_HOME", &cache).env("LOCALAPPDATA", &cache);
         command
     };
+    let pe_target = if platform.os == "win32" { platform.target.as_str() } else { "x86_64-pc-windows-msvc" };
     let cases: [(&str, &str, &[u8], &[&str]); 3] = [
         ("bald-wasm", "wasm32-unknown-unknown", b"\0asm", &["--no-entry", "--export=f"]),
         (
@@ -100,7 +101,7 @@ fn smoke(platform: &Platform, artifacts: &Path) -> Result<()> {
             &[0xcf, 0xfa, 0xed, 0xfe],
             &["-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"],
         ),
-        ("bald-pe", "x86_64-pc-windows-msvc", b"MZ", &["/entry:f", "/subsystem:console"]),
+        ("bald-pe", pe_target, b"MZ", &["/entry:f", "/subsystem:console"]),
     ];
     for (frontend, target, magic, flags) in cases {
         let object = root.join(format!("{frontend}.o"));
