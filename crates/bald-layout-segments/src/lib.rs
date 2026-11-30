@@ -49,6 +49,12 @@ pub fn build_load_segments(
     let mut segments: Vec<Segment> = Vec::new();
     let mut after_orphan = false;
     if !scripted {
+        // LLD groups its synthetic AArch64 PLT with readable code even
+        // though the PLT itself carries the PURECODE section flag.
+        let readable_plt = lld
+            && arch.is_aarch64()
+            && !execute_only
+            && order.iter().any(|&i| outsecs[i].size != 0 && outsecs[i].perm_for(true) == (PF_R | PF_X));
         let mut segment_perm = PF_R;
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
@@ -63,6 +69,9 @@ pub fn build_load_segments(
             }
             // Without a read-only segment, read-only sections share code's LOAD; one that merges with no code stays R (GNU ld, lld).
             let mut perm = outsecs[i].perm_for(lld);
+            if readable_plt && perm == PF_X && matches!(outsecs[i].name.as_ref(), b".plt" | b".iplt") {
+                perm |= PF_R;
+            }
             if lld && !xosegment && perm == PF_X {
                 perm |= PF_R;
             }
