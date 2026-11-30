@@ -652,13 +652,15 @@ mold's `arch-ppc64v1.cc` and GNU ld.
 `-m elf64_s390`, following mold's `arch-s390x.cc`.
 
 - **Relocations**: every `R_390_*` mold applies, with `GOTPLT*` (as GOT),
-  `TLS_IE32/64` (not in PIC) and `TLS_LE32/64` (not in shared libraries).
+  `TLS_IE32/64` (LLD mode also allows PIC) and `TLS_LE32/64` (executables).
   Narrow absolute fields against movable targets are refused in PIC output,
   as are PC-relative references to preemptible symbols from shared
-  libraries. `lgrl` via GOTENT of a local symbol becomes `larl`.
+  libraries. Bald range-checks narrow absolute values at link time.
+  `lgrl` via GOTENT of a local symbol becomes `larl`.
   `R_390_GOTPLTENT` (which mold lacks) loads the address slot (GNU ld uses
   the `.got.plt` slot). In a fixed-position executable `larl f` or
-  `larl f@PLT` publishes a canonical PLT entry, as GNU ld does.
+  `larl f@PLT` publishes a canonical PLT entry, as GNU ld does. An explicit
+  `larl f@PLT` for a protected import uses an ordinary PLT entry.
 - **Undefined weak addresses.** GNU-mode LARL rewrites keep the addend (LAY,
   LGFI or LLILF); GNU ld writes zero regardless of addend.
 - **PLT/GOT.** mold's 48-byte PLT0 and 16-byte entries. `.got` has three

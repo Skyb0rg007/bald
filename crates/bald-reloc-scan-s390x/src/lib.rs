@@ -138,9 +138,6 @@ impl<const NOCOPY: bool> RelocScan for S390x<NOCOPY> {
             }
             R_390_PC64
                 if pic
-                    && !(s.cx.common.lld
-                        && !shared
-                        && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_WRITE == 0)
                     && s.flags() & bald_reloc_scan::GF_RELAXABLE == 0
                     // LLD's PIE uses a copy or canonical PLT for read-only
                     // words under -z text; the general PC-relative arm below
@@ -148,7 +145,6 @@ impl<const NOCOPY: bool> RelocScan for S390x<NOCOPY> {
                     && !(s.cx.common.lld
                         && !shared
                         && !s.cx.common.notext_words
-                        && s.flags() & bald_reloc_scan::GF_DYNAMIC != 0
                         && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_WRITE == 0)
                     && let Some(global) = s.interposable() =>
             {

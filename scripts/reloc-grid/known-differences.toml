@@ -1598,6 +1598,52 @@ reason = "A PIC output refuses narrow absolute fields against a movable symbol o
 ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
 
 [[rule]]
+id = "DOC-s390x-narrow-absolute-overflow"
+class = "documented"
+arch = "s390x"
+type = ["8", "16"]
+sym = "abs_sym"
+out = ["pie", "shared"]
+personality = "ld"
+ref_sig = "ok"
+bald_sig = "ref"
+lld = "ref"
+bald_msg = "R_390_(8|16).*out of range"
+lld_msg = "R_390_(8|16).*(out of range|cannot be used against symbol)"
+reason = "Bald range-checks the absolute value at link time. LLD also refuses the input. GNU ld can defer the write to glibc, which truncates it to the field width"
+ref = "GNU ld 2.44 and LLD 23 narrow absolute words"
+
+[[rule]]
+id = "DOC-s390x-gnu-protected-pc64-address"
+class = "documented"
+arch = "s390x"
+type = "PC64"
+sym = ["dso_pf", "dso_pd"]
+out = "nopie"
+personality = "ld"
+ref_sig = "ok"
+bald_sig = "ref"
+bald_msg = "cannot preempt symbol|copy relocation against non-copyable protected symbol"
+reason = "GNU mode refuses the implicit canonical PLT or copy that a position-dependent PC64 field would need for a protected import. LLD mode can keep the field loader-bound under -z notext"
+ref = "clanker-docs/compatibility.md#core-linking (protected imports)"
+
+[[rule]]
+id = "EQ-s390x-protected-text-word-relocation"
+class = "equivalent"
+kind = "shape"
+arch = "s390x"
+type = "64"
+sym = ["dso_pf", "dso_pd"]
+out = "nopie"
+place = "text"
+personality = "ld"
+ref_sig = "ok"
+bald_sig = "ok"
+shape_diff = '^\+SYM:S@text -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
+reason = "A loader-bound word reaches the protected definition without creating a copy or canonical PLT in the executable"
+ref = "clanker-docs/compatibility.md#core-linking (protected imports)"
+
+[[rule]]
 id = "EQ-s390x-got0-dynamic"
 class = "equivalent"
 kind = "shape"
@@ -1702,7 +1748,7 @@ id = "EQ-s390x-plt-word-no-canonical"
 class = "equivalent"
 kind = "shape"
 arch = "s390x"
-type = ["PLT64", "PLT32", "PLTOFF64", "PLTOFF32", "PLTOFF16"]
+type = ["PLT64", "PLT32", "PLTOFF64", "PLTOFF32", "PLTOFF16", "larl_plt"]
 out = "nopie"
 shape_diff = '^-CANON_PLT:S$'
 reason = "A PLT-relative word does not take the function's address; GNU ld still publishes the PLT entry as canonical, bald does not"
