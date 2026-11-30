@@ -710,6 +710,10 @@ fn fork_reports_a_link_process_killed_by_a_signal() {
             unsafe {
                 use std::os::unix::process::CommandExt as _;
                 command.pre_exec(move || {
+                    // Linux skips piped core dumps at a one-byte limit. A lower hard limit
+                    // may prevent setting it, so keep this separate from the required limit.
+                    let core_limit = libc::rlimit { rlim_cur: 1, rlim_max: 1 };
+                    libc::setrlimit(libc::RLIMIT_CORE, &core_limit);
                     let limit = libc::rlimit { rlim_cur: limit, rlim_max: limit };
                     if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0
                         || libc::signal(libc::SIGXFSZ, libc::SIG_DFL) == libc::SIG_ERR
