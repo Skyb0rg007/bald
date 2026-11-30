@@ -422,34 +422,22 @@ fn pdb_directory(bytes: &[u8]) -> Vec<u8> {
     directory
 }
 
-/// The little-endian value at a virtual address, mapped through the section
-/// that contains it (llvm-readobj --sections gives RVA/offset/size).
+/// Image bytes at an RVA, including any zero-filled section tail.
 pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
-    let out = Command::new("llvm-readobj").args(["--sections"]).arg(exe).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    // Parse whole `Section { … }` blocks: llvm-readobj prints VirtualAddress
-    // several fields before PointerToRawData, so a line-by-line scan could
-    // pair one section's address with the previous section's file offset.
-    for block in text.split("Section {").skip(1) {
-        let field = |key: &str| -> Option<u64> {
-            block.lines().map(str::trim).find_map(|l| {
-                let value = l.strip_prefix(key)?.trim();
-                value.strip_prefix("0x").map_or_else(|| value.parse().ok(), |hex| u64::from_str_radix(hex, 16).ok())
-            })
-        };
-        let (Some(va), Some(off), Some(size)) =
-            (field("VirtualAddress:"), field("PointerToRawData:"), field("VirtualSize:"))
-        else {
+    let file = std::fs::read(exe).unwrap();
+    for header in section_headers(&file) {
+        let size = le_u32(&file, header + 8);
+        let va = le_u32(&file, header + 12) as u64;
+        let Some(delta) = rva.checked_sub(va).and_then(|delta| usize::try_from(delta).ok()) else {
             continue;
         };
-        if rva >= va && rva + n as u64 <= va + size {
+        if delta <= size && n <= size - delta {
             let mut bytes = vec![0; n];
-            let raw = field("RawDataSize:").expect("section raw size");
-            let delta = rva - va;
+            let raw = le_u32(&file, header + 16);
+            let off = le_u32(&file, header + 20);
             if off != 0 && delta < raw {
-                let file = std::fs::read(exe).unwrap();
-                let backed = n.min((raw - delta) as usize);
-                let fo = (off + delta) as usize;
+                let backed = n.min(raw - delta);
+                let fo = off + delta;
                 bytes[..backed].copy_from_slice(&file[fo..fo + backed]);
             }
             return bytes;
@@ -462,11 +450,15 @@ fn le_u32(bytes: &[u8], at: usize) -> usize {
     Le::get_at::<u32>(bytes, at) as usize
 }
 
-fn section_header(file: &[u8], wanted: &[u8]) -> Option<usize> {
+fn section_headers(file: &[u8]) -> impl Iterator<Item = usize> {
     let le_u16 = |at: usize| Le::get_at::<u16>(file, at) as usize;
     let coff = le_u32(file, 0x3c) + 4;
     let headers = coff + 20 + le_u16(coff + 16);
-    (0..le_u16(coff + 2)).map(|index| headers + index * 40).find(|&header| {
+    (0..le_u16(coff + 2)).map(move |index| headers + index * 40)
+}
+
+fn section_header(file: &[u8], wanted: &[u8]) -> Option<usize> {
+    section_headers(file).find(|&header| {
         let name = &file[header..header + 8];
         &name[..name.iter().position(|&byte| byte == 0).unwrap_or(8)] == wanted
     })
