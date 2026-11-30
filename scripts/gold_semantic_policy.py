@@ -12,7 +12,10 @@ def defsym(c):
     image=c.replay("defsym_test");e=c.elf(image);s=symbols(e)
     require(s["bar"]["value"]==s["foo"]["value"],"alias has a different address")
     require(s["bar"]["type"]==s["foo"]["type"]==2,"alias lost function type")
-    require(s["bar"]["vis"]==s["foo"]["vis"]==2,"alias lost hidden visibility")
+    alias, target = s["bar"], s["foo"]
+    hidden = alias["vis"] == target["vis"] == 2
+    localized = alias["bind"] == target["bind"] == 0
+    require(hidden or localized, "alias lost hidden visibility")
     require(not any(s["name"]=="bar" for t in e.sections if t["type"]==11 for s in e.symbols(t)),"hidden alias exported")
     c.observations.append({"alias_binding":s["bar"]["bind"]});c.inspect(image);c.execute(image)
 

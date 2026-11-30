@@ -103,6 +103,11 @@ fn additions<const GC: bool>(
         };
         let record = match entry {
             Entry::Terminator { offset } => {
+                // A zero-filled relocation field can look like a terminator
+                // before relocation. Preserve opaque unwind data in partial links.
+                if relas.iter().any(|row| row.rtype() != 0 && row.r_offset >= offset as u64) {
+                    return Ok(Vec::new());
+                }
                 ranges.push((u32::try_from(offset)?, u32::try_from(bytes.len() - offset)?));
                 break;
             }
