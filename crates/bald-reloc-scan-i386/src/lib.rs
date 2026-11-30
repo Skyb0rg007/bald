@@ -146,7 +146,7 @@ impl RelocScan for I386<'_, '_> {
     fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         if rtype == R_386_PC32
-            && !shared
+            && !s.cx.common.pic
             && !s.cx.common.lld
             && s.flags() & GF_UNDEFINED_WEAK != 0
             && s.cx.obj.sections[s.shndx].sh_flags & SHF_EXECINSTR != 0
