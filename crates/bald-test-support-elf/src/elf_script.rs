@@ -84,9 +84,16 @@ pub fn section_table(exe: &Path) -> Vec<(String, u64, u64)> {
 }
 
 pub fn symbol_value(exe: &Path, want: &str) -> Option<u64> {
-    readelf_stdout(&["-sW"], exe).lines().find_map(|line| {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        (f.len() >= 8 && f.last() == Some(&want)).then(|| u64::from_str_radix(f[1], 16).ok())?
+    symbol_values(exe, [want])[0]
+}
+
+pub fn symbol_values<const N: usize>(exe: &Path, names: [&str; N]) -> [Option<u64>; N] {
+    let table = readelf_stdout(&["-sW"], exe);
+    names.map(|want| {
+        table.lines().find_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (f.len() >= 8 && f.last() == Some(&want)).then(|| u64::from_str_radix(f[1], 16).ok())?
+        })
     })
 }
 

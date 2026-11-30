@@ -3,7 +3,7 @@
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_elf::elf_harness::{assert_success, driver, readelf_ok, write_file, x86_64_host};
-use bald_test_support_elf::elf_script::{section_table, symbol_value, system_ld};
+use bald_test_support_elf::elf_script::{section_table, symbol_value, symbol_values, system_ld};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -2847,9 +2847,15 @@ fn insert_nonallocated_fixed_offsets_keep_data_and_fill_sites() {
     }
 }
 
+type SectionSnapshot = (String, u64, u64, String, u64, Vec<String>);
+
 /// Snapshot every section bearing a name, including each distinct contents block.
-fn repeated_section_snapshots(path: &Path, name: &str) -> Vec<(String, u64, u64, String, u64, Vec<String>)> {
-    let mut result: Vec<_> = readelf_ok(&["-SW"], path)
+fn repeated_section_snapshots(path: &Path, name: &str) -> Vec<SectionSnapshot> {
+    section_snapshots_from_table(path, &readelf_ok(&["-SW"], path), name)
+}
+
+fn section_snapshots_from_table(path: &Path, table: &str, name: &str) -> Vec<SectionSnapshot> {
+    let mut result: Vec<_> = table
         .lines()
         .filter_map(|line| {
             let close = line.find(']')?;
@@ -2873,6 +2879,20 @@ fn repeated_section_snapshots(path: &Path, name: &str) -> Vec<(String, u64, u64,
         .collect();
     result.sort();
     result
+}
+
+fn sorted_note_snapshot(
+    path: &Path,
+    host: &str,
+    names: [&str; 5],
+) -> (Vec<SectionSnapshot>, Vec<SectionSnapshot>, [u64; 5]) {
+    let sections = readelf_ok(&["-SW"], path);
+    let values = symbol_values(path, names);
+    (
+        section_snapshots_from_table(path, &sections, host),
+        section_snapshots_from_table(path, &sections, ".tail"),
+        std::array::from_fn(|i| values[i].unwrap_or_else(|| panic!("no symbol {}", names[i]))),
+    )
 }
 
 /// Compare a symbol's actual section identity, allowing unrelated section indices to differ.
@@ -6983,11 +7003,10 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
                                                 command.arg("--build-id=0x01020304");
                                             }
                                             run_script(&mut command, &script, [&object].as_slice(), &output);
-                                            let observed = (
-                                                repeated_section_snapshots(&output, host),
-                                                repeated_section_snapshots(&output, ".tail"),
-                                                ["begin", "end", "anote", "znote", "tail"]
-                                                    .map(|name| sym(&output, name)),
+                                            let observed = sorted_note_snapshot(
+                                                &output,
+                                                host,
+                                                ["begin", "end", "anote", "znote", "tail"],
                                             );
                                             assert_reference_snapshot(
                                                 &mut expected,
@@ -7415,10 +7434,11 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                                             &command.arg("-T").arg(&script).arg("-o").arg(&output).output().unwrap(),
                                         );
                                         let observed = (
-                                            repeated_section_snapshots(&output, host),
-                                            repeated_section_snapshots(&output, ".tail"),
-                                            ["begin", "end", "left_note", "right_note", "tail"]
-                                                .map(|name| sym(&output, name)),
+                                            sorted_note_snapshot(
+                                                &output,
+                                                host,
+                                                ["begin", "end", "left_note", "right_note", "tail"],
+                                            ),
                                             std::fs::read(&output).unwrap()[7],
                                         );
                                         assert_reference_snapshot(
