@@ -42,14 +42,14 @@ jobs:
           REQUESTED_SHARD: ${{ inputs.shard }}
         run: |
           shards='[
-            {"name":"x86","arches":"x86_64,i386"},
-            {"name":"arm","arches":"aarch64,arm,aarch64_be,armeb"},
-            {"name":"riscv","arches":"riscv64,riscv32"},
-            {"name":"powerpc","arches":"ppc64le,ppc64,ppc32"},
-            {"name":"loongarch","arches":"loongarch64"},
-            {"name":"s390x","arches":"s390x"},
-            {"name":"sparc","arches":"sparc64"},
-            {"name":"m68k-sh4","arches":"m68k,sh4"}
+            {"name":"x86","arches":"x86_64,i386","triples":"x86-64-linux-gnu i686-linux-gnu"},
+            {"name":"arm","arches":"aarch64,arm,aarch64_be,armeb","triples":"aarch64-linux-gnu arm-linux-gnueabihf"},
+            {"name":"riscv","arches":"riscv64,riscv32","triples":"riscv64-linux-gnu"},
+            {"name":"powerpc","arches":"ppc64le,ppc64,ppc32","triples":"powerpc64le-linux-gnu powerpc64-linux-gnu powerpc-linux-gnu"},
+            {"name":"loongarch","arches":"loongarch64","triples":"loongarch64-linux-gnu"},
+            {"name":"s390x","arches":"s390x","triples":"s390x-linux-gnu"},
+            {"name":"sparc","arches":"sparc64","triples":"sparc64-linux-gnu"},
+            {"name":"m68k-sh4","arches":"m68k,sh4","triples":"m68k-linux-gnu sh4-linux-gnu"}
           ]'
           selected=$(jq -c --arg shard "$REQUESTED_SHARD" \
             'map(select($shard == "all" or .name == $shard))' <<< "$shards")
@@ -67,16 +67,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install grid toolchains
+        env:
+          GRID_SHARD: ${{ matrix.shard.name }}
         run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            clang llvm llvm-dev libc6-dev:i386 \
-            gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu qemu-user-static
+          packages=(clang llvm llvm-dev)
+          if [[ "$GRID_SHARD" == x86 ]]; then
+            sudo dpkg --add-architecture i386
+            packages+=(libc6-dev:i386)
+          else
+            packages+=(qemu-user-static)
+          fi
+          case "$GRID_SHARD" in
+            arm) packages+=(gcc-aarch64-linux-gnu) ;;
+            riscv) packages+=(gcc-riscv64-linux-gnu) ;;
+          esac
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y "${packages[@]}"
       - name: Build the debug linker
         run: cargo build --locked -p bald
       - name: Fetch GNU binutils 2.44 and cross sysroots
         env:
+          RELOC_GRID_TRIPLES: ${{ matrix.shard.triples }}
           RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
         run: scripts/reloc-grid/fetch-binutils.sh
       - name: Relocation grid
