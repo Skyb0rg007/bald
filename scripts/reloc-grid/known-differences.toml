@@ -88,6 +88,23 @@ reason = "EQ-ifunc-extra-got-slot / EQ-gnu-symbolic-for-bound-symbol-a64 with RE
 ref = "clanker-docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
 
 [[rule]]
+id = "EQ-x86-ifunc-word-without-unused-slot"
+class = "equivalent"
+kind = "shape"
+arch = ["x86_64", "i386"]
+type = ["64", "32", "mov_abs"]
+sym = ["if_h", "if_o", "if_s"]
+out = ["pie", "shared"]
+place = "text"
+addend = "zero"
+personality = "ld"
+ref_sig = "ok"
+bald_sig = "ok"
+shape_diff = "^-IRELATIVE@got$"
+reason = "The relocated word already holds the resolver result, so the GNU ld GOT slot is redundant in these fixtures"
+ref = "clanker-docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
+
+[[rule]]
 id = "REF-gnu-ld-module-of-interposer"
 class = "reference-bug"
 arch = "aarch64"

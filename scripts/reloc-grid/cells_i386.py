@@ -279,7 +279,12 @@ EPILOGUE = [
 
 
 def cell_source(c):
-    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS,
+    epilogue = EPILOGUE
+    if c["out"] == "pie" and c["sym"] == "wu" and c["rtype"] in ("GOTOFF", "GOTOFF(lea)"):
+        # Report the image base distinctly from zero without comparing ASLR addresses.
+        epilogue = ["    .hidden __ehdr_start", "    lea __ehdr_start@GOTOFF(%ebx), %edx",
+                    "    cmp %edx, %eax", "    jne 6f", "    mov $-1, %eax", "6:", *EPILOGUE]
+    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, epilogue, SAME_OBJECT_DEFS,
                             align=None, text_site=False)
 
 
