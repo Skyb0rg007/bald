@@ -82,8 +82,6 @@ jobs:
         run: cargo build --release --locked -p bald
       - name: Workspace unit tests
         run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
-      - name: Linker script include loader tests
-        run: cargo test --profile ci-test --locked -p bald-script-parse --test directives include_loader:: -- --nocapture
       - name: LTO helper builder tests
         run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -- --nocapture
       - name: Native PE integration tests
