@@ -1,0 +1,53 @@
+name: Workspace tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  workspace:
+    name: Workspace tests (${{ matrix.os }}, ${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        suite: [workspace, linker]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - run: uv python install
+      - name: Linux LLVM tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+      - name: macOS LLVM tools
+        if: runner.os == 'macOS'
+        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.19.0'
+      - uses: ./.github/actions/gnu-binutils
+        if: runner.os == 'Linux'
+      - name: Workspace crates
+        if: matrix.suite == 'workspace'
+        run: scripts/test-all.sh --workspace-tests --workspace --exclude bald
+      - name: Linker executable and integration tests
+        if: matrix.suite == 'linker'
+        run: scripts/test-all.sh --workspace-tests -p bald
+      - name: Linux portability regressions
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.suite == 'linker' }}
+        run: uv run --managed-python --script scripts/test-linux-portability.py

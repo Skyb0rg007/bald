@@ -1,0 +1,55 @@
+name: GNU gold upstream suite
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  gold:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install validation toolchains
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y clang llvm llvm-dev gdb bison flex texinfo zlib1g-dev
+      - name: Build release linker
+        run: cargo build --release --locked -p bald
+      - name: GNU gold upstream suite
+        run: |
+          uv run --managed-python --script scripts/difftest-gold-testsuite.py "$RUNNER_TEMP/gold-suite" \
+            --expect scripts/expectations/gold-testsuite/bald-passes.txt \
+            --semantic-expect scripts/expectations/gold-testsuite/semantic-passes.txt
+      - name: Preserve gold suite evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gold-testsuite
+          path: |
+            ${{ runner.temp }}/gold-suite/*.json
+            ${{ runner.temp }}/gold-suite/*.jsonl
+            ${{ runner.temp }}/gold-suite/*.log
+            ${{ runner.temp }}/gold-suite/*.tsv
+            ${{ runner.temp }}/gold-suite/bald-passes.txt
+            ${{ runner.temp }}/gold-suite/semantic-passes.txt
+            ${{ runner.temp }}/gold-suite/semantic/**/*.log
+            ${{ runner.temp }}/gold-suite/semantic/**/links.jsonl
+            ${{ runner.temp }}/gold-suite/semantic/**/result.json
+            ${{ runner.temp }}/gold-suite/*-testsuite/**/*.log
+            ${{ runner.temp }}/gold-suite/*-testsuite/**/*.trs

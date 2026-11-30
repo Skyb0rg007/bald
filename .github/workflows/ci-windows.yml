@@ -1,0 +1,199 @@
+name: Windows acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    # An uncached PE LTO runtime build adds about 20 minutes on a 4-core runner.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install LLVM 22 tools
+        shell: pwsh
+        run: |
+          . .\scripts\ci-install-windows-llvm.ps1
+          foreach ($tool in @('clang', 'llvm-readobj', 'llvm-dlltool', 'llvm-lib', 'lld-link')) {
+            $command = Get-Command $tool -ErrorAction Stop
+            Write-Host "$tool -> $($command.Source)"
+          }
+          llvm-readobj --version | Select-Object -First 1
+      - name: Windows PowerShell development environment
+        shell: powershell
+        run: |
+          [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', $env:BALD_NATIVE_LLVM, 'User')
+          . .\scripts\windows-env.ps1 -Quiet
+          . .\scripts\windows-env.ps1 -Quiet
+          foreach ($tool in @('cl.exe', 'link.exe', 'clang.exe', 'lld-link.exe')) {
+            Get-Command $tool -ErrorAction Stop
+          }
+          if ((Get-Command clang.exe).Source -ne (Join-Path $env:BALD_NATIVE_LLVM 'bin\clang.exe')) {
+            throw 'windows-env.ps1 did not prioritize the configured native LLVM'
+          }
+      - name: Restore PE LTO runtime
+        id: pe-lto-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/pe-lto-llvm/install
+          key: pe-lto-llvm22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-pe-llvm-sdk.py') }}
+      - name: PE LTO runtime and helper
+        # A release LTO.dll links LLVM statically, so Bald's helper cannot
+        # share its runtime. Put a DLL-built LLVM's LTO.dll first on PATH.
+        shell: powershell
+        run: |
+          . .\scripts\windows-env.ps1 -Quiet
+          uv run --managed-python --script scripts/build-pe-llvm-sdk.py --directory "$env:RUNNER_TEMP\pe-lto-llvm" --llvm $env:BALD_NATIVE_LLVM
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\pe-lto-llvm\install\bin"
+          Add-Content -Path $env:GITHUB_ENV -Value "LLVM_CONFIG=$env:RUNNER_TEMP\pe-lto-llvm\install\bin\llvm-config.exe"
+      - name: Save PE LTO runtime
+        if: steps.pe-lto-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/pe-lto-llvm/install
+          key: ${{ steps.pe-lto-cache.outputs.cache-primary-key }}
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain
+          rustc --version --verbose
+          uv run --managed-python --script scripts/reference_lld.py lld-link
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Production release build
+        run: cargo build --release --locked -p bald
+      - name: Workspace unit tests
+        run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
+      - name: LTO helper builder tests
+        run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -- --nocapture
+      - name: Native PE integration tests
+        env:
+          BALD_REQUIRE_PE_LTO: "1"
+        run: >-
+          cargo test --profile ci-test --locked -p bald
+          --test pe
+          --test pe_archives_comdat
+          --test pe_arm64
+          --test pe_core_runtime
+          --test pe_exports
+          --test pe_fast_relink
+          --test pe_imports
+          --test pe_options_debug
+          --test pe_runtime
+          -- --nocapture
+
+  windows-msys2-lto:
+    # Use the prebuilt SDK with the ordinary MSVC Rust host. LLVM and the
+    # helper use MSYS2's GNU C++ ABI behind Bald's C interface.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/msys2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-llvm
+      - name: Select the packaged SDK
+        shell: msys2 {0}
+        run: |
+          prefix=$(cygpath -m /clang64)
+          echo "BALD_TEST_MSYS2_SDK=$prefix" >> "$GITHUB_ENV"
+          echo "LLVM_CONFIG=$prefix/bin/llvm-config.exe" >> "$GITHUB_ENV"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - name: Confirm the Rust and LLVM ABIs
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          $rust = rustc --version --verbose
+          $rust
+          if (-not ($rust -match 'host: x86_64-pc-windows-msvc')) { throw 'Expected the MSVC Rust host' }
+          & $env:LLVM_CONFIG --host-target --version --shared-mode lto all-targets
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Cargo source installation with packaged LLVM
+        shell: pwsh
+        run: |
+          Remove-Item Env:CXX -ErrorAction SilentlyContinue
+          cargo install --locked --profile ci-test --path crates/bald --root "$env:RUNNER_TEMP/msys2-bald"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Installed linker and Windows LTO correctness
+        shell: pwsh
+        env:
+          BALD_REQUIRE_MSYS2_LTO: '1'
+          BALD_REQUIRE_NATIVE_LTO: '1'
+        run: |
+          Remove-Item Env:CXX -ErrorAction SilentlyContinue
+          $env:BALD_TEST_INSTALLED_BALD = "$env:RUNNER_TEMP/msys2-bald/bin/bald.exe"
+          cargo test --profile ci-test --locked -p bald --test native_lto_runtime -- msys2_sdk:: liblto_c_api:: coff_comdats:: --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: SDK discovery and compiler regression tests
+        run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -p bald-llvm-locate -- --nocapture
+
+  windows-gnullvm:
+    # MSVC rustc speaks link.exe syntax. This host toolchain exercises the
+    # GNU-style command line used when Bald links a real Rust std application.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install LLVM-MinGW
+        # The gnullvm Rust host expects the target-prefixed clang driver and
+        # MinGW CRT. Match the LLVM-MinGW release pinned by rustup's own CI.
+        shell: pwsh
+        run: |
+          $version = "20260616"
+          $archive = "llvm-mingw-$version-ucrt-x86_64.zip"
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$version/$archive"
+          $destination = Join-Path $env:RUNNER_TEMP $archive
+          $install = Join-Path $env:RUNNER_TEMP "llvm-mingw-$version-ucrt-x86_64"
+
+          & aria2c --max-connection-per-server=8 --split=8 `
+            --dir="$env:RUNNER_TEMP" --out="$archive" "$url"
+          if ($LASTEXITCODE -ne 0) {
+            throw "failed to download LLVM-MinGW $version"
+          }
+          & 7z x "$destination" "-o$env:RUNNER_TEMP" -y
+          if ($LASTEXITCODE -ne 0) {
+            throw "failed to extract LLVM-MinGW $version"
+          }
+          $bin = Join-Path $install "bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          $env:PATH = "$bin;$env:PATH"
+          Get-Command x86_64-w64-mingw32-clang -ErrorAction Stop
+          x86_64-w64-mingw32-clang --version | Select-Object -First 1
+      - name: Install GNU/LLVM Rust host
+        run: rustup toolchain install 1.100.0-x86_64-pc-windows-gnullvm --profile minimal
+      - name: Real gnullvm standard-library link
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnullvm
+        run: |
+          rustc --version --verbose
+          cargo test --profile ci-test --locked -p bald --no-default-features --test pe_runtime rust_gnullvm_standard_library_program_links_and_runs -- --exact --nocapture

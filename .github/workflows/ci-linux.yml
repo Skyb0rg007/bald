@@ -1,0 +1,180 @@
+name: Linux compatibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  linux-cross:
+    # Separate from the multilib job: Ubuntu's cross-GCC and multilib packages
+    # conflict.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install cross and PE toolchains
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang llvm llvm-dev mingw-w64 wine wine32:i386 wine64 \
+            g++-aarch64-linux-gnu g++-riscv64-linux-gnu gcc-arm-linux-gnueabihf \
+            gcc-s390x-linux-gnu gcc-sparc64-linux-gnu gcc-m68k-linux-gnu gcc-sh4-linux-gnu \
+            libc6-dev-armhf-cross libc6-dev-s390x-cross libc6-dev-sparc64-cross \
+            libc6-dev-m68k-cross libc6-dev-sh4-cross \
+            qemu-user-static
+      - name: Toolchain preflight
+        run: |
+          "$(uv run --managed-python --script scripts/reference_lld.py lld-link)" --version
+          for tool in \
+            clang llvm-mc llvm-readobj llvm-objdump llvm-nm llvm-dlltool \
+            x86_64-w64-mingw32-dlltool aarch64-linux-gnu-g++ \
+            riscv64-linux-gnu-g++ qemu-aarch64-static qemu-riscv64-static wine \
+            arm-linux-gnueabihf-gcc s390x-linux-gnu-gcc sparc64-linux-gnu-gcc \
+            m68k-linux-gnu-gcc sh4-linux-gnu-gcc
+          do
+            command -v "$tool"
+          done
+          rustup target add aarch64-unknown-linux-gnu
+      - name: Shared ARM64 encoding contracts
+        env:
+          BALD_REQUIRE_LLVM_MC: "1"
+        run: cargo test --profile ci-test --locked -p bald-aarch64-encoding -p bald-output-apply-aarch64 -- --nocapture
+      - name: Cross-architecture and PE integration tests
+        run: |
+          set -o pipefail
+          cargo test --profile ci-test --locked -p bald \
+            --test aarch64 \
+            --test aarch64_features \
+            --test aarch64_runtime \
+            --test aarch64_tls_ifunc \
+            --test aarch64_veneers \
+            --test riscv64 \
+            --test riscv64_fast_relink \
+            --test elf_relink_fuzz \
+            --test elf_cross_arch \
+            --test pe_arm64 \
+            --test pe_imports \
+            --test pe_relink_fuzz \
+            -- --nocapture 2>&1 | tee cross-tests.log
+          if grep -q "skipping:" cross-tests.log; then
+            echo "A required cross-platform test skip-passed" >&2
+            grep "skipping:" cross-tests.log >&2
+            exit 1
+          fi
+      - name: riscv64 relink differential checks
+        run: uv run --managed-python --script scripts/test-riscv-relink.py target/ci-test/bald --seeds 8
+      - name: ARMv8 SHA-256 implementation
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: qemu-aarch64-static -L /usr/aarch64-linux-gnu
+          QEMU_CPU: max
+        run: cargo test --locked -p bald-sha256 --target aarch64-unknown-linux-gnu
+
+  newer-llvm:
+    # Skips are failures here.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install the build SDK and the newest apt.llvm.org LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang llvm-dev nodejs wine
+          wget -q https://apt.llvm.org/llvm.sh
+          newest="$(sed -n 's/^CURRENT_LLVM_STABLE=//p' llvm.sh)"
+          sudo bash llvm.sh "$newest"
+          sudo apt-get install --no-install-recommends -y \
+            "llvm-$newest-dev" "llvm-$newest-linker-tools" "clang-$newest"
+          echo "BALD_TEST_NEWER_LLVM=/usr/lib/llvm-$newest" >> "$GITHUB_ENV"
+      - name: Toolchain preflight
+        run: |
+          llvm-config-18 --version
+          "$BALD_TEST_NEWER_LLVM/bin/clang" --version
+          "$BALD_TEST_NEWER_LLVM/bin/llvm-config" --version
+          ls "$BALD_TEST_NEWER_LLVM/lib/LLVMgold.so" "$BALD_TEST_NEWER_LLVM/lib/libLTO.so"
+      - name: Newer-LLVM LTO tests
+        env:
+          LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+          BALD_REQUIRE_NEWER_LLVM: "1"
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg
+        run: |
+          set -o pipefail
+          cargo test --profile ci-test --locked -p bald \
+            --test elf_shared --test native_lto_runtime \
+            -- newer_llvm --nocapture 2>&1 | tee newer-llvm.log
+          if grep -q "skipping:" newer-llvm.log; then
+            echo "A newer-LLVM test skip-passed" >&2
+            exit 1
+          fi
+      - name: Build helper-only release assets
+        run: |
+          for config in /usr/lib/llvm-18/bin/llvm-config "$BALD_TEST_NEWER_LLVM/bin/llvm-config"; do
+            cargo run --profile ci-test --locked -p bald-lto-build -- \
+              --llvm-config "$config" --bundle-dir "$RUNNER_TEMP/lto-helpers"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lto-helpers-linux-x86_64
+          path: |
+            ${{ runner.temp }}/lto-helpers/helpers.json
+            ${{ runner.temp }}/lto-helpers/*/*/*
+
+  linux-compat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install compatibility toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            llvm musl-tools gcc-multilib g++-multilib libc6-dev-i386
+      - name: Toolchain preflight
+        run: |
+          command -v musl-gcc
+          command -v llvm-nm
+          command -v llvm-dwarfdump
+          printf 'int main(void) { return 0; }\n' | cc -m32 -x c - -o /tmp/bald-ci-i386
+          /tmp/bald-ci-i386
+      - name: musl and i386 integration tests
+        run: |
+          set -o pipefail
+          cargo test --profile ci-test --locked -p bald \
+            --test i386 \
+            --test elf_static_runtime \
+            -- --nocapture 2>&1 | tee compat-tests.log
+          if grep -q "skipping:" compat-tests.log; then
+            echo "A required compatibility test skip-passed" >&2
+            grep "skipping:" compat-tests.log >&2
+            exit 1
+          fi

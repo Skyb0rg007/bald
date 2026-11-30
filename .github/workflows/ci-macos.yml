@@ -1,0 +1,53 @@
+name: macOS acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  macos:
+    # Apple silicon: arm64 output runs natively, x86-64 through Rosetta.
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: LLVM tools
+        # llvm@18 is in the hosted image but keg-only.
+        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - name: Toolchain
+        run: |
+          uname -m
+          rustup show active-toolchain
+          "$(uv run --managed-python --script scripts/reference_lld.py ld64.lld)" --version
+          llvm-config --version
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Release builds and validation harnesses
+        run: scripts/test-all.sh --release-checks
+      - name: Real Mach-O applications
+        run: |
+          uv run --script scripts/real-macho.py \
+            --require rust \
+            --require llvm \
+            --require cpp_thread \
+            --require objc \
+            --require objc_cat \
+            --require swift \
+            --require swift_dynamic

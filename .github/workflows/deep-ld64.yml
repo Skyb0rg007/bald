@@ -1,0 +1,90 @@
+name: Apple ld64 upstream suite
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Install validation toolchains
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y clang llvm llvm-dev
+      - name: Build release linker
+        run: cargo build --release --locked -p bald
+      - name: Apple ld64 fixtures on Linux
+        run: |
+          uv run --managed-python --script scripts/difftest-ld64-testsuite.py "$RUNNER_TEMP/ld64-cross" \
+            --mode cross --expect scripts/expectations/ld64-cross/bald-passes.txt \
+            --assertions-expect scripts/expectations/ld64-cross/bald-assertions.txt
+      - name: Preserve ld64 cross evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ld64-cross
+          path: |
+            ${{ runner.temp }}/ld64-cross/*.json
+            ${{ runner.temp }}/ld64-cross/*.tsv
+            ${{ runner.temp }}/ld64-cross/bald-passes.txt
+            ${{ runner.temp }}/ld64-cross/bald-assertions.txt
+            ${{ runner.temp }}/ld64-cross/cases/**/commands.log
+            ${{ runner.temp }}/ld64-cross/cases/**/prepare.log
+            ${{ runner.temp }}/ld64-cross/cases/**/result.json
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: LLVM tools
+        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - name: Build release linker
+        run: cargo build --release --locked -p bald
+      - name: Mach-O differential campaign
+        run: |
+          uv run --managed-python --script scripts/difftest-macho.py 30
+          uv run --managed-python --script scripts/difftest-macho-icf.py 30
+      - name: Mach-O semantic fuzzers
+        run: |
+          uv run --managed-python --script scripts/fuzz-macho.py 60
+          uv run --managed-python --script scripts/fuzz-macho-semantic.py 60
+      - name: Apple ld64 upstream suite
+        run: |
+          uv run --managed-python --script scripts/difftest-ld64-testsuite.py "$RUNNER_TEMP/ld64-suite" \
+            --mode native --report-only
+      - name: Preserve ld64 suite evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ld64-testsuite
+          path: |
+            ${{ runner.temp }}/ld64-suite/*.json
+            ${{ runner.temp }}/ld64-suite/*.tsv
+            ${{ runner.temp }}/ld64-suite/bald-passes.txt
+            ${{ runner.temp }}/ld64-suite/**/make.log
+            ${{ runner.temp }}/ld64-suite/**/links.jsonl

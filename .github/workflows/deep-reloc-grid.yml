@@ -1,0 +1,64 @@
+name: ELF relocation grid
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  reloc-grid:
+    name: Relocation grid (${{ matrix.shard.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - {name: x86, arches: "x86_64,i386"}
+          - {name: arm, arches: "aarch64,arm,aarch64_be,armeb"}
+          - {name: riscv, arches: "riscv64,riscv32"}
+          - {name: powerpc, arches: "ppc64le,ppc64,ppc32"}
+          - {name: loongarch, arches: loongarch64}
+          - {name: s390x, arches: s390x}
+          - {name: sparc, arches: sparc64}
+          - {name: m68k-sh4, arches: "m68k,sh4"}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install grid toolchains
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang llvm llvm-dev libc6-dev:i386 \
+            gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu qemu-user-static
+      - name: Build the debug linker
+        run: cargo build --locked -p bald
+      - name: Fetch GNU binutils 2.44 and cross sysroots
+        env:
+          RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
+        run: scripts/reloc-grid/fetch-binutils.sh
+      - name: Relocation grid
+        env:
+          GRID_ARCHES: ${{ matrix.shard.arches }}
+          RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
+        run: |
+          export RELOC_GRID_LLD="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
+          scripts/reloc-grid/run.sh --arch "$GRID_ARCHES" --fail-on-untriaged
+      - name: Preserve grid report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reloc-grid-${{ matrix.shard.name }}
+          path: |
+            ${{ runner.temp }}/reloc-grid/results/report.txt
+            ${{ runner.temp }}/reloc-grid/results/*.jsonl

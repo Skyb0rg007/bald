@@ -1,4 +1,4 @@
-name: Deep validation
+name: Linux deep validation
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: deep-validation-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Steps that run bald outside scripts/test-all.sh compare its links with
@@ -16,12 +16,12 @@ env:
   BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
 
 jobs:
-  linux:
+  workspace:
     name: Linux ${{ matrix.suite }}
     strategy:
       fail-fast: false
       matrix:
-        suite: [workspace, linker, campaign]
+        suite: [workspace, linker]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -56,192 +56,36 @@ jobs:
       - name: Linux portability regressions
         if: ${{ !cancelled() && matrix.suite == 'linker' }}
         run: uv run --managed-python --script scripts/test-linux-portability.py
-      - name: Release builds and validation harnesses
-        if: matrix.suite == 'campaign'
-        run: scripts/test-all.sh --release-checks
-      - name: Full differential and semantic campaign
-        if: matrix.suite == 'campaign'
-        env:
-          FUZZ_SECS: 20
-        run: scripts/test-all.sh --deep-tests
-      - name: GNU gold upstream suite
-        if: ${{ !cancelled() && matrix.suite == 'campaign' }}
-        run: |
-          uv run --managed-python --script scripts/difftest-gold-testsuite.py "$RUNNER_TEMP/gold-suite" \
-            --expect scripts/expectations/gold-testsuite/bald-passes.txt \
-            --semantic-expect scripts/expectations/gold-testsuite/semantic-passes.txt
-      - name: Preserve gold suite evidence
-        if: always() && matrix.suite == 'campaign'
-        uses: actions/upload-artifact@v7
-        with:
-          name: gold-testsuite
-          path: |
-            ${{ runner.temp }}/gold-suite/*.json
-            ${{ runner.temp }}/gold-suite/*.jsonl
-            ${{ runner.temp }}/gold-suite/*.log
-            ${{ runner.temp }}/gold-suite/*.tsv
-            ${{ runner.temp }}/gold-suite/bald-passes.txt
-            ${{ runner.temp }}/gold-suite/semantic-passes.txt
-            ${{ runner.temp }}/gold-suite/semantic/**/*.log
-            ${{ runner.temp }}/gold-suite/semantic/**/links.jsonl
-            ${{ runner.temp }}/gold-suite/semantic/**/result.json
-            ${{ runner.temp }}/gold-suite/*-testsuite/**/*.log
-            ${{ runner.temp }}/gold-suite/*-testsuite/**/*.trs
-      - name: Apple ld64 fixtures on Linux
-        if: ${{ !cancelled() && matrix.suite == 'campaign' }}
-        run: |
-          uv run --managed-python --script scripts/difftest-ld64-testsuite.py "$RUNNER_TEMP/ld64-cross" \
-            --mode cross --expect scripts/expectations/ld64-cross/bald-passes.txt \
-            --assertions-expect scripts/expectations/ld64-cross/bald-assertions.txt
-      - name: Preserve ld64 cross evidence
-        if: always() && matrix.suite == 'campaign'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ld64-cross
-          path: |
-            ${{ runner.temp }}/ld64-cross/*.json
-            ${{ runner.temp }}/ld64-cross/*.tsv
-            ${{ runner.temp }}/ld64-cross/bald-passes.txt
-            ${{ runner.temp }}/ld64-cross/bald-assertions.txt
-            ${{ runner.temp }}/ld64-cross/cases/**/commands.log
-            ${{ runner.temp }}/ld64-cross/cases/**/prepare.log
-            ${{ runner.temp }}/ld64-cross/cases/**/result.json
 
-      - name: RAD Linker upstream suite on Linux
-        if: ${{ !cancelled() && matrix.suite == 'campaign' }}
-        run: |
-          uv run --managed-python --script scripts/difftest-rad-testsuite.py "$RUNNER_TEMP/rad-suite" \
-            --expect scripts/expectations/rad-testsuite/bald-passes-linux.txt
-      - name: Preserve RAD Linux suite evidence
-        if: always() && matrix.suite == 'campaign'
-        uses: actions/upload-artifact@v7
-        with:
-          name: rad-testsuite-linux
-          path: |
-            ${{ runner.temp }}/rad-suite/*.json
-            ${{ runner.temp }}/rad-suite/*.log
-            ${{ runner.temp }}/rad-suite/*.tsv
-            ${{ runner.temp }}/rad-suite/bald-passes.txt
-            ${{ runner.temp }}/rad-suite/reference/**
-            ${{ runner.temp }}/rad-suite/bald/**
-
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
-        with:
-          enable-cache: false
-      - name: Install uv-managed Python
-        run: uv python install
-      - name: Build PE linker
-        run: cargo build --profile ci-test --locked -p bald-pe --no-default-features
-      - name: RAD harness checks
-        run: uv run --managed-python --script scripts/test-rad-testsuite.py
-      - name: RAD Linker native Windows upstream suite
-        shell: pwsh
-        run: |
-          [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', 'C:\Program Files\LLVM', 'User')
-          . .\scripts\windows-env.ps1 -Quiet
-          uv run --managed-python --script scripts/difftest-rad-testsuite.py "$env:RUNNER_TEMP/rad-suite" --bald target/ci-test/bald-pe.exe --report-only
-          exit $LASTEXITCODE
-      - name: Preserve RAD Windows suite evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: rad-testsuite-windows
-          path: |
-            ${{ runner.temp }}/rad-suite/*.json
-            ${{ runner.temp }}/rad-suite/*.log
-            ${{ runner.temp }}/rad-suite/*.tsv
-            ${{ runner.temp }}/rad-suite/bald-passes.txt
-            ${{ runner.temp }}/rad-suite/reference/**
-            ${{ runner.temp }}/rad-suite/bald/**
-
-  reloc-grid:
-    name: Relocation grid (${{ matrix.shard.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - {name: x86, arches: "x86_64,i386"}
-          - {name: arm, arches: "aarch64,arm,aarch64_be,armeb"}
-          - {name: riscv, arches: "riscv64,riscv32"}
-          - {name: powerpc, arches: "ppc64le,ppc64,ppc32"}
-          - {name: loongarch, arches: loongarch64}
-          - {name: s390x, arches: s390x}
-          - {name: sparc, arches: sparc64}
-          - {name: m68k-sh4, arches: "m68k,sh4"}
+  campaign:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - name: Install grid toolchains
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            clang llvm llvm-dev libc6-dev:i386 \
-            gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu qemu-user-static
-      - name: Build the debug linker
-        run: cargo build --locked -p bald
-      - name: Fetch GNU binutils 2.44 and cross sysroots
-        env:
-          RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
-        run: scripts/reloc-grid/fetch-binutils.sh
-      - name: Relocation grid
-        env:
-          GRID_ARCHES: ${{ matrix.shard.arches }}
-          RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
-        run: |
-          export RELOC_GRID_LLD="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
-          scripts/reloc-grid/run.sh --arch "$GRID_ARCHES" --fail-on-untriaged
-      - name: Preserve grid report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: reloc-grid-${{ matrix.shard.name }}
-          path: |
-            ${{ runner.temp }}/reloc-grid/results/report.txt
-            ${{ runner.temp }}/reloc-grid/results/*.jsonl
-
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           enable-cache: false
       - name: Install uv-managed Python
         run: uv python install
-      - name: LLVM tools
-        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
-      - name: Build release linker
-        run: cargo build --release --locked -p bald
-      - name: Mach-O differential campaign
-        run: |
-          uv run --managed-python --script scripts/difftest-macho.py 30
-          uv run --managed-python --script scripts/difftest-macho-icf.py 30
-      - name: Mach-O semantic fuzzers
-        run: |
-          uv run --managed-python --script scripts/fuzz-macho.py 60
-          uv run --managed-python --script scripts/fuzz-macho-semantic.py 60
-      - name: Apple ld64 upstream suite
-        run: |
-          uv run --managed-python --script scripts/difftest-ld64-testsuite.py "$RUNNER_TEMP/ld64-suite" \
-            --mode native --report-only
-      - name: Preserve ld64 suite evidence
-        if: always()
-        uses: actions/upload-artifact@v7
+      - uses: actions/setup-node@v6
         with:
-          name: ld64-testsuite
-          path: |
-            ${{ runner.temp }}/ld64-suite/*.json
-            ${{ runner.temp }}/ld64-suite/*.tsv
-            ${{ runner.temp }}/ld64-suite/bald-passes.txt
-            ${{ runner.temp }}/ld64-suite/**/make.log
-            ${{ runner.temp }}/ld64-suite/**/links.jsonl
+          node-version: '24.19.0'
+      - name: Install validation toolchains
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang lld llvm llvm-dev mingw-w64 wine wine32:i386 wine64 musl-tools bison flex texinfo zlib1g-dev gdb \
+            pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev \
+            g++-aarch64-linux-gnu g++-riscv64-linux-gnu gcc-arm-linux-gnueabihf \
+            gcc-s390x-linux-gnu gcc-sparc64-linux-gnu gcc-m68k-linux-gnu gcc-sh4-linux-gnu \
+            libc6-dev-armhf-cross libc6-dev-s390x-cross libc6-dev-sparc64-cross \
+            libc6-dev-m68k-cross libc6-dev-sh4-cross qemu-user-static
+      - uses: ./.github/actions/gnu-binutils
+      - name: Release builds and validation harnesses
+        run: scripts/test-all.sh --release-checks
+      - name: Full differential and semantic campaign
+        env:
+          FUZZ_SECS: 20
+        run: scripts/test-all.sh --deep-tests

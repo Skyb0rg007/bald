@@ -1,0 +1,113 @@
+name: Cargo source installation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
+jobs:
+  install-without-llvm:
+    # A bare container (the hosted image ships clang and LLVM).
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../install-target
+    steps:
+      - name: GCC, binutils and rustup only
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates curl git \
+            gcc libc6-dev binutils binutils-mingw-w64-x86-64 file
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - name: No LLVM, clang or LLD
+        run: |
+          rustup toolchain install
+          for tool in llvm-config llvm-config-18 clang clang++ ld.lld lld wasm-ld lld-link; do
+            if command -v "$tool"; then echo "$tool is installed" >&2; exit 1; fi
+          done
+          if ls -d /usr/lib/llvm-*; then exit 1; fi
+      - name: ELF plugin support needs no LLVM SDK
+        run: cargo check --locked -p bald-elf
+      - name: Default universal build requires an LLVM SDK
+        run: |
+          if cargo check --locked -p bald >missing-sdk.log 2>&1; then
+            cat missing-sdk.log
+            exit 1
+          fi
+          cat missing-sdk.log
+          grep -q "error: LLVM development files were not found\." missing-sdk.log
+          grep -q -- "--no-default-features" missing-sdk.log
+      - name: cargo install without LTO
+        run: |
+          for package in bald bald-elf bald-macho bald-pe bald-wasm bald-lto-build; do
+            cargo install --locked --path "crates/$package" --root "$RUNNER_TEMP/bald" \
+              --no-default-features \
+              2>&1 | tee -a install.log
+          done
+          readelf -l "$RUNNER_TEMP/bald/bin/bald" | grep -q INTERP
+          readelf -d "$RUNNER_TEMP/bald/bin/bald" | grep -q NEEDED
+          test ! -e "$RUNNER_TEMP/bald/bin/bald-wasm-lto"
+      - name: Link with the installed linkers
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin" --no-lto
+          printf 'BC\300\336' >bitcode.o
+          if "$RUNNER_TEMP/bald/bin/bald-wasm" --no-entry bitcode.o -o out.wasm 2>lto.log; then
+            exit 1
+          fi
+          cat lto.log
+          grep -q "built without LTO support" lto.log
+
+  install-with-llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: LLVM SDK and MinGW binutils
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang llvm-dev \
+            llvm-18-linker-tools binutils-mingw-w64-x86-64
+      - name: A failed helper build is an installation error
+        run: |
+          if CXX="$RUNNER_TEMP/missing-clang++" cargo check --locked -p bald >missing-compiler.log 2>&1; then
+            cat missing-compiler.log
+            exit 1
+          fi
+          cat missing-compiler.log
+          grep -q "cannot build Bald's LLVM LTO helper" missing-compiler.log
+          grep -q -- "--no-default-features" missing-compiler.log
+      - name: LTO opt-out links objects and rejects bitcode
+        env:
+          LLVM_CONFIG: ${{ runner.temp }}/missing-llvm-config
+          CXX: ${{ runner.temp }}/missing-clang++
+          CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
+        run: |
+          cargo test --locked --profile ci-test -p bald --no-default-features --test native_lto_runtime -- source_install_without_lto:: --nocapture
+      - name: cargo install each linker
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
+        run: |
+          for package in bald bald-elf bald-macho bald-pe bald-wasm bald-lto-build; do
+            cargo install --locked --path "crates/$package" --root "$RUNNER_TEMP/bald" \
+              --profile ci-test 2>&1 | tee -a install.log
+          done
+          if grep -q "without an embedded LTO helper" install.log; then exit 1; fi
+      - name: Link and LTO with the installed linkers
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin" --lto
