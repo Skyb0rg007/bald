@@ -1229,6 +1229,21 @@ reason = "A PIC image's word naming its own IFUNC points at the canonical .iplt 
 ref = "clanker-docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
 
 [[rule]]
+id = "REF-gnu-arm-ifunc-word-addend"
+class = "reference-bug"
+arch = "arm"
+type = ["ABS32", "TARGET1"]
+sym = "if_*"
+out = ["pie", "shared"]
+addend = "small"
+personality = "ld"
+gnu = "SIG11"
+lld = "ok"
+bald_sig = "ok"
+reason = "For a word with an addend, GNU ld's IRELATIVE can invoke resolver plus the addend. A word pointing to the resolver-backed stub plus the addend reaches the expected implementation"
+ref = "ARM ELF IRELATIVE and absolute IFUNC word handling"
+
+[[rule]]
 id = "DOC-arm-writable-import-word-symbolic"
 class = "documented"
 kind = "shape"

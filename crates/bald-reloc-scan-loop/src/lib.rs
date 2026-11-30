@@ -562,7 +562,6 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
         let site = Site { cx, shndx, relas, index, rela, alloc };
         if IFUNCS
             && arch.collect_ifunc(class)
-            && !(cx.obj.e_machine == bald_elf_types::EM_ARM && !cx.common.lld && cx.common.pic && arch.absolute(class))
             && !((matches!(
                 cx.obj.e_machine,
                 bald_elf_types::EM_386 | bald_elf_types::EM_X86_64 | bald_elf_types::EM_ARM | bald_elf_types::EM_RISCV

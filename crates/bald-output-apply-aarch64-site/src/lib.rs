@@ -394,7 +394,11 @@ fn rare_form(dst: &mut [u8], site: &Site<'_, '_>, symbol: i64, err: &dyn Fn(&str
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let mut tls_shared = layout.shared;
     let got_slot = if rtype < rare::R_AARCH64_TLSDESC_LD_PREL19 {
-        Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
+        Some(
+            layout
+                .got_addr
+                .wrapping_add(bald_output_apply_routing::got_addr_offset(obj, resolution, layout, target_id)?),
+        )
     } else {
         if kept_descriptor(site)? {
             Some(layout.got_slot(obj, resolution, target_id, GotEntry::TlsDesc)?)
