@@ -283,6 +283,11 @@ impl RelocScan for X86<'_> {
                 }
                 RK_PLTCALL if s.flags() & bald_reloc_scan::GF_RELAXABLE != 0 => {}
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
+                // In GNU mode a protected definition's size binds within its own DSO.
+                RK_SIZE
+                    if !s.cx.common.lld
+                        && s.flags() & GF_DYNAMIC == 0
+                        && s.cx.common.resolution.globals[global.index()].visibility() == 3 => {}
                 // Undefined weak SIZE fields are link-time zero, including GNU PIE.
                 RK_SIZE
                     if s.flags() & GF_UNDEFINED_WEAK != 0 && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) =>

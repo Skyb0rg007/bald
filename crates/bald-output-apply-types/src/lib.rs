@@ -532,6 +532,13 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 .and_then(|i| resolution.file_globals[symbol.file.index()].get(i))
         {
             let flags = self.global_flags[global.index()];
+            if self.arch == Arch::X86_64
+                && !self.lld
+                && flags & bald_reloc_scan::GF_DYNAMIC == 0
+                && resolution.globals[global.index()].visibility() == 3
+            {
+                return Some(bald_reloc::symbol_size(self.files, obj, resolution, symbol, Some(self.deletions)));
+            }
             // ld.lld: an executable's read-only site naming a copy or a
             // canonical PLT entry holds its size at link time (the scan's
             // choice under `-z text`; under `-z notext` an x86-64 record
