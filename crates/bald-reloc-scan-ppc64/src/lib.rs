@@ -1,15 +1,8 @@
-//! ppc64 (ELFv2) relocation scan: which GOT slots, PLT entries and dynamic
-//! symbols each relocation needs, and the TLS relaxation decisions the apply
-//! pass must repeat exactly.
+//! PowerPC64 relocation demands and TLS relaxation policy.
 //!
-//! PowerPC position-independent code reaches everything through r2, the TOC
-//! pointer: `.toc` entries (plain data with `R_PPC64_ADDR64`) hold addresses,
-//! GOT-relative forms name `.got` slots, and calls into another module go
-//! through a PLT stub that loads the target from `.plt` and saves r2. A
-//! general- or local-dynamic TLS sequence carries marker relocations
-//! (`R_PPC64_TLSGD`/`R_PPC64_TLSLD` on its `bl __tls_get_addr`, and
-//! `R_PPC64_TLS` on the access that uses an initial-exec offset), and those
-//! markers are what make it safe to rewrite the sequence in an executable.
+//! PowerPC PIC uses r2 as its TOC pointer. Calls across modules use a PLT
+//! stub that saves r2. TLS relocation markers identify sequences eligible
+//! for relaxation.
 
 use bald_got_types::GotEntry;
 pub mod calls;
@@ -463,11 +456,11 @@ pub fn scan_file_ppc64<A: Abi>(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(&mut Ppc64::<A>(PhantomData), &context.common, file_idx, obj, placements)
+    scan_file(&mut Ppc64::<A>(PhantomData, context.files), &context.common, file_idx, obj, placements)
 }
 
 /// Debug sections resolve to link-time values and create no demand.
-struct Ppc64<A>(PhantomData<A>);
+struct Ppc64<'a, A>(PhantomData<A>, &'a [FileRef<'a>]);
 
 /// What a section's TLS sequences allow, asked once.
 struct Markers<'a> {
@@ -503,7 +496,7 @@ fn inline_plt(rtype: u32) -> bool {
     )
 }
 
-impl<A: Abi> RelocScan for Ppc64<A> {
+impl<A: Abi> RelocScan for Ppc64<'_, A> {
     type Class = u32;
     type Section<'a> = Markers<'a>;
 
@@ -620,9 +613,6 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             {
                 out.loader_word(s, global);
             }
-            // A word the loader may bind: an import, a preemptible export,
-            // or a weak reference left to it (crtstuff's `_ITM_*` hooks),
-            // as on every other target.
             R_PPC64_ADDR64 => out.absolute_word_or_canonical(s),
             R_PPC64_TOC => out.absolute_word(s),
             // ld.lld refuses one naming another module's thread-local,
@@ -644,6 +634,9 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     && !image_relative(rtype)
                     && s.alloc
                     && (s.moves() || interposable)
+                    && !(matches!(rtype, R_PPC64_ADDR16 | R_PPC64_ADDR32 | R_PPC64_ADDR16_HI | R_PPC64_ADDR16_HA)
+                        && !shared
+                        && s.dso().is_some())
                     && !(s.cx.common.has_ifuncs
                         && (s.flags() & bald_reloc_scan::GF_IFUNC != 0
                             || s.cx.obj.symbols[s.si()].sym_type() == STT_GNU_IFUNC))
@@ -652,10 +645,14 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.import_if(s.interposable(), ImportKind::AbsRef);
                     return Ok(0);
                 }
-                // GNU resolves TOC-relative fields against this image's own
-                // definition even when that definition is preemptible. LLD
-                // requires PIC code instead; undefined imports still fail below.
-                let dso = if !s.cx.common.lld && toc_relative(rtype) && s.flags() & GF_UNDEFINED_WEAK == 0 {
+                // Direct TOC access would bypass a preemptible IFUNC's loader binding.
+                let dso = if !s.cx.common.lld
+                    && toc_relative(rtype)
+                    && s.flags() & GF_UNDEFINED_WEAK == 0
+                    && !(shared
+                        && s.cx.has_ifuncs
+                        && s.interposable().is_some_and(|g| s.cx.common.resolution.defined_ifunc(self.1, g)))
+                {
                     s.dso()
                 } else if image_relative(rtype) {
                     s.pc_relative_dso(name)?

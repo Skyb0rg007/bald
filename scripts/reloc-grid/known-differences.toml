@@ -1275,6 +1275,55 @@ reason = "Bald's conditional branch reaches a stub and the test observes the fun
 ref = "PowerPC ELFv2 REL14"
 
 [[rule]]
+id = "REF-gnu-ppc64-toc-preemptible-ifunc"
+class = "reference-bug"
+arch = "ppc64le"
+type = "toc"
+sym = ["if_o", "if_s"]
+out = "shared"
+addend = ["zero", "small"]
+personality = "ld"
+gnu = "val"
+lld = "ref"
+bald_sig = "ref"
+bald_msg = "R_PPC64_TOC16_HA.*cannot bind to a preemptible symbol"
+reason = "Calling through this TOC-derived address in GNU ld's output calls the resolver and returns an address in place of the implementation's result"
+ref = "PowerPC ELFv2 IFUNC binding"
+
+[[rule]]
+id = "REF-gnu-ppc64be-toc-preemptible-ifunc"
+class = "reference-bug"
+arch = "ppc64"
+type = "toc"
+sym = ["if_o", "if_s"]
+out = "shared"
+addend = ["zero", "small"]
+personality = "ld"
+gnu = "linked"
+lld = "ref"
+bald_sig = "ref"
+bald_msg = "R_PPC64_TOC16_HA.*cannot bind to a preemptible symbol"
+reason = "The ELFv2 big-endian fixture only links. The little-endian twin demonstrates that the direct TOC address calls the resolver"
+ref = "PowerPC ELFv2 IFUNC binding"
+
+[[rule]]
+id = "DOC-ppc64-pie-absolute-import-range"
+class = "documented"
+arch = "ppc64le"
+type = ["ADDR32", "abs64", "abs64_ha", "abs32_ha", "abs_ds"]
+sym = "dso_d"
+out = "pie"
+place = "text"
+addend = ["zero", "small"]
+personality = "ld"
+gnu = "SIG11"
+lld = "SIG11"
+bald_sig = "ref"
+bald_msg = "cannot be used in a position-independent output"
+reason = "Both reference executables crash. Bald rejects absolute relocations with a narrow range check when the imported address can be outside that range at runtime"
+ref = "glibc sysdeps/powerpc/powerpc64/dl-machine.h"
+
+[[rule]]
 id = "EQ-ppc64-canonical-plt-for-function-field"
 class = "equivalent"
 kind = "shape"
