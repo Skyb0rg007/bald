@@ -688,14 +688,16 @@ fn start_lib_objects_are_taken_only_when_needed() {
         return;
     }
     let mut t = TestDir::new();
-    let used = t.obj("used.c", "int helper(void){ return 5; }\n", &["-fno-pic", "-fno-asynchronous-unwind-tables"]);
+    // The script without SECTIONS can place an orphan GNU property note at address zero.
+    let flags = &["-O1", "-fno-pic", "-fno-asynchronous-unwind-tables", "-fcf-protection=none"];
+    let used = t.obj("used.c", "int helper(void){ return 5; }\n", flags);
     let unused = t.obj("unused.c", "int never_called(void){ return 6; }\nint unused_global = 42;\n", &["-fno-pic"]);
     t.compile(
         "m.c",
         "extern int helper(void);\n\
          void _start(void){ __asm__ volatile(\"mov %0,%%edi; mov $60,%%eax; syscall\"\n\
                             :: \"r\"(helper()) : \"edi\",\"eax\"); }\n",
-        &["-O1", "-fno-pic", "-fno-asynchronous-unwind-tables"],
+        flags,
     );
     let exe = t.link_ok(&["--start-lib", used.to_str().unwrap(), unused.to_str().unwrap(), "--end-lib"]);
     assert_eq!(run(&exe).status.code(), Some(5), "the needed object was not taken");
@@ -746,7 +748,15 @@ fn start_lib_objects_are_taken_only_when_needed() {
     for script in [&script, &sections] {
         let exe =
             t.link_ok(&["--start-lib", "-T", script.to_str().unwrap(), "--end-lib", "-Ttext=0x401000", "-e", "_start"]);
-        assert_eq!(run(&exe).status.code(), Some(5), "{}", script.display());
+        let output = run(&exe);
+        assert_eq!(
+            output.status.code(),
+            Some(5),
+            "{}: {:?}\n{}",
+            script.display(),
+            output,
+            readelf_stdout(&["-lW"], &exe)
+        );
         let names = static_symbol_names(&exe);
         assert!(!names.iter().any(|n| n == "never_called"), "{names:?}");
     }

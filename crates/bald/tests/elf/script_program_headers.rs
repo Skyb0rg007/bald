@@ -99,7 +99,7 @@ fn script_without_room_for_headers_writes_no_null_program_header() {
     let script = write_file(
         &t,
         "s.ld",
-        "SECTIONS { . = 0x10000; .rodata : { *(.rodata) } .text ALIGN(0x1000) : { *(.text) }\n\
+        "SECTIONS { . = 0x20000; .rodata : { *(.rodata) } .text ALIGN(0x1000) : { *(.text) }\n\
          .dynamic ALIGN(0x1000) : { *(.dynamic) } .data ALIGN(0x1000) : { *(.data) } }\n",
     );
     let script = script.to_str().unwrap();
@@ -148,10 +148,10 @@ fn script_without_room_for_headers_writes_no_null_program_header() {
             ["PHDR", "INTERP"],
             "{linker:?}: {headers:?}"
         );
-        // The LOAD of the headers starts the file, below 0x10000.
+        // The LOAD of the headers starts the file, below the first section at 0x20000.
         let load = headers.iter().find(|p| p.kind == "LOAD").unwrap();
         assert!(
-            load.offset == 0 && load.vaddr < 0x10000 && load.filesz >= headers[0].filesz + 0x40,
+            load.offset == 0 && load.vaddr < 0x20000 && load.filesz >= headers[0].filesz + 0x40,
             "{linker:?}: {headers:?}"
         );
         if Path::new(loader).exists() && !matches!(linker, Linker::GnuLd) {

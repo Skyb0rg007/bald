@@ -900,7 +900,7 @@ fn large_rodata_follows_a_moved_text() {
     t.compile("large.s", LARGE_RODATA, &[]);
     for (flavor, args) in [
         (&[][..], &["-Ttext=0x100000"][..]),
-        (&[], &["-Ttext=0x10000", "-z", "noseparate-code"]),
+        (&[], &["-Ttext=0x20000", "-z", "noseparate-code"]),
         (&[], &["--section-start=.text=0x800000"]),
         (&["-flavor", "gnu"], &["-Ttext=0x800000"]),
     ] {
