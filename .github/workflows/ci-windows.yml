@@ -82,23 +82,29 @@ jobs:
         run: cargo build --release --locked -p bald
       - name: Workspace unit tests
         run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
+      - name: Linker script include loader tests
+        run: cargo test --profile ci-test --locked -p bald-script-parse --test directives include_loader:: -- --nocapture
       - name: LTO helper builder tests
         run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -- --nocapture
       - name: Native PE integration tests
+        shell: powershell
         env:
           BALD_REQUIRE_PE_LTO: "1"
-        run: >-
-          cargo test --profile ci-test --locked -p bald
-          --test pe
-          --test pe_archives_comdat
-          --test pe_arm64
-          --test pe_core_runtime
-          --test pe_exports
-          --test pe_fast_relink
-          --test pe_imports
-          --test pe_options_debug
-          --test pe_runtime
+        run: |
+          . .\scripts\windows-env.ps1 -Quiet
+          Get-Command mt.exe -ErrorAction Stop | Out-Null
+          cargo test --profile ci-test --locked -p bald `
+          --test pe `
+          --test pe_archives_comdat `
+          --test pe_arm64 `
+          --test pe_core_runtime `
+          --test pe_exports `
+          --test pe_fast_relink `
+          --test pe_imports `
+          --test pe_options_debug `
+          --test pe_runtime `
           -- --nocapture
+          exit $LASTEXITCODE
 
   windows-msys2-lto:
     # Use the prebuilt SDK with the ordinary MSVC Rust host. LLVM and the
