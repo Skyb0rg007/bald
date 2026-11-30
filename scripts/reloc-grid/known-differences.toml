@@ -1259,6 +1259,37 @@ ref = "clanker-docs/compatibility.md#core-linking (writable pointer is symbolic 
 # ppc64le / ppc64
 
 [[rule]]
+id = "EQ-ppc64-canonical-plt-for-function-field"
+class = "equivalent"
+kind = "shape"
+arch = ["ppc64", "ppc64le"]
+type = ["ADDR64", "REL64"]
+sym = ["dso_f", "dso_if"]
+out = "nopie"
+personality = "ld"
+ref_sig = ["ok", "linked"]
+bald_sig = ["ok", "linked"]
+shape_diff = '^\+CANON_PLT:S \+JUMP_SLOT:S@got -SYM:S@(data|text)$'
+reason = "Bald binds this fixed executable's function reference to a canonical PLT entry and GNU ld resolves the field in the loader"
+ref = "PowerPC ELFv2 function addresses"
+
+[[rule]]
+id = "EQ-ppc64-wide-displacement-to-dso-data"
+class = "equivalent"
+kind = "shape"
+arch = ["ppc64", "ppc64le"]
+type = "REL64"
+sym = "dso_d"
+out = "pie"
+place = "text"
+personality = "ld"
+ref_sig = ["ok", "linked"]
+bald_sig = ["ok", "linked"]
+shape_diff = '^\+SYM:S@text -COPY:S@data$'
+reason = "The 64-bit displacement reaches the shared object's data directly. The reference uses a copy within the executable"
+ref = "PowerPC ELFv2 REL64"
+
+[[rule]]
 id = "H-ppc64-dtprel64-imported-shared"
 class = "harness"
 kind = ["run", "shape"]
@@ -1347,6 +1378,20 @@ arch = ["ppc64le", "ppc64"]
 sym = "dso_tls"
 bald_msg = "which a shared library defines, cannot be resolved at link time"
 reason = "TP- and DTP-relative forms against a shared library's variable are refused (GNU ld writes a dynamic TPREL16 text relocation)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Relocations)"
+
+[[rule]]
+id = "DOC-ppc64-le-against-import"
+class = "documented"
+arch = ["ppc64le", "ppc64"]
+type = ["le", "le16", "le_ds", "le64", "le_high"]
+sym = "dso_tls"
+out = ["nopie", "pie"]
+personality = "ld"
+lld = "ref"
+bald_sig = "ref"
+bald_msg = "relocation R_PPC64_TPREL.*cannot be used against symbol .*which a shared library defines"
+reason = "Bald and LLD reject local-exec access to a shared object's TLS. GNU ld can handle these forms using a text relocation"
 ref = "clanker-docs/compatibility.md#ppc64le-elf (Relocations)"
 
 [[rule]]
@@ -2105,6 +2150,22 @@ ref = "README.md (limitations)"
 # ---- ppc32
 
 [[rule]]
+id = "EQ-ppc32-protected-function-field"
+class = "equivalent"
+kind = "shape"
+arch = "ppc32"
+type = "ADDR32"
+sym = "dso_pf"
+out = "nopie"
+place = "text"
+personality = "ld"
+ref_sig = "ok"
+bald_sig = "ok"
+shape_diff = '^\+SYM:S@text -CANON_PLT:S -JUMP_SLOT:S@got$'
+reason = "Bald resolves the field to the protected DSO definition. GNU ld uses a canonical PLT entry for the executable's reference"
+ref = "PowerPC ELF function addresses"
+
+[[rule]]
 id = "REF-gnu-ppc32-ifunc-textrel"
 class = "reference-bug"
 arch = "ppc32"
@@ -2272,7 +2333,7 @@ class = "documented"
 arch = "ppc32"
 type = ["le", "le16"]
 sym = "dso_tls"
-bald_msg = "cannot reach a thread-local another module defines"
+bald_msg = "cannot reach a thread-local another module defines|relocation R_PPC_TPREL.*cannot be used against symbol .*which a shared library defines"
 reason = "Local-exec forms naming a shared library's thread-local are refused, as by LLD (GNU ld writes TPREL16 text relocations)"
 ref = "clanker-docs/compatibility.md#ppc64le-elf (TP- and DTP-relative forms against a shared library's variable are refused; ppc32 shares the policy)"
 

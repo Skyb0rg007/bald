@@ -57,6 +57,34 @@ fn ppc64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
 }
 
 #[test]
+fn ppc64_gnu_pie_readonly_rel32_to_dso_object_uses_a_copy() {
+    let Some(t) = ClangDir::new(&["clang", "llvm-readelf"]) else {
+        return;
+    };
+    let triple = "powerpc64le-linux-gnu";
+    let lib = t.asm(triple, "lib", ".data\n.globl obj\n.type obj,@object\n.size obj,8\nobj: .quad 7\n");
+    succeeded(&t.gnu(&["-m", "elf64lppc", "-shared", s(&lib), "-o", "libobj.so"]), "library");
+    let main = t.asm(triple, "main", ".text\n.globl _start\n_start: nop\n.long obj - .\n");
+    let out = t.gnu(&[
+        "-m",
+        "elf64lppc",
+        "-pie",
+        "-z",
+        "notext",
+        "-dynamic-linker",
+        "/lib64/ld64.so.2",
+        s(&main),
+        "libobj.so",
+        "-o",
+        "exe",
+    ]);
+    succeeded(&out, "PowerPC64 PIE");
+    let relocs = t.tool("llvm-readelf", &["-rW"], "exe");
+    assert!(relocs.lines().any(|line| line.contains("R_PPC64_COPY") && line.contains("obj")), "{relocs}");
+    assert!(!relocs.contains("R_PPC64_REL32"), "{relocs}");
+}
+
+#[test]
 fn s390x_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
     writable_pc_relative_word_stays_dynamic(
         "s390x-linux-gnu",

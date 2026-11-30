@@ -594,7 +594,22 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             // GNU ld leaves writable PC-relative words (and read-only words
             // under -z notext) to the loader in PIC output, including functions and undefined weak symbols.
             // Protected definitions bind relative fields locally.
-            // A non-PIC executable retains its existing data-only rule.
+            R_PPC64_REL32
+                if !s.cx.common.lld
+                    && s.cx.common.pic
+                    && !shared
+                    && s.cx.common.notext_words
+                    && !s.cx.common.no_copy_reloc
+                    && s.flags() & GF_RELAXABLE == 0
+                    && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE == 0
+                    && let Some(global) = s.dso()
+                    && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global) =>
+            {
+                // A shared object's address can be more than 2 GiB
+                // from the PIE even when text relocations are allowed.
+                out.import(global, ImportKind::AbsRef);
+                out.import(global, ImportKind::Direct);
+            }
             R_PPC64_REL32 | R_PPC64_REL64
                 if !s.cx.common.lld
                     && (s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0 || s.cx.common.notext_words)
