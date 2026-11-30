@@ -655,7 +655,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 // GNU resolves TOC-relative fields against this image's own
                 // definition even when that definition is preemptible. LLD
                 // requires PIC code instead; undefined imports still fail below.
-                let dso = if !s.cx.common.lld && toc_relative(rtype) {
+                let dso = if !s.cx.common.lld && toc_relative(rtype) && s.flags() & GF_UNDEFINED_WEAK == 0 {
                     s.dso()
                 } else if image_relative(rtype) {
                     s.pc_relative_dso(name)?
