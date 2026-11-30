@@ -103,7 +103,7 @@ fn section_end(image: &Path, name: &str) -> u64 {
 }
 
 #[test]
-fn i386_code_pc32_reference_zeroes_undefined_weak_got_slot() {
+fn i386_code_pc32_and_got_references_keep_weak_binding_in_a_pie() {
     if !tools_ok() {
         return;
     }
@@ -115,12 +115,16 @@ fn i386_code_pc32_reference_zeroes_undefined_weak_got_slot() {
         "m.o",
         ".weak wk\n.globl _start\n.text\n_start: movl wk@GOT(%ebx),%edi\n call wk\n ret\n",
     );
-    for mode in ["-no-pie", "-pie"] {
-        let out = d.bald_ok(&format!("m{mode}"), &["-m", "elf_i386", mode], &[&main, &lib]);
-        let glob_dat: Vec<String> =
-            relocs_naming(&out, "wk").into_iter().filter(|l| l.contains("R_386_GLOB_DAT")).collect();
-        assert!(glob_dat.is_empty(), "{mode}: GNU ld settles the GOT slot of `wk` to 0; bald wrote {glob_dat:?}");
-    }
+    let fixed = d.bald_ok("fixed", &["-m", "elf_i386", "-no-pie"], &[&main, &lib]);
+    assert!(relocs_naming(&fixed, "wk").is_empty());
+
+    let pie = d.bald_ok("pie", &["-m", "elf_i386", "-pie", "-z", "notext"], &[&main, &lib]);
+    let relocs = relocs_naming(&pie, "wk");
+    assert!(relocs.iter().any(|line| line.contains("R_386_PC32")), "{relocs:?}");
+    assert!(relocs.iter().any(|line| line.contains("R_386_GLOB_DAT")), "{relocs:?}");
+
+    let local = d.bald_ok("local", &["-m", "elf_i386", "-pie", "-z", "nodynamic-undefined-weak"], &[&main, &lib]);
+    assert!(relocs_naming(&local, "wk").is_empty());
 }
 
 #[test]

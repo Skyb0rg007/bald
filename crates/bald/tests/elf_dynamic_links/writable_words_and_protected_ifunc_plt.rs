@@ -162,7 +162,7 @@ fn x86_64_gnu_protected_size_words_work_with_text_relocations_disabled() {
         &t,
         "x86_64-linux-gnu",
         "protected-size",
-        ".data\n.globl value\n.protected value\n.type value,@object\nvalue: .quad 0\n.size value,8\n+         .text\n.reloc ., R_X86_64_SIZE64, value\n.quad 0\n.reloc ., R_X86_64_SIZE32, value\n.long 0\n",
+        ".data\n.globl value\n.protected value\n.type value,@object\nvalue: .quad 0\n.size value,8\n.text\n.reloc ., R_X86_64_SIZE64, value\n.quad 0\n.reloc ., R_X86_64_SIZE32, value\n.long 0\n",
     );
     let library = link(&t, None, "sizes.so", &["-shared", "-z", "text"], &[&obj]);
     assert!(dyn_relocs(&library).is_empty());
