@@ -21,6 +21,7 @@ OTHER_OBJECT = base.OTHER_OBJECT
 LIBDEF = base.LIBDEF
 DYN_TYPES = base.DYN_TYPES
 cell_source = base.cell_source
+check_run_value = base.check_run_value
 assembler = base.assembler
 
 

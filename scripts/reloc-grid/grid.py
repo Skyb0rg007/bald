@@ -197,7 +197,12 @@ class Ctx:
                 return "FINAL_REFUSE", first_line(e), None
         if not a.dynamic and out != "static":
             return "RUN:LINKED", "", product
-        return self.run_exe(os.path.join(d, tag), d), "", product
+        executable = os.path.join(d, tag)
+        result = self.run_exe(executable, d)
+        check = getattr(self.mod, "check_run_value", None)
+        if check is not None and re.fullmatch(r"RUN:[0-9a-fA-F]{16}", result):
+            result = "RUN:" + check(cell, lname, result[4:], executable)
+        return result, "", product
 
     def run_exe(self, path, cwd):
         rc, out, err = sh(self.arch.runner + [path], cwd, timeout=20, env=self.arch.run_env())

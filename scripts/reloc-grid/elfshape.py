@@ -91,6 +91,19 @@ def _symbols(f, secs, idx):
     return out
 
 
+def symbol_address(path, name):
+    """Look up a defined symbol in the linked ELF's full symbol table."""
+    with open(path, "rb") as stream:
+        elf = _Elf(stream.read())
+    sections = _sections(elf)
+    for index, section in enumerate(sections):
+        if section["type"] == 2:  # SHT_SYMTAB
+            for symbol, shndx, value in _symbols(elf, sections, index):
+                if symbol == name and shndx != 0:
+                    return value
+    return None
+
+
 def _where(secs, addr):
     for s in secs:
         if s["flags"] & SHF_ALLOC and s["addr"] <= addr < s["addr"] + max(s["size"], 1) \

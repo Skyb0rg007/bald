@@ -15,6 +15,7 @@ place their addends correctly.
 import struct
 
 import cellkit as K
+import elfshape
 import relfix
 from cellkit import ABS_VALUE, DATA, DATA_S, IFUNC, MISC, NARROW_T, TLS, TLS_LOCAL, expr, is_dso
 
@@ -287,6 +288,25 @@ LLD_ONLY = set()
 NO_ORACLE = set()
 
 
+def check_run_value(cell, linker, value, path):
+    """Validate AAELF32's place-relative undefined weak reference."""
+    if (linker not in ("lld", "bald_lld") or cell["sym"] != "wu"
+            or cell["out"] not in ("static", "nopie") or cell.get("opt", "none") != "none"):
+        return value
+    if cell["rtype"] == "REL32":
+        label = "site"
+    elif cell.get("form") in ("movw_prel", "thm_movw_prel"):
+        label = "weak_prel_base"
+    else:
+        return value
+    # The probe removes the addend and adds back P. AAELF32 sets S=P for
+    # an undefined weak PC-relative reference. Each ELF has its own P.
+    address = elfshape.symbol_address(path, label)
+    if address is not None and int(value, 16) == address:
+        return "0000000000000000"
+    return f"BAD_WEAK_PREL:{linker}:{value}"
+
+
 def assembler(src):
     return "llvm-mc" if "@ llvm-mc" in src else None
 
@@ -294,6 +314,8 @@ def assembler(src):
 def insn_cell(name, sym, a):
     _, _, tmpl, how, _, thumb = INSN[name]
     code = tmpl.replace("{E}", expr(sym, a)).replace("{S}", sym)
+    if sym == "wu" and name in ("movw_prel", "thm_movw_prel"):
+        code = "weak_prel_base:\n" + code
     if thumb:
         code = ("    blx 71f\n    b 72f\n    .thumb\n    .thumb_func\n71: push {r4-r7, lr}\n" + code
                 + "    pop {r4-r7, pc}\n    .arm\n    .balign 4\n72:\n")
