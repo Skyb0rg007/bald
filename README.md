@@ -101,8 +101,7 @@ The following section describes how to use Bald directly from the command line, 
 ## Using Bald from the command line
 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
-common options or `bald --help-all` for detailed help. Bald detects
-the input format, including WebAssembly. Pass `--stats` to print link timings.
+common options or `bald --help-all` for detailed help. Pass `--stats` to print link timings.
 
 To select a driver explicitly, put `-flavor` first: `gnu` for ELF or MinGW,
 `darwin` for Mach-O, `link` for PE/COFF, or `wasm` for WebAssembly.
