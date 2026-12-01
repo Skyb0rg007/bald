@@ -143,8 +143,11 @@ and lists the inputs in link order.
 use bald_lib::{ElfOptions, Error, LinkInput, LinkOptions, LinkRequest, LinkTarget};
 
 fn link_program() -> Result<(), Error> {
-    let mut request = LinkRequest::new("program", LinkTarget::Elf(ElfOptions::default()));
-    request.inputs.push(LinkInput::File("input.o".into()));
+    let request = LinkRequest::new(
+        "program",
+        LinkTarget::Elf(ElfOptions::default()),
+        [LinkInput::File("input.o".into())],
+    );
     bald_lib::link(&request, &LinkOptions::default())
 }
 ```

@@ -1,8 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::num::NonZeroUsize;
 
-pub mod request;
-
 /// Host controls, separate from linker arguments. Defaults retain automatic
 /// worker sizing and the frontend's normal command-line conventions, and
 /// link in the calling process.

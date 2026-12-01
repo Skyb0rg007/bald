@@ -6,14 +6,13 @@ use bald_args_spelling::program::Flavor;
 use std::ffi::OsString;
 use std::path::Path;
 
-pub(super) fn flavor(target: &LinkTarget) -> Result<Flavor> {
-    Ok(match target {
+pub(super) fn flavor(target: &LinkTarget) -> Flavor {
+    match target {
         LinkTarget::Elf(_) => Flavor::Elf,
         LinkTarget::Macho(_) => Flavor::Macho,
         LinkTarget::Pe(_) => Flavor::Coff,
         LinkTarget::Wasm(_) => Flavor::Wasm,
-        _ => return Err(invalid("unsupported target format")),
-    })
+    }
 }
 
 pub(super) fn arguments(request: &LinkRequest, flavor: Flavor, program: &str) -> Result<Vec<OsString>> {
@@ -60,7 +59,6 @@ pub(super) fn arguments(request: &LinkRequest, flavor: Flavor, program: &str) ->
                 }
                 Flavor::Coff => argv.push(format!("/wholearchive:{}", text_path(path)?).into()),
             },
-            _ => return Err(invalid("unsupported input type")),
         }
     }
     Ok(argv)
@@ -77,7 +75,6 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
                 ElfOutput::Pie => Some("-pie"),
                 ElfOutput::Shared => Some("-shared"),
                 ElfOutput::Relocatable => Some("-r"),
-                _ => return Err(invalid("unsupported ELF output kind")),
             };
             (kind, options.entry.as_ref().map(|entry| ("--entry=", entry)))
         }
@@ -87,7 +84,6 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
                 MachoArchitecture::Arm64e => "arm64e",
                 MachoArchitecture::X86_64 => "x86_64",
                 MachoArchitecture::X86_64h => "x86_64h",
-                _ => return Err(invalid("unsupported Mach-O architecture")),
             };
             let version = options.platform_version;
             let platform = match version.platform {
@@ -103,7 +99,6 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
                 MachoPlatform::DriverKit => "driverkit",
                 MachoPlatform::Visionos => "visionos",
                 MachoPlatform::VisionosSimulator => "visionos-simulator",
-                _ => return Err(invalid("unsupported Mach-O platform")),
             };
             let version_text = |(major, minor, patch)| OsString::from(format!("{major}.{minor}.{patch}"));
             argv.extend([
@@ -130,7 +125,6 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
                 MachoOutput::Dylib => Some("-dylib"),
                 MachoOutput::Bundle => Some("-bundle"),
                 MachoOutput::Relocatable => Some("-r"),
-                _ => return Err(invalid("unsupported Mach-O output kind")),
             };
             (kind, None)
         }
@@ -139,7 +133,6 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
                 argv.push(match subsystem {
                     PeSubsystem::Console => "/subsystem:console".into(),
                     PeSubsystem::Windows => "/subsystem:windows".into(),
-                    _ => return Err(invalid("unsupported PE subsystem")),
                 });
             }
             if options.no_default_libraries {
@@ -152,7 +145,6 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
                 argv.push(match width {
                     WasmAddressWidth::Wasm32 => "-mwasm32".into(),
                     WasmAddressWidth::Wasm64 => "-mwasm64".into(),
-                    _ => return Err(invalid("unsupported WebAssembly address width")),
                 });
             }
             for export in &options.exports {
@@ -166,18 +158,15 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
                     argv.push("--no-entry".into());
                     None
                 }
-                _ => return Err(invalid("unsupported WebAssembly entry")),
             };
             let kind = match options.kind {
                 WasmOutput::Executable => None,
                 WasmOutput::Pie => Some("--pie"),
                 WasmOutput::Shared => Some("--shared"),
                 WasmOutput::Relocatable => Some("-r"),
-                _ => return Err(invalid("unsupported WebAssembly output kind")),
             };
             (kind, entry)
         }
-        _ => return Err(invalid("unsupported target format")),
     };
     if let Some(kind) = kind {
         argv.push(kind.into());

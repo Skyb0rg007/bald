@@ -17,13 +17,14 @@
 //! LTO fails.
 #![expect(clippy::pub_use, reason = "expose the public request and error types through the library crate")]
 mod request;
+mod request_types;
 
 #[doc(inline)]
 pub use bald_error_core::{Error, ErrorKind, Result};
 #[doc(inline)]
 pub use bald_link_api::LinkOptions;
 #[doc(inline)]
-pub use bald_link_api::request::{
+pub use request_types::{
     ElfOptions, ElfOutput, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions, MachoOutput,
     MachoPlatform, MachoPlatformVersion, PeOptions, PeSubsystem, WasmAddressWidth, WasmEntry, WasmOptions, WasmOutput,
 };
@@ -38,7 +39,7 @@ pub use bald_link_api::request::{
 /// [`LinkInput::File`] accepts non-UTF-8 paths.
 pub fn link(request: &LinkRequest, options: &LinkOptions) -> Result<()> {
     use bald_args_spelling::program::{Flavor, request_program};
-    let flavor = request::flavor(&request.target)?;
+    let flavor = request::flavor(&request.target);
     let program = request_program(flavor);
     let options = options.for_request();
     let argv = request::arguments(request, flavor, program)?;

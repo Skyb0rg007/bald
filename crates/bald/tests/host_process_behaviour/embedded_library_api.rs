@@ -86,21 +86,22 @@ fn typed_requests_link_all_formats_in_process_and_in_isolation() {
         ("wasm", LinkTarget::Wasm(wasm), *b"\0asm"),
     ] {
         let Some(input) = object(root, format) else { continue };
-        let mut request = LinkRequest::new(root.join("typed"), target);
-        request.inputs.push(LinkInput::File(input.clone()));
+        let output_path = root.join("typed");
+        let request = LinkRequest::new(&output_path, target, [LinkInput::File(input.clone())]);
         for options in [&options, &isolated] {
             bald_lib::link(&request, options).unwrap_or_else(|error| panic!("{format}: {error:#}"));
-            let output = std::fs::read(&request.output).unwrap();
+            let output = std::fs::read(&output_path).unwrap();
             let magic = if format == "pe" { &magic[..2] } else { &magic[..] };
             assert!(output.starts_with(magic), "{format}");
         }
         if format == "macho" || format == "pe" {
-            let mut wrong_target = LinkRequest::new(root.join("wrong-target"), LinkTarget::Elf(ElfOptions::default()));
-            wrong_target.inputs.push(LinkInput::File(input));
+            let wrong_output_path = root.join("wrong-target");
+            let wrong_target =
+                LinkRequest::new(&wrong_output_path, LinkTarget::Elf(ElfOptions::default()), [LinkInput::File(input)]);
             for options in [&options, &isolated] {
                 let error = bald_lib::link(&wrong_target, options).unwrap_err();
                 assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInvocation, "{error:#}");
-                assert!(!wrong_target.output.exists());
+                assert!(!wrong_output_path.exists());
             }
         }
     }
@@ -118,13 +119,17 @@ fn typed_whole_archive_applies_to_one_input() {
     std::fs::copy(&whole, &lazy).unwrap();
     let mut elf = ElfOptions::default();
     elf.entry = Some("entry".into());
-    let mut request = LinkRequest::new(root.join("scoped-archive"), LinkTarget::Elf(elf));
-    request.library_paths.push(root.into());
-    request.inputs.push(LinkInput::WholeArchive(whole));
-    request.inputs.push(LinkInput::Library("lazy".into()));
-    bald_lib::link(&request, &LinkOptions::default()).unwrap();
-    request.inputs[1] = LinkInput::WholeArchive(lazy);
-    let error = bald_lib::link(&request, &LinkOptions::default()).unwrap_err();
+    let request = |second_input| {
+        LinkRequest::new(
+            root.join("scoped-archive"),
+            LinkTarget::Elf(elf.clone()),
+            [LinkInput::WholeArchive(whole.clone()), second_input],
+        )
+        .with_library_path(root)
+    };
+    let options = LinkOptions::default();
+    bald_lib::link(&request(LinkInput::Library("lazy".into())), &options).unwrap();
+    let error = bald_lib::link(&request(LinkInput::WholeArchive(lazy)), &options).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::SymbolResolution, "{error:#}");
 }
 
@@ -140,12 +145,12 @@ fn typed_request_preserves_native_inputs_and_uses_the_request_target() {
     std::fs::rename(input, &literal).unwrap();
     let mut elf = ElfOptions::default();
     elf.entry = Some("entry".into());
-    let mut request = LinkRequest::new(root.join("typed-native"), LinkTarget::Elf(elf));
-    request.inputs.push(LinkInput::File(literal));
+    let output = root.join("typed-native");
+    let request = LinkRequest::new(&output, LinkTarget::Elf(elf), [LinkInput::File(literal)]);
     let options = LinkOptions::default().with_program("wasm-ld");
     for options in [options.clone(), options.with_isolated_linker(env!("CARGO_BIN_EXE_bald"))] {
         bald_lib::link(&request, &options).unwrap();
-        assert!(std::fs::read(&request.output).unwrap().starts_with(b"\x7fELF"));
+        assert!(std::fs::read(&output).unwrap().starts_with(b"\x7fELF"));
     }
 }
 

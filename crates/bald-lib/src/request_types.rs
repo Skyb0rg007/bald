@@ -5,17 +5,25 @@ use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct LinkRequest {
     /// Output file path, including any filename extension.
-    pub output: PathBuf,
-    pub target: LinkTarget,
+    pub(super) output: PathBuf,
+    pub(super) target: LinkTarget,
     /// Inputs in symbol-resolution order.
-    pub inputs: Vec<LinkInput>,
+    pub(super) inputs: Vec<LinkInput>,
     /// Additional directories to search for libraries.
-    pub library_paths: Vec<PathBuf>,
+    pub(super) library_paths: Vec<PathBuf>,
 }
 
 impl LinkRequest {
-    pub fn new(output: impl Into<PathBuf>, target: LinkTarget) -> Self {
-        Self { output: output.into(), target, inputs: Vec::new(), library_paths: Vec::new() }
+    /// Create a request with an output path, a target, and inputs in link order.
+    pub fn new(output: impl Into<PathBuf>, target: LinkTarget, inputs: impl IntoIterator<Item = LinkInput>) -> Self {
+        Self { output: output.into(), target, inputs: inputs.into_iter().collect(), library_paths: Vec::new() }
+    }
+
+    /// Append a directory to the library search paths.
+    #[must_use]
+    pub fn with_library_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.library_paths.push(path.into());
+        self
     }
 }
 
