@@ -118,10 +118,6 @@ relink cache, including reusing the output of an unchanged link.
 See the [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
 for details.
 
-Use `-o -` (or `/out:-` with the COFF driver) to write the linked image to
-standard output. When streaming the image, send link maps and other text
-reports to a named file. `--stats` writes to standard error.
-
 Below is a table of env vars and command line options read by Bald:
 
 | Variable | Option | Effect |
