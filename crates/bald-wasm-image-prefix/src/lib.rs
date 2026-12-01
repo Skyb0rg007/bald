@@ -1,24 +1,7 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result};
-use bald_wasm_binary::binary::{blob, name, section, uint};
+use bald_wasm_binary::binary::{blob, memory_type, name, section, uint};
 use std::collections::BTreeMap;
-
-fn memory_type(p: &mut Vec<u8>, opts: &bald_wasm_options::Options, initial: u64, maximum: Option<u64>, memory64: bool) {
-    uint(
-        p,
-        u32::from(maximum.is_some())
-            | (u32::from(opts.shared_memory()) << 1)
-            | (u32::from(memory64) << 2)
-            | (u32::from(opts.page_size != 65536) << 3),
-    );
-    bald_binary_write::write_uleb128(p, initial);
-    if let Some(max) = maximum {
-        bald_binary_write::write_uleb128(p, max);
-    }
-    if opts.page_size != 65536 {
-        uint(p, 0);
-    }
-}
 
 pub struct Prefix<'ctx, 'a> {
     pub opts: &'ctx bald_wasm_options::Options,
@@ -232,7 +215,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             name(&mut p, module);
             name(&mut p, field);
             p.push(2);
-            memory_type(&mut p, opts, initial, maximum, memory64);
+            memory_type(&mut p, initial, maximum, memory64, opts.shared_memory(), opts.page_size);
         }
         for (import, ty) in &tables.imports {
             name(&mut p, import.module);
@@ -327,7 +310,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     }
     p.clear();
     uint(&mut p, 1);
-    memory_type(&mut p, opts, initial, maximum, memory64);
+    memory_type(&mut p, initial, maximum, memory64, opts.shared_memory(), opts.page_size);
     if opts.import_memory.is_none() {
         section(&mut output, 5, &p);
     }

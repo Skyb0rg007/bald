@@ -8,6 +8,48 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 #[test]
+fn relocatable_memory_limits_match_wasm_ld_for_defined_and_imported_memory() {
+    let Some(w) = W::new() else { return };
+    for wide in [false, true] {
+        let (emulation, target) = width(wide);
+        let obj = w.obj("partial_data", "int data = 7;", target);
+        let width_bit = if wide { 4 } else { 0 };
+        for imported in [false, true] {
+            let import: &[&str] = if imported { &["--import-memory"] } else { &[] };
+            for (flags, expected) in [
+                (&["--initial-memory=262144"][..], (0, 4, None, 16)),
+                (&["--max-memory=327680"], (1, 1, Some(5), 16)),
+                (&["--initial-heap=131072"], (0, 3, None, 16)),
+                (&["--no-growable-memory"], (1, 1, Some(1), 16)),
+                (&["--page-size=1", "--max-memory=8"], (9, 4, Some(8), 0)),
+            ] {
+                for linker in [BALD, LLD] {
+                    let out = w.partial(&[&obj], &[emulation, import, flags].concat(), linker);
+                    assert_eq!(
+                        memory_limits(&out, imported),
+                        (expected.0 | width_bit, expected.1, expected.2, expected.3),
+                        "{linker:?} {wide} {imported} {flags:?}"
+                    );
+                }
+            }
+        }
+    }
+    let obj = w.obj("bad_limits", "int data = 7;", &[]);
+    let out = w.path("existing.o");
+    for (flags, diagnostic) in [
+        (&["--initial-memory=123"][..], "initial memory must be aligned"),
+        (&["--max-memory=123"], "maximum memory must be aligned"),
+        (&["--initial-heap=123"], "initial heap must be aligned"),
+        (&["--initial-memory=262144", "--max-memory=196608"], "maximum memory too small"),
+    ] {
+        std::fs::write(&out, b"previous").unwrap();
+        let result = w.fail(BALD, &[&["-r", p(&obj), "-o", p(&out)][..], flags].concat());
+        assert!(result.stderr.contains(diagnostic), "{}", result.stderr);
+        assert_eq!(read(&out), b"previous");
+    }
+}
+
+#[test]
 fn custom_memory_page_size() {
     let Some(w) = W::new() else { return };
     let lld_pages = w.run_ok(LLD, &["--help"]).stdout.contains("--page-size");

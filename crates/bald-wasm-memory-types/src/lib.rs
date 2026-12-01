@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use anyhow::{Result, ensure};
 use bald_ragged_table::RaggedTable;
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_inputs::inputs::ArchivePool;
@@ -89,4 +90,61 @@ pub struct LaidOut<'ctx, 'a> {
     pub data_start: u64,
     pub stack_bottom: u64,
     pub heap_base: u64,
+}
+
+/// Memory limits after reserving the bytes required by the output layout.
+#[inline]
+pub fn limits(opts: &Options, heap_base: u64, memory64: bool) -> Result<(u64, Option<u64>)> {
+    let page = opts.page_size;
+    // Like wasm-ld, memory64 is limited to 16 GiB.
+    let max_pages = if memory64 { (1u64 << 34) / page } else { ((1u64 << 32) / page).min(u64::from(u32::MAX)) };
+    // The validations and diagnostics follow wasm-ld, which counts in bytes.
+    let max_bytes = max_pages.saturating_mul(page);
+    let max_heap = max_bytes.saturating_sub(heap_base);
+    ensure!(opts.initial_heap.is_multiple_of(page), "initial heap must be aligned to the page size ({page} bytes)");
+    ensure!(opts.initial_heap <= max_heap, "initial heap too large, cannot be greater than {max_heap}");
+    let memory_bytes = heap_base + opts.initial_heap;
+    // Like wasm-ld, a shared library asks for memory that holds its data and
+    // initial heap too.
+    let initial = if let Some(bytes) = opts.initial_memory {
+        ensure!(bytes.is_multiple_of(page), "initial memory must be aligned to the page size ({page} bytes)");
+        ensure!(bytes >= memory_bytes, "initial memory too small, {memory_bytes} bytes needed");
+        ensure!(bytes / page <= max_pages, "initial memory too large, cannot be greater than {max_bytes}");
+        bytes / page
+    } else {
+        memory_bytes.div_ceil(page)
+    };
+    // wasm-ld does not hold memory that only its layout needs, such as a
+    // high --global-base, to its option limit; the format's limit remains.
+    let encodable = match (memory64, page) {
+        (true, 1) => u64::MAX,
+        (true, _) => 1u64 << 48,
+        (false, _) => max_pages,
+    };
+    ensure!(
+        initial <= encodable,
+        "initial memory too large, cannot be greater than {}",
+        encodable.saturating_mul(page)
+    );
+    if let Some(bytes) = opts.max_memory {
+        let needed = initial.saturating_mul(page);
+        ensure!(bytes.is_multiple_of(page), "maximum memory must be aligned to the page size ({page} bytes)");
+        ensure!(bytes >= needed, "maximum memory too small, {needed} bytes needed");
+        ensure!(bytes / page <= max_pages, "maximum memory too large, cannot be greater than {max_bytes}");
+    }
+    // wasm-ld fixes no maximum at zero pages, so --no-growable-memory leaves
+    // a module with no memory of its own (PIC output without data) growable.
+    let maximum = if opts.no_growable_memory && initial != 0 {
+        Some(initial)
+    } else if let Some(bytes) = opts.max_memory {
+        Some(bytes / page)
+    } else if opts.shared_memory() {
+        // Shared memory needs a maximum. wasm-ld lets PIC output grow to the
+        // limit, and fixes anything else at its initial size.
+        Some(if opts.pic() { max_pages } else { initial })
+    } else {
+        None
+    };
+    ensure!(maximum.is_none_or(|n| n >= initial), "initial memory exceeds maximum memory");
+    Ok((initial, maximum))
 }

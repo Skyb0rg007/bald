@@ -9,7 +9,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-binary-write.workspace = true
 bald-wasm-value-types.workspace = true
 bald-wasm-types.workspace = true
 bald-wasm-tables.workspace = true

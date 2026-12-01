@@ -18983,7 +18983,6 @@ name = "bald-wasm-image-prefix"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-dso",
  "bald-wasm-object",
@@ -19283,6 +19282,7 @@ dependencies = [
 name = "bald-wasm-memory-types"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-ragged-table",
  "bald-wasm-const-expr",
  "bald-wasm-definitions",
@@ -19420,6 +19420,7 @@ dependencies = [
  "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-emit",
+ "bald-wasm-memory-types",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",

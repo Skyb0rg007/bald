@@ -14,6 +14,7 @@ bald-binary-write.workspace = true
 bald-wasm-binary.workspace = true
 bald-wasm-emit.workspace = true
 bald-wasm-metadata.workspace = true
+bald-wasm-memory-types.workspace = true
 bald-wasm-object.workspace = true
 bald-wasm-options.workspace = true
 bald-wasm-partial-patch.workspace = true

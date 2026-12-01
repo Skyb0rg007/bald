@@ -59,6 +59,52 @@ def pe_image_mode(path):
     return None
 
 
+def wasm_memory_type(path, imported):
+    data = read_bytes(path)
+    if data is None or data[:8] != b"\0asm\x01\0\0\0":
+        return None
+
+    def uleb(data, at):
+        value = 0
+        for shift in range(0, 70, 7):
+            byte = data[at]
+            at += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value, at
+        raise ValueError("invalid ULEB128")
+
+    at = 8
+    try:
+        while at < len(data):
+            kind = data[at]
+            size, start = uleb(data, at + 1)
+            at = start + size
+            if kind != (2 if imported else 5):
+                continue
+            payload = data[start:at]
+            count, pos = uleb(payload, 0)
+            if count == 0:
+                return None
+            if imported:
+                # The fixture has no external symbols. The memory is its
+                # first import when --import-memory is active.
+                for _ in range(2):
+                    size, pos = uleb(payload, pos)
+                    pos += size
+                if payload[pos] != 2:
+                    return None
+                pos += 1
+            flags, pos = uleb(payload, pos)
+            minimum, pos = uleb(payload, pos)
+            maximum, pos = uleb(payload, pos) if flags & 1 else (None, pos)
+            exponent = uleb(payload, pos)[0] if flags & 8 else 16
+            return flags, minimum, maximum, exponent
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
 def binary(directory, package):
     return directory / (package + (".exe" if os.name == "nt" else ""))
 
@@ -384,6 +430,47 @@ class Audit:
                     self.check(result["exit"] == 0 and actual == expected,
                                "macho-output-kind", case, result, f"expected {expected}, received {actual}")
 
+    def wasm_partial_memory(self, driver, root, obj):
+        if driver.name != "wasm":
+            return
+        out = root / "memory.o"
+        variants = [
+            ((), None),
+            (("--initial-memory=262144",), None),
+            (("--max-memory=327680",), None),
+            (("--initial-heap=131072",), None),
+            (("--initial-memory=262144", "--no-growable-memory"), None),
+            (("--page-size=1", "--initial-memory=7", "--max-memory=9"), None),
+            (("--initial-memory=123",), "initial memory must be aligned"),
+            (("--max-memory=123",), "maximum memory must be aligned"),
+            (("--initial-heap=123",), "initial heap must be aligned"),
+            (("--initial-memory=262144", "--max-memory=196608"), "maximum memory too small"),
+        ]
+        for (flags, diagnostic), imported in itertools.product(variants, [False, True]):
+            imports = ["--import-memory"] if imported else []
+            args = ["-r", *imports, *flags, obj, "-o", out]
+            out.unlink(missing_ok=True)
+            reference = self.invoke([driver.reference, *args], root)
+            expected = wasm_memory_type(out, imported)
+            if diagnostic is None:
+                if reference["exit"] != 0 or expected is None:
+                    raise RuntimeError(f"wasm-ld memory fixture failed for {flags}: {reference['stderr']!r}")
+            elif reference["exit"] == 0 or diagnostic.encode() not in reference["stderr"]:
+                raise RuntimeError(f"wasm-ld did not reject {flags}: {reference['stderr']!r}")
+            for frontend, response in itertools.product(["universal", "standalone"], [False, True]):
+                out.write_bytes(SENTINEL)
+                result = self.invoke([*self.bald_command(driver, frontend), *args], root, response)
+                case = f"{flags}/imported={imported}/{frontend}/{'rsp' if response else 'argv'}"
+                self.health(case, result)
+                if diagnostic:
+                    self.check(result["exit"] != 0 and diagnostic.encode() in result["stderr"]
+                               and read_bytes(out) == SENTINEL, "wasm-partial-memory-rejects-invalid", case, result,
+                               f"expected {diagnostic} and preserved output")
+                else:
+                    actual = wasm_memory_type(out, imported)
+                    self.check(result["exit"] == 0 and actual == expected, "reference-wasm-memory-type", case, result,
+                               f"wasm-ld {expected}, Bald {actual}")
+
     @staticmethod
     def profile(result):
         stderr = ANSI.sub(b"", result["stderr"])
@@ -513,6 +600,7 @@ class Audit:
             self.compatibility_operands(driver, root, obj)
             self.mingw_output_modes(driver, root, obj)
             self.macho_output_modes(driver, root, obj)
+            self.wasm_partial_memory(driver, root, obj)
             if sha256_file(obj) != original:
                 raise RuntimeError(f"{driver.name} corrupted the fixture")
             print(f"{driver.name}: {self.invocations - start} invocations, "
