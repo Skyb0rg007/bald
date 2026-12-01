@@ -9,6 +9,5 @@ Common options:
     /implib:<file>                       Write an import library
     /debug, /pdb:<file>                   Emit debug information and set the PDB path
     /opt:ref                             Remove unreachable COMDATs
-    --stats                              Print link timings
     --version                            Print the version
     --help-all                           Show detailed PE/COFF help

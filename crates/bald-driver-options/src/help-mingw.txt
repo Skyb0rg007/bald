@@ -11,6 +11,5 @@ Common options:
     --exclude-symbols=<list>            Exclude named symbols from automatic exports
     --gc-sections, --no-gc-sections      Enable or disable unused-section removal
     -Map <file>                         Write a link map
-    --stats                             Print link timings
     --version                           Print the version
     --help-all                          Show detailed GNU-style PE/COFF help
