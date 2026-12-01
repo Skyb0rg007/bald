@@ -244,6 +244,15 @@ pub struct CommonState {
     pub cross_driver_options: bool,
     pub information: bald_args_gnu_defaults::Information,
 }
+impl CommonState {
+    /// GNU uses the last map destination; LLD gives -M precedence.
+    pub fn select_map_file(&mut self, reports: &mut DiagnosticsState, value: &str) {
+        if !self.lld || !reports.print_map {
+            self.map_file = (!value.is_empty()).then(|| value.into());
+            reports.print_map = false;
+        }
+    }
+}
 pub struct ElfLayoutState {
     pub xosegment: bool,
     pub gc_sections: bool,

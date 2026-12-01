@@ -11,6 +11,48 @@ fn stdout_lines(output: &std::process::Output) -> Vec<String> {
     String::from_utf8_lossy(&output.stdout).lines().map(str::to_owned).collect()
 }
 
+#[test]
+fn map_destination_precedence_matches_each_driver() {
+    let Some(t) = AsmLinks::ready(&["clang"], true) else { return };
+    let input = std::fs::read(t.path("entry.o")).unwrap();
+    for (index, pair) in t.pairs().into_iter().enumerate() {
+        let lld = index == 1;
+        t.set_env("BALD_PERSONALITY", if lld { "lld" } else { "gnu" });
+        for linker in pair {
+            let base = ["entry.o", "-o", "out"];
+            let expected = t.run_ok(&linker, &[&base[..], &["--print-map"]].concat()).stdout;
+            assert!(!expected.is_empty());
+            for file in ["--Map=retained.map", "-Map=retained.map"] {
+                for file_last in [false, true] {
+                    let options = if file_last { ["--print-map", file] } else { [file, "--print-map"] };
+                    let why = format!("{} {options:?}", linker.display());
+                    let file_wins = !lld && file_last;
+                    t.write("retained.map", "previous map");
+                    let output = t.run_ok(&linker, &[&base[..], &options].concat());
+                    assert_eq!(output.stdout, if file_wins { Vec::new() } else { expected.clone() }, "{why}");
+                    let map = std::fs::read(t.path("retained.map")).unwrap();
+                    assert_eq!(map, if file_wins { expected.clone() } else { b"previous map".to_vec() }, "{why}");
+                    if !file_wins {
+                        for ignored in ["missing/map", "entry.o"] {
+                            let file = format!("--Map={ignored}");
+                            let options =
+                                if file_last { ["--print-map", file.as_str()] } else { [file.as_str(), "--print-map"] };
+                            let output = t.run_ok(&linker, &[&base[..], &options].concat());
+                            assert_eq!(output.stdout, expected, "{} {options:?}", linker.display());
+                            assert_eq!(std::fs::read(t.path("entry.o")).unwrap(), input);
+                            assert!(!t.path("missing").exists());
+                        }
+                    }
+                }
+            }
+            for options in [["--Map=-", "--print-map"], ["--print-map", "--Map=-"]] {
+                let output = t.run_ok(&linker, &[&base[..], &options].concat());
+                assert_eq!(output.stdout, expected, "{} {options:?}", linker.display());
+            }
+        }
+    }
+}
+
 /// A `-Map` directory receives `<output>.map`, also for an output a script
 /// names. GNU ld 2.42 diagnoses a missing map directory but returns success;
 /// bald's nonzero status does not follow that quirk.

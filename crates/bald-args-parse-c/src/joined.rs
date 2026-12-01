@@ -98,12 +98,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--exclude-libs=") => {
             state.elf_dynamic.exclude_libs.extend(s["--exclude-libs=".len()..].split([',', ':']).map(str::to_string));
         }
-        s if s.starts_with("-Map=") => {
-            state.common.map_file = bald_driver_options::report_path(&s["-Map=".len()..]);
-            if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
-                diagnostics.warn(format_args!("no file/directory name provided for map output; ignored"));
-            }
-        }
         s if s.starts_with("-init=") => state.common.init = Some(s["-init=".len()..].to_string()),
         s if s.starts_with("-fini=") => state.elf_link.fini = Some(s["-fini=".len()..].to_string()),
         s if s.starts_with("--defsym=") => push_defsym(

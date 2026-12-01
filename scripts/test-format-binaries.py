@@ -111,6 +111,36 @@ def check_time_trace(directory, name, objects, flags, output):
     print(f"PASS: {name} timing uses the final destination and preserves output", flush=True)
 
 
+def check_map_precedence(directory, name, obj, root):
+    output, map_file = root / "map-output", root / "retained.map"
+    for personality in ["gnu", "lld"]:
+        command = [binary(directory, name), f"--personality={personality}", "--no-fork",
+                   "--no-incremental", obj, "-e", "entry", "-o", output]
+        expected = run([*command, "--print-map"]).stdout
+        assert expected
+        for file in [["-Map", str(map_file)], ["--Map", str(map_file)],
+                     [f"-Map={map_file}"], [f"--Map={map_file}"]]:
+            for file_last in [False, True]:
+                options = ["--print-map", *file] if file_last else [*file, "--print-map"]
+                map_file.write_text("previous map")
+                result = run([*command, *options])
+                file_wins = personality == "gnu" and file_last
+                assert result.stdout == ("" if file_wins else expected), (name, personality, options)
+                assert map_file.read_text() == (expected if file_wins else "previous map"), options
+        for options in [["--Map=-", "--print-map"], ["--print-map", "--Map=-"],
+                        [f"--Map={root / 'missing' / 'map'}", "--print-map"],
+                        [f"--Map={obj}", "--print-map"]]:
+            assert run([*command, *options]).stdout == expected, options
+        # A map destination still behaves the same when the output is cached.
+        map_file.write_text("previous map")
+        cache = root / f"{name}-{personality}-map.cache"
+        for _ in range(2):
+            result = run([*command, f"--cache={cache}", "--print-map", f"--Map={map_file}"])
+            assert result.stdout == ("" if personality == "gnu" else expected)
+            assert map_file.read_text() == (expected if personality == "gnu" else "previous map")
+    print(f"PASS: {name} map destinations follow GNU and LLVM precedence without duplicate writes", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="directory containing all five binaries")
@@ -272,6 +302,7 @@ def main():
             check_time_trace(directory, name, [objects["bald-pe"]],
                              ["-flavor", "gnu", "-m", "i386pep", "-e", "entry"], root / "mingw.exe")
         for name in ["bald", "bald-elf"]:
+            check_map_precedence(directory, name, objects["bald-elf"], root)
             for personality, formats in [("lld", ["binary"]), ("gnu", ["binary", "ihex", "srec"])]:
                 for output_format in formats:
                     output = root / f"{name}-{personality}-{output_format}"

@@ -548,7 +548,6 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-chroot",
- "bald-driver-options",
  "bald-error",
  "bald-temporal-profile",
 ]

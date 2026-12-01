@@ -204,12 +204,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--incremental" => state.elf_link.set_incremental(true),
         "--no-incremental" => state.elf_link.set_incremental(false),
         "-Map" | "--Map" => {
-            state.common.map_file = bald_driver_options::report_path(next(arg)?);
+            state.common.select_map_file(state.diagnostics, next(arg)?);
             if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
                 diagnostics.warn(format_args!("no file/directory name provided for map output; ignored"));
             }
         }
-        "-M" | "--print-map" => state.diagnostics.print_map = true,
+        s if s.starts_with("-Map=") => {
+            state.common.select_map_file(state.diagnostics, &s["-Map=".len()..]);
+            if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
+                diagnostics.warn(format_args!("no file/directory name provided for map output; ignored"));
+            }
+        }
+        "-M" | "--print-map" => {
+            state.common.map_file = None;
+            state.diagnostics.print_map = true;
+        }
         // ld64 and GNU ld both spell "name each input as it is read" -t;
         // GNU ld names the archive members it extracts too under -t -t.
         "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),

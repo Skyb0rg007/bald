@@ -13,7 +13,6 @@ bald-args-build-id.workspace = true
 bald-error.workspace = true
 bald-args-script-files.workspace = true
 bald-args-script-command.workspace = true
-bald-driver-options.workspace = true
 bald-args-elf-formats.workspace = true
 bald-args-spelling.workspace = true
 bald-args-pe-values.workspace = true
