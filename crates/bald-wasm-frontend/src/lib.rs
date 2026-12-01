@@ -65,8 +65,7 @@ pub fn run_impl(
     // Wait for the previous link's cache even when recording synchronously.
     let _recording = recording.then(|| recording_lock(&opts.output)).flatten();
     let done = (recording && opts.fork).then(|| bald_subprocess::fork_early_exit(&opts.output)).flatten();
-    let result =
-        link::link(&opts, &diagnostics, args, done, |linked, digests| publish(&opts, &diagnostics, linked, digests));
+    let result = link::link(&opts, &diagnostics, args, done);
     if let Some(trace) = &opts.input_trace {
         trace.flush();
     }
@@ -89,6 +88,7 @@ fn publish(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     linked: bald_wasm_output::output::Linked,
     digests: Option<&OutputDigests>,
+    reports: Option<&bald_output_io::OutputTransaction>,
 ) -> Result<()> {
     let bald_wasm_output::output::Linked { mut bytes, staged, .. } = linked;
     if opts.lto_adapter.index_only {
@@ -102,6 +102,9 @@ fn publish(
         return Err(bald_error::message(bald_error_core::ErrorKind::FatalWarnings, message).into());
     }
     if let Some(saved) = &opts.saved_lto {
+        let check = |files: &[(std::path::PathBuf, std::path::PathBuf)]| {
+            bald_wasm_reports::files::check_saved_outputs(opts, reports, files)
+        };
         let full_image = staged.is_none();
         let mut tmp = if let Some(staged) = staged {
             staged.complete(&bytes)?
@@ -112,16 +115,16 @@ fn publish(
         };
         std::io::Write::flush(&mut tmp)?;
         if opts.output.as_os_str() == "-" {
-            saved.publish(None)?;
+            saved.publish(None, check)?;
             return std::io::copy(&mut std::fs::File::open(tmp.path())?, &mut std::io::stdout().lock())
                 .map(|_| ())
                 .map_err(Into::into);
         }
         if bald_special_output::is_special(&opts.output) {
-            saved.publish(None)?;
+            saved.publish(None, check)?;
             return bald_special_output::copy_into(tmp.path(), &opts.output);
         }
-        saved.publish(Some((tmp.path(), &opts.output)))?;
+        saved.publish(Some((tmp.path(), &opts.output)), check)?;
         if full_image && let Some(digests) = digests {
             digests.note_written(&opts.output, &[&bytes]);
         }

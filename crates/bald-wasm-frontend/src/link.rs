@@ -1,5 +1,4 @@
 use anyhow::Result;
-use bald_input_cache_io::output_digest::OutputDigests;
 use bald_wasm_features::features;
 use bald_wasm_options::Options;
 use bald_wasm_output::output::Linked;
@@ -13,14 +12,12 @@ use hashbrown::HashSet;
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
 
-/// Link, and hand the image to `publish`; or leave the output alone when the
-/// relink cache proves it current.
+/// Link and publish the image, or reuse the output through the relink cache.
 pub fn link(
     opts: &Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     argv: &[&str],
     done: Option<i32>,
-    publish: impl FnOnce(Linked, Option<&OutputDigests>) -> Result<()>,
 ) -> Result<()> {
     let storage = bald_input_storage::LinkStorage::new();
     // Reuse the workers' compact first block on the calling thread too. Tiny
@@ -114,7 +111,7 @@ pub fn link(
         }
         let placed = linked.placed.take().map(|placed| (placed, linked.data_end));
         let digests = bald_input_cache_state::output_digests(cache.commit().read());
-        publish(linked, digests).map(|()| placed)
+        crate::publish(opts, diagnostics, linked, digests, transaction.as_ref()).map(|()| placed)
     });
     if let Some(transaction) = transaction
         && (result.is_ok() || failed_before_publish)

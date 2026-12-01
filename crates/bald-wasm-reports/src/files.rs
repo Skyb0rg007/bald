@@ -101,6 +101,32 @@ fn contains_destination(keys: &[PathBuf], path: &Path) -> bool {
     })
 }
 
+pub fn check_saved_outputs(
+    opts: &Options,
+    reports: Option<&OutputTransaction>,
+    files: &[(PathBuf, PathBuf)],
+) -> Result<()> {
+    let Some(reports) = reports else { return Ok(()) };
+    let default_trace = opts.output.with_extension("time-trace.json");
+    let mut claimed = report_paths(opts, &default_trace)
+        .into_iter()
+        .flatten()
+        .chain(reports.paths().iter().map(PathBuf::as_path))
+        .map(destination_key)
+        .collect::<Result<Vec<_>>>()?;
+    claimed.push(destination_key(&opts.output)?);
+    for (_, path) in files {
+        let key = destination_key(path)?;
+        ensure!(
+            !contains_destination(&claimed, &key),
+            "output artifact path {} is used more than once (--save-temps)",
+            path.display()
+        );
+        claimed.push(key);
+    }
+    Ok(())
+}
+
 fn check_inputs<'a>(keys: &[PathBuf], inputs: impl IntoIterator<Item = &'a PathBuf>) -> Result<()> {
     for input in inputs {
         ensure!(

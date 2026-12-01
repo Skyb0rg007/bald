@@ -76,8 +76,13 @@ impl Saved {
         Ok(files.into_iter().map(|(target, source)| (source, target)).collect())
     }
 
-    pub fn publish(&self, image: Option<(&Path, &Path)>) -> Result<()> {
+    pub fn publish(
+        &self,
+        image: Option<(&Path, &Path)>,
+        check: impl FnOnce(&[(PathBuf, PathBuf)]) -> Result<()>,
+    ) -> Result<()> {
         let mut files = self.files()?;
+        check(&files)?;
         if let Some((source, target)) = image {
             files.push((source.to_owned(), target.to_owned()));
         }
@@ -122,7 +127,7 @@ mod tests {
         std::fs::write(saved.output.with_file_name("out.wasm.0.0.preopt.bc"), b"new bitcode").unwrap();
         let image = saved.directory.path().join("image");
         std::fs::write(&image, b"new image").unwrap();
-        assert!(saved.publish(Some((&image, &output))).is_err());
+        assert!(saved.publish(Some((&image, &output)), |_| Ok(())).is_err());
         assert_eq!(std::fs::read(&output).unwrap(), b"old image");
         assert_eq!(std::fs::read(&native).unwrap(), b"old object");
     }
@@ -138,7 +143,7 @@ mod tests {
         std::fs::write(round.parent().unwrap().join("modules/1/out.wasm.lto.second.o"), b"first round").unwrap();
         let round = saved.begin(&[second.into()]).unwrap();
         std::fs::write(round.parent().unwrap().join("modules/0/out.wasm.lto.second.o"), b"second round").unwrap();
-        saved.publish(None).unwrap();
+        saved.publish(None, |_| Ok(())).unwrap();
         assert_eq!(std::fs::read(directory.path().join("out.wasm.lto.second.o")).unwrap(), b"second round");
         assert!(!directory.path().join("out.wasm.lto.first.o").exists());
     }

@@ -220,6 +220,29 @@ fn wasm_reports_preserve_input_output_and_stdout() {
 }
 
 #[test]
+fn wasm_save_temps_cannot_replace_a_report() {
+    if !crate::harness::lto_helper() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "entry", "int f(void) { return 42; }", &["-flto=full"]);
+    let flags = ["--no-entry", "--export=f", "--save-temps", "entry.o", "-o", "out.wasm"];
+    linked(dir, &[&flags[..], &["--Map=out.map"]].concat());
+    let stage = dir.join("out.wasm.0.0.preopt.bc");
+    assert!(std::fs::read(&stage).unwrap().starts_with(b"BC\xc0\xde"));
+    assert!(std::fs::read_to_string(dir.join("out.map")).unwrap().contains("FUNC"));
+    std::fs::write(&stage, b"previous report").unwrap();
+    std::fs::write(dir.join("out.wasm"), b"previous module").unwrap();
+
+    let output = bald(dir, &[&flags[..], &["--Map=./out.wasm.0.0.preopt.bc"]].concat());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("used more than once (--save-temps)"), "{stderr}");
+    assert_eq!(std::fs::read(&stage).unwrap(), b"previous report");
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), b"previous module");
+}
+
+#[test]
 fn wasm_dependency_file_tracks_thin_archive_members_and_replays() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
