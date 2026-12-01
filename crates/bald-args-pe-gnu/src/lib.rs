@@ -40,16 +40,20 @@ pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
     }
     let mut selected = None;
     let lld = program.is_some_and(bald_args_spelling::names_ld_lld);
-    let driver = bald_driver_options::Driver::for_program(program, false, lld);
-    for (arg, values) in bald_driver_options::scan::Options::new(argv, driver) {
+    let driver = bald_driver_options::Driver::for_program(program, default, lld);
+    let mut options = bald_driver_options::scan::Options::new(argv, driver);
+    while let Some((arg, values)) = options.next() {
         if arg == "-m" {
             selected = values.first().copied();
             if lld {
                 break;
             }
-        } else if !lld && let Some(name) = arg.strip_prefix("-m") {
+        } else if !lld && let Some(name) = bald_args_spelling::scan::joined_emulation(arg) {
             selected = Some(name);
+        } else {
+            continue;
         }
+        options.set_driver(bald_driver_options::Driver::for_program(program, selected.map_or(default, pe), false));
     }
     selected.map_or(default, pe)
 }

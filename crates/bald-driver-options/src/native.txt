@@ -1,0 +1,31 @@
+# Bald and Gold-compatible separate operands, including common Bald controls.
+# This augments native/GNU scans; it does not extend an LLVM driver's vocabulary.
+# General one-dash aliases reuse these canonical entries.
+1 --base-file
+1 --build-id-chunk-size-for-treehash
+1 --build-id-min-file-size-for-treehash
+1 --cache
+1 --chroot
+1 --debug
+1 --dependency-file
+1 --discard-section
+1 --filler
+1 --hash-bucket-empty-fraction
+1 --icf-iterations
+1 --lto-adapter
+1 --lto-library
+1 --no-discard-section
+1 --physical-image-base
+1 --print-symbol-counts
+1 --reproduce
+1 --rosegment-gap
+1 --section-align
+1 --section-order
+1 --thread-count
+1 --thread-count-final
+1 --thread-count-initial
+1 --thread-count-middle
+1 --thumb-entry
+1 --time-trace-file
+# PE's base-file spelling is outside the general alias vocabulary.
+1 -base-file

@@ -1,5 +1,19 @@
 //! GNU operand counts for the rare invocation-level control scans.
 
+/// A parsed one-dash long alias, rather than a joined GNU short operand.
+pub fn parsed_long_alias(arg: &str) -> bool {
+    arg.strip_prefix('-')
+        .filter(|name| !name.starts_with('-'))
+        .is_some_and(|name| super::parsed_long_option(name) && !super::short_with_one_dash(name))
+}
+
+/// A joined GNU emulation selector, excluding long options such as -mllvm.
+pub fn joined_emulation(arg: &str) -> Option<&str> {
+    let value = arg.strip_prefix("-m")?;
+    let option = arg.split('=').next().unwrap_or(arg);
+    (!super::parsed_single_option(&option[1..]) && !parsed_long_alias(option)).then_some(value)
+}
+
 /// A separate operand, or no separate operand, for a known GNU spelling.
 /// Joined values have already supplied their operand. Optional values are
 /// joined, except Bald's numeric `--threads` and Solaris `-G` handling.

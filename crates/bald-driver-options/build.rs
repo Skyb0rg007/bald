@@ -85,7 +85,27 @@ fn main() {
             table(&[(driver, driver == "coff")])
         ));
     }
+    println!("cargo:rerun-if-changed=src/native.txt");
     output.push_str(&format!("const GNU:&[Node]={};\n", table(&[("elf", false), ("macho", false), ("mingw", false)])));
+    // Keep the existing driver indexes unchanged. Native-only operands need
+    // one small string blob and integer offsets, without pointer relocations.
+    let mut native = BTreeMap::<String, bool>::new();
+    for line in std::fs::read_to_string("src/native.txt").unwrap().lines().filter(|line| !line.starts_with('#')) {
+        let (kind, name) = line.split_once(' ').unwrap();
+        assert_eq!(kind, "1", "native catalog contains only required operands");
+        *native.entry(name.trim_start_matches('-').to_owned()).or_default() |= !name.starts_with("--");
+    }
+    let mut names = String::new();
+    let entries = native
+        .into_iter()
+        .map(|(name, alias)| {
+            let start = u16::try_from(names.len()).unwrap();
+            let len = u8::try_from(name.len()).unwrap();
+            names.push_str(&name);
+            (start, len, alias)
+        })
+        .collect::<Vec<_>>();
+    output.push_str(&format!("const NATIVE_NAMES:&str={names:?};\nconst NATIVE:&[(u16,u8,bool)]=&{entries:?};\n"));
     let path = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("schema.rs");
     std::fs::write(path, output).unwrap();
 }

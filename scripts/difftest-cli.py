@@ -8,7 +8,7 @@ belong outside the checkout. See scripts/README.md for scope and triage.
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import itertools
 import os
 from pathlib import Path
@@ -52,13 +52,16 @@ class Driver:
     quiet: tuple
 
 
-def drivers(gnu_ld):
+def drivers(gnu_ld, mingw_ld=None):
     elf = ("x86_64-unknown-linux-gnu", ("-e", "entry"))
     pe = ("x86_64-pc-windows-msvc", ("/entry:entry", "/subsystem:console"))
     unknown_z = ("-z", "cli-audit-unknown")
+    mingw_ld = mingw_ld or Path(os.environ.get("BALD_REFERENCE_MINGW_LD", "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
+    gnu = Driver("elf-gnu", "bald-elf", "gnu", "gnu", *elf, "elf", str(gnu_ld),
+                 unknown_z, ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",))
     return [
-        Driver("elf-gnu", "bald-elf", "gnu", "gnu", *elf, "elf", str(gnu_ld),
-               unknown_z, ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
+        gnu,
+        replace(gnu, name="native-gnu"),
         Driver("elf-lld", "bald-elf", "gnu", "lld", *elf, "elf", reference_lld("ld.lld"),
                unknown_z, ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
         Driver("macho", "bald-macho", "darwin", "lld", "x86_64-apple-macos11.0",
@@ -69,6 +72,9 @@ def drivers(gnu_ld):
         Driver("mingw", "bald-pe", "gnu", "lld", "x86_64-pc-windows-msvc",
                ("-m", "i386pep", "-e", "entry", "--subsystem", "console"), "mingw",
                reference_lld("ld.lld"), (), ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
+        Driver("mingw-gnu", "bald-pe", "gnu", "gnu", "x86_64-pc-windows-msvc",
+               ("-e", "entry", "--subsystem", "console"), "mingw", str(mingw_ld),
+               (), ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
         Driver("wasm", "bald-wasm", "wasm", "lld", "wasm32-unknown-unknown",
                ("--no-entry", "--export=entry"), "", reference_lld("wasm-ld"),
                unknown_z, ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
@@ -84,6 +90,10 @@ def gnu_operand_options(help_text):
                 r"(?<!\S)(-{1,2}[\w-]+)[ =](?:[A-Z][A-Z0-9_]*(?=$|[\s,=])|<[^>]+>)", column
             ):
                 options[option] = 1
+    # GNU PE's help has a long-standing typo: the parser accepts --base-file,
+    # and explicitly rejects the documented --base_file spelling.
+    if "--base_file" in options:
+        options["--base-file"] = options.pop("--base_file")
     # GNU's -G consumes a separate operand only when it is numeric. Its
     # --gpsize alias requires a value; the help presents both as SIZE.
     options.pop("-G", None)
@@ -93,13 +103,29 @@ def gnu_operand_options(help_text):
 def operand_options(driver):
     # Arity facts are shared, but the oracles below do not use Bald's scanner.
     result = {"--cache": 1, "--lto-library": 1, "--dependency-file": 1, "--reproduce": 1}
-    if driver.name == "elf-gnu":
+    if driver.name in ("elf-gnu", "native-gnu", "mingw-gnu"):
         # GNU and LLVM disagree about several arities. Obtain GNU's required
         # operands independently from its help rather than applying ELF.td.
         help_text = subprocess.run([driver.reference, "--help"], capture_output=True,
                                    text=True, check=True, timeout=15,
                                    env={**os.environ, "LC_ALL": "C"}).stdout
         result.update(gnu_operand_options(help_text))
+        if driver.name == "mingw-gnu":
+            # GNU PE's long-only spellings include -heap and -output-def.
+            # Add only aliases for required options present in GNU's help.
+            for line in (SCHEMAS / "mingw.txt").read_text().splitlines():
+                if not line.startswith("#"):
+                    kind, option = line.split()
+                    if kind in ("1", "3") and option.startswith("-") and not option.startswith("--") and "-" + option in result:
+                        result[option] = 1
+        for line in (SCHEMAS / "native.txt").read_text().splitlines():
+            if not line.startswith("#"):
+                kind, option = line.split()
+                assert kind == "1", line
+                result[option] = 1
+                if option.startswith("--") and not option[2:].startswith("l") and option != "--debug":
+                    result[option[1:]] = 1
+        result["-mllvm"] = 1
     elif driver.schema:
         for line in (SCHEMAS / f"{driver.schema}.txt").read_text().splitlines():
             if line.startswith("#"):
@@ -170,8 +196,10 @@ class Audit:
     def bald_command(self, driver, frontend):
         package = "bald" if frontend == "universal" else driver.package
         personality = [] if driver.name == "wasm" else [f"--personality={driver.personality}"]
-        flavor = [] if driver.name == "elf-gnu" else ["-flavor", driver.flavor]
-        return [binary(self.directory, package), *flavor, *personality, "--no-fork", "--no-incremental"]
+        flavor = [] if driver.name in ("elf-gnu", "native-gnu", "mingw-gnu") else ["-flavor", driver.flavor]
+        alias = {"elf-gnu": "ld", "mingw-gnu": "x86_64-w64-mingw32-ld"}.get(driver.name)
+        executable = binary(self.work / "drivers" / frontend, alias) if alias else binary(self.directory, package)
+        return [executable, *flavor, *personality, "--no-fork", "--no-incremental"]
 
     def operands(self, driver, root):
         # Every operand position is tested, including Mach-O's multiarg flags.
@@ -185,6 +213,7 @@ class Audit:
                     ("--color-diagnostics=always", False, []),
                     ("--color-diagnostics=never", True, ["--color-diagnostics=always"]),
                     ("--help", False, []), ("--version", False, []),
+                    ("--personality=invalid", False, []), ("-mwasm32", False, []),
                 ]:
                     values = ["audit-operand"] * count
                     values[position] = payload
@@ -199,6 +228,37 @@ class Audit:
                         self.check(bool(ANSI.search(p["stderr"])) == color,
                                    "operand-does-not-change-color", case_mode, p)
                         self.check(not p["stdout"], "operand-does-not-print-info", case_mode, p)
+                        if payload == "--personality=invalid":
+                            self.check(b"unknown --personality 'invalid'" not in p["stderr"],
+                                       "operand-does-not-select-personality", case_mode, p)
+                        if payload == "-mwasm32" and driver.name != "wasm":
+                            self.check(not re.search(rb"WebAssembly|use bald-wasm", p["stderr"]),
+                                       "operand-does-not-select-wasm", case_mode, p)
+
+    def compatibility_operands(self, driver, root, obj):
+        if driver.name not in ("elf-gnu", "native-gnu", "mingw-gnu"):
+            return
+        output = root / "literal-controls-output"
+        base = [*driver.flags, str(obj), "-o", str(output)]
+        baseline = self.invoke([*self.bald_command(driver, "standalone"), *base], root)
+        if baseline["exit"] != 0:
+            raise RuntimeError(f"{driver.name} compatibility fixture failed: {baseline['stderr']!r}")
+        expected = output.read_bytes()
+        # These accepted advisory controls intentionally ignore their operands.
+        # A flag-looking value must neither change the driver nor hide the link
+        # behind a successful help/version response.
+        for option in ["--thread-count-initial", "--thread-count-middle", "--thread-count-final",
+                       "--icf-iterations", "--hash-bucket-empty-fraction", "--rosegment-gap",
+                       "--build-id-chunk-size-for-treehash", "--build-id-min-file-size-for-treehash"]:
+            for value in ["--personality=invalid", "--chroot=missing-root", "-mwasm32", "-mi386pep",
+                          "-arch", "--help", "--version", "--"]:
+                for frontend, response in itertools.product(["universal", "standalone"], [False, True]):
+                    output.write_bytes(SENTINEL)
+                    p = self.invoke([*self.bald_command(driver, frontend), option, value, *base], root, response)
+                    case = f"{option}={value}/{frontend}/{'rsp' if response else 'argv'}"
+                    self.health(case, p)
+                    self.check(p["exit"] == 0 and read_bytes(output) == expected,
+                               "literal-compatibility-operands-preserve-link", case, p)
 
     @staticmethod
     def profile(result):
@@ -308,6 +368,15 @@ class Audit:
             self.current = driver
             root = self.work / driver.name
             root.mkdir()
+            alias_name = {"elf-gnu": "ld", "mingw-gnu": "x86_64-w64-mingw32-ld"}.get(driver.name)
+            if alias_name:
+                for frontend, package in [("universal", "bald"), ("standalone", driver.package)]:
+                    alias = binary(self.work / "drivers" / frontend, alias_name)
+                    alias.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        os.link(binary(self.directory, package), alias)
+                    except OSError:
+                        shutil.copy2(binary(self.directory, package), alias)
             source, obj = root / "entry.c", root / "entry.o"
             source.write_text("int entry(void) { return 42; }\n")
             subprocess.run([clang, "--target=" + driver.target, "-c", "-O1",
@@ -317,6 +386,7 @@ class Audit:
             self.links(driver, root, obj)
             self.warnings(driver, root, obj)
             self.operands(driver, root)
+            self.compatibility_operands(driver, root, obj)
             if sha256_file(obj) != original:
                 raise RuntimeError(f"{driver.name} corrupted the fixture")
             print(f"{driver.name}: {self.invocations - start} invocations, "
@@ -330,12 +400,14 @@ def main():
     parser.add_argument("--driver", action="append", help="select drivers; repeat to select several")
     parser.add_argument("--gnu-ld", type=Path,
                         default=Path(os.environ.get("BALD_REFERENCE_GNU_LD", "/opt/bald-test/binutils-2.44/bin/ld")))
+    parser.add_argument("--mingw-ld", type=Path,
+                        default=Path(os.environ.get("BALD_REFERENCE_MINGW_LD", "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld")))
     parser.add_argument("--timeout", type=float, default=15)
     args = parser.parse_args()
     work = args.work.resolve()
     if work.is_relative_to(ROOT):
         parser.error("--work must be outside the checkout (reports and fixtures are bulk output)")
-    selected = drivers(args.gnu_ld.resolve())
+    selected = drivers(args.gnu_ld.resolve(), args.mingw_ld.resolve())
     if args.driver:
         unknown = set(args.driver) - {d.name for d in selected}
         if unknown:

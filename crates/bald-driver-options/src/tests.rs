@@ -102,6 +102,9 @@ fn control_scans_skip_every_declared_operand() {
         (Driver::Macho, include_str!("macho.txt")),
         (Driver::Coff, include_str!("coff.txt")),
         (Driver::Mingw, include_str!("mingw.txt")),
+        (Driver::Native, include_str!("native.txt")),
+        (Driver::Gnu, include_str!("native.txt")),
+        (Driver::GnuPe, include_str!("native.txt")),
     ] {
         for (name, kind) in rows(source) {
             let count = match kind {

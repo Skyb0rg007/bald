@@ -21,6 +21,7 @@ class CliAuditTests(unittest.TestCase):
   -e ADDRESS, --entry ADDRESS Set start address
   --section-start SECTION=ADDRESS Set address of named section
   --sysroot=<DIRECTORY>       Override the default sysroot location
+  --base_file <basefile>      Generate a base file for rebasing
   -G SIZE, --gpsize SIZE      Small data size (if no size, same as --shared)
   --build-id[=STYLE]          Generate build ID note
   --allow-multiple-definition Allow multiple definitions
@@ -29,6 +30,7 @@ class CliAuditTests(unittest.TestCase):
 """
         self.assertEqual(cli.gnu_operand_options(text), {
             "-e": 1, "--entry": 1, "--section-start": 1, "--sysroot": 1, "--gpsize": 1,
+            "--base-file": 1,
         })
 
     def test_llvm_multiarg_counts_include_every_operand(self):
@@ -58,6 +60,12 @@ for arg in sys.argv[1:]:
 if '--help' in args or '--version' in args:
     print('info that should have been an operand')
     sys.exit(0)
+if '--personality=invalid' in args:
+    sys.stderr.write("unknown --personality 'invalid'\\n")
+    sys.exit(1)
+if '-mwasm32' in args:
+    sys.stderr.write('unsupported WebAssembly option\\n')
+    sys.exit(1)
 color = False
 for arg in args:
     if arg == '--color-diagnostics=always': color = True
@@ -75,9 +83,10 @@ sys.exit(1)
             audit.current = driver
             with mock.patch.object(cli, "operand_options", return_value=[("-o", 1)]):
                 audit.operands(driver, root)
-            self.assertEqual(audit.invocations, 16)
+            self.assertEqual(audit.invocations, 24)
             for contract in ["operand-does-not-change-color", "operand-does-not-exit-successfully",
-                             "operand-does-not-print-info"]:
+                             "operand-does-not-print-info", "operand-does-not-select-personality",
+                             "operand-does-not-select-wasm"]:
                 findings = [f for f in audit.findings if f["contract"] == contract]
                 self.assertTrue(findings, contract)
                 self.assertEqual({f["response"] for f in findings}, {False, True})

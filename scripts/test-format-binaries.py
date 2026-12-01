@@ -2,6 +2,7 @@
 """Check standalone format binaries against the universal linker."""
 
 import argparse
+import itertools
 import json
 import os
 from pathlib import Path
@@ -182,6 +183,52 @@ def check_diagnostic_contracts(directory, objects, root):
     print("PASS: driver-specific operand color and fatal-warning policies", flush=True)
 
 
+def check_native_compatibility_operands(directory, obj, root):
+    for name in ["bald", "bald-elf"]:
+        output = root / "literal-native-output"
+        base = [binary(directory, name), "--personality=gnu", "--no-fork", "--no-incremental",
+                obj, "-e", "entry", "-o", output]
+        run(base)
+        expected = output.read_bytes()
+        for option in ["--thread-count-initial", "--icf-iterations", "--time-trace-file"]:
+            for value in ["--personality=invalid", "--chroot=missing", "-mwasm32", "-mi386pep", "-arch"]:
+                run([*base, option, value], cwd=root)
+                assert output.read_bytes() == expected, (name, option, value)
+                if option == "--time-trace-file":
+                    assert json.loads((root / value).read_text())["traceEvents"]
+        run([*base, "--personality=lld"])
+        expected = output.read_bytes()
+        for options in [["--threads=0x2", "--thread-count=2"],
+                        ["--threads=0x2", "--thread-count", "2"]]:
+            run([*base, "--personality=lld", *options])
+            assert output.read_bytes() == expected, (name, options)
+    print("PASS: native compatibility operands preserve the driver and worker overrides", flush=True)
+
+
+def check_gnu_pe_operands(directory, obj, root):
+    for name, program in itertools.product(["bald", "bald-pe"], ["x86_64-w64-mingw32-ld", "ld"]):
+        alias = binary(root / f"{name}-{program}-driver", program)
+        alias.parent.mkdir()
+        try:
+            os.link(binary(directory, name), alias)
+        except OSError:
+            shutil.copy2(binary(directory, name), alias)
+        output = root / "literal-pe-output"
+        mode = ["-m", "i386pep"] if program == "ld" else []
+        base = [alias, "--personality=gnu", "--no-fork", "--no-incremental", *mode, obj, "-e", "entry", "-o", output]
+        run(base)
+        expected = output.read_bytes()
+        for value in ["-mwasm32", "-mi386pep", "--personality=invalid", "--chroot=missing"]:
+            run([*base, "-output-def", value], cwd=root)
+            assert output.read_bytes() == expected, (name, value)
+            assert (root / value).is_file(), (name, value)
+        for option in ["-major-image-version", "-minor-image-version"]:
+            for args in [[option, "0"], [option + "=0"]]:
+                run([*base, *args], cwd=root)
+                assert output.read_bytes() == expected, (name, args)
+    print("PASS: GNU PE long-option values cannot change the configured driver", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="directory containing all five binaries")
@@ -339,6 +386,16 @@ def main():
                         assert output.read_bytes() == previous, f"{name}: valid relink changed the output"
                 print(f"PASS: {package} rejects ELF selectors and preserves cached outputs", flush=True)
         check_diagnostic_contracts(directory, objects, root)
+        check_native_compatibility_operands(directory, objects["bald-elf"], root)
+        check_gnu_pe_operands(directory, objects["bald-pe"], root)
+        for flavor in ["gnu", "link", "darwin"]:
+            for selector in [["-mwasm32"], ["-m", "wasm32"]]:
+                output = root / "preserved-explicit-driver"
+                output.write_bytes(b"previous output")
+                destination = [f"/out:{output}"] if flavor == "link" else ["-o", output]
+                run([binary(directory, "bald"), "-flavor", flavor, *selector, "--no-entry",
+                     objects["bald-wasm"], *destination], success=False)
+                assert output.read_bytes() == b"previous output", (flavor, selector)
         for name in ["bald", "bald-pe"]:
             check_time_trace(directory, name, [objects["bald-pe"]],
                              ["-flavor", "gnu", "-m", "i386pep", "-e", "entry"], root / "mingw.exe")

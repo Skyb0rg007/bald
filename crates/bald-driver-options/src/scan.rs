@@ -2,9 +2,9 @@
 use crate::{Driver, GNU, Node};
 use std::ffi::OsStr;
 
-fn exact(nodes: &[Node], arg: &str, coff: bool) -> Option<usize> {
+fn exact(nodes: &[Node], bytes: impl Iterator<Item = u8>, coff: bool) -> Option<(usize, u8)> {
     let (mut index, mut node) = (0, nodes[0]);
-    for mut byte in arg.bytes() {
+    for mut byte in bytes {
         if coff {
             byte = byte.to_ascii_lowercase();
         }
@@ -15,14 +15,70 @@ fn exact(nodes: &[Node], arg: &str, coff: bool) -> Option<usize> {
         }
         (index, node) = (next, child);
     }
-    (node.2 != 0).then_some(node.5 as usize)
+    (node.2 != 0).then_some((node.5 as usize, node.2))
+}
+
+fn native_exact(arg: &str, coff_flags: bool) -> Option<(usize, u8)> {
+    exact(GNU, arg.bytes(), false).or_else(|| {
+        if coff_flags && super::matched(Driver::Coff, arg).is_some() {
+            return Some((0, 0));
+        }
+        bald_args_spelling::scan::parsed_long_alias(arg)
+            .then(|| exact(GNU, std::iter::once(b'-').chain(arg.bytes()), false))
+            .flatten()
+    })
+}
+
+#[cold]
+fn native_operand(driver: Driver, arg: &str) -> bool {
+    let name = arg.strip_prefix("--").unwrap_or(&arg[1..]);
+    let Ok(at) = crate::NATIVE.binary_search_by(|&(start, len, _)| {
+        crate::NATIVE_NAMES[usize::from(start)..usize::from(start) + usize::from(len)].cmp(name)
+    }) else {
+        return false;
+    };
+    arg.starts_with("--")
+        || (crate::NATIVE[at].2 || bald_args_spelling::scan::parsed_long_alias(arg))
+            && (driver != Driver::Native || super::matched(Driver::Coff, arg).is_none())
 }
 
 fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
-    if !arg.starts_with('-') {
+    if !arg.starts_with('-') || arg.contains('=') {
         return 0;
     }
-    if arg == "--threads" && matches!(driver, Driver::Native | Driver::Gnu | Driver::GnuPe) {
+    // Shared boolean controls need no driver-table or fallback lookup.
+    if matches!(
+        arg,
+        "--no-fork"
+            | "-no-fork"
+            | "--fork"
+            | "-fork"
+            | "--incremental"
+            | "--no-incremental"
+            | "--incremental-full"
+            | "--incremental-record"
+            | "--stats"
+            | "-stats"
+            | "--perf"
+            | "-perf"
+            | "--detach"
+            | "-detach"
+            | "--no-detach"
+            | "-no-detach"
+            | "--quick-exit"
+            | "-quick-exit"
+            | "--no-quick-exit"
+            | "-no-quick-exit"
+            | "--no-threads"
+            | "--mmap-output-file"
+            | "--no-mmap-output-file"
+            | "--lto-worker"
+            | "--help-all"
+            | "--help-hidden"
+    ) {
+        return 0;
+    }
+    if matches!(arg, "--threads" | "-threads") && matches!(driver, Driver::Native | Driver::Gnu | Driver::GnuPe) {
         return usize::from(next.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())));
     }
     if arg == "-G" && matches!(driver, Driver::Native | Driver::Gnu | Driver::GnuPe) {
@@ -51,20 +107,44 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
     ) {
         return 1;
     }
-    if matches!(driver, Driver::Gnu | Driver::GnuPe)
-        && let Some(count) = bald_args_spelling::scan::gnu_operands(arg)
+    let gnu = matches!(driver, Driver::Gnu | Driver::GnuPe);
+    if gnu && matches!(arg, "--shuffle-sections" | "-shuffle-sections") {
+        return 0; // GNU's bare shuffle control takes its optional seed joined.
+    }
+    let declared =
+        if gnu && arg.len() > 2 { native_exact(arg, false).filter(|(_, mask)| mask & (1 | 4) != 0) } else { None };
+    // Native and PE long aliases precede GNU short prefixes (-hVALUE,
+    // -oVALUE, -mVALUE). Genuine GNU options retain their own arities.
+    if let Some((count, mask)) = declared
+        && (driver == Driver::GnuPe && mask & 4 != 0
+            || count != 0
+                && !bald_args_spelling::known_gnu_long_option(arg)
+                && bald_args_spelling::scan::parsed_long_alias(arg))
     {
         return count;
     }
+    if gnu && arg.len() > 2 && declared.is_none() && native_operand(driver, arg) {
+        return 1;
+    }
+    if gnu && let Some(count) = bald_args_spelling::scan::gnu_operands(arg) {
+        return count;
+    }
     let table = match driver {
-        Driver::Native => GNU,
-        Driver::Gnu | Driver::GnuPe => crate::MINGW,
+        Driver::Native | Driver::Gnu | Driver::GnuPe => GNU,
         Driver::Elf | Driver::Macho | Driver::Coff | Driver::Mingw => driver.schema(),
     };
-    if !table.is_empty()
-        && let Some(count) = exact(table, arg, driver == Driver::Coff)
-    {
+    let found = if gnu && arg.len() > 2 {
+        declared
+    } else if driver == Driver::Native {
+        native_exact(arg, true)
+    } else {
+        exact(table, arg.bytes(), driver == Driver::Coff)
+    };
+    if let Some((count, _)) = found {
         return count;
+    }
+    if driver == Driver::Native && native_operand(driver, arg) {
+        return 1;
     }
     if !driver.llvm() {
         return bald_args_spelling::scan::gnu_operands(arg).unwrap_or(0);
@@ -80,6 +160,11 @@ pub struct Options<'a, 'arg> {
 impl<'a, 'arg> Options<'a, 'arg> {
     pub fn new(args: &'a [&'arg str], driver: Driver) -> Self {
         Self { args, at: 0, driver }
+    }
+
+    /// Apply the operand grammar selected by an actual emulation switch.
+    pub fn set_driver(&mut self, driver: Driver) {
+        self.driver = driver;
     }
 }
 impl<'a, 'arg> Iterator for Options<'a, 'arg> {
@@ -174,17 +259,22 @@ fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {
         return driver;
     }
     let mut selected = None;
-    for (arg, values) in Options::new(args, driver) {
+    let grammar = Driver::for_program(program, default, driver == Driver::Elf);
+    let mut options = Options::new(args, grammar);
+    while let Some((arg, values)) = options.next() {
         if arg == "-m" {
             selected = values.first().copied();
             if driver == Driver::Elf {
                 break;
             }
         } else if driver != Driver::Elf
-            && let Some(name) = arg.strip_prefix("-m")
+            && let Some(name) = bald_args_spelling::scan::joined_emulation(arg)
         {
             selected = Some(name);
+        } else {
+            continue;
         }
+        options.set_driver(Driver::for_program(program, selected.map_or(default, pe), false));
     }
     Driver::for_program(program, selected.map_or(default, pe), driver == Driver::Elf)
 }
@@ -246,8 +336,8 @@ pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
     if let Some(flavor) = request_flavor(program) {
         return flavor == Flavor::Wasm;
     }
-    if flavor(program) == Some(Flavor::Wasm) {
-        return true;
+    if let Some(flavor) = flavor(program) {
+        return flavor == Flavor::Wasm;
     }
     wasm_options(args, program)
 }

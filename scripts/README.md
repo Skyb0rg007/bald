@@ -82,9 +82,10 @@ will check with.
 
 ## CLI audit
 
-`difftest-cli.py` exercises GNU ELF, LLVM ELF, Mach-O, COFF, MinGW and Wasm
-through the universal and standalone binaries, with direct arguments and
-response files. Run it manually when auditing CLI changes; it is not a
+`difftest-cli.py` exercises GNU ELF (both `ld` aliases and native Bald names),
+LLVM ELF, Mach-O, COFF, GNU/LLVM MinGW and Wasm through the universal and
+standalone binaries, with direct arguments and response files. Run it manually
+when auditing CLI changes; it is not a
 required release gate. Build all five binaries first:
 
 ```sh
@@ -93,8 +94,11 @@ uv run --script scripts/difftest-cli.py target/ci-test --work /tmp/bald-cli-audi
 ```
 
 It generates flag-looking operands from the pinned LLVM arity tables and GNU
-ld's help, including every position of multiargument options. Wasm's separate
-operands are explicitly enumerated. It checks warning-policy combinations
+ld's help, including every position of multiargument options. Bald and Gold
+extensions augment that inventory; personality and format selectors are tested
+as literal operands too. Advisory compatibility options also get successful
+link cases with flag-looking values. Wasm's separate operands are explicitly
+enumerated. It checks warning-policy combinations
 against the pinned reference linkers, observability controls against a plain
 link, frontend and response-file equivalence, repeated named-cache links, and
 report destinations that alias inputs or the main output. Failed commands
@@ -109,6 +113,8 @@ or fixture failure also fails the run and preserves the partial report.
 Use `--driver wasm` (repeatable) for a focused rerun. Clang and the pinned
 Rust toolchain's LLD are required; GNU uses `BALD_REFERENCE_GNU_LD` or
 `/opt/bald-test/binutils-2.44/bin/ld`, overridable with `--gnu-ld`.
+GNU MinGW uses `BALD_REFERENCE_MINGW_LD` or the provisioned binutils 2.44
+cross-linker, overridable with `--mingw-ld`.
 
 Counts describe failed checks, not distinct bugs. Group reproductions by
 cause before fixing them. `shared-control-symmetry` findings are design

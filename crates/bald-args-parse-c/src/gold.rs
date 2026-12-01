@@ -18,11 +18,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--thread-count" => {
             state.common.threads =
                 Some(parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--thread-count: {e}"))? as usize);
+            state.common.invalid_thread_jobs = None;
         }
         s if s.starts_with("--thread-count=") => {
             state.common.threads =
                 Some(parse_u64(&s["--thread-count=".len()..]).map_err(|e| anyhow::anyhow!("--thread-count: {e}"))?
                     as usize);
+            state.common.invalid_thread_jobs = None;
         }
         "--spare-dynamic-tags" => {
             state.elf_link.spare_dynamic_tags = Some(bald_args_spelling::numbers::strtoul(next(arg)?).0.unwrap_or(0));
