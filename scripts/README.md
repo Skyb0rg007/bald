@@ -37,6 +37,7 @@ Each script's `--help` (or docstring) has its options.
 | Build a separate LLVM LTO helper | `cargo run --locked -p bald-lto-build -- --install-dir target/release` | Only for packaging or another SDK. |
 | Check `cargo install`ed linkers | `scripts/test-installed-linkers.sh <bin-dir> [--lto\|--no-lto]` | Links with each installed linker from outside the checkout. |
 | Check standalone format binaries | `uv run --managed-python --script scripts/test-format-binaries.py target/release` | Build all five binaries first. |
+| Survey CLI contracts across drivers | `uv run --script scripts/difftest-cli.py target/release --work /tmp/bald-cli-audit` | Collects all findings; the work directory must be new and outside the checkout. See [CLI audit](#cli-audit). |
 | Build a reference linker | `scripts/build-reference-linker.sh wild\|mold` | Plain release build, so neither side uses PGO. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | |
 | Measure Wasm final links | `scripts/bench-wasm-final.py` | |
@@ -78,6 +79,51 @@ reference failures stay visible but are not Bald findings. Without `--expect`,
 findings fail the run; `--report-only` surveys. Record a gate with
 `--expect FILE --update` using the same test selection and architectures you
 will check with.
+
+## CLI audit
+
+`difftest-cli.py` exercises GNU ELF, LLVM ELF, Mach-O, COFF, MinGW and Wasm
+through the universal and standalone binaries, with direct arguments and
+response files. Build all five binaries first:
+
+```sh
+cargo build --locked --profile ci-test -p bald -p bald-elf -p bald-macho -p bald-pe -p bald-wasm
+uv run --script scripts/difftest-cli.py target/ci-test --work /tmp/bald-cli-audit
+```
+
+It generates flag-looking operands from the pinned LLVM arity tables and GNU
+ld's help, including every position of multiargument options. Wasm's separate
+operands are explicitly enumerated. It checks warning-policy combinations
+against the pinned reference linkers, observability controls against a plain
+link, frontend and response-file equivalence, repeated named-cache links, and
+report destinations that alias inputs or the main output. Failed commands
+must not publish a new image; existing-output deletion follows the native
+drivers' compatibility policy. Wasm preserves the existing output.
+
+The runner collects failures instead of stopping at the first one. Exit 0
+means no findings; exit 1 means findings or an execution failure. Inspect
+`summary.txt` and `findings.json` in the work directory, including captured
+diagnostics, expanded commands, response-file mode, and binary hashes. A tool
+or fixture failure also fails the run and preserves the partial report.
+Use `--driver wasm` (repeatable) for a focused rerun. Clang and the pinned
+Rust toolchain's LLD are required; GNU uses `BALD_REFERENCE_GNU_LD` or
+`/opt/bald-test/binutils-2.44/bin/ld`, overridable with `--gnu-ld`.
+
+Counts describe failed checks, not distinct bugs. Group reproductions by
+cause before fixing them. `shared-control-symmetry` findings are design
+review candidates: a control supported by the native drivers may be
+intentionally absent elsewhere. Bald extensions are checked against Bald's
+contract rather than a reference that rejects the extension. In particular,
+Wasm's `--no-warnings` has its own oracle. There is no blanket failure
+allowlist. Promote confirmed bugs into the normal regression suites as they
+are fixed; the discovery runner itself can remain useful while findings are
+open. Its oracle tests run in `test-all.sh`.
+
+This is a deterministic contract sweep, not exhaustive option fuzzing or a
+complete review of the public interface. Extend it by whole contract classes
+(precedence, defaults, unsupported controls, transport, cached behavior), and
+review the help/defaults inventory for asymmetries whose intended behavior
+cannot be inferred from another linker. All work artifacts stay out of Git.
 
 ## Publishing a crate
 
