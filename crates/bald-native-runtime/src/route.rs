@@ -29,11 +29,6 @@ pub(super) fn detect<'a>(
         {
             return (Detection::Recognized(InputFormat::Wasm), None, false);
         }
-        // Both Wasm and PE accept --lto-library on the universal command line.
-        if parsed.pe.lto_library.is_some() && !matches!(result.0, Detection::Recognized(InputFormat::Wasm)) {
-            (Detection::Recognized(InputFormat::Coff), None, false)
-        } else {
-            result
-        }
+        result
     }
 }

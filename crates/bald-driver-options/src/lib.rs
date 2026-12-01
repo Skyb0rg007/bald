@@ -99,7 +99,9 @@ fn extension(driver: Driver, arg: &str) -> bool {
     let name = arg.split('=').next().unwrap_or(arg);
     matches!(
         name,
-        "--detach"
+        "--help-all"
+            | "--help-hidden"
+            | "--detach"
             | "-detach"
             | "--no-detach"
             | "-no-detach"
@@ -110,6 +112,8 @@ fn extension(driver: Driver, arg: &str) -> bool {
             | "-chroot"
             | "--lto-adapter"
             | "--cache"
+            | "--threads"
+            | "--dependency-file"
             | "--no-fork"
             | "-no-fork"
             | "--fork"
@@ -129,7 +133,6 @@ fn extension(driver: Driver, arg: &str) -> bool {
             | "--incremental-record"
             | "--lto-library"
             | "--lto-worker"
-            | "--lto-cache-dir"
             | "--mmap-output-file"
             | "--no-mmap-output-file"
     ) || name.starts_with("--bald-")
@@ -196,9 +199,6 @@ pub fn validate(driver: Driver, arg: &str) -> Option<Matched> {
         {
             return None;
         }
-        return Some(Matched { short_joined: false });
-    }
-    if driver == Driver::Coff && arg.starts_with("--threads=") {
         return Some(Matched { short_joined: false });
     }
     matched(driver, arg)

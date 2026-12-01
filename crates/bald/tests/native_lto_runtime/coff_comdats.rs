@@ -265,7 +265,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             success(
                 lto_link(&inputs, &output)
                     .arg("/export:answer")
-                    .arg(format!("--lto-cache-dir={}", root.path().join(format!("cache-{mode}")).display())),
+                    .arg(format!("/lldltocache:{}", root.path().join(format!("cache-{mode}")).display())),
             );
             assert_eq!(exported_word(&output, "tag", &readobj), 43);
             assert_eq!(

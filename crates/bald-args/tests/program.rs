@@ -4,6 +4,44 @@ use std::ffi::OsStr;
 use std::ops::ControlFlow;
 
 #[test]
+fn compatible_driver_help_uses_the_selected_format() {
+    for (program, format, option) in [
+        ("/tools/ld64.lld", "Mach-O", "-platform_version"),
+        ("aarch64-apple-darwin-ld", "Mach-O", "-platform_version"),
+        ("/tools/lld-link", "PE/COFF", "/machine:"),
+        ("LiNk.ExE", "PE/COFF", "/machine:"),
+        ("bald-macho", "Mach-O", "-platform_version"),
+        ("bald-pe", "PE/COFF", "/machine:"),
+    ] {
+        for flag in ["--help", "--help-all", "--help-hidden"] {
+            let parsed = parse_with_diagnostics_and_program(
+                &Diagnostics::default(),
+                [flag].into_iter(),
+                Some(OsStr::new(program)),
+            )
+            .unwrap();
+            let ControlFlow::Break(help) = parsed else { panic!("{program} {flag} did not return help") };
+            assert!(help.lines().next().unwrap().contains(format), "{program}: {help}");
+            assert!(help.contains(option), "{program}: {help}");
+            assert!(!help.contains("elf64-x86-64"), "{program}: {help}");
+            assert!(!help.contains("/?machine:"), "{program}: duplicate COFF spellings");
+            assert!(help.contains("--cache=0|<path>"), "{program}: missing cache controls");
+        }
+    }
+    for program in ["ld.lld", "ld64.lld", "lld-link"] {
+        let ControlFlow::Break(version) = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["--version"].into_iter(),
+            Some(OsStr::new(program)),
+        )
+        .unwrap() else {
+            panic!("{program} did not return a version")
+        };
+        assert!(version.contains("LLD"), "{program}: {version}");
+    }
+}
+
+#[test]
 fn retained_program_name_selects_mingw_defaults() {
     let diagnostics = Diagnostics::default();
     let argv = ["-base-file", "a.base", "a.o"];

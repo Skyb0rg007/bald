@@ -14,10 +14,11 @@ impl NativeBackend for Backend {
         let LinkRequest {
             input_context, diagnostics, output_transaction, args, timer, execution, cache_commit, ..
         } = request;
-        if args.macho.lto_adapter.is_some() {
+        if args.macho.lto_adapter.is_some() || args.macho.lto_library.is_some() {
+            let flag = if args.macho.lto_adapter.is_some() { "--lto-adapter" } else { "--lto-library" };
             return Err(bald_error::message(
                 ErrorKind::UnsupportedFeature,
-                "--lto-adapter is not supported for ELF; use --plugin to select the LTO plugin",
+                format!("{flag} is not supported for ELF; use --plugin to select the LTO plugin"),
             ));
         }
         if bald_driver_reports::uses_pe_only_options(args) {

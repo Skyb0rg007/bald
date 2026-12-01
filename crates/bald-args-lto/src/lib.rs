@@ -42,6 +42,17 @@ pub fn handle<'a>(
         state.pe.lto_adapter = Some(path.into());
         return Ok(true);
     }
+    let library = if arg == "--lto-library" {
+        Some(bald_args_values::required_value(argv, arg)?)
+    } else {
+        arg.strip_prefix("--lto-library=")
+    };
+    if let Some(path) = library {
+        ensure!(!path.is_empty(), "{arg}: library path is empty");
+        state.macho.lto_library = Some(path.into());
+        state.pe.lto_library = Some(path.into());
+        return Ok(true);
+    }
     let backend = if arg == "-mllvm" || arg == "--mllvm" {
         Some(bald_args_values::required_value(argv, arg)?)
     } else {

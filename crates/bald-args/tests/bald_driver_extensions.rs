@@ -48,6 +48,71 @@ fn documented_process_and_lto_controls_keep_the_selected_driver() {
 }
 
 #[test]
+fn bald_controls_preserve_inferred_windows_defaults() {
+    let windows = ["/entry:entry", "/subsystem:console", "/out:out.exe"];
+    for flags in [
+        vec!["--incremental"],
+        vec!["--no-incremental"],
+        vec!["--stats"],
+        vec!["--cache=0"],
+        vec!["--threads=1"],
+        vec!["--no-threads"],
+        vec!["--quick-exit"],
+        vec!["--no-quick-exit"],
+        vec!["--detach"],
+        vec!["--no-detach"],
+        vec!["--repro"],
+        vec!["--reproduce=report.tar"],
+        vec!["--dependency-file=out.d"],
+        vec!["--time-trace=trace.json"],
+        vec!["--time-trace-granularity=1"],
+        vec!["--mmap-output-file"],
+        vec!["--no-mmap-output-file"],
+    ] {
+        for program in ["bald", "bald-pe"] {
+            for arguments in [[windows.as_slice(), &flags].concat(), [&flags, windows.as_slice()].concat()] {
+                assert!(parse(program, &arguments).pe.lld_link, "{program} {arguments:?} changed Windows defaults");
+            }
+        }
+    }
+}
+
+#[test]
+fn thread_operands_work_with_each_llvm_driver() {
+    for program in ["ld.lld", "ld64.lld", "lld-link"] {
+        for flags in [vec!["--threads", "2"], vec!["--threads=2"]] {
+            assert_eq!(parse(program, &flags).common.threads, Some(2), "{program} {flags:?}");
+        }
+    }
+}
+
+#[test]
+fn lto_runtime_override_does_not_depend_on_driver_or_argument_order() {
+    for program in ["bald", "bald-macho", "bald-pe", "ld.lld", "ld64.lld", "lld-link"] {
+        for flag in [vec!["--lto-library=runtime"], vec!["--lto-library", "runtime"]] {
+            let args = parse(program, &flag);
+            assert_eq!(args.macho.lto_library.as_deref(), Some(Path::new("runtime")), "{program}");
+            assert_eq!(args.pe.lto_library.as_deref(), Some(Path::new("runtime")), "{program}");
+        }
+        for flag in ["--lto-library=", "--lto-adapter="] {
+            assert!(
+                parse_with_diagnostics_and_program(
+                    &Diagnostics::default(),
+                    [flag, "input.o"].into_iter(),
+                    Some(OsStr::new(program)),
+                )
+                .is_err(),
+                "{program} {flag}"
+            );
+        }
+    }
+    for flags in [["--lto-library=runtime", "-arch", "arm64"], ["-arch", "arm64", "--lto-library=runtime"]] {
+        let args = parse("bald", &flags);
+        assert_eq!(args.macho.lto_library.as_deref(), Some(Path::new("runtime")));
+    }
+}
+
+#[test]
 fn lld_native_layout_controls_preserve_their_effects() {
     let args = parse(
         "ld.lld",

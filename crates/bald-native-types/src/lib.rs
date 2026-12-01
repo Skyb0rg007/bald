@@ -213,6 +213,15 @@ pub fn help_for(text: String, target: Option<InputFormat>) -> String {
         Some(InputFormat::Wasm) => ("bald-wasm", "a fast WebAssembly linker"),
     };
     let rest = rest.replace("/path/to/bald ", &format!("/path/to/{name} "));
+    let rest = if target.is_none() {
+        rest.replacen(
+            "<input>...\n",
+            "<input>...\n\nThe input format is detected automatically. Use ld64-style options for\nMach-O, lld-link-style options for PE/COFF, and wasm-ld-style options for\nWebAssembly. Select a driver explicitly with -flavor gnu|darwin|link|wasm.\n",
+            1,
+        )
+    } else {
+        rest
+    };
     format!("{name} — {title}\n\nUSAGE: {name} {rest}")
 }
 
@@ -221,7 +230,7 @@ pub fn print_reply(
     target: Option<InputFormat>,
     wasm_help: Option<&str>,
 ) -> Result<Completion, CliFailure> {
-    let detailed = text.starts_with("bald — a fast ELF linker\n\nUSAGE: bald [OPTIONS] <objects/archives>");
+    let detailed = text.contains("\nOPTIONS:\n");
     let text = help_for(text, target);
     let mut stdout = std::io::stdout().lock();
     use std::io::Write as _;

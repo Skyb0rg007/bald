@@ -101,6 +101,10 @@ def main():
         version = run([binary(directory, name), "--version"]).stdout
         title = summary.splitlines()[0]
         assert title.startswith(f"{name} "), title
+        if name != "bald-wasm":
+            failure = run([binary(directory, name)], success=False)
+            assert failure.stderr.startswith(f"{name}: error["), failure.stderr
+            assert "no input files" in failure.stderr, failure.stderr
         if name == "bald-wasm":
             assert detailed == summary, "bald-wasm --help-all differs from --help"
         if name in ["bald-macho", "bald-pe"]:
@@ -111,6 +115,11 @@ def main():
     for flavor in ["darwin", "link", "wasm"]:
         version = run([binary(directory, "bald"), "-flavor", flavor, "--version"]).stdout
         assert "LLD" in version, f"{flavor}: missing compatibility version: {version}"
+        for flag in ["--help", "--help-all"]:
+            help_text = run([binary(directory, "bald"), "-flavor", flavor, flag]).stdout
+            option = {"darwin": "-platform_version", "link": "/machine:", "wasm": "--no-entry"}[flavor]
+            assert option in help_text, f"{flavor} {flag}: missing {option}"
+            assert "elf64-x86-64" not in help_text, f"{flavor} {flag}: ELF help leaked"
     check_dependencies()
     with tempfile.TemporaryDirectory(prefix="bald-format-binaries-") as temporary:
         root = Path(temporary)
@@ -133,10 +142,45 @@ def main():
             objects[package] = obj
             output = root / package
             check_equivalence(directory, package, [obj], flags, output)
+            if package in ["bald-macho", "bald-pe", "bald-wasm"]:
+                expected = output.read_bytes()
+                for override in [["--lto-library=unused-runtime"], ["--lto-library", "unused-runtime"]]:
+                    # A runtime override neither chooses a format nor depends on
+                    # where architecture options appear. No bitcode loads it.
+                    for arguments in [[*override, *flags], [*flags, *override]]:
+                        run([binary(directory, "bald"), *arguments, obj, "-o", output])
+                        assert output.read_bytes() == expected, f"{package}: override changed the format"
             if package != "bald-wasm":
                 dependency_file = root / f"{package}.d"
                 run([binary(directory, package), *flags, obj, "--dependency-file", dependency_file, "-o", output])
                 assert str(obj) in dependency_file.read_text(), f"{package}: missing dependency"
+        for flavor, package, flags in [
+            ("darwin", "bald-macho", ["-static", "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0"]),
+            ("link", "bald-pe", ["/entry:entry", "/subsystem:console"]),
+        ]:
+            for other, obj in objects.items():
+                if other == package or other == "bald-wasm":
+                    continue
+                output = root / "preserve-explicit-format-output"
+                output.write_bytes(b"previous output")
+                destination = [f"/out:{output}"] if flavor == "link" else ["-o", output]
+                failure = run([
+                    binary(directory, "bald"), "-flavor", flavor, *flags, obj, *destination,
+                ], success=False)
+                assert "this executable links" in failure.stderr, failure.stderr
+                assert output.read_bytes() == b"previous output", f"{flavor}: damaged previous output"
+        # GNU-style LLD also serves MinGW; pinning it to ELF would break Clang.
+        run([binary(directory, "bald"), "-flavor", "gnu", "-m", "i386pep",
+             "-e", "entry", objects["bald-pe"], "-o", root / "mingw-output"])
+        ambiguous = root / "ambiguous.bc"
+        run([clang, "--target=x86_64-pc-windows-msvc", "-emit-llvm", "-c", source, "-o", ambiguous])
+        failure = run([binary(directory, "bald"), "--personality=gnu", "--lto-library=unused-runtime", ambiguous,
+                       "-o", root / "ambiguous-output"], success=False)
+        assert "cannot infer the target object format" in failure.stderr, failure.stderr
+        assert "-flavor" in failure.stderr, failure.stderr
+        failure = run([binary(directory, "bald"), "--lto-library=unused-runtime", objects["bald-elf"],
+                       "-o", root / "elf-lto-override"], success=False)
+        assert "--lto-library is not supported for ELF" in failure.stderr, failure.stderr
         for package in ["bald-elf", "bald-macho", "bald-pe"]:
             for other, obj in objects.items():
                 if other == package:

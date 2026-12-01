@@ -83,7 +83,7 @@ fn info_waits_for_the_selected_emulation_and_uses_recognisable_versions() {
     bald_script::parse(script).unwrap();
 }
 #[test]
-fn help_and_abbreviations_share_the_parser_catalogue() {
+fn help_documents_options_and_preserves_gnu_abbreviations() {
     let help = printed("ld", &["--help"]);
     let detailed_help = printed("bald", &["--help-all"]);
     // libtool looks for an ELF target in the supported-targets line of ld --help.
@@ -104,8 +104,10 @@ fn help_and_abbreviations_share_the_parser_catalogue() {
         "--enable-new-dtags",
         "--dependency-file",
     ] {
-        assert!(help.lines().any(|line| line.trim() == option), "{option}");
+        assert!(help.lines().any(|line| line.trim_start().starts_with(option)), "{option}");
     }
+    assert!(!help.contains("\n  --lto-\n"));
+    assert!(!help.contains("--incremental-record"));
     let a = args(
         "ld",
         &[

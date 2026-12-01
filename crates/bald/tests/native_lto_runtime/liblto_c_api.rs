@@ -52,7 +52,7 @@ fn capi_optimizes_full_and_thin_lto_but_cannot_express_native_comdat_winners() {
     let link = |objects: &[std::path::PathBuf], output: &Path| {
         let mut command = Command::new(bald);
         command
-            .args(["--no-fork", "/dll", "/noentry", "/nodefaultlib", "/export:answer"])
+            .args(["--no-fork", "/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"])
             .args(objects)
             .arg("-o")
             .arg(output);

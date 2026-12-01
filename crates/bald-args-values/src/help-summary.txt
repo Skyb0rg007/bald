@@ -4,7 +4,7 @@ USAGE: bald [OPTIONS] <input>...
 
 Inputs can include object files, archives and shared libraries.
 When linking C or C++, let the compiler add startup files and standard
-libraries. For example, with Clang on Linux or macOS:
+libraries. For example, with Clang:
 
     clang --ld-path=/path/to/bald main.c -o app
 
@@ -16,9 +16,16 @@ Common options:
     -h <name>       Set the ELF shared library name (same as --soname)
     -Map <file>     Write a link map (ELF, WebAssembly)
     --stats         Print link timings
+    --incremental, --no-incremental  Enable or disable incremental linking
+    --cache=0|<path>  Disable the link cache or set its path
+    --threads=<n>   Set the worker count (1 to 4096)
+    --personality=gnu|lld  Select ELF compatibility behavior (default: lld)
     --version       Print the version
-    --help-all      Show the detailed option reference
+    --help-all      Show detailed help
+
+Incremental linking defaults to enabled for debug-like builds and disabled
+for release-like builds. --cache=0 disables the cache used for relinking.
 
 Compiler setup and target-specific options:
-    https://github.com/kevinheavey/bald#using-it-from-a-compiler
+    https://github.com/kevinheavey/bald#using-bald-from-a-compiler
     https://github.com/kevinheavey/bald/blob/main/clanker-docs/compatibility.md

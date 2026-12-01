@@ -28,11 +28,35 @@ impl Flags {
     /// Note the GNU spellings that also decide lld-link's late defaults.
     pub fn gnu_option(&mut self, arg: &str) {
         // Bald's own process and LTO controls say nothing about the driver.
-        const NEUTRAL: [&str; 8] =
-            ["--no-fork", "--fork", "--stats", "--perf", "--threads", "--cache", "--lto-library", "--lto-cache-dir"];
-        self.gnu |= !NEUTRAL
-            .iter()
-            .any(|neutral| arg.strip_prefix(neutral).is_some_and(|rest| rest.is_empty() || rest.starts_with('=')));
+        let name = arg.split('=').next().unwrap_or(arg).trim_start_matches('-');
+        self.gnu |= !matches!(
+            name,
+            "fork"
+                | "no-fork"
+                | "stats"
+                | "perf"
+                | "threads"
+                | "no-threads"
+                | "cache"
+                | "quick-exit"
+                | "no-quick-exit"
+                | "detach"
+                | "no-detach"
+                | "incremental"
+                | "no-incremental"
+                | "incremental-full"
+                | "repro"
+                | "reproduce"
+                | "chroot"
+                | "dependency-file"
+                | "time-trace"
+                | "time-trace-file"
+                | "time-trace-granularity"
+                | "lto-library"
+                | "lto-adapter"
+                | "mmap-output-file"
+                | "no-mmap-output-file"
+        );
         self.explicit_os_version |= matches!(
             arg.split('=').next(),
             Some(

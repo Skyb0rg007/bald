@@ -1,26 +1,27 @@
 use std::ffi::OsStr;
 
-struct Frontend {
-    name: &'static str,
+struct Frontend<'a> {
+    name: &'a str,
     format: &'static str,
     options: &'static str,
-    schema: &'static str,
+    detailed: &'static str,
 }
 
-fn frontend(program: Option<&OsStr>) -> Option<Frontend> {
+fn frontend(program: Option<&OsStr>) -> Option<Frontend<'_>> {
     let name = bald_args_spelling::program::name(program)?;
-    match name {
-        "bald-macho" => Some(Frontend {
-            name: "bald-macho",
+    let flavor = bald_args_spelling::program::flavor(program);
+    match (name, flavor) {
+        ("bald-macho", _) | (_, Some(bald_args_spelling::program::Flavor::Macho)) => Some(Frontend {
+            name,
             format: "Mach-O",
             options: include_str!("help-macho.txt"),
-            schema: include_str!("macho.txt"),
+            detailed: include_str!("help-macho-details.txt"),
         }),
-        "bald-pe" => Some(Frontend {
-            name: "bald-pe",
+        ("bald-pe", _) | (_, Some(bald_args_spelling::program::Flavor::Coff)) => Some(Frontend {
+            name,
             format: "PE/COFF",
             options: include_str!("help-pe.txt"),
-            schema: include_str!("coff.txt"),
+            detailed: include_str!("help-pe-details.txt"),
         }),
         _ => None,
     }
@@ -28,23 +29,21 @@ fn frontend(program: Option<&OsStr>) -> Option<Frontend> {
 
 #[cold]
 pub fn help(program: Option<&OsStr>, detailed: bool) -> Option<String> {
-    use std::fmt::Write as _;
-    let Frontend { name, format, options, schema } = frontend(program)?;
+    let Frontend { name, format, options, detailed: more } = frontend(program)?;
     let mut text = format!("{name} — a fast {format} linker\n\nUSAGE: {name} [OPTIONS] <input>...\n\n{options}");
     if detailed {
-        text.push_str("\nLLD option spellings (availability varies):\n");
-        for name in schema.lines().filter(|line| !line.starts_with('#')).filter_map(|line| line.split_once(' ')) {
-            let (_, name) = name;
-            if format != "PE/COFF" || name.starts_with('/') || name.starts_with("--") {
-                writeln!(text, "  {name}").expect("writing to a String is infallible");
-            }
-        }
+        text.push_str(more);
     }
+    text.push_str(include_str!("help-controls.txt"));
     Some(text)
 }
 
 #[cold]
 pub fn version(program: Option<&OsStr>) -> Option<String> {
+    // Compatible driver aliases retain the version markers build tools inspect.
+    if !matches!(bald_args_spelling::program::name(program)?, "bald-macho" | "bald-pe") {
+        return None;
+    }
     let Frontend { name, format, .. } = frontend(program)?;
     Some(format!("{name} {} ({format} linker)\n", env!("CARGO_PKG_VERSION")))
 }

@@ -164,6 +164,7 @@ long lto-debug-pass-manager
 long lto-emit-asm
 long lto-emit-llvm
 long lto-known-safe-vtables
+long lto-library
 long lto-newpm-passes
 long lto-obj-path
 long lto-partitions
@@ -644,8 +645,6 @@ single load_hidden
 single lto-
 single lto-CGO
 single lto-O
-single lto-cache-dir
-single lto-library
 single lto_library
 single maccatalyst_version_min
 single macos_version_min

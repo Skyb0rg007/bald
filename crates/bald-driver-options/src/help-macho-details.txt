@@ -1,0 +1,22 @@
+
+Additional Mach-O options:
+    -static                             Build a static executable
+    -r                                  Produce a relocatable object
+    -syslibroot <dir>                    Set the SDK root for system libraries
+    -rpath <dir>                        Add a runtime library search path
+    -all_load                           Include all members of input archives
+    -force_load <archive>               Include all members of one archive
+    -exported_symbols_list <file>        Export only the listed symbols
+    -unexported_symbols_list <file>      Hide the listed symbols
+    -undefined <treatment>              Set error, warning, suppress, or dynamic_lookup
+    -flat_namespace                    Use a flat symbol namespace
+    -twolevel_namespace                Use a two-level symbol namespace
+    -current_version <version>          Set the dynamic library's current version
+    -compatibility_version <version>    Set its minimum compatible version
+    -headerpad <hex-size>               Reserve space after load commands
+    -no_uuid                            Omit the UUID load command
+    -t                                  Print each input as it is loaded
+    -why_live <symbol>                  Explain why a symbol is retained
+    --dependency-file=<file>            Write Make dependencies
+    --time-trace[=<file>]               Write a JSON timing trace
+    --lto-library=<file>                Select the LLVM LTO runtime

@@ -1,0 +1,19 @@
+
+Additional PE/COFF options:
+    /base:<address>                     Set the image base address
+    /stack:<reserve>[,<commit>]         Set stack memory reservations
+    /heap:<reserve>[,<commit>]          Set heap memory reservations
+    /nodefaultlib[:<library>]           Ignore default library directives
+    /wholearchive[:<library>]           Include every member of selected archives
+    /include:<symbol>                  Force a symbol to be included
+    /opt:icf, /opt:noicf                Enable or disable identical code folding
+    /incremental, /incremental:no       Enable or disable incremental linking
+    /dynamicbase[:no]                   Enable or disable address randomization
+    /nxcompat[:no]                     Mark compatibility with data execution prevention
+    /fixed[:no]                        Enable or disable a fixed image base
+    /delayload:<dll>                   Delay-load a DLL
+    /map[:<file>]                      Write a link map
+    /threads:<n>                       Set the worker count
+    --dependency-file=<file>            Write Make dependencies
+    --time-trace[=<file>]               Write a JSON timing trace
+    --lto-library=<file>                Select the LLVM LTO runtime

@@ -36,7 +36,7 @@ fn selected_definitions_optimize_without_losing_native_roots() {
     let link = |inputs: &[PathBuf], flags: &[&str]| {
         let out = path("result.dll");
         run(Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-shared", "/nodefaultlib", "--lto-library"])
+            .args(["--no-fork", "/machine:x64", "-shared", "/nodefaultlib", "--lto-library"])
             .arg(&lib)
             .arg("--lto-adapter")
             .arg(&helper)

@@ -1,0 +1,14 @@
+
+Bald options:
+    --incremental, --no-incremental      Enable or disable incremental linking
+    --cache=0|<path>                     Disable the link cache or set its path
+    --threads=<n>                       Set the worker count (1 to 4096)
+    --repro                             Write <output>.repro.tar for bug reports
+    --no-fork                           Wait for link teardown before returning
+
+Incremental linking defaults to enabled for debug-like builds and disabled
+for release-like builds. --cache=0 disables the cache used for relinking.
+
+Compiler setup and compatibility:
+    https://github.com/kevinheavey/bald#using-bald-from-a-compiler
+    https://github.com/kevinheavey/bald/blob/main/clanker-docs/compatibility.md

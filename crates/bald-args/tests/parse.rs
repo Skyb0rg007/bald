@@ -845,9 +845,9 @@ fn native_pe_rejects_invalid_values_and_unimplemented_modes() {
 fn lto_cache_paths_are_retained_and_last_option_wins() {
     let args = ok(&["-cache_path_lto", "old", "-cache_path_lto", "new", "input.o"]);
     assert_eq!(args.macho.lto_cache.as_deref(), Some(Path::new("new")));
-    let args = ok(&["--lto-cache-dir", "old", "--lto-cache-dir=new", "input.obj"]);
+    let args = ok(&["/lldltocache:old", "/lldltocache:new", "input.obj"]);
     assert_eq!(args.pe.lto_cache.as_deref(), Some(Path::new("new")));
-    for flag in ["-cache_path_lto", "--lto-cache-dir"] {
+    for flag in ["-cache_path_lto", "/lldltocache:", "--lto-cache-dir=old"] {
         assert!(p(&[flag]).is_err());
     }
 }
@@ -992,8 +992,7 @@ fn slash_only_command_lines_are_lld_link_invocations() {
         "/out:a.dll",
         "a.obj",
         "--lto-library=libLTO.so",
-        "--lto-cache-dir",
-        "cache",
+        "/lldltocache:cache",
         "--lto-adapter=libbald-lto.so",
     ]);
     assert!(args.pe.lld_link);

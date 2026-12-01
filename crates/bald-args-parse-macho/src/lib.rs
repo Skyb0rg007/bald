@@ -59,8 +59,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         "-install_name" | "--install_name" | "-dylib_install_name" | "-dylinker_install_name" => {
             state.common.soname = Some(next(arg)?.to_string())
         }
-        // The target is inferred from the inputs; this selects the slice of
-        // universal inputs.
+        // Select the Mach-O target and the slice of universal inputs.
         "-arch" => {
             let arch = next(arg)?;
             let Some(arch) = bald_args_macho::TargetArch::parse(arch) else {
@@ -120,12 +119,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         // ld64.lld consumes this compatibility argument without loading it.
         "-lto_library" => {
             next(arg)?;
-        }
-        "--lto-library" if state.macho.ld64_syntax => {
-            state.macho.lto_library = Some(PathBuf::from(next(arg)?));
-        }
-        s if state.macho.ld64_syntax && s.starts_with("--lto-library=") => {
-            state.macho.lto_library = Some(PathBuf::from(&s[14..]));
         }
         "-object_path_lto" => state.macho.object_path_lto = Some(PathBuf::from(next(arg)?)),
         "-add_ast_path" => state.macho.ast_paths.push(next(arg)?.to_string()),

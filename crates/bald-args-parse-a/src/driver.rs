@@ -106,7 +106,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.threads = Some(1);
             state.common.invalid_thread_jobs = None;
         }
-        "--threads" if state.common.lld => set_threads(state.common, next(arg)?)?,
+        "--threads" if state.common.lld || state.common.llvm_grammar => set_threads(state.common, next(arg)?)?,
         "--threads" => {
             state.common.threads = None;
             state.common.invalid_thread_jobs = None;

@@ -854,10 +854,7 @@ pub const VERSION: &str = concat!("bald ", env!("CARGO_PKG_VERSION"), " (compati
 pub fn print_text(request: PrintRequest) -> String {
     let text = match request {
         PrintRequest::Help => return HELP.to_string(),
-        PrintRequest::DetailedHelp => format!(
-            "{DETAILED_HELP}\n{SUPPORTED_TARGETS}\n\nLong option names (availability varies by driver and target):\n{}",
-            bald_args_spelling::LONG_OPTIONS_HELP
-        ),
+        PrintRequest::DetailedHelp => format!("{DETAILED_HELP}\n{SUPPORTED_TARGETS}"),
         PrintRequest::Version => return bald_args_gnu_defaults::version(false),
         PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
         PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {

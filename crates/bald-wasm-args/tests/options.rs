@@ -24,6 +24,17 @@ fn fork_flags_take_the_last_value_and_leave_operands_in_the_relink_key() {
 }
 
 #[test]
+fn explicit_lto_paths_cannot_be_empty() {
+    for key in ["--lto-adapter", "--lto-library", "--lto-backend"] {
+        for args in [vec![format!("{key}="), "input.o".into()], vec![key.into(), String::new(), "input.o".into()]] {
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            let error = parse(&args, false).err().expect("empty override was accepted");
+            assert!(error.to_string().contains("path is empty"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn link_mode_applies_to_later_inputs() {
     let shared = ["--shared", "-Bstatic", "a.o", "-Bdynamic", "b.o", "-dn", "--", "c.o"];
     assert_eq!(static_inputs(&shared), [0, 2]);

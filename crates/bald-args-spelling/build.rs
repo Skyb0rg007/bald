@@ -19,14 +19,6 @@ fn main() {
     let options = std::fs::read_to_string(option_file).unwrap();
     let single_patterns = single.iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(" | ");
     let patterns = names.iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(" | ");
-    for line in options.lines().filter(|line| !line.starts_with('#')) {
-        if let Some((name, _)) = line.split_once(' ')
-            && single.contains(name)
-        {
-            names.insert(name.to_owned());
-        }
-    }
-    let help = names.iter().map(|name| format!("  --{name}\n")).collect::<String>();
     // Integer slices into one blob avoid hundreds of PIE loader relocations.
     let mut option_names = String::new();
     let mut identities = BTreeMap::new();
@@ -52,5 +44,5 @@ fn main() {
     )
     .unwrap();
     std::fs::write(output.join("driver_options.rs"),
-        format!("fn parsed_single_option(name: &str) -> bool {{ matches!(name, {single_patterns}) }}\npub const LONG_OPTIONS_HELP: &str = {help:?};\nconst GNU_LONG_OPTIONS: &[(u16, u8, u16)] = &[{options}];\nconst GNU_OPTION_NAMES: &str = {option_names:?};\n")).unwrap();
+        format!("fn parsed_single_option(name: &str) -> bool {{ matches!(name, {single_patterns}) }}\nconst GNU_LONG_OPTIONS: &[(u16, u8, u16)] = &[{options}];\nconst GNU_OPTION_NAMES: &str = {option_names:?};\n")).unwrap();
 }

@@ -218,8 +218,7 @@ fn parse_with(
     let mut explicit_merge_data_segments = None;
     let mut explicit_entry = false;
     let mut explicit_export_dynamic = None;
-    let mut named_memory_import = None;
-    let mut named_memory_export = None;
+    let (mut named_memory_import, mut named_memory_export) = (None, None);
     let mut explicit_memory_export = false;
     let mut unknown_z = Vec::new();
     // The inputs in command-line order, with whether each is in a
@@ -228,8 +227,7 @@ fn parse_with(
     let (mut relocatable, mut shared, mut pie) = (false, false, false);
     let (mut shared_memory, mut cooperative_threading) = (false, false);
     let mut print_version = false;
-    let mut invalid_thread_jobs = None;
-    let mut explicit_lto_jobs = false;
+    let (mut invalid_thread_jobs, mut explicit_lto_jobs) = (None, false);
     // The -Bstatic/-Bdynamic state at each input; an argument that adds
     // inputs never changes the state.
     let mut input_modes = Vec::new();
@@ -376,7 +374,12 @@ fn parse_with(
                 if joined_only && inline.is_none() {
                     return Err(message(format!("unknown argument: {arg}")));
                 }
-                inline.or_else(|| args.next()).ok_or_else(|| missing_message(format!("missing value for {key}")))
+                let missing = || missing_message(format!("missing value for {key}"));
+                let text = inline.or_else(|| args.next()).ok_or_else(missing)?;
+                if text.is_empty() && matches!(key, "--lto-adapter" | "--lto-library" | "--lto-backend") {
+                    return Err(message(format!("{key}: path is empty")));
+                }
+                Ok(text)
             };
             match key {
                 "--reproduce" => opts.reproduce = Some(value()?.into()),

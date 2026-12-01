@@ -362,7 +362,7 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         );
         let cache = t.path("thin-cache");
         let mut c = command(&t, &library, "x64");
-        c.args([&root, &changing, &stable]).arg("--lto-cache-dir").arg(&cache).env("BALD_CACHE", "0");
+        c.args([&root, &changing, &stable]).arg(format!("/lldltocache:{}", cache.display())).env("BALD_CACHE", "0");
         run(c.arg("--threads=1"));
         let cold = cache_snapshot(&cache);
         assert_eq!(cold.len(), if mixed { 2 } else { 3 }, "ThinLTO must cache separate module objects");
@@ -403,7 +403,7 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         let other_cache = t.path("other-thin-cache");
         for cache_dir in [None, Some(&other_cache)] {
             if let Some(cache_dir) = cache_dir {
-                fresh.arg("--lto-cache-dir").arg(cache_dir);
+                fresh.arg(format!("/lldltocache:{}", cache_dir.display()));
             }
             run(&mut fresh);
             for (kind, expected) in [("exe", &edited), ("pdb", &pdb)] {
@@ -439,7 +439,7 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         assert_runs_42(&t.path("app.exe"));
         let invalid = t.path("cache-is-a-file");
         fs::write(&invalid, b"keep me").unwrap();
-        let failed = run_err(c.arg(format!("--lto-cache-dir={}", invalid.display())));
+        let failed = run_err(c.arg(format!("/lldltocache:{}", invalid.display())));
         assert!(failed.contains("ThinLTO cache"), "{failed}");
         assert_eq!(fs::read(invalid).unwrap(), b"keep me");
     }
@@ -494,7 +494,7 @@ fn lto_backend_options_change_codegen_and_separate_thin_cache_entries() {
         let cache = t.path("cache");
         let link = |option: &str| {
             let mut c = command(&t, &library, "x64");
-            c.arg(&object).arg(option).arg("--lto-cache-dir").arg(&cache).env("BALD_CACHE", "0");
+            c.arg(&object).arg(option).arg(format!("/lldltocache:{}", cache.display())).env("BALD_CACHE", "0");
             run(&mut c);
             pe_section_bytes(&t.path("app.exe"), b".text")
         };

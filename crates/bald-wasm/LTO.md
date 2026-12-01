@@ -122,6 +122,16 @@ is an error, rather than silently falling back to another installation.
 The helper override also applies to Mach-O and PE LTO; ELF uses the compiler's
 GNU linker plugin selected with standard `--plugin` options instead.
 
+`--lto-library` selects the LLVM runtime for Mach-O, PE/COFF, or WebAssembly;
+it does not select the output format. Bald detects the format from object
+files. For raw LLVM bitcode without native objects, select `bald-macho`,
+`bald-pe`, or `bald-wasm`, or use `bald -flavor darwin|link|wasm`.
+
+For ThinLTO object caching, use the driver's standard option:
+`--thinlto-cache-dir=DIR` for ELF, MinGW, or WebAssembly,
+`-cache_path_lto DIR` for Mach-O, and `/lldltocache:DIR` for PE/COFF.
+This is separate from Bald's `--cache` for relinking complete outputs.
+
 ## Building from source
 
 The default `lto` feature builds and embeds the helper (see the

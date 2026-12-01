@@ -64,7 +64,11 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
-    // Select Wasm before native output and process setup.
+    let target = target.or(match (parsed.macho.ld64_syntax, parsed.pe.lld_link) {
+        (true, _) => Some(InputFormat::Macho),
+        (false, true) => Some(InputFormat::Coff),
+        (false, false) => None,
+    });
     let input_remap = parsed.elf.optimization.input_remap();
     let detected = route::detect(&parsed, &parsed.common.inputs, input_remap.as_deref(), target.is_none());
     if target.is_none() && matches!(detected.0, Detection::Recognized(InputFormat::Wasm)) {
@@ -188,13 +192,13 @@ fn run(
         bald_env::CacheMode::Default => bald_env::default_cache_path(&parsed.common.output),
         bald_env::CacheMode::Path(path) => Some(path.clone()),
     };
-    // A build whose patches were refused links some times without a try:
-    // all of those but the last as links no patch is asked of.
+    // Space out patch attempts after refusals.
     let spaced = || bald_elf_replace_spaced::Record::of(cache_file.as_deref()).rests();
     if let Some(left) = (parsed.elf.linking.incremental && !parsed.common.relocatable).then(spaced).flatten() {
         parsed.elf.linking.incremental = false;
         if parsed.common.stats {
-            eprintln!("bald: incremental link resting: {left} more links before one a patch may follow");
+            let unit = if left == 1 { "link" } else { "links" };
+            eprintln!("bald: incremental link resting: {left} more {unit} before retrying patches");
         }
     }
     if let Some(waited) = cache_file.as_deref().and_then(bald_teardown_marker::wait)
@@ -278,7 +282,7 @@ fn run(
         Detection::AmbiguousBitcode { path } => {
             if let Some(target) = target {
                 target
-            } else if parsed.macho.lto_library.is_some() || parsed.macho.arch.is_some() {
+            } else if parsed.macho.arch.is_some() {
                 InputFormat::Macho
             } else if !parsed.pe.definitions.is_empty() || parsed.pe.lld_link {
                 // An lld-link command line, which takes the machine from the
@@ -295,7 +299,7 @@ fn run(
                 return Err(CliFailure::categorized(
                     ErrorKind::InvalidInvocation,
                     anyhow::anyhow!(
-                        "cannot infer the target object format of raw LLVM bitcode {}; pass the target backend's plugin or architecture option",
+                        "cannot infer the target object format of raw LLVM bitcode {}; select a format-specific binary, pass -flavor gnu|darwin|link|wasm, or specify the target backend's plugin or architecture option",
                         path.display()
                     ),
                     1,

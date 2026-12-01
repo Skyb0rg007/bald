@@ -11,4 +11,4 @@ Common options:
     /opt:ref                             Remove unreachable COMDATs
     --stats                              Print link timings
     --version                            Print the version
-    --help-all                           List PE/COFF option spellings
+    --help-all                           Show detailed PE/COFF help

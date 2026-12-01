@@ -3507,7 +3507,7 @@ fn links_no_patch_is_tried_for_keep_nothing_for_one_but_the_last() {
     // Five refusals, and three links not to try.
     let record: Vec<u8> = [5u32, 3, 1, 0, 0].iter().flat_map(|word| word.to_le_bytes()).collect();
     std::fs::write(t.path("cache.elf-refused"), record).unwrap();
-    let says = ["resting: 2 more links", "resting: 1 more links", "were refused: 0 more links", ""];
+    let says = ["resting: 2 more links", "resting: 1 more link before", "were refused: 0 more links", ""];
     for (add, said) in (3..).zip(says) {
         t.obj("lib.c", &lib(add), FLAGS);
         let (image, log) = relink(&t, false);

@@ -23,12 +23,12 @@ fn incremental_pe_macho_and_wasm_thinlto_links_keep_a_cache() {
         (
             "--target=x86_64-pc-windows-msvc",
             "out.dll",
-            &["--no-fork", "-shared", "/nodefaultlib", "/noentry", "--lto-library"][..],
+            &["--no-fork", "/machine:x64", "-shared", "/nodefaultlib", "/noentry", "--lto-library"][..],
         ),
         (
             "--target=arm64-apple-macos11",
             "out.dylib",
-            &["--no-fork", "-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-lto_library"][..],
+            &["--no-fork", "-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "--lto-library"][..],
         ),
         (
             "--target=wasm32",

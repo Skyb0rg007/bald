@@ -1,10 +1,15 @@
 bald — a fast ELF linker
 
-USAGE: bald [OPTIONS] <objects/archives>...
+USAGE: bald [OPTIONS] <input>...
 
 OPTIONS:
     -o <file>       Output path (default: a.out)
     -e <symbol>     Entry point symbol (default: _start)
+    -shared         Produce a shared library
+    -static         Link without shared libraries
+    -pie, --no-pie  Enable or disable a position-independent executable
+    -r              Produce a relocatable object
+    -m <emulation>  Select the target architecture and ABI
     -L <dir>        Add a library search directory
     -l <name>       Link lib<name>.so, else lib<name>.a, from the search path
                     (only .a under -Bstatic; -l:file for exact)
@@ -17,6 +22,18 @@ OPTIONS:
     -init/-fini <sym>  Symbol for DT_INIT/DT_FINI (default: section address)
     -Map <file>, -M Write/print a link map
     --whole-archive Force-include every member of following archives
+    --no-whole-archive  End forced archive inclusion
+    --gc-sections, --no-gc-sections  Enable or disable unused-section removal
+    --icf=none|safe|all  Select identical code folding
+    --print-gc-sections  Report removed sections
+    --as-needed, --no-as-needed  Control retention of following shared libraries
+    --push-state, --pop-state  Save and restore positional input options
+    --sysroot=<dir>  Set the root for system library searches
+    --build-id[=style]  Emit a build ID (fast, sha1, uuid, 0xHEX, none)
+    --eh-frame-hdr  Emit the exception-unwind lookup header
+    --enable-new-dtags, --disable-new-dtags  Select RUNPATH or RPATH tags
+    --plugin <file>  Select the ELF LTO plugin
+    --dependency-file=<file>  Write Make dependencies
     -Bstatic/-Bdynamic  Search following -l for .a-only / .so (positional)
     --exclude-libs <libs|ALL>  Do not export symbols from these archives
     --version-script <file>  Filter/version exported symbols (global/local)
@@ -84,18 +101,22 @@ OPTIONS:
     -z rel, -z rela  Select the dynamic relocation format
     -z dead-reloc-in-nonalloc=<glob>=<value>  Set discarded-reference tombstones
     -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
-    --stack/--heap reserve[,commit]  Set PE memory reservations
-    --file-alignment/--section-alignment <n>  Set PE layout alignment
-    --pdb <file>    Write a PE CodeView record and matching source-level PDB
-    --out-implib <file>  Write a PE import library for DLL exports
-    --enable-auto-import, --disable-auto-import  Control MinGW data auto-import
-    --output-def <file>  Write a module-definition file for DLL exports
-    --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
-    /DEF:<file>          Read exports from a PE module-definition file
-    /OPT:REF|NOREF       Enable/disable PE COMDAT garbage collection (--gc-sections)
     --no-fork       Do not fork (fork hides teardown latency from the caller)
+    --incremental, --no-incremental  Enable or disable incremental linking
+    --cache=0|<path>  Disable the link cache or set its path
+    --threads=<n>   Set the worker count (1 to 4096)
+    --personality=gnu|lld  Select ELF compatibility behavior (default: lld)
     --stats, --perf Print per-phase timing to stderr
+    --time-trace[=<file>]  Write a JSON timing trace
+    --why-extract=<file>  Report which references extract archive members
     --chroot <dir>  Look up absolute paths under <dir>
     --repro         Write a reproducer tar to <output>.repro.tar
     --version       Print version and exit
     -v, -V          Print version, then link any inputs
+
+Incremental linking defaults to enabled for debug-like builds and disabled
+for release-like builds. --cache=0 disables the cache used for relinking.
+
+Compiler setup and compatibility:
+    https://github.com/kevinheavey/bald#using-bald-from-a-compiler
+    https://github.com/kevinheavey/bald/blob/main/clanker-docs/compatibility.md

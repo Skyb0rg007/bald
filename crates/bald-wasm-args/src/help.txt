@@ -43,4 +43,5 @@ wasm32/wasm64 linker taking wasm-ld's options
   --thinlto-prefix-replace=OLD;NEW[;NATIVE]
   --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager
 Shared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory.
-LTO runtime and helper discovery is automatic. Advanced overrides: crates/bald-wasm/LTO.md.
+LTO runtime and helper discovery is automatic. Advanced overrides:
+  https://github.com/kevinheavey/bald/blob/main/crates/bald-wasm/LTO.md

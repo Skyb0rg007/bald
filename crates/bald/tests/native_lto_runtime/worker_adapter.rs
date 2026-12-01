@@ -104,7 +104,11 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                 };
             }
             if modern {
-                c.arg(if macho { "-cache_path_lto" } else { "--lto-cache-dir" }).arg(path("cache"));
+                if macho {
+                    c.arg("-cache_path_lto").arg(path("cache"));
+                } else {
+                    c.arg(format!("/lldltocache:{}", path("cache").display()));
+                }
             }
             if target == "aarch64-pc-windows-msvc" {
                 c.arg("/align:16384");
@@ -645,9 +649,9 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
     let lto = |command: &mut Command| {
         command.env("BALD_CACHE", "0").arg("--lto-library").arg(&library).arg("--lto-adapter").arg(&worker);
     };
-    // Mach-O, full LTO: one module. (`--lto-library` would select PE.)
+    // Mach-O, full LTO: one module, with the same explicit runtime override.
     let lto_macho = |command: &mut Command| {
-        command.env("BALD_CACHE", "0").arg("-lto_library").arg(&library).arg("--lto-adapter").arg(&worker);
+        command.env("BALD_CACHE", "0").arg("--lto-library").arg(&library).arg("--lto-adapter").arg(&worker);
     };
     let stub = Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder")
         .targets("[ arm64-macos ]")

@@ -28,7 +28,11 @@ pub fn main(link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>
         Ok(completion) => completion,
         Err(failure) => {
             let program = std::env::args_os().next();
-            let name = if bald_args_spelling::program::flavor(program.as_deref())
+            let name = if let Some(name @ ("bald" | "bald-elf" | "bald-macho" | "bald-pe")) =
+                bald_args_spelling::program::name(program.as_deref())
+            {
+                name
+            } else if bald_args_spelling::program::flavor(program.as_deref())
                 == Some(bald_args_spelling::program::Flavor::Macho)
             {
                 "ld64.lld"
