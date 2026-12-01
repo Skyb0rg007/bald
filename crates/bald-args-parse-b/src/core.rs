@@ -202,7 +202,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-init" | "--init" => state.common.init = Some(next(arg)?.to_string()),
         "-fini" | "--fini" => state.elf_link.fini = Some(next(arg)?.to_string()),
         "--incremental" => state.elf_link.set_incremental(true),
-        "--no-incremental" | "--incremental-full" => state.elf_link.set_incremental(false),
+        "--no-incremental" => state.elf_link.set_incremental(false),
         "-Map" | "--Map" => {
             state.common.map_file = bald_driver_options::report_path(next(arg)?);
             if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {

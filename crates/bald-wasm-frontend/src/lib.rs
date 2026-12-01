@@ -36,6 +36,7 @@ pub fn run_impl(
     process: bool,
     parsed: Option<(bald_wasm_options::Options, bald_args_diagnostics::Diagnostics)>,
 ) -> Result<()> {
+    bald_env::check()?;
     let parsed = match parsed {
         Some(parsed) => Some(parsed),
         None => bald_wasm_args::parse_link(args, process)

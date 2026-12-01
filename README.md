@@ -124,7 +124,7 @@ Below is a table of env vars and command line options read by Bald:
 | `BALD_CACHE` | `--cache=0\|PATH` | Where the link cache goes; `0` turns it off. |
 | `BALD_INCREMENTAL` | `--incremental` (`1`), `--no-incremental` (`0`) | Incremental layout on or off. |
 | `BALD_PERSONALITY` | `--personality=gnu\|lld` | Which linker's behaviour to follow; see [Using it from a compiler](#using-bald-from-a-compiler). |
-| `BALD_THREADS` | `--threads=N` | Worker threads, from 1 to 4096. |
+| `BALD_THREADS` | `--threads=N` | Worker limit, from 1 to 4096; the command line overrides the variable. |
 | `BALD_LTO_ADAPTER` | `--lto-adapter=PATH` | The LLVM LTO helper; see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides). |
 | `BALD_LARGE_PAGES` | none | `0` turns off large pages on Windows. |
 

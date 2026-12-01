@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -217,6 +218,32 @@ def main():
         failure = run([binary(directory, "bald"), "--lto-library=unused-runtime", objects["bald-elf"],
                        "-o", root / "elf-lto-override"], success=False)
         assert "--lto-library is not supported for ELF" in failure.stderr, failure.stderr
+        for flags, enabled in [
+            (["--cref"], True),
+            (["--cref", "--no-cref"], False),
+            (["--no-cref", "--cref"], True),
+        ]:
+            result = run([binary(directory, "bald"), "--no-fork", "--cache=0", *flags,
+                          "-e", "entry", objects["bald-elf"], "-o", root / "cref-output"])
+            assert ("Cross Reference Table" in result.stdout) == enabled, result.stdout
+        if platform.system() == "Linux" and shutil.which("strace"):
+            for arguments, environment_threads, maximum in [
+                (["--threads=1", "--cache=0"], "8", 0),
+                (["--threads=1", f"--cache={root / 'thread-cache'}"], "8", 1),
+                (["--threads=1", f"--cache={root / 'thread-cache'}"], "8", 1),  # Warm proof path.
+                ([f"--cache={root / 'thread-cache'}"], "1", 1),
+                (["--threads=2", f"--cache={root / 'thread-cache'}"], "1", 2),
+            ]:
+                trace = root / "thread-starts.trace"
+                run(["strace", "-f", "-qq", "-e", "trace=clone,clone3", "-o", trace,
+                     binary(directory, "bald-wasm"), "--no-entry", "--no-fork", *arguments,
+                     objects["bald-wasm"], "-o", root / "thread-output"],
+                    env={**ENVIRONMENT, "BALD_THREADS": environment_threads})
+                started = sum(bool(re.search(
+                    r"(?:clone3?\(.*|<\.\.\. clone3? resumed>.*)\)\s+=\s+[1-9]\d*(?:\s|$)", line
+                )) for line in trace.read_text().splitlines())
+                assert started <= maximum, f"{arguments}: started {started} threads (limit {maximum})"
+            print("PASS: Wasm cache checks respect CLI and environment thread limits", flush=True)
         for package in ["bald-elf", "bald-macho", "bald-pe"]:
             for other, obj in objects.items():
                 if other == package:

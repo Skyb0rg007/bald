@@ -52,7 +52,12 @@ pub fn link(
         }
         Ok(relinked)
     };
-    let few = bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(8)).ok();
+    let few = if session.is_some() {
+        let workers = opts.threads.or_else(|| bald_env::workers().threads()).unwrap_or(8).min(8);
+        bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(workers)).ok()
+    } else {
+        None
+    };
     let relinked = match few {
         Some(pool) => pool.install(|| fast(&mut timer)),
         None => fast(&mut timer),

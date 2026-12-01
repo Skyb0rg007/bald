@@ -135,7 +135,6 @@ long image-base
 long in-implib
 long incremental
 long incremental-
-long incremental-full
 long init
 long inline-optimize
 long irpgo-profile

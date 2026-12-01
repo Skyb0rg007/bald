@@ -215,7 +215,7 @@ departs from it, and limitations.
   `--warn-section-align` and `--traditional-format` warn that they are
   ignored. `-Ur` binds `__start_`/`__stop_` to the object's own sections.
 - mold's `-run`/`--run` is refused; select bald through the compiler (see
-  the [README](../README.md#using-it-from-a-compiler)).
+  the [README](../README.md#using-bald-from-a-compiler)).
 
 ### Incremental layout
 
@@ -228,6 +228,10 @@ information is incremental: pass `--no-incremental`, or set
 `BALD_INCREMENTAL=0` where the command line is out of reach
 (`BALD_INCREMENTAL=1` is `--incremental`). An incremental LTO
 link keeps a ThinLTO or GCC LTO cache beside its output.
+
+Gold's `--incremental-full` and other `--incremental-*` modes are rejected;
+they do not map to Bald's relink cache. Use `--incremental` to enable Bald's
+incremental linking.
 
 ### LTO
 

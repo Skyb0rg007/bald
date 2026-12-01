@@ -62,7 +62,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--preread-archive-symbols"
         | "--strip-lto-sections"
         | "--no-detect-odr-violations"
-        | "--no-cref"
         | "--warn-search-mismatch"
         | "--no-warn-constructors"
         | "--no-warn-drop-version"
@@ -81,11 +80,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // gold's incremental linking is a different design from bald's
         // (which relinks and patches in place), and its options name
         // states bald has no way to honour.
-        s if s.starts_with("--incremental-") => bail!(
-            "{s} is not implemented: bald's --incremental reserves growth room and \
-                 patches an unchanged output in place, with no separate incremental state \
-                 to update"
-        ),
+        s if s.starts_with("--incremental-") => {
+            bail!("gold's {s} mode is not supported; use --incremental for Bald's incremental linking")
+        }
         "--no-ctors-in-init-array" => bail!(
             "--no-ctors-in-init-array is not implemented: bald folds legacy .ctors \
                  into .init_array, which is what the positive form asks for"

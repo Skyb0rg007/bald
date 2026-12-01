@@ -44,7 +44,6 @@ impl Flags {
                 | "no-detach"
                 | "incremental"
                 | "no-incremental"
-                | "incremental-full"
                 | "repro"
                 | "reproduce"
                 | "chroot"

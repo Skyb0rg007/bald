@@ -83,7 +83,6 @@ fn run(
     if parsed.elf.linking.verbose {
         parsed.common.threads = Some(1);
     }
-    parsed.common.threads = pool::effective_request(parsed.common.threads);
     if (parsed.macho.ld64_syntax
         || parsed.elf.linking.ld_lld
         || invocation.program().is_some_and(bald_args_spelling::names_ld_lld))
@@ -139,7 +138,8 @@ fn run(
     let redirect = bald_special_output::redirect(&mut parsed.common.output, follow)
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
     bald_env::check().map_err(invalid_environment)?;
-    let worker_environment = bald_env::workers();
+    let (worker_environment, threads) = pool::resolve_request(bald_env::workers(), parsed.common.threads);
+    parsed.common.threads = threads;
     // --verbose: the banner first, then every open the link attempts.
     if parsed.elf.linking.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));

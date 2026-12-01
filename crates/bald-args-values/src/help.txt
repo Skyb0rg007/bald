@@ -104,7 +104,7 @@ OPTIONS:
     --no-fork       Do not fork (fork hides teardown latency from the caller)
     --incremental, --no-incremental  Enable or disable incremental linking
     --cache=0|<path>  Disable the link cache or set its path
-    --threads=<n>   Set the worker count (1 to 4096)
+    --threads=<n>   Set the worker limit (1 to 4096)
     --personality=gnu|lld  Select ELF compatibility behavior (default: lld)
     --stats, --perf Print per-phase timing to stderr
     --time-trace[=<file>]  Write a JSON timing trace

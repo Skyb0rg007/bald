@@ -87,6 +87,21 @@ fn thread_operands_work_with_each_llvm_driver() {
 }
 
 #[test]
+fn gold_full_incremental_mode_is_rejected_instead_of_disabling_incremental_linking() {
+    for program in ["bald", "ld.gold", "ld.lld", "lld-link", "ld64.lld"] {
+        let error = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["--incremental-full", "input.o"].into_iter(),
+            Some(OsStr::new(program)),
+        )
+        .err()
+        .expect("unsupported gold mode was accepted");
+        assert!(error.to_string().contains("not supported"), "{program}: {error}");
+        assert!(error.to_string().contains("use --incremental"), "{program}: {error}");
+    }
+}
+
+#[test]
 fn lto_runtime_override_does_not_depend_on_driver_or_argument_order() {
     for program in ["bald", "bald-macho", "bald-pe", "ld.lld", "ld64.lld", "lld-link"] {
         for flag in [vec!["--lto-library=runtime"], vec!["--lto-library", "runtime"]] {

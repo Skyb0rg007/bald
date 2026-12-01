@@ -146,7 +146,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             state.diagnostics.trace_symbols.push(s["--trace-symbol=".len()..].to_string())
         }
         s if s.starts_with("-y") && s.len() > 2 => state.diagnostics.trace_symbols.push(s[2..].to_string()),
-        "--cref" => state.diagnostics.cref = true,
+        "--cref" | "--no-cref" => state.diagnostics.cref = arg == "--cref",
         "--emit-relocs" | "-q" => state.optimization.emit_relocs = true,
         "--check-sections" => state.optimization.check_sections = true,
         "--no-check-sections" => state.optimization.check_sections = false,

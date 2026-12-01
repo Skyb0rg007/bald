@@ -24,11 +24,11 @@ fn explicit_one_worker_stays_explicit_on_a_single_cpu() {
         // SAFETY: pid 0 changes only this disposable thread's affinity.
         assert_eq!(unsafe { libc::sched_setaffinity(0, std::mem::size_of_val(&allowed), &allowed) }, 0);
         assert_eq!(std::thread::available_parallelism().unwrap().get(), 1);
-        let requested = bald_pool::effective_request(Some(1));
+        let (environment, requested) = bald_pool::resolve_request(WorkerConfig::default(), Some(1));
         assert_eq!(requested, Some(1));
-        assert!(!bald_pool::allows_automatic_route(WorkerConfig::default(), requested));
-        assert_eq!(threads(WorkerConfig::default(), requested), 1);
-        assert_eq!(bald_pool::effective_request(Some(usize::MAX)), None);
+        assert!(!bald_pool::allows_automatic_route(environment, requested));
+        assert_eq!(threads(environment, requested), 1);
+        assert_eq!(bald_pool::resolve_request(WorkerConfig::default(), Some(usize::MAX)).1, None);
     })
     .join()
     .unwrap();
@@ -83,6 +83,36 @@ fn environment_requests_obey_the_same_bound_and_explicit_precedence() {
             .unwrap();
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
     }
+}
+
+#[test]
+fn automatic_cli_requests_do_not_fall_back_to_the_environment() {
+    if std::env::var_os("BALD_TEST_AUTOMATIC_WORKER_CHILD").is_some() {
+        bald_env::check().unwrap();
+        let configured = bald_env::workers();
+        assert_eq!(configured.threads(), Some(1));
+        let (environment, requested) = bald_pool::resolve_request(configured, Some(usize::MAX));
+        assert!(bald_pool::allows_automatic_route(environment, requested));
+        assert_eq!(threads(environment, requested), threads(WorkerConfig::default(), None));
+        let (environment, requested) = bald_pool::resolve_request(configured, None);
+        assert_eq!(threads(environment, requested), 1);
+        let (environment, requested) = bald_pool::resolve_request(configured, Some(2));
+        let baseline = bald_pool::resolve_request(WorkerConfig::default(), Some(2));
+        assert_eq!(threads(environment, requested), threads(baseline.0, baseline.1));
+        return;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "automatic_cli_requests_do_not_fall_back_to_the_environment"])
+        .env("BALD_TEST_AUTOMATIC_WORKER_CHILD", "1")
+        .env("BALD_THREADS", "1")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]

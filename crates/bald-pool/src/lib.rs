@@ -125,15 +125,23 @@ pub fn allows_automatic_route(environment: bald_env::WorkerConfig, requested: Op
     requested.is_none() && !environment.configured()
 }
 
-/// An explicit `--threads` request as the link honors it. Asking for every
-/// CPU this process may run on asks for the fastest link, and the automatic
-/// router picks better per-phase widths than all CPUs (SMT siblings slow the
+/// Resolve CLI precedence before normalizing full-capacity thread requests.
+/// A normalized automatic request must not revive the overridden environment.
+/// Asking for every CPU this process may run on asks for the fastest link.
+/// The automatic router picks better per-phase widths than all CPUs (SMT siblings slow the
 /// memory-bound phases), never wider than requested: such a request routes
 /// automatically. Smaller requests, which limit CPU use, are kept exactly.
 /// One worker always stays explicit: automatic routing cannot use fewer, and
 /// checking host capacity would add unnecessary topology and cgroup probes.
-pub fn effective_request(requested: Option<usize>) -> Option<usize> {
-    requested.filter(|&n| n == 1 || std::thread::available_parallelism().map_or(true, |cpus| n < cpus.get()))
+#[inline]
+pub fn resolve_request(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+) -> (bald_env::WorkerConfig, Option<usize>) {
+    let environment = if requested.is_some() { bald_env::WorkerConfig::default() } else { environment };
+    let requested =
+        requested.filter(|&n| n == 1 || std::thread::available_parallelism().map_or(true, |cpus| n < cpus.get()));
+    (environment, requested)
 }
 
 /// Workers to run the parallel phases with.
