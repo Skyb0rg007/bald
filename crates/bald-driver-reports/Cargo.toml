@@ -9,6 +9,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-chroot.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-load.workspace = true
+bald-output-stage.workspace = true
+bald-special-output.workspace = true
 bald-error-core.workspace = true
 bald-env.workspace = true
 bald-input-file-name.workspace = true

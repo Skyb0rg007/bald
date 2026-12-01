@@ -57,6 +57,7 @@ struct TransactionState {
 }
 
 type Effect = Box<dyn FnOnce() + Send>;
+pub type ArtifactCheck = Box<dyn Fn(&Path, bool) -> Result<()> + Send + Sync>;
 
 /// Exact output files owned by one link invocation.
 ///
@@ -87,6 +88,7 @@ type Effect = Box<dyn FnOnce() + Send>;
 pub struct OutputTransaction {
     state: std::sync::Mutex<TransactionState>,
     staging: Staging,
+    artifact_check: Option<ArtifactCheck>,
 }
 
 impl std::fmt::Debug for OutputTransaction {
@@ -96,6 +98,11 @@ impl std::fmt::Debug for OutputTransaction {
 }
 
 impl OutputTransaction {
+    pub fn with_artifact_check(mut self, check: ArtifactCheck) -> Self {
+        self.artifact_check = Some(check);
+        self
+    }
+
     fn path_key(&self, path: &Path) -> Result<PathBuf> {
         self.staging.claimed_path(path).map(Ok).unwrap_or_else(|| path_key(path))
     }
@@ -185,6 +192,13 @@ impl OutputTransaction {
     /// rollback can still put them back.
     pub fn publish(&self) -> Result<()> {
         let mut state = self.state();
+        if let Some(check) = &self.artifact_check {
+            for output in &state.touched {
+                if matches!(output.location, Location::Staged { .. } | Location::InPlace) {
+                    check(&output.path, true)?;
+                }
+            }
+        }
         let TransactionState { touched, displaced, after_publish, .. } = &mut *state;
         for output in touched.iter_mut() {
             let Some(working) = output.location.publish() else {
@@ -425,6 +439,9 @@ fn write_file_mode(
 /// Side outputs are not on the ordinary link's hot path, so preserving their
 /// predecessor on failure is more valuable than reusing its page cache.
 pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<std::fs::File> {
+    if let Some(check) = &transaction.artifact_check {
+        check(path, false)?;
+    }
     // `-Map=-`, `--why-extract=-` and the like: standard output, as lld
     // (and GNU ld's -Map) read the name.
     if path.as_os_str() == "-" {

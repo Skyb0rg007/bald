@@ -518,6 +518,9 @@ impl<'a> InputContext<'a> {
     pub fn dependencies(&self) -> Vec<PathBuf> {
         self.dependencies.snapshot()
     }
+    pub fn dependency_ledger(&self) -> bald_input_cache_notes::dependencies::Ledger {
+        self.dependencies.clone()
+    }
     pub fn verbose(&self) -> bool {
         self.verbose
     }

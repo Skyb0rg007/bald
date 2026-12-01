@@ -7,7 +7,6 @@ use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{Detection, InputFormat};
 mod route;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend};
-use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::LinkLifetime;
 use bald_subprocess as subprocess;
@@ -144,10 +143,7 @@ fn run(
     if parsed.elf.linking.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
     }
-    // --dependency-file: the linker is the only one who knows which archive
-    // a -l resolved to, so the recording starts before any input is opened.
-    // --reproduce needs the same list, for the same reason.
-    let record_dependencies = parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
+    let record_dependencies = bald_driver_reports::protection::needed(&parsed);
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
     // cache is off.
@@ -613,7 +609,8 @@ fn run(
         .with_output(existing_output)
         .with_cache_paths(cache_paths)
         .with_read_cutoff(full_input_bytes, initial_pool.as_ref().map(rayon::ThreadPool::current_num_threads));
-        let output_transaction = OutputTransaction::default();
+        let output_transaction =
+            bald_driver_reports::protection::transaction(&parsed, &input_context, record_dependencies);
         let execution = LinkExecution {
             runtime: LinkRuntime {
                 workers: worker_environment,
@@ -773,6 +770,7 @@ fn run(
             }
             Err(error) => {
                 let remove_previous = parsed.elf.linking.ld_lld
+                    && !bald_special_output::input_is_output(&error)
                     && output_transaction.paths().iter().any(|path| path == &parsed.common.output);
                 bald_link_outcome::rollback_output_reporting(color, output_transaction, redirect.as_ref());
                 if remove_previous {
@@ -781,7 +779,8 @@ fn run(
                 bald_link_outcome::disown_failed_commit(cache_handles.commit());
                 // Write side reports for failed links too.
                 let dependencies = input_context.dependencies();
-                let report_transaction = OutputTransaction::default();
+                let report_transaction =
+                    bald_driver_reports::protection::transaction(&parsed, &input_context, record_dependencies);
                 if let Err(side) = bald_driver_reports::write_side_reports(
                     &diagnostics,
                     &report_transaction,

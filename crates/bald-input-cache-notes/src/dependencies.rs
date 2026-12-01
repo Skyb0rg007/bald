@@ -1,10 +1,11 @@
 //! Input-report order survives parallel loading and cached relinks.
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Disabled reporting allocates nothing and never acquires a lock.
-pub struct Ledger(Option<Box<Mutex<State>>>);
+#[derive(Clone)]
+pub struct Ledger(Option<Arc<Mutex<State>>>);
 
 #[derive(Default)]
 struct State {
@@ -16,7 +17,7 @@ struct State {
 
 impl Ledger {
     pub fn new(enabled: bool) -> Self {
-        Self(enabled.then(|| Box::new(Mutex::default())))
+        Self(enabled.then(|| Arc::new(Mutex::default())))
     }
 
     fn state(&self) -> Option<MutexGuard<'_, State>> {

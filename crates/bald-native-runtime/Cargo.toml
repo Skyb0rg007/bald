@@ -50,7 +50,6 @@ bald-relink-args.workspace = true
 bald-input-storage.workspace = true
 bald-input-format.workspace = true
 bald-layout-options.workspace = true
-bald-output-io.workspace = true
 bald-performance-policy.workspace = true
 bald-timing.workspace = true
 bald-subprocess.workspace = true

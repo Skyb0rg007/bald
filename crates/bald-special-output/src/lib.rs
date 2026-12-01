@@ -320,6 +320,17 @@ fn write_through(from: &Path, to: &Path) -> Result<std::fs::File> {
 /// A failed link must never remove the input refused as its output.
 #[derive(Debug)]
 struct InputIsOutput;
+pub fn artifact_overwrites_input(output: &Path, input: &Path) -> anyhow::Error {
+    bald_error::categorize(
+        bald_error_core::ErrorKind::InvalidInvocation,
+        anyhow::Error::new(InputIsOutput).context(format!(
+            "output artifact {} would replace input {}",
+            output.display(),
+            input.display()
+        )),
+    )
+    .into_anyhow()
+}
 impl std::fmt::Display for InputIsOutput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("the input must be preserved")

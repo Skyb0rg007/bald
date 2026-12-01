@@ -266,6 +266,21 @@ pub fn entry_identity(path: &Path) -> std::io::Result<FileIdentity> {
     }
 }
 
+/// Identify the file a path opens, following symbolic links.
+pub fn followed_identity(path: &Path) -> std::io::Result<FileIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let metadata = std::fs::metadata(path)?;
+        Ok(FileIdentity(metadata.dev(), metadata.ino()))
+    }
+    #[cfg(windows)]
+    {
+        let file = std::fs::File::open(path)?;
+        file_identity(&file, &file.metadata()?).ok_or_else(|| std::io::Error::other("unknown file identity"))
+    }
+}
+
 /// Restore a saved entry without replacing a concurrently created destination.
 /// On Unix, link creation is atomic and never replaces an existing name.
 pub fn restore_absent(saved: &Path, destination: &Path) -> std::io::Result<()> {

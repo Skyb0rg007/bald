@@ -243,3 +243,4 @@ fn make_escape_into(out: &mut Vec<u8>, path: &[u8], place: MakeToken) {
         out.extend(std::iter::repeat_n(b'\\', backslashes));
     }
 }
+pub mod protection;

@@ -8,6 +8,7 @@ mod native_cached_and_reproduced_links;
 mod native_filename_bytes;
 mod native_links;
 mod native_pe_identities;
+mod native_report_protection;
 mod native_search_and_report_paths;
 mod output_destination_identities;
 mod output_interrupt_registration;
