@@ -148,7 +148,8 @@ fn run(
     parsed.common.threads = threads;
     // --verbose: the banner first, then every open the link attempts.
     if parsed.elf.linking.verbose {
-        eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
+        let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
+        eprintln!("bald {version}");
     }
     let record_dependencies = bald_driver_reports::protection::needed(&parsed);
     // The argument hashes key only the relink cache, and hashing a large

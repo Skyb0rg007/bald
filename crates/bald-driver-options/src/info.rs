@@ -54,7 +54,8 @@ pub fn version(program: Option<&OsStr>) -> Option<String> {
         return None;
     }
     let Frontend { name, format, .. } = frontend(program, Driver::Native)?;
-    Some(format!("{name} {} ({format} linker)\n", env!("CARGO_PKG_VERSION")))
+    let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
+    Some(format!("{name} {version} ({format} linker)\n"))
 }
 
 /// GNU's configured-output probe has BFD names for ELF and PE, not Mach-O.

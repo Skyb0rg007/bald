@@ -6,7 +6,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::distribution::{DISTRIBUTION, Platform, frontend_names};
+use crate::distribution::{DISTRIBUTION, Platform};
 use crate::files::{copy_tree, make_executable};
 use crate::licenses;
 
@@ -30,7 +30,7 @@ fn platform(key: &str) -> Result<&'static Platform> {
         .with_context(|| format!("Unknown platform: {key}"))
 }
 
-pub fn build(key: &str) -> Result<()> {
+pub fn build(key: &str, frontends: &[&str]) -> Result<()> {
     let platform = platform(key)?;
     let rustc = checked_output(Command::new("rustc").arg("-vV"))?;
     let host = std::str::from_utf8(&rustc)?
@@ -56,14 +56,14 @@ pub fn build(key: &str) -> Result<()> {
     };
     run(cargo("build")
         .args(["--release", "--config", "profile.release.strip=\"debuginfo\""])
-        .args(frontend_names().flat_map(|frontend| ["-p", frontend])))?;
+        .args(frontends.iter().flat_map(|&frontend| ["-p", frontend])))?;
     let metadata = checked_output(cargo("metadata").args(["--format-version", "1", "--filter-platform", host]))?;
     let metadata: licenses::Metadata = serde_json::from_slice(&metadata).context("Reading Cargo metadata")?;
     let output = std::path::absolute(Path::new("target"))?;
     let notices = output.join("npm-dependency-licenses");
     licenses::collect(&metadata, &notices)?;
     let artifacts = output.join("npm-artifacts").join(key);
-    for frontend in &DISTRIBUTION.frontends {
+    for frontend in DISTRIBUTION.frontends.iter().filter(|frontend| frontends.contains(&frontend.name.as_str())) {
         let directory = artifacts.join(&frontend.name);
         let bin = directory.join("bin");
         fs::create_dir_all(&bin)?;
@@ -77,10 +77,10 @@ pub fn build(key: &str) -> Result<()> {
             checked_output(Command::new(&destination).arg("--help"))?;
         }
     }
-    smoke(platform, &artifacts)
+    smoke(platform, &artifacts, frontends)
 }
 
-fn smoke(platform: &Platform, artifacts: &Path) -> Result<()> {
+fn smoke(platform: &Platform, artifacts: &Path, frontends: &[&str]) -> Result<()> {
     let temporary = tempfile::Builder::new().prefix("npm-lto-smoke-").tempdir_in("target")?;
     let root = std::path::absolute(temporary.path())?;
     let cache = root.join("cache");
@@ -106,7 +106,7 @@ fn smoke(platform: &Platform, artifacts: &Path) -> Result<()> {
     for (frontend, target, magic, flags) in cases {
         let object = root.join(format!("{frontend}.o"));
         run(Command::new(&clang).args(["-target", target, "-flto", "-c"]).arg(&source).arg("-o").arg(&object))?;
-        for linker in [frontend, "bald"] {
+        for linker in [frontend, "bald"].into_iter().filter(|linker| frontends.contains(linker)) {
             let binary = artifacts.join(linker).join("bin").join(platform.executable(linker));
             let output = root.join(format!("{frontend}-{linker}.out"));
             let mut command = smoke_command(&binary);
@@ -133,17 +133,17 @@ fn smoke(platform: &Platform, artifacts: &Path) -> Result<()> {
         "LTO smoke tests must use the embedded helper without compiling one on demand"
     );
     if platform.os == "linux" {
-        smoke_gcc(artifacts, &root, &cache)?;
+        smoke_gcc(artifacts, &root, &cache, frontends)?;
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn smoke_gcc(artifacts: &Path, root: &Path, cache: &Path) -> Result<()> {
+fn smoke_gcc(artifacts: &Path, root: &Path, cache: &Path, frontends: &[&str]) -> Result<()> {
     use std::os::unix::fs::symlink;
     let main = root.join("main.c");
     fs::write(&main, "int main(void) { return 0; }\n")?;
-    for linker in ["bald", "bald-elf"] {
+    for linker in ["bald", "bald-elf"].into_iter().filter(|linker| frontends.contains(linker)) {
         let aliases = root.join(linker);
         fs::create_dir(&aliases)?;
         symlink(artifacts.join(linker).join("bin").join(linker), aliases.join("ld"))?;
@@ -164,6 +164,6 @@ fn smoke_gcc(artifacts: &Path, root: &Path, cache: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn smoke_gcc(_: &Path, _: &Path, _: &Path) -> Result<()> {
+fn smoke_gcc(_: &Path, _: &Path, _: &Path, _: &[&str]) -> Result<()> {
     anyhow::bail!("GNU LTO smoke tests require a native Linux host")
 }

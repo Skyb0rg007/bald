@@ -18,18 +18,22 @@ const target = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target');
 const executable = path.join(target, 'debug', process.platform === 'win32' ? 'bald-npm-release.exe' : 'bald-npm-release');
 let built = false;
 
-function run(command, args) {
-  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8' });
+function run(command, args, env = process.env) {
+  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', env });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(result.stderr || result.stdout);
 }
 
 function release(...args) {
+  releaseWithEnv(process.env, ...args);
+}
+
+function releaseWithEnv(env, ...args) {
   if (!built) {
     run('cargo', ['build', '--locked', '-q', '-p', 'bald-npm-release', '--target-dir', target]);
     built = true;
   }
-  run(executable, args);
+  run(executable, args, env);
 }
 
 function prepare({ version, scope, artifacts, output, selected, frontends }) {
@@ -39,4 +43,4 @@ function prepare({ version, scope, artifacts, output, selected, frontends }) {
     ...(scope === undefined ? [] : ['--scope', String(scope)]));
 }
 
-module.exports = { platforms, binaries, commands, release, prepare };
+module.exports = { platforms, binaries, commands, release, releaseWithEnv, prepare };

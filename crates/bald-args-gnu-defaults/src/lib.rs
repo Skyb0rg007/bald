@@ -107,10 +107,11 @@ pub fn search_dirs(arch: Arch) -> Vec<PathBuf> {
 }
 
 pub fn version(lld: bool) -> String {
+    let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
     if lld {
-        format!("bald LLD 23.1.1 compatible (bald-{}) (compatible with GNU linkers)\n", env!("CARGO_PKG_VERSION"))
+        format!("bald LLD 23.1.1 compatible (bald-{version}) (compatible with GNU linkers)\n")
     } else {
-        format!("GNU ld (bald-{}; GNU Binutils compatible) 2.44\n", env!("CARGO_PKG_VERSION"))
+        format!("GNU ld (bald-{version}; GNU Binutils compatible) 2.44\n")
     }
 }
 

@@ -3,6 +3,7 @@
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
 pub fn run(replay: bool) {
+    bald_args_spelling::program::set_cli_version(env!("CARGO_PKG_VERSION"));
     bald_bumpalloc::configure_one_shot_process();
     bald_bumpalloc::prefer_huge_pages();
     let mut color = false;

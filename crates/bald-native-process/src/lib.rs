@@ -11,6 +11,15 @@ pub fn configure_static_loader_guard() {
 
 pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
 
+pub fn main_with_version(
+    version: &'static str,
+    link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
+    wasm: Option<WasmLink>,
+) {
+    bald_args_spelling::program::set_cli_version(version);
+    main(link, wasm);
+}
+
 #[cfg(unix)]
 mod verify;
 

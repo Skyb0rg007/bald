@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use anyhow::{Result, ensure};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -51,6 +52,21 @@ pub(crate) static DISTRIBUTION: LazyLock<Distribution> =
 
 pub fn frontend_names() -> impl Iterator<Item = &'static str> {
     DISTRIBUTION.frontends.iter().map(|frontend| frontend.name.as_str())
+}
+
+/// Resolve the release's comma-separated frontend names in distribution order.
+pub fn release_frontends(value: &str) -> Result<Vec<&'static str>> {
+    if value.trim().is_empty() {
+        return Ok(frontend_names().collect());
+    }
+    let mut selected = Vec::new();
+    for name in value.split(',').map(str::trim) {
+        ensure!(frontend_names().any(|known| known == name), "Unknown release package: {name:?}");
+        ensure!(!selected.contains(&name), "Repeated release package: {name}");
+        selected.push(name);
+    }
+    ensure!(selected.contains(&"bald"), "The release selection must include bald");
+    Ok(frontend_names().filter(|name| selected.contains(name)).collect())
 }
 
 pub fn platform_names() -> impl Iterator<Item = &'static str> {

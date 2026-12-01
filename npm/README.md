@@ -60,7 +60,7 @@ Windows binaries use `.exe`. Platform mappings are not a claim that release
 builds were validated there. The entire `bin/`, `lib/` and `licenses/` trees
 are copied, following symlinks, so include only intended release files.
 
-Build all five frontends with matching features and version. On a native host
+Build the selected frontends with matching features and version. On a native host
 with the required LLVM SDK, the release tool builds and stages the binaries
 under `target/npm-artifacts`, collects dependency licenses, and checks LTO.
 For example, on Apple Silicon:
@@ -69,6 +69,10 @@ For example, on Apple Silicon:
 cargo build --locked -p bald-npm-release
 ./target/debug/bald-npm-release build darwin-arm64
 ```
+
+Set `NPM_RELEASE_PACKAGES=bald,bald-elf` to select those frontends for
+`build`, `plan`, `verify`, `pack`, and `publish`. For `prepare`, pass
+one `--package` per selected frontend.
 
 Ship the default LTO-enabled builds; only `bald-wasm` needs the extra
 worker. This setup does not bundle LLVM. Build production artifacts on the
@@ -96,22 +100,29 @@ published before its installer package.
 ## Release through GitHub
 
 Run **npm release** manually with the tag of a published GitHub release.
+Leave the `packages` input blank to release all five frontends, or enter a
+comma-separated list such as `bald,bald-elf`. Every selection includes
+`bald`. Each selected package ships to all eight hosts.
 The workflow builds and attaches the tarballs. **npm publication runs only
 when the Actions variable `NPM_PUBLISH_ENABLED` is exactly `true`**.
 
-1. Update the Cargo version of all five frontend crates to the release version.
+1. Update the Cargo versions of the selected frontend crates to the release
+   version and refresh `Cargo.lock`. Other frontends keep their own versions.
 2. Commit the release tooling and changes before creating the tag. The workflow
    checks out the tag, validates versions, and pins subsequent jobs to that commit.
 3. Publish a GitHub release tagged `v1.0.0` or `1.0.0`. For a prerelease such as
    `v1.0.0-rc.1`, also mark the GitHub release as a prerelease.
-4. Dispatch **npm release** with the release tag.
+4. Dispatch **npm release** with the release tag and package selection.
 
 The workflow builds eight host variants using Ubuntu 24.04, Alpine 3.22, macOS 15,
 Windows Server 2025 with MSYS2 CLANG64, and Windows 11 on Arm with MSYS2 CLANGARM64.
-It smoke-tests LTO on each and attaches 45 tarballs
+It smoke-tests LTO on each and attaches nine tarballs per selected frontend
 plus `npm-release.json` (SHA-512 integrity) to the release. Publishing
 verifies those bytes and publishes payloads before installer packages. Stable
 releases use `latest` and prereleases use `next`.
+
+To rehearse a release, run the workflow with the same package selection and
+`verify_only` enabled. The run builds the selected ref and uploads CI artifacts.
 
 ### npm account setup
 
@@ -119,9 +130,10 @@ For the initial publication, supply a granular npm token as the Actions secret
 `NPM_TOKEN`. The token needs publishing access to the selected npm scope.
 
 After bootstrapping, configure an
-[npm trusted publisher](https://docs.npmjs.com/trusted-publishers/) for each of
-the 40 packages: GitHub owner `kevinheavey`, repository `bald`, workflow filename
-`npm-release.yml`, with direct `npm publish` allowed. Then remove `NPM_TOKEN` to
+[npm trusted publisher](https://docs.npmjs.com/trusted-publishers/) for each
+installer and platform package you publish. Use GitHub owner `kevinheavey`,
+repository `bald`, and workflow filename `npm-release.yml`, with direct
+`npm publish` allowed. Then remove `NPM_TOKEN` to
 use OIDC. The workflow grants `id-token: write` only to the publishing job and
 uses Node.js 24. Trusted publishing requires npm 11.5.1 or newer and Node.js 22.14.0 or newer.
 Create the trusted publisher configuration just before the intended publication:

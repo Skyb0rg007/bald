@@ -1,6 +1,17 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
+static CLI_VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Record the executable package's version at CLI startup.
+pub fn set_cli_version(version: &'static str) {
+    let _ = CLI_VERSION.set(version);
+}
+
+pub fn cli_version(fallback: &'static str) -> &'static str {
+    CLI_VERSION.get().copied().unwrap_or(fallback)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flavor {
     Elf,

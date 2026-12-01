@@ -11,6 +11,10 @@ on:
         description: Existing published GitHub release tag (v1.0.0 or v1.0.0-rc.1)
         required: false
         type: string
+      packages:
+        description: Comma-separated package names including bald (blank releases all five)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -28,10 +32,13 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      NPM_RELEASE_PACKAGES: ${{ inputs.packages }}
     outputs:
       version: ${{ steps.plan.outputs.version || steps.verify.outputs.version }}
       npm_tag: ${{ steps.plan.outputs.npm_tag }}
       sha: ${{ steps.plan.outputs.sha || steps.verify.outputs.sha }}
+      packages: ${{ steps.plan.outputs.packages || steps.verify.outputs.packages }}
     steps:
       - name: Require a tag for a release
         if: ${{ !inputs.verify_only }}
@@ -46,13 +53,10 @@ jobs:
           package-manager-cache: false
       - name: Set up Rust
         run: rustup toolchain install
-      - name: Read the version and commit for verification
+      - name: Check packages and Cargo versions for verification
         if: inputs.verify_only
         id: verify
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bald/Cargo.toml)
-          test -n "$version"
-          printf 'version=%s\nsha=%s\n' "$version" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: cargo run --locked -q -p bald-npm-release -- verify
       - name: Check release metadata and Cargo versions
         if: ${{ !inputs.verify_only }}
         id: plan
@@ -69,6 +73,8 @@ jobs:
 
   build:
     needs: plan
+    env:
+      NPM_RELEASE_PACKAGES: ${{ needs.plan.outputs.packages }}
     strategy:
       fail-fast: false
       matrix:
@@ -152,7 +158,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work \
-            -e RUSTUP_TOOLCHAIN=1.100.0 rust:1.100.0-alpine3.22 \
+            -e RUSTUP_TOOLCHAIN=1.100.0 -e NPM_RELEASE_PACKAGES rust:1.100.0-alpine3.22 \
             sh npm/build-musl.sh "$PLATFORM"
       - uses: actions/upload-artifact@v7
         with:
@@ -181,15 +187,22 @@ jobs:
           pattern: npm-native-*
           path: target/npm-artifacts
           merge-multiple: true
-      - name: Prepare and pack all five frontends for all eight hosts
+      - name: Prepare and pack the selected frontends for all eight hosts
         env:
           VERSION: ${{ needs.plan.outputs.version }}
+          NPM_RELEASE_PACKAGES: ${{ needs.plan.outputs.packages }}
         run: |
+          IFS=, read -ra packages <<< "$NPM_RELEASE_PACKAGES"
+          package_args=()
+          for package in "${packages[@]}"; do
+            package_args+=(--package "$package")
+          done
           cargo run --locked -q -p bald-npm-release -- prepare --version "$VERSION" --scope "$NPM_SCOPE" \
             --artifacts target/npm-artifacts --output target/npm-packages \
             --platform linux-x64-gnu --platform linux-arm64-gnu \
             --platform linux-x64-musl --platform linux-arm64-musl \
-            --platform darwin-x64 --platform darwin-arm64 --platform win32-x64 --platform win32-arm64
+            --platform darwin-x64 --platform darwin-arm64 --platform win32-x64 --platform win32-arm64 \
+            "${package_args[@]}"
           cargo run --locked -q -p bald-npm-release -- pack target/npm-packages target/npm-tarballs
       - uses: actions/upload-artifact@v7
         with:
@@ -247,6 +260,7 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           NPM_TAG: ${{ needs.plan.outputs.npm_tag }}
+          NPM_RELEASE_PACKAGES: ${{ needs.plan.outputs.packages }}
           # Optional bootstrap fallback; omit after configuring npm OIDC trust.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: target/debug/bald-npm-release publish target/npm-tarballs "$NPM_SCOPE" "$VERSION" "$NPM_TAG"
