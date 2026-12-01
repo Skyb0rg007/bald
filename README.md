@@ -103,18 +103,18 @@ The following section describes how to use Bald directly from the command line, 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
 common options or `bald --help-all` for detailed help. Pass `--stats` to print link timings.
 
-To select a driver explicitly, put `-flavor` first: `gnu` for ELF or MinGW,
-`darwin` for Mach-O, `link` for PE/COFF, or `wasm` for WebAssembly.
-For example, `bald -flavor link --help` shows the Windows driver's options.
-For ELF, `--personality=gnu|lld` selects compatibility behavior within that
-format; it does not select an output format. Bald's cache, threading,
-incremental, and reporting options preserve the selected driver.
+To choose which linker's command line Bald accepts, start with
+`-flavor gnu` (GNU ld, for ELF or MinGW), `-flavor darwin` (Apple's ld),
+`-flavor link` (MSVC's link.exe) or `-flavor wasm` (wasm-ld). For example,
+`bald -flavor link --help` lists the Windows options. For ELF,
+`--personality=gnu` or `--personality=lld` picks whether to behave like
+GNU ld or LLD.
 
-Use `--incremental` to enable the layout for patching a previous link, or
-`--no-incremental` to disable it. The default depends on the selected
-driver and debug and optimization options. Use `--cache=0` to disable the
-relink cache, including reusing the output of an unchanged link.
-See the [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
+Links with debug information are incremental by default, unless an option
+such as `-O1` or LTO turns it off. `--incremental` and `--no-incremental`
+override the default. `--cache=0` stops Bald reusing anything from earlier
+links, including the output of an unchanged one. See the
+[incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
 for details.
 
 Below is a table of env vars and command line options read by Bald:
