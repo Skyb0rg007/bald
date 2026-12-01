@@ -298,7 +298,6 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
                 macho: &mut state.macho,
                 optimization: &mut state.optimization,
                 pe: &mut state.pe,
-                warnings: &mut state.script.warnings,
             },
         )? {
             ParseAction::Handled => continue,

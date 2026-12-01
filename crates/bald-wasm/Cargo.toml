@@ -23,6 +23,7 @@ default = ["lto"]
 lto = ["bald-lto-built/lto"]
 
 [dependencies]
+bald-args-spelling.workspace = true
 bald-lto-built = { path = "../bald-lto-built", version = "1.0.0", default-features = false }
 bald-wasm-frontend.workspace = true
 bald-bumpalloc.workspace = true

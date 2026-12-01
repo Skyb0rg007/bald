@@ -24,7 +24,6 @@ pub struct State<'state, 'arg> {
     pub macho: &'state mut MachoArgs,
     pub optimization: &'state mut OptimizationState,
     pub pe: &'state mut PeArgs,
-    pub warnings: &'state mut Vec<String>,
 }
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -48,7 +47,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             macho: &mut *state.macho,
             optimization: &mut *state.optimization,
             pe: &mut *state.pe,
-            warnings: &mut *state.warnings,
         },
     )?;
     if !matches!(action, ParseAction::Unrecognized) {

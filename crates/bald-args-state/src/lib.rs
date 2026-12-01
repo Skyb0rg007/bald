@@ -294,6 +294,7 @@ pub struct ElfLayoutState {
     pub control: bald_layout_control::LayoutControl,
 }
 pub struct ElfLinkState {
+    pub ignored_z: Vec<String>,
     pub retain_symbols: Option<Vec<Vec<u8>>>,
     pub undef_action: UndefAction,
     pub noinhibit_exec: bool,
@@ -803,6 +804,7 @@ impl Default for ElfLayoutState {
 impl Default for ElfLinkState {
     fn default() -> Self {
         Self {
+            ignored_z: Vec::new(),
             retain_symbols: None,
             undef_action: UndefAction::default(),
             noinhibit_exec: false,

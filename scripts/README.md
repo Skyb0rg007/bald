@@ -84,7 +84,8 @@ will check with.
 
 `difftest-cli.py` exercises GNU ELF, LLVM ELF, Mach-O, COFF, MinGW and Wasm
 through the universal and standalone binaries, with direct arguments and
-response files. Build all five binaries first:
+response files. Run it manually when auditing CLI changes; it is not a
+required release gate. Build all five binaries first:
 
 ```sh
 cargo build --locked --profile ci-test -p bald -p bald-elf -p bald-macho -p bald-pe -p bald-wasm

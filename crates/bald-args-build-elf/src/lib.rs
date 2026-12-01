@@ -101,6 +101,7 @@ pub fn build_elf_args(
         plugin,
         plugin_opts,
         fat_lto_objects,
+        ignored_z: _,
     } = link;
     let ElfDynamicState {
         rpath_link,

@@ -3,6 +3,9 @@ Bald options:
     --incremental, --no-incremental      Enable or disable incremental linking
     --cache=0|<path>                     Disable the link cache or set its path
     --threads=<n>                       Set the worker limit (1 to 4096)
+    --no-threads                        Use one worker
+    --stats                             Print link statistics to stderr
+    --time-trace[=FILE]                  Write FILE or <output>.time-trace.json
     --repro                             Write <output>.repro.tar for bug reports
     --no-fork                           Wait for link teardown before returning
 

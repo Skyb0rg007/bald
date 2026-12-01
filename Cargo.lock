@@ -10725,6 +10725,7 @@ dependencies = [
 name = "bald-native-dispatch"
 version = "1.0.0"
 dependencies = [
+ "bald-args-diagnostics",
  "bald-args-spelling",
  "bald-bumpalloc",
  "bald-driver-options",
@@ -18482,6 +18483,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-spelling",
  "bald-bumpalloc",
  "bald-env",
  "bald-error",

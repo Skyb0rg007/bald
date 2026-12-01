@@ -77,15 +77,14 @@ fn publish(
     check: impl FnOnce(&[(std::path::PathBuf, std::path::PathBuf)]) -> Result<()>,
 ) -> Result<()> {
     let bald_wasm_output::output::Linked { mut bytes, staged, .. } = linked;
+    if opts.fatal_warnings && diagnostics.warnings() != 0 {
+        return Err(bald_error::fatal_warnings().into());
+    }
     if opts.lto_adapter.index_only {
         return opts.saved_lto.as_ref().map_or(Ok(()), |saved| saved.publish(None, check));
     }
     if let Some(build_id) = &opts.build_id {
         build_id.append(&mut bytes)?;
-    }
-    if opts.fatal_warnings && diagnostics.warnings() != 0 {
-        let message = format!("link failed because --fatal-warnings is enabled ({} warnings)", diagnostics.warnings());
-        return Err(bald_error::message(bald_error_core::ErrorKind::FatalWarnings, message).into());
     }
     if let Some(saved) = &opts.saved_lto {
         let full_image = staged.is_none();

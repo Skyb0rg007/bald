@@ -100,13 +100,8 @@ fn run(
             )
         })?;
         wasm(&argv).map_err(|error| {
-            CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1).with_color(
-                bald_args_diagnostics::color_from(bald_driver_options::scan::controls_for_program(
-                    arguments.program(),
-                    &argv,
-                    bald_args_diagnostics::is_color_option,
-                )),
-            )
+            CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1)
+                .with_color(bald_args_diagnostics::color_with_operands(&argv, bald_args_spelling::wasm::separate_value))
         })?;
         return Ok(Completion::default());
     }

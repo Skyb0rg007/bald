@@ -7,14 +7,14 @@ use bald_pool_policy::AutomaticRoute;
 pub struct CliFailure {
     error: bald_error_core::Error,
     exit_code: i32,
-    color: bool,
+    color: Option<bool>,
     /// A line printed after the error, once.
     note: Option<&'static str>,
 }
 
 impl CliFailure {
     pub fn new(error: bald_error_core::Error) -> Self {
-        Self { error, exit_code: 1, color: false, note: None }
+        Self { error, exit_code: 1, color: None, note: None }
     }
 
     pub fn categorized(kind: ErrorKind, error: impl Into<anyhow::Error>, exit_code: i32) -> Self {
@@ -38,7 +38,12 @@ impl CliFailure {
     }
 
     pub fn with_color(self, color: bool) -> Self {
-        Self { color, ..self }
+        Self { color: Some(color), ..self }
+    }
+
+    /// Keep a detected frontend's policy when the caller supplied a fallback.
+    pub fn with_default_color(self, color: bool) -> Self {
+        Self { color: self.color.or(Some(color)), ..self }
     }
 
     pub fn with_note(self, note: &'static str) -> Self {
@@ -52,9 +57,10 @@ impl CliFailure {
 
     /// Print a cold CLI failure under the selected frontend's name.
     pub fn report_as(&self, name: &str) {
-        bald_error::report_as(name, self.color, &self.error);
+        let color = self.color.unwrap_or(false);
+        bald_error::report_as(name, color, &self.error);
         if let Some(note) = self.note {
-            if self.color {
+            if color {
                 eprintln!("{name}: \x1b[1;36mnote:\x1b[0m {note}");
             } else {
                 eprintln!("{name}: note: {note}");

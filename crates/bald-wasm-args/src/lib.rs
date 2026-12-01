@@ -275,6 +275,7 @@ fn parse_with(
                         | "-no-fork"
                         | "--incremental"
                         | "--no-incremental"
+                        | "--no-threads"
                         | "--print-gc-sections"
                         | "--no-print-gc-sections"
                         | "-r"
@@ -360,18 +361,7 @@ fn parse_with(
                 return Err(message(format!("unknown argument: {arg}")));
             }
             let mut value = || {
-                let joined_only = matches!(
-                    key,
-                    "--initial-memory"
-                        | "--max-memory"
-                        | "--table-base"
-                        | "--initial-heap"
-                        | "--page-size"
-                        | "--extra-features"
-                        | "--why-extract"
-                        | "--thinlto-jobs"
-                );
-                if joined_only && inline.is_none() {
+                if inline.is_none() && !bald_args_spelling::wasm::separate_value(arg) {
                     return Err(message(format!("unknown argument: {arg}")));
                 }
                 let missing = || missing_message(format!("missing value for {key}"));
@@ -614,8 +604,8 @@ fn parse_with(
                     // As in wasm-ld, an empty entry is no entry (--no-entry).
                     opts.entry = Some(value()?.to_owned()).filter(|entry| !entry.is_empty());
                 }
-                "--threads" => {
-                    let text = value()?;
+                "--threads" | "--no-threads" => {
+                    let text = if key == "--no-threads" { "1" } else { value()? };
                     let n = usize::try_from(auto_radix(text).context("invalid thread count")?)?;
                     invalid_thread_jobs = bald_args_spelling::numbers::llvm_unsigned(text, 10)
                         .and_then(|n| u32::try_from(n).ok())
@@ -947,6 +937,9 @@ fn parse_with(
     let diagnostics = bald_args_diagnostics::Diagnostics::default();
     diagnostics.set_color(opts.color_diagnostics);
     diagnostics.set_error_limit(opts.error_limit);
+    if opts.fatal_warnings {
+        diagnostics.report_warnings_as_errors();
+    }
     if opts.no_warnings {
         diagnostics.silence();
     }

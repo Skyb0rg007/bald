@@ -47,7 +47,8 @@ fn check_data_staging_size(size: usize) {
             let args = [&threads, "-z", "unknown-staging-test", "--fatal-warnings", "-o", p(&output)];
             let result = t.run(BALD, &[&flags[..], &args].concat());
             assert!(result.failed(), "{}", result.stderr);
-            assert!(result.stderr.contains("--fatal-warnings"), "{}", result.stderr);
+            assert!(result.stderr.contains("error: unknown -z value: unknown-staging-test"), "{}", result.stderr);
+            assert!(!result.stderr.contains("warning:"), "{}", result.stderr);
             assert_eq!(std::fs::read(&output).unwrap(), b"previous output");
             assert_eq!(entries(t.dir()), before);
         }

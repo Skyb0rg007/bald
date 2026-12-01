@@ -137,7 +137,7 @@ fn warning_controls_ignore_operands_and_literal_inputs() {
     }
     assert_eq!(warning_controls(&["--fatal-warnings", "--no-warnings"], Driver::Gnu, false), (None, false));
     assert_eq!(warning_controls(&["--no-warnings"], Driver::Coff, false), (None, false));
-    assert_eq!(warning_controls(&["-fatal_warnings", "-w"], Driver::Macho, false), (Some(true), true));
+    assert_eq!(warning_controls(&["-fatal_warnings", "-w"], Driver::Macho, false), (Some(true), false));
     for wx in ["/WX", "/?wX", "-?WX"] {
         assert_eq!(warning_controls(&[wx], Driver::Coff, false), (Some(true), false));
         assert_eq!(warning_controls(&["/WX:no", "--lto-library", wx], Driver::Coff, false), (Some(false), false));

@@ -138,6 +138,13 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     };
     match parsed {
         ControlFlow::Continue(mut state) => {
+            // Automatic Mach-O detection may learn the driver after -w was
+            // parsed. Apply ld64's final policy before its deferred warnings.
+            if state.macho.ld64_syntax && state.common.fatal_warnings {
+                diagnostics.resume_warnings();
+                diagnostics.report_warnings_as_errors();
+                state.common.no_warnings = false;
+            }
             state.input.native_argv.finish().map_err(anyhow::Error::msg)?;
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
@@ -377,6 +384,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     bald_args_script::apply_address_overrides(state);
     if state.elf_layout.build_id_ignored {
         diagnostics.warn(format_args!("unrecognized --build-id style ignored"));
+    }
+    for value in state.elf_link.ignored_z.drain(..) {
+        if state.common.fatal_warnings && !diagnostics.silenced() {
+            return Err(bald_error::invalid_invocation(format!("unsupported option: -z {value}")));
+        }
+        diagnostics.warn(format_args!("-z {value} ignored"));
     }
     (state.script.warnings.drain(..)).for_each(|w| diagnostics.warn(format_args!("{w}")));
     (state.optimization.memtag).settle(|w| diagnostics.warn(format_args!("{w}")));

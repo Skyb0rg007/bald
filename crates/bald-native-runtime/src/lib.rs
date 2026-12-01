@@ -33,7 +33,7 @@ pub fn link(
     ));
     bald_execution::install(|| run(argv, invocation, color, target, backend))
         .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?
-        .map_err(|failure| failure.with_color(color))
+        .map_err(|failure| failure.with_default_color(color))
 }
 
 fn run(

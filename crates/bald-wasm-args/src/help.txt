@@ -18,7 +18,7 @@ wasm32/wasm64 linker taking wasm-ld's options
   --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory
   --import-memory[=MODULE,NAME]  --export-memory[=NAME]
   --import-table  --export-table  --growable-table  --table-base=N
-  --threads=N
+  --threads=N  --no-threads (one worker; last thread option wins)
   --thinlto-cache-dir=DIR  -mllvm OPTION
   --strip-debug  --strip-all  --compress-relocations
   --start-lib  --end-lib  --[no-]allow-multiple-definition

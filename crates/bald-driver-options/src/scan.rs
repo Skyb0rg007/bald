@@ -105,7 +105,7 @@ pub fn controls<'a, 'arg>(
     wanted: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = &'arg str> + 'a {
     let end = args.iter().rposition(|arg| wanted(arg)).map_or(0, |at| at + 1);
-    let driver = if end == 0 { Driver::Native } else { selected() };
+    let driver = if end <= 1 { Driver::Native } else { selected() };
     Options::new(&args[..end], driver).filter_map(move |(arg, _)| wanted(arg).then_some(arg))
 }
 
@@ -156,12 +156,37 @@ pub fn warning_controls(args: &[&str], driver: Driver, lld: bool) -> (Option<boo
             silent |= quiet(arg);
         }
     }
-    (fatal, silent)
+    (fatal, silent && !(driver == Driver::Macho && fatal == Some(true)))
 }
 
 fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {
     let driver = Driver::for_program(program, false, program.is_some_and(bald_args_spelling::names_ld_lld));
-    if driver == Driver::Gnu && macho_options(args) { Driver::Macho } else { driver }
+    if driver == Driver::Gnu && macho_options(args) {
+        return Driver::Macho;
+    }
+    if !matches!(driver, Driver::Native | Driver::Gnu | Driver::Elf) {
+        return driver;
+    }
+    let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe" | "thumb2pe");
+    let default = bald_args_spelling::program::target(program)
+        .is_some_and(|name| name.contains("mingw32") || name.contains("cygwin"));
+    if !default && !args.iter().any(|arg| pe(arg) || arg.strip_prefix("-m").is_some_and(pe)) {
+        return driver;
+    }
+    let mut selected = None;
+    for (arg, values) in Options::new(args, driver) {
+        if arg == "-m" {
+            selected = values.first().copied();
+            if driver == Driver::Elf {
+                break;
+            }
+        } else if driver != Driver::Elf
+            && let Some(name) = arg.strip_prefix("-m")
+        {
+            selected = Some(name);
+        }
+    }
+    Driver::for_program(program, selected.map_or(default, pe), driver == Driver::Elf)
 }
 
 pub fn macho_options(args: &[&str]) -> bool {
@@ -191,7 +216,7 @@ pub fn take_personality(program: Option<&OsStr>, args: &mut Vec<&str>) -> Result
     let Some(last) = args.iter().rposition(|arg| arg.starts_with("--personality=")) else {
         return bald_args_spelling::requested_personality(program, &[]);
     };
-    let selected = driver(program, args);
+    let mut selected = None;
     // Nothing after the final candidate can change the personality. In
     // particular, ordinary inputs need no operand classification here.
     let mut end = last + 1;
@@ -205,8 +230,11 @@ pub fn take_personality(program: Option<&OsStr>, args: &mut Vec<&str>) -> Result
             choice = bald_args_spelling::requested_personality(program, &[arg])?;
             args.remove(at);
             end -= 1;
-        } else {
+        } else if arg.starts_with('-') {
+            let selected = *selected.get_or_insert_with(|| driver(program, args));
             at += 1 + operands(selected, arg, args.get(at + 1).copied());
+        } else {
+            at += 1;
         }
     }
     choice.map(Some).map(Ok).unwrap_or_else(|| bald_args_spelling::requested_personality(program, &[]))

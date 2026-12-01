@@ -2,6 +2,7 @@ pub mod program;
 
 pub mod numbers;
 pub mod scan;
+pub mod wasm;
 
 include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
 include!(concat!(env!("OUT_DIR"), "/driver_options.rs"));

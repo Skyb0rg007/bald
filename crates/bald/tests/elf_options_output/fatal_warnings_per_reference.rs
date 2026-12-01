@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
-//! `--fatal-warnings` as each reference reports it: GNU ld 2.44 prints the
-//! warning as a warning and fails, ld.lld 23 prints it as an error, wherever
-//! the option stands; neither adds a summary line. ld.lld calls an unknown
-//! `-z` keyword an "unknown -z value", GNU ld says it is ignored.
+//! GNU ld 2.44 rejects unsupported -z keywords under the final fatal policy;
+//! ld.lld 23 promotes their warnings to errors. Neither adds a summary line.
 use bald_test_support_base::bald_executable;
 use std::process::Command;
 
@@ -19,7 +17,7 @@ fn fatal_warnings_and_unknown_z_follow_each_reference() {
     };
     let (ok, stderr) = run(&["--personality=gnu", "--fatal-warnings", "-z", "foo", "w.o", "-o", "out"]);
     assert!(!ok);
-    assert_eq!(stderr, "bald: warning: -z foo ignored\n");
+    assert_eq!(stderr, "bald: error[invalid-invocation]: unsupported option: -z foo\n");
     for args in [&["-z", "foo", "--fatal-warnings"][..], &["--fatal-warnings", "-z", "foo"][..]] {
         let (ok, stderr) = run(&[&["--personality=lld"][..], args, &["w.o", "-o", "out"]].concat());
         assert!(!ok, "{args:?}");

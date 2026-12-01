@@ -6,6 +6,22 @@ pub fn requested_color(args: &[&str]) -> bool {
     color_from(args.iter().copied().take_while(|arg| *arg != "--"))
 }
 
+/// Resolve early error color using the selected frontend's operand grammar.
+/// Scan only through the last candidate and do no grammar work without one.
+pub fn color_with_operands(args: &[&str], separate_value: impl Fn(&str) -> bool) -> bool {
+    let end = args.iter().rposition(|arg| is_color_option(arg)).map_or(0, |at| at + 1);
+    let mut at = 0;
+    color_from(std::iter::from_fn(|| {
+        let arg = *args[..end].get(at)?;
+        if arg == "--" {
+            at = end;
+            return None;
+        }
+        at += 1 + usize::from(separate_value(arg));
+        Some(arg)
+    }))
+}
+
 enum Color {
     Always,
     Never,
@@ -141,6 +157,11 @@ impl Diagnostics {
     /// `-w`/`--no-warnings`: stop displaying and counting warnings.
     pub fn silence(&self) {
         self.quiet.store(true, Ordering::Relaxed);
+    }
+
+    /// ld64's fatal-warning policy takes precedence over its quiet switch.
+    pub fn resume_warnings(&self) {
+        self.quiet.store(false, Ordering::Relaxed);
     }
 
     /// Whether `-w`/`--no-warnings` silenced warnings.

@@ -17,7 +17,6 @@ pub(super) struct State<'state, 'arg> {
     pub macho: &'state mut MachoArgs,
     pub optimization: &'state mut OptimizationState,
     pub pe: &'state mut PeArgs,
-    pub warnings: &'state mut Vec<String>,
 }
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -61,9 +60,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             return Ok(ParseAction::Print(PrintRequest::TargetHelp));
         }
         "-w" | "--no-warnings" => {
-            state.common.no_warnings = true;
-            diagnostics.silence();
-            if !state.common.lld {
+            // ld64's final fatal policy overrides -w. Its prescan has already
+            // configured diagnostics, including when -w precedes the fatal flag.
+            if !state.macho.ld64_syntax {
+                diagnostics.silence();
+            }
+            state.common.no_warnings = diagnostics.silenced();
+            if !state.common.lld && !state.macho.ld64_syntax {
                 state.elf_link.noinhibit_exec = true;
                 state.elf_link.undef_action = bald_args_elf::UndefAction::ReportOnly;
                 diagnostics.allow_recovered_errors();
@@ -388,7 +391,7 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         if lld {
             diagnostics.warn(format_args!("unknown -z value: {value}"));
         } else {
-            state.warnings.push(format!("-z {value} ignored"));
+            link.ignored_z.push(value.to_owned());
         }
         return Ok(());
     }
@@ -418,7 +421,7 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         if lld {
             diagnostics.warn(format_args!("unknown -z value: {value}"));
         } else {
-            state.warnings.push(format!("-z {value} ignored"));
+            link.ignored_z.push(value.to_owned());
         }
     })?;
     if value == "undefs" {
