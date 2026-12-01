@@ -52,7 +52,7 @@ impl CliFailure {
 
     /// Print a cold CLI failure under the selected frontend's name.
     pub fn report_as(&self, name: &str) {
-        report_error(name, self.color, &self.error);
+        bald_error::report_as(name, self.color, &self.error);
         if let Some(note) = self.note {
             if self.color {
                 eprintln!("{name}: \x1b[1;36mnote:\x1b[0m {note}");
@@ -131,28 +131,6 @@ pub struct Completion {
 /// A one-shot `--quick-exit` link: its storage, its worker count, and the
 /// read-only input ranges to discard with the arenas at exit.
 pub type QuickExit = (bald_input_storage::LinkStorage, usize, Vec<(usize, usize)>);
-
-fn report_error(name: &str, color: bool, error: &bald_error_core::Error) {
-    use std::io::Write;
-    if bald_error::already_reported(error) {
-        return;
-    }
-    let kind = bald_error::kind(error);
-    let bytes = bald_error::display_bytes(error).unwrap_or_else(|| format!("{error:#}").into_bytes());
-    // An empty message: the diagnostics already reported the failure.
-    if bytes.is_empty() {
-        return;
-    }
-    let mut stderr = std::io::stderr().lock();
-    if color {
-        let _ = write!(stderr, "{name}: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());
-    } else {
-        let _ = write!(stderr, "{name}: error[{}]: ", kind.code());
-    }
-    // Input labels carry native names in their link-internal encoding.
-    let _ = stderr.write_all(&bald_input_file_name::restore(&bytes));
-    let _ = writeln!(stderr);
-}
 
 /// Invocation-level values used by worker-sizing decisions.
 #[derive(Clone, Copy)]

@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-error-core.workspace = true
+bald-input-file-name.workspace = true
 
 [lints]
 workspace = true

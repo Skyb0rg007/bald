@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 bald-error-core.workspace = true
 bald-args-spelling.workspace = true
+bald-args-diagnostics.workspace = true
 bald-lto-index.workspace = true
 bald-native-types.workspace = true
 bald-env.workspace = true

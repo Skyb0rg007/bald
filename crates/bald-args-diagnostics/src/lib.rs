@@ -1,6 +1,36 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
+/// Resolve the last diagnostic color setting before the positional separator.
+pub fn requested_color(args: &[&str]) -> bool {
+    enum Color {
+        Always,
+        Never,
+        Auto,
+    }
+    let choice = args
+        .iter()
+        .take_while(|arg| **arg != "--")
+        .filter_map(|arg| match *arg {
+            "--color-diagnostics"
+            | "-color-diagnostics"
+            | "--color-diagnostics=always"
+            | "-color-diagnostics=always" => Some(Color::Always),
+            "--no-color-diagnostics"
+            | "-no-color-diagnostics"
+            | "--color-diagnostics=never"
+            | "-color-diagnostics=never" => Some(Color::Never),
+            "--color-diagnostics=auto" | "-color-diagnostics=auto" => Some(Color::Auto),
+            _ => None,
+        })
+        .last();
+    match choice {
+        Some(Color::Always) => true,
+        Some(Color::Auto) => std::io::IsTerminal::is_terminal(&std::io::stderr()),
+        Some(Color::Never) | None => false,
+    }
+}
+
 /// Per-link warning and diagnostic policy.
 pub struct Diagnostics {
     warnings: AtomicU64,

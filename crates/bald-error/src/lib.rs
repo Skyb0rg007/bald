@@ -142,6 +142,28 @@ pub fn display_bytes(error: &Error) -> Option<Vec<u8>> {
     bytes::display_bytes(error)
 }
 
+/// Print a CLI failure, restoring native path bytes and preserving silent failures.
+#[cold]
+pub fn report_as(name: &str, color: bool, error: &Error) {
+    use std::io::Write;
+    if already_reported(error) {
+        return;
+    }
+    let kind = kind(error);
+    let bytes = display_bytes(error).unwrap_or_else(|| format!("{error:#}").into_bytes());
+    if bytes.is_empty() {
+        return;
+    }
+    let mut stderr = std::io::stderr().lock();
+    if color {
+        let _ = write!(stderr, "{name}: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());
+    } else {
+        let _ = write!(stderr, "{name}: error[{}]: ", kind.code());
+    }
+    let _ = stderr.write_all(&bald_input_file_name::restore(&bytes));
+    let _ = writeln!(stderr);
+}
+
 impl From<Error> for Diagnostic {
     fn from(error: Error) -> Self {
         let kind = error.kind();

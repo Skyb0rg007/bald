@@ -27,16 +27,7 @@ pub fn link(
                 .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?,
         )
     };
-    // The last of these colours this link's errors.
-    let color = argv
-        .iter()
-        .rev()
-        .find_map(|arg| match *arg {
-            "--color-diagnostics" => Some(true),
-            "--no-color-diagnostics" => Some(false),
-            _ => None,
-        })
-        .unwrap_or(false);
+    let color = bald_args_diagnostics::requested_color(argv);
     bald_execution::install(|| run(argv, invocation, color, target, backend))
         .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?
         .map_err(|failure| failure.with_color(color))

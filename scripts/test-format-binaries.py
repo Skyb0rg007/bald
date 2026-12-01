@@ -30,11 +30,11 @@ def binary(directory, name):
     return directory / (name + (".exe" if os.name == "nt" else ""))
 
 
-def run(command, *, success=True):
+def run(command, *, success=True, env=None):
     result = subprocess.run(
         list(map(str, command)),
         cwd=ROOT,
-        env=ENVIRONMENT,
+        env=ENVIRONMENT if env is None else env,
         text=True,
         capture_output=True,
         timeout=120,
@@ -112,9 +112,43 @@ def main():
             assert option in summary and option in detailed, f"{name}: missing {option} in help"
             assert "elf64-x86-64" not in detailed, f"{name}: ELF targets leaked into help"
             assert version.startswith(f"{name} "), version
+        for variable, value in [
+            ("BALD_INCREMENTAL", "bad"), ("BALD_THREADS", "bad"),
+            ("BALD_CACHE", ""), ("BALD_LTO_ADAPTER", ""), ("BALD_PERSONALITY", "bad"),
+        ]:
+            failure = run([binary(directory, name), "--help"], success=False,
+                          env={**ENVIRONMENT, variable: value})
+            assert failure.returncode == 1, failure.stderr
+            assert variable in failure.stderr, failure.stderr
+            assert "panicked" not in failure.stderr, failure.stderr
+            assert failure.stderr.startswith(f"{name}: error["), failure.stderr
+        for flags, colored in [
+            (["--color-diagnostics=always"], True),
+            (["--color-diagnostics=auto"], False),
+            (["--color-diagnostics=never"], False),
+            (["--color-diagnostics=always", "--no-color-diagnostics"], False),
+            (["--no-color-diagnostics", "--color-diagnostics=always"], True),
+        ]:
+            failure = run([binary(directory, name), *flags, "--obviously-invalid"], success=False)
+            assert ("\x1b[" in failure.stderr) == colored, failure.stderr
+            assert failure.stderr.count("error[") == 1, failure.stderr
+        allowed = {"bald-elf": {"gnu"}, "bald-macho": {"darwin"},
+                   "bald-pe": {"link", "gnu"}, "bald-wasm": {"wasm"}}
+        if name in allowed:
+            for flavor in ["gnu", "darwin", "link", "wasm"]:
+                if flavor in allowed[name]:
+                    run([binary(directory, name), "-flavor", flavor, "--help"])
+                else:
+                    failure = run([binary(directory, name), "-flavor", flavor, "--help"], success=False)
+                    assert "cannot use -flavor" in failure.stderr, failure.stderr
     for flavor in ["darwin", "link", "wasm"]:
         version = run([binary(directory, "bald"), "-flavor", flavor, "--version"]).stdout
         assert "LLD" in version, f"{flavor}: missing compatibility version: {version}"
+        failure = run([binary(directory, "bald"), "-flavor", flavor,
+                       "--color-diagnostics=always", "--obviously-invalid"], success=False)
+        assert "\x1b[1;31merror[" in failure.stderr, failure.stderr
+        assert failure.stderr.count("error[") == 1, failure.stderr
+        assert "\x1b[1;31merror:" not in failure.stderr, failure.stderr
         for flag in ["--help", "--help-all"]:
             help_text = run([binary(directory, "bald"), "-flavor", flavor, flag]).stdout
             option = {"darwin": "-platform_version", "link": "/machine:", "wasm": "--no-entry"}[flavor]
@@ -172,6 +206,8 @@ def main():
         # GNU-style LLD also serves MinGW; pinning it to ELF would break Clang.
         run([binary(directory, "bald"), "-flavor", "gnu", "-m", "i386pep",
              "-e", "entry", objects["bald-pe"], "-o", root / "mingw-output"])
+        run([binary(directory, "bald-pe"), "-flavor", "gnu", "-m", "i386pep",
+             "-e", "entry", objects["bald-pe"], "-o", root / "standalone-mingw-output"])
         ambiguous = root / "ambiguous.bc"
         run([clang, "--target=x86_64-pc-windows-msvc", "-emit-llvm", "-c", source, "-o", ambiguous])
         failure = run([binary(directory, "bald"), "--personality=gnu", "--lto-library=unused-runtime", ambiguous,

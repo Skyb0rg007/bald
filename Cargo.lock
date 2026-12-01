@@ -3926,6 +3926,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error-core",
+ "bald-input-file-name",
 ]
 
 [[package]]
@@ -10736,6 +10737,7 @@ name = "bald-native-process"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-spelling",
  "bald-bumpalloc",
  "bald-dynamic-library",
@@ -10819,7 +10821,6 @@ dependencies = [
  "bald-error",
  "bald-error-core",
  "bald-input-cache-state",
- "bald-input-file-name",
  "bald-input-format",
  "bald-input-load",
  "bald-input-storage",
@@ -18471,7 +18472,11 @@ name = "bald-wasm"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-bumpalloc",
+ "bald-env",
+ "bald-error",
+ "bald-error-core",
  "bald-loader-host",
  "bald-lto-build-lib",
  "bald-lto-built",

@@ -28,6 +28,10 @@ bald-wasm-frontend.workspace = true
 bald-bumpalloc.workspace = true
 anyhow.workspace = true
 bald-response.workspace = true
+bald-env.workspace = true
+bald-error.workspace = true
+bald-error-core.workspace = true
+bald-args-diagnostics.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bald-loader-host.workspace = true

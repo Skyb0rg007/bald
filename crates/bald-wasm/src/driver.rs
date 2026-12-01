@@ -5,7 +5,10 @@ static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 pub fn run(replay: bool) {
     bald_bumpalloc::configure_one_shot_process();
     bald_bumpalloc::prefer_huge_pages();
-    let result = bald_response::Arguments::load().map_err(anyhow::Error::from).and_then(|args| {
+    let mut color = false;
+    let result = (|| -> anyhow::Result<()> {
+        bald_env::check()?;
+        let args = bald_response::Arguments::load()?;
         #[cfg(target_os = "linux")]
         let mut arguments = Some(if replay {
             // SAFETY: the companion entry point owns the inherited private
@@ -18,10 +21,13 @@ pub fn run(replay: bool) {
         let args = bald_loader_host::retain(&mut arguments);
         #[cfg(not(target_os = "linux"))]
         let _ = replay;
-        bald_wasm_frontend::run_one_shot(&args.iter().collect::<Vec<_>>())
-    });
+        let argv: Vec<_> = args.iter().collect();
+        color = bald_args_diagnostics::requested_color(&argv);
+        bald_wasm_frontend::run_one_shot(&argv)
+    })();
     if let Err(error) = result {
-        eprintln!("bald-wasm: {error:#}");
+        let error = bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, error);
+        bald_error::report_as("bald-wasm", color, &error);
         std::process::exit(1);
     }
 }

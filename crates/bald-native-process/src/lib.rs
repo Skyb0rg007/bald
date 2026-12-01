@@ -99,7 +99,10 @@ fn run(
                 1,
             )
         })?;
-        wasm(&argv).map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1))?;
+        wasm(&argv).map_err(|error| {
+            CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1)
+                .with_color(bald_args_diagnostics::requested_color(&argv))
+        })?;
         return Ok(Completion::default());
     }
     // Unlink this process's working files if it is interrupted. Installed

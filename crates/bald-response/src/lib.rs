@@ -134,7 +134,7 @@ impl Arguments {
             }
             arguments.push_environment_args()?
         };
-        let explicit_flavor = arguments.take_flavor(&mut unexpanded);
+        let explicit_flavor = arguments.take_flavor(&mut unexpanded)?;
         let program_is_link =
             bald_args_spelling::program::flavor(arguments.program()) == Some(bald_args_spelling::program::Flavor::Coff);
         if program_is_link {
@@ -220,19 +220,35 @@ impl Arguments {
     /// `rust-lld -flavor gnu` and `lld-link -flavor link`): drop both and
     /// take that personality's program name instead of argv[0], so every
     /// later reader (response quoting, option parsing, replay) sees it.
-    fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) -> bool {
+    fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) -> Result<bool> {
         let [flag, name, ..] = unexpanded[..] else {
-            return false;
+            return Ok(false);
         };
         if self.text(flag) != "-flavor" {
-            return false;
+            return Ok(false);
         }
         let Some(program) = flavor_program(self.text(name)) else {
-            return false;
+            return Ok(false);
         };
+        use bald_args_spelling::program::{Flavor, flavor};
+        let selected = flavor(Some(std::ffi::OsStr::new(program)));
+        let allowed = match bald_args_spelling::program::name(self.program()) {
+            Some("bald-elf") => selected == Some(Flavor::Elf),
+            Some("bald-macho") => selected == Some(Flavor::Macho),
+            Some("bald-pe") => matches!(selected, Some(Flavor::Coff | Flavor::Elf)),
+            Some("bald-wasm" | "bald-wasm-lto") => selected == Some(Flavor::Wasm),
+            _ => true,
+        };
+        if !allowed {
+            bail!(
+                "{} cannot use -flavor {}; use bald to select another format",
+                bald_args_spelling::program::name(self.program()).unwrap(),
+                self.text(name)
+            );
+        }
         self.program = Some(Program::Environment(program.into()));
         unexpanded.drain(..2);
-        true
+        Ok(true)
     }
 
     /// Expanded arguments, excluding argv[0].
@@ -580,7 +596,7 @@ impl Arguments {
     fn from_strings(arguments: &[&str]) -> Result<Self> {
         let mut result = Self::default();
         let mut spans = result.push_joined(arguments);
-        result.take_flavor(&mut spans);
+        result.take_flavor(&mut spans)?;
         result.expand_all(spans, 0)?;
         Ok(result)
     }

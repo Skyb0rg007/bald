@@ -28,21 +28,7 @@ pub fn fuzz_input(bytes: &[u8]) {
 /// Link once in a command-line process that will exit after this call.
 /// Process exit reclaims LLVM graphs and caller-participating worker pools.
 pub fn run_one_shot(args: &[&str]) -> Result<()> {
-    use std::io::IsTerminal;
-    let color = args.iter().take_while(|arg| **arg != "--").fold(false, |color, arg| match *arg {
-        "--color-diagnostics" | "--color-diagnostics=always" => true,
-        "-color-diagnostics" | "-color-diagnostics=always" => true,
-        "--no-color-diagnostics" | "--color-diagnostics=never" => false,
-        "-no-color-diagnostics" | "-color-diagnostics=never" => false,
-        "--color-diagnostics=auto" => std::io::stderr().is_terminal(),
-        "-color-diagnostics=auto" => std::io::stderr().is_terminal(),
-        _ => color,
-    });
-    run_impl(args, true, None).map_err(
-        |error| {
-            if color { anyhow::anyhow!("\x1b[1;31merror:\x1b[0m {error:#}") } else { error }
-        },
-    )
+    run_impl(args, true, None)
 }
 
 pub fn run_impl(
