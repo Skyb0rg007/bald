@@ -2,13 +2,17 @@
 use crate::api::{self, Api};
 use std::sync::OnceLock;
 
+// fnmatch uses character classification and collation. The libc crate
+// exposes these category masks on musl as well.
+const FNMATCH_LOCALE_MASK: libc::c_int = libc::LC_CTYPE_MASK | libc::LC_COLLATE_MASK;
+
 /// The C locale's handle; never freed, so any worker may install it.
 fn c_locale(api: &Api) -> anyhow::Result<libc::locale_t> {
     static HANDLE: OnceLock<usize> = OnceLock::new();
     let handle = *HANDLE.get_or_init(|| {
         // SAFETY: newlocale creates an immutable locale from a terminated
         // name; the C locale reads no environment variable.
-        unsafe { (api.newlocale)(libc::LC_ALL_MASK, c"C".as_ptr(), std::ptr::null_mut()) as usize }
+        unsafe { (api.newlocale)(FNMATCH_LOCALE_MASK, c"C".as_ptr(), std::ptr::null_mut()) as usize }
     });
     anyhow::ensure!(handle != 0, "cannot initialize pattern matching locale");
     Ok(handle as libc::locale_t)
