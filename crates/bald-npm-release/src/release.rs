@@ -8,9 +8,10 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 
-use bald_npm_build::distribution::platform_names;
+use bald_npm_build::distribution::{frontend_names, platform_names};
 
-use crate::{npm, plan};
+use crate::npm;
+use crate::plan::{Versions, npm_tag};
 
 const INVENTORY: &str = "npm-release.json";
 
@@ -28,11 +29,11 @@ struct Package {
     integrity: String,
 }
 
-fn package_directories(frontends: &[&str]) -> impl Iterator<Item = String> {
+fn package_directories(frontends: &[&'static str]) -> impl Iterator<Item = (String, &'static str)> {
     frontends
         .iter()
-        .flat_map(|frontend| platform_names().map(move |platform| format!("{frontend}-{platform}")))
-        .chain(frontends.iter().copied().map(str::to_owned))
+        .flat_map(|&frontend| platform_names().map(move |platform| (format!("{frontend}-{platform}"), frontend)))
+        .chain(frontends.iter().map(|&frontend| (frontend.to_owned(), frontend)))
 }
 
 fn tarball_path(directory: &Path, file: &str) -> Result<PathBuf> {
@@ -61,12 +62,12 @@ fn integrity(file: &Path) -> Result<String> {
     Ok(format!("sha512-{}", STANDARD.encode(sha512.finalize())))
 }
 
-pub(crate) fn pack(input: &Path, output: &Path, frontends: &[&str]) -> Result<()> {
+pub(crate) fn pack(input: &Path, output: &Path, frontends: &[&'static str]) -> Result<()> {
     fs::create_dir_all(output)?;
     let output = std::path::absolute(output)?;
     let mut packages = Vec::new();
     // Publish order: all the native packages, then the installer packages.
-    for package in package_directories(frontends) {
+    for (package, _) in package_directories(frontends) {
         let input = input.join(package);
         let manifest_path = input.join("package.json");
         let manifest: Manifest = serde_json::from_reader(File::open(&manifest_path)?)
@@ -81,55 +82,61 @@ pub(crate) fn pack(input: &Path, output: &Path, frontends: &[&str]) -> Result<()
     Ok(())
 }
 
-fn validate_packages(
+fn validate_packages<'a>(
     packages: &[Package],
     directory: &Path,
     scope: &str,
-    version: &str,
-    frontends: &[&str],
-) -> Result<()> {
-    let expected = package_directories(frontends).map(|package| format!("{scope}/{package}"));
+    versions: &'a Versions,
+) -> Result<Vec<&'a Version>> {
+    let frontends: Vec<_> = frontend_names().filter(|name| versions.contains_key(name)).collect();
+    let expected: Vec<_> = package_directories(&frontends).collect();
     ensure!(
-        packages.iter().map(|package| package.name.as_str()).eq(expected),
+        packages.len() == expected.len(),
         "Release inventory must contain the selected packages' platform payloads followed by their installers"
     );
-    for package in packages {
-        ensure!(package.version == version, "Invalid release entry: {}", package.name);
-        let path = tarball_path(directory, &package.file)?;
-        ensure!(integrity(&path)? == package.integrity, "Tarball integrity mismatch: {}", package.file);
-    }
-    Ok(())
+    packages
+        .iter()
+        .zip(expected)
+        .map(|(package, (name, frontend))| {
+            let version = &versions[frontend];
+            ensure!(package.name == format!("{scope}/{name}"), "Expected {scope}/{name}, found {}", package.name);
+            ensure!(
+                package.version == version.to_string(),
+                "Expected {}@{version}, found version {}",
+                package.name,
+                package.version
+            );
+            let path = tarball_path(directory, &package.file)?;
+            ensure!(integrity(&path)? == package.integrity, "Tarball integrity mismatch: {}", package.file);
+            Ok(version)
+        })
+        .collect()
 }
 
 fn publish_packages(
     directory: &Path,
     scope: &str,
-    version: &str,
-    tag: &str,
-    frontends: &[&str],
+    versions: &Versions,
     mut registry_integrity: impl FnMut(&str) -> Result<Option<String>>,
     mut publish: impl FnMut(&Path, &str) -> Result<()>,
 ) -> Result<()> {
-    let parsed_version = Version::parse(version).context("Supply an exact SemVer version")?;
-    ensure!(parsed_version.build.is_empty(), "Supply a version without build metadata");
-    ensure!(tag == plan::npm_tag(&parsed_version), "Stable releases use latest; prereleases use next");
     let directory = std::path::absolute(directory)?;
     let packages: Vec<Package> = serde_json::from_reader(File::open(directory.join(INVENTORY))?)?;
-    validate_packages(&packages, &directory, scope, version, frontends)?;
-    for package in packages {
+    let package_versions = validate_packages(&packages, &directory, scope, versions)?;
+    for (package, version) in packages.into_iter().zip(package_versions) {
         let spec = format!("{}@{version}", package.name);
         if let Some(existing) = registry_integrity(&spec)? {
             ensure!(existing == package.integrity, "{spec} already exists with different contents");
             println!("Already published: {spec}");
         } else {
-            publish(&directory.join(package.file), tag)?;
+            publish(&directory.join(package.file), npm_tag(version))?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn publish(directory: &Path, scope: &str, version: &str, tag: &str, frontends: &[&str]) -> Result<()> {
-    publish_packages(directory, scope, version, tag, frontends, npm::registry_integrity, npm::publish)
+pub(crate) fn publish(directory: &Path, scope: &str, versions: &Versions) -> Result<()> {
+    publish_packages(directory, scope, versions, npm::registry_integrity, npm::publish)
 }
 
 #[cfg(test)]
@@ -138,71 +145,83 @@ mod tests {
     use std::path::Path;
 
     use anyhow::{Result, bail};
+    use bald_npm_build::distribution::frontend_names;
+    use semver::Version;
 
     use super::{INVENTORY, Package, integrity, package_directories, publish_packages, validate_packages};
-    use bald_npm_build::distribution::release_frontends;
+    use crate::plan::{Versions, decode_versions};
 
     const SCOPE: &str = "@bald-linker";
-    const VERSION: &str = "0.0.0-rc.1";
 
-    fn inventory(directory: &Path, frontends: &[&str]) -> Result<Vec<Package>> {
+    fn all_versions() -> Versions {
+        frontend_names().map(|name| (name, Version::new(1, 0, 0))).collect()
+    }
+
+    fn inventory(directory: &Path, versions: &Versions) -> Result<Vec<Package>> {
+        let frontends: Vec<_> = frontend_names().filter(|name| versions.contains_key(name)).collect();
         let mut packages = Vec::new();
-        for package in package_directories(frontends) {
+        for (package, frontend) in package_directories(&frontends) {
             let name = format!("{SCOPE}/{package}");
             let file = format!("{package}.tgz");
             let path = directory.join(&file);
             fs::write(&path, name.as_bytes())?;
-            packages.push(Package { name, version: VERSION.into(), file, integrity: integrity(&path)? });
+            packages.push(Package {
+                name,
+                version: versions[frontend].to_string(),
+                file,
+                integrity: integrity(&path)?,
+            });
         }
         fs::write(directory.join(INVENTORY), serde_json::to_vec(&packages)?)?;
         Ok(packages)
     }
 
     #[test]
-    fn skips_identical_packages_and_publishes_payloads_before_installers() -> Result<()> {
+    fn publishes_independent_versions_and_tags_after_their_payloads() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let frontends = release_frontends("bald,bald-elf")?;
-        let packages = inventory(directory.path(), &frontends)?;
+        let versions = decode_versions(r#"{"bald":"1.0.2","bald-elf":"2.0.0-rc.1"}"#)?;
+        let packages = inventory(directory.path(), &versions)?;
         let mut published = Vec::new();
         let mut checked = Vec::new();
         publish_packages(
             directory.path(),
             SCOPE,
-            VERSION,
-            "next",
-            &frontends,
+            &versions,
             |spec| {
                 checked.push(spec.to_owned());
-                Ok((spec == format!("{}@{VERSION}", packages[0].name)).then(|| packages[0].integrity.clone()))
+                Ok((spec == format!("{}@1.0.2", packages[0].name)).then(|| packages[0].integrity.clone()))
             },
             |tarball, tag| {
-                assert_eq!(tag, "next");
-                published.push(tarball.file_name().expect("tarball filename").to_string_lossy().into_owned());
+                let file = tarball.file_name().expect("tarball filename").to_string_lossy().into_owned();
+                assert_eq!(tag, if file.starts_with("bald-elf") { "next" } else { "latest" });
+                published.push(file);
                 Ok(())
             },
         )?;
-        let expected_specs: Vec<_> = packages.iter().map(|package| format!("{}@{VERSION}", package.name)).collect();
+        let expected_specs: Vec<_> =
+            packages.iter().map(|package| format!("{}@{}", package.name, package.version)).collect();
         assert_eq!(checked, expected_specs);
         let expected_files: Vec<_> = packages[1..].iter().map(|package| package.file.as_str()).collect();
         assert_eq!(published, expected_files);
         assert!(published.ends_with(&["bald.tgz".into(), "bald-elf.tgz".into()]));
         assert_eq!(packages.len(), 18);
-        assert!(validate_packages(&packages, directory.path(), SCOPE, VERSION, &["bald"]).is_err());
-        assert!(validate_packages(&packages, directory.path(), SCOPE, VERSION, &release_frontends("")?).is_err());
+        let umbrella_only = decode_versions(r#"{"bald":"1.0.2"}"#)?;
+        assert!(validate_packages(&packages, directory.path(), SCOPE, &umbrella_only).is_err());
+        assert!(validate_packages(&packages, directory.path(), SCOPE, &all_versions()).is_err());
+        let wrong_elf_version = decode_versions(r#"{"bald":"1.0.2","bald-elf":"2.0.0"}"#)?;
+        assert!(validate_packages(&packages, directory.path(), SCOPE, &wrong_elf_version).is_err());
         Ok(())
     }
 
     #[test]
     fn rejects_registry_errors_and_conflicting_bytes() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let frontends = release_frontends("")?;
-        inventory(directory.path(), &frontends)?;
+        let versions = all_versions();
+        inventory(directory.path(), &versions)?;
         let error = publish_packages(
             directory.path(),
             SCOPE,
-            VERSION,
-            "next",
-            &frontends,
+            &versions,
             |_| bail!("E401 unauthorized"),
             |_, _| panic!("must not publish"),
         )
@@ -211,45 +230,29 @@ mod tests {
         let error = publish_packages(
             directory.path(),
             SCOPE,
-            VERSION,
-            "next",
-            &frontends,
+            &versions,
             |_| Ok(Some("sha512-different".into())),
             |_, _| panic!("must not publish"),
         )
         .expect_err("conflicting bytes");
-        assert!(error.to_string().contains("different contents"));
+        assert!(error.to_string().contains("already exists with different contents"));
         Ok(())
     }
 
     #[test]
-    fn validates_tags_inventory_and_bytes_before_contacting_npm() -> Result<()> {
+    fn validates_inventory_and_bytes_before_contacting_npm() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let frontends = release_frontends("")?;
-        let mut packages = inventory(directory.path(), &frontends)?;
-        assert!(validate_packages(&packages[1..], directory.path(), SCOPE, VERSION, &frontends).is_err());
+        let versions = all_versions();
+        let mut packages = inventory(directory.path(), &versions)?;
+        assert!(validate_packages(&packages[1..], directory.path(), SCOPE, &versions).is_err());
         packages.reverse();
-        assert!(validate_packages(&packages, directory.path(), SCOPE, VERSION, &frontends).is_err());
+        assert!(validate_packages(&packages, directory.path(), SCOPE, &versions).is_err());
         packages.reverse();
-        assert!(validate_packages(&packages, directory.path(), SCOPE, "1.0.0", &frontends).is_err());
+        fs::write(directory.path().join(&packages[0].file), b"different contents")?;
         let error = publish_packages(
             directory.path(),
             SCOPE,
-            VERSION,
-            "latest",
-            &frontends,
-            |_| panic!("must not contact npm"),
-            |_, _| panic!("must not publish"),
-        )
-        .expect_err("invalid tag");
-        assert!(error.to_string().contains("prereleases use next"));
-        fs::write(directory.path().join(&packages[0].file), "tampered")?;
-        let error = publish_packages(
-            directory.path(),
-            SCOPE,
-            VERSION,
-            "next",
-            &frontends,
+            &versions,
             |_| panic!("must not contact npm"),
             |_, _| panic!("must not publish"),
         )

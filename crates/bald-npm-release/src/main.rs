@@ -1,16 +1,19 @@
+mod github;
 mod npm;
 mod plan;
 mod release;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::{fs, str};
 
-use anyhow::{Context, Result, bail};
-use bald_npm_build::distribution::release_frontends;
+use anyhow::{Context, Result, bail, ensure};
+use bald_npm_build::distribution::{frontend_names, release_frontends};
 use bald_npm_build::{native, prepare};
+use semver::Version;
 
 fn selected_frontends() -> Result<Vec<&'static str>> {
     let selection = env::var_os("NPM_RELEASE_PACKAGES").unwrap_or_default();
@@ -20,25 +23,28 @@ fn selected_frontends() -> Result<Vec<&'static str>> {
 fn run_plan(release_json: Option<&Path>, automatic: bool) -> Result<()> {
     let output_path = env::var_os("GITHUB_OUTPUT").context("GITHUB_OUTPUT is required")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let (version, npm_tag, frontends) = if let Some(release_json) = release_json {
+    let frontends = if automatic { frontend_names().collect() } else { selected_frontends()? };
+    let mut versions = plan::read_versions(&root, &frontends)?;
+    if let Some(release_json) = release_json {
         let tag = env::var("RELEASE_TAG").context("RELEASE_TAG is required")?;
-        let release = serde_json::from_reader(fs::File::open(release_json)?)?;
-        let frontends = if automatic { None } else { Some(selected_frontends()?) };
-        plan::plan(&tag, &release, &root, frontends)?
-    } else {
-        let frontends = selected_frontends()?;
-        (plan::verify(&root, &frontends)?, "", frontends)
-    };
+        let release: plan::GitHubRelease = serde_json::from_reader(fs::File::open(release_json)?)?;
+        let version = release.version(&tag)?;
+        plan::check_bald(&versions, &version)?;
+        if automatic {
+            let repo = env::var("GH_REPO").context("GH_REPO is required")?;
+            let previous = github::previous_versions(&repo, &version)?;
+            plan::select_changed(&mut versions, &previous);
+            ensure!(versions.contains_key("bald"), "The bald Cargo version must increase for each release");
+        }
+    }
+    let packages = frontends.into_iter().filter(|name| versions.contains_key(name)).collect::<Vec<_>>().join(",");
+    let versions = versions.into_iter().map(|(name, version)| (name, version.to_string())).collect::<BTreeMap<_, _>>();
+    let versions = serde_json::to_string(&versions)?;
     let mut git = Command::new("git");
     git.args(["rev-parse", "HEAD"]).current_dir(root);
     let sha = npm::checked_output(&mut git)?;
     let mut output = fs::OpenOptions::new().append(true).create(true).open(output_path)?;
-    writeln!(
-        output,
-        "version={version}\nnpm_tag={npm_tag}\nsha={}\npackages={}",
-        str::from_utf8(&sha)?.trim(),
-        frontends.join(",")
-    )?;
+    writeln!(output, "sha={}\npackages={packages}\nversions={versions}", str::from_utf8(&sha)?.trim())?;
     Ok(())
 }
 
@@ -54,14 +60,22 @@ fn run() -> Result<()> {
         [mode, input, output] if mode == "pack" => {
             release::pack(input.as_ref(), output.as_ref(), &selected_frontends()?)
         }
+        [mode, directory, scope, versions] if mode == "publish" => {
+            let scope = scope.to_str().context("Scope must be UTF-8")?;
+            let versions = plan::decode_versions(versions.to_str().context("Package versions must be UTF-8")?)?;
+            release::publish(directory.as_ref(), scope, &versions)
+        }
         [mode, directory, scope, version, tag] if mode == "publish" => {
             let scope = scope.to_str().context("Scope must be UTF-8")?;
-            let version = version.to_str().context("Version must be UTF-8")?;
-            let tag = tag.to_str().context("npm tag must be UTF-8")?;
-            release::publish(directory.as_ref(), scope, version, tag, &selected_frontends()?)
+            let version = Version::parse(version.to_str().context("Version must be UTF-8")?)
+                .context("Supply an exact SemVer version")?;
+            ensure!(version.build.is_empty(), "Supply a version without build metadata");
+            ensure!(tag == plan::npm_tag(&version), "Stable releases use latest; prereleases use next");
+            let versions = selected_frontends()?.into_iter().map(|name| (name, version.clone())).collect();
+            release::publish(directory.as_ref(), scope, &versions)
         }
         _ => bail!(
-            "Usage: bald-npm-release plan RELEASE_JSON | plan-auto RELEASE_JSON | verify | build PLATFORM | prepare --version VERSION --artifacts DIR --output DIR --platform KEY ... | pack INPUT OUTPUT | publish DIR SCOPE VERSION TAG"
+            "Usage: bald-npm-release plan RELEASE_JSON | plan-auto RELEASE_JSON | verify | build PLATFORM | prepare (--version VERSION | --versions JSON) --artifacts DIR --output DIR --platform KEY ... | pack INPUT OUTPUT | publish DIR SCOPE VERSIONS_JSON"
         ),
     }
 }

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { binaries, commands, platforms, prepare, releaseWithEnv } = require('./support.cjs');
+const { binaries, commands, platforms, prepare, release, releaseWithEnv } = require('./support.cjs');
 
 function temporary(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bald-npm-release-'));
@@ -29,7 +29,15 @@ test('real npm packs all prepared packages from paths with spaces', t => {
   for (const [label, frontends] of [['all', commands], ['subset', ['bald', 'bald-elf']]]) {
     const input = path.join(root, `packages-${label}`);
     const output = path.join(root, `tarballs-${label}`);
-    prepare({ version: '1.0.0', artifacts, output: input, selected: Object.keys(platforms), frontends });
+    const versions = label === 'all'
+      ? Object.fromEntries(commands.map(command => [command, '1.0.0']))
+      : { bald: '1.0.2', 'bald-elf': '2.0.0' };
+    if (label === 'all') {
+      prepare({ version: '1.0.0', artifacts, output: input, selected: Object.keys(platforms), frontends });
+    } else {
+      release('prepare', '--versions', JSON.stringify(versions), '--artifacts', artifacts, '--output', input,
+        ...Object.keys(platforms).flatMap(key => ['--platform', key]));
+    }
     const env = { ...process.env, NPM_RELEASE_PACKAGES: label === 'all' ? '' : 'bald-elf, bald' };
     releaseWithEnv(env, 'pack', input, output);
 
@@ -38,8 +46,15 @@ test('real npm packs all prepared packages from paths with spaces', t => {
       Object.keys(platforms).map(key => `@bald-linker/${command}-${key}`))
       .concat(frontends.map(command => `@bald-linker/${command}`));
     assert.deepEqual(entries.map(entry => entry.name), expected);
+    const packageVersions = frontends.flatMap(command => Object.keys(platforms).map(() => versions[command]))
+      .concat(frontends.map(command => versions[command]));
+    assert.deepEqual(entries.map(entry => entry.version), packageVersions);
+    for (const command of frontends) {
+      const installer = JSON.parse(fs.readFileSync(path.join(input, command, 'package.json')));
+      assert.deepEqual(installer.optionalDependencies, Object.fromEntries(Object.keys(platforms)
+        .map(key => [`@bald-linker/${command}-${key}`, versions[command]])));
+    }
     for (const entry of entries) {
-      assert.equal(entry.version, '1.0.0');
       const bytes = fs.readFileSync(path.join(output, entry.file));
       assert.equal(entry.integrity, `sha512-${createHash('sha512').update(bytes).digest('base64')}`);
     }

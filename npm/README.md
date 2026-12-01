@@ -60,7 +60,7 @@ Windows binaries use `.exe`. Platform mappings are not a claim that release
 builds were validated there. The entire `bin/`, `lib/` and `licenses/` trees
 are copied, following symlinks, so include only intended release files.
 
-Build the selected frontends with matching features and version. On a native host
+Build the selected frontends with the release features. On a native host
 with the required LLVM SDK, the release tool builds and stages the binaries
 under `target/npm-artifacts`, collects dependency licenses, and checks LTO.
 For example, on Apple Silicon:
@@ -71,8 +71,7 @@ cargo build --locked -p bald-npm-release
 ```
 
 Set `NPM_RELEASE_PACKAGES=bald,bald-elf` to select those frontends for
-`build`, `plan`, `verify`, `pack`, and `publish`. For `prepare`, pass
-one `--package` per selected frontend.
+`build`, `plan`, `verify`, and `pack`.
 
 Ship the default LTO-enabled builds; only `bald-wasm` needs the extra
 worker. This setup does not bundle LLVM. Build production artifacts on the
@@ -93,23 +92,26 @@ cd target/npm/bald-elf-linux-x64-gnu
 npm pack --ignore-scripts
 ```
 
-Repeat `--package` to prepare only selected frontends. Versions are SemVer
-without build metadata or a `v` prefix. All of a frontend's payloads must be
-published before its installer package.
+Repeat `--package` to prepare only selected frontends at the version passed to
+`--version`. To prepare frontends at different versions, use
+`--versions '{"bald":"1.0.2","bald-elf":"2.0.0"}'` to supply both the selection
+and each version. Versions are SemVer without build metadata or a `v` prefix.
 
 ## Release through GitHub
 
 Publishing a GitHub Release starts **npm release** automatically. The workflow
-builds the tagged commit and selects the frontends whose Cargo versions match
-the release tag. The umbrella `bald` version must match. Each selected package
-ships to all eight hosts.
+builds the tagged commit and compares each frontend's Cargo version against the
+published GitHub Release with the highest SemVer below the new tag. Versions
+that increased are selected. The first release selects all five frontends.
+Every release includes the umbrella `bald`, and its Cargo version determines
+the GitHub tag. Each selected frontend ships its own version to all eight hosts.
 
-1. Update `bald` and the frontends you want to ship to the same release version
-   and refresh `Cargo.lock`. For an ELF patch, for example, bump `bald` and
-   `bald-elf` to `1.0.1` and leave the other frontend versions as they are.
-2. Push that commit, then publish a GitHub Release tagged `v1.0.1` targeting it.
+1. Bump `bald` and the frontends you want to ship and refresh `Cargo.lock`.
+   For an ELF-only breaking change, for example, bump `bald` to `1.0.2` and
+   `bald-elf` to `2.0.0` and leave the other frontend versions as they are.
+2. Push that commit, then publish a GitHub Release tagged `v1.0.2` targeting it.
    You can create the tag in the GitHub Release form. For a prerelease such as
-   `v1.0.1-rc.1`, also mark the GitHub Release as a prerelease.
+   `v1.0.2-rc.1`, also mark the GitHub Release as a prerelease.
 
 The workflow builds eight host variants using Ubuntu 24.04, Alpine 3.22, macOS 15,
 Windows Server 2025 with MSYS2 CLANG64, and Windows 11 on Arm with MSYS2 CLANGARM64.
@@ -117,7 +119,8 @@ It smoke-tests LTO on each and attaches nine tarballs per selected frontend
 plus `npm-release.json` (SHA-512 integrity) to the release. **npm publication runs
 only when the Actions variable `NPM_PUBLISH_ENABLED` is exactly `true`**.
 Publishing verifies those bytes and publishes payloads before installer packages.
-Stable releases use `latest` and prereleases use `next`.
+Each package uses its own version to determine the npm dist-tag. Stable package
+versions use `latest` and prerelease package versions use `next`.
 
 For a rehearsal, run **npm release** manually with `verify_only` enabled and
 leave `tag` blank. The run builds the selected branch and uploads CI artifacts.

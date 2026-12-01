@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -12,7 +12,8 @@ use crate::files::{copy_tree, make_executable, write_json};
 
 #[derive(Default)]
 struct Options {
-    version: String,
+    version: Option<String>,
+    versions: Option<BTreeMap<String, String>>,
     scope: Option<String>,
     artifacts: Option<PathBuf>,
     output: Option<PathBuf>,
@@ -32,7 +33,10 @@ fn parse(args: &[OsString]) -> Result<Options> {
         };
         let text = || value.to_str().context("Expected a UTF-8 option value");
         match flag {
-            Some("--version") => options.version = text()?.into(),
+            Some("--version") => options.version = Some(text()?.into()),
+            Some("--versions") => {
+                options.versions = Some(serde_json::from_str(text()?).context("Reading package versions")?)
+            }
             Some("--scope") => options.scope = Some(text()?.into()),
             Some("--artifacts") => options.artifacts = Some(value.into()),
             Some("--output") => options.output = Some(value.into()),
@@ -73,12 +77,11 @@ fn write_package(directory: &Path, version: &str, mut manifest: Value) -> Result
 fn stage(
     artifacts: &Path,
     output: &Path,
-    version: &str,
     scope: &str,
     platforms: &[&Platform],
-    frontends: &[&Frontend],
+    frontends: &[(&Frontend, &str)],
 ) -> Result<()> {
-    for frontend in frontends {
+    for (frontend, version) in frontends.iter().copied() {
         let name = &frontend.name;
         let installer = format!("{scope}/{name}");
         let mut dependencies = Map::new();
@@ -134,8 +137,7 @@ fn stage(
 
 pub fn prepare(args: &[OsString]) -> Result<()> {
     let options = parse(args)?;
-    let version = Version::parse(&options.version).context("Supply an exact SemVer version")?;
-    ensure!(version.build.is_empty(), "Supply an exact SemVer version without build metadata");
+    let frontends = package_versions(&options)?;
     let scope = options.scope.as_deref().unwrap_or("@bald-linker");
     ensure!(
         scope.strip_prefix('@').is_some_and(|name| {
@@ -153,10 +155,6 @@ pub fn prepare(args: &[OsString]) -> Result<()> {
             && options.platforms.iter().collect::<HashSet<_>>().len() == options.platforms.len(),
         "Select at least one unique --platform"
     );
-    ensure!(
-        options.frontends.iter().collect::<HashSet<_>>().len() == options.frontends.len(),
-        "Select at least one unique --package"
-    );
     let platforms = options
         .platforms
         .iter()
@@ -168,25 +166,10 @@ pub fn prepare(args: &[OsString]) -> Result<()> {
                 .with_context(|| format!("Unknown platform: {key}"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let frontends = if options.frontends.is_empty() {
-        DISTRIBUTION.frontends.iter().collect()
-    } else {
-        options
-            .frontends
-            .iter()
-            .map(|name| {
-                DISTRIBUTION
-                    .frontends
-                    .iter()
-                    .find(|frontend| frontend.name == *name)
-                    .with_context(|| format!("Unknown package: {name}"))
-            })
-            .collect::<Result<Vec<_>>>()?
-    };
-    let artifacts = options.artifacts.context("--artifacts is required")?;
-    let output = std::path::absolute(options.output.context("--output is required")?)?;
+    let artifacts = options.artifacts.as_deref().context("--artifacts is required")?;
+    let output = std::path::absolute(options.output.as_deref().context("--output is required")?)?;
     for platform in &platforms {
-        for frontend in &frontends {
+        for (frontend, _) in &frontends {
             validate_binary_tree(&artifacts.join(&platform.key).join(&frontend.name), platform, frontend)?;
         }
     }
@@ -195,9 +178,44 @@ pub fn prepare(args: &[OsString]) -> Result<()> {
         ensure!(error.kind() != io::ErrorKind::AlreadyExists, "Output already exists: {}", output.display());
         return Err(error).with_context(|| format!("Creating {}", output.display()));
     }
-    let result = stage(&artifacts, &output, &options.version, scope, &platforms, &frontends);
+    let result = stage(artifacts, &output, scope, &platforms, &frontends);
     if result.is_err() {
         let _ = fs::remove_dir_all(&output);
     }
     result
+}
+
+fn package_versions(options: &Options) -> Result<Vec<(&Frontend, &str)>> {
+    let find = |name: &str| {
+        DISTRIBUTION
+            .frontends
+            .iter()
+            .find(|frontend| frontend.name == name)
+            .with_context(|| format!("Unknown package: {name}"))
+    };
+    let frontends = match (&options.version, &options.versions) {
+        (None, Some(versions)) => {
+            ensure!(!versions.is_empty(), "Select at least one package in --versions");
+            ensure!(options.frontends.is_empty(), "--versions selects packages and cannot be combined with --package");
+            versions.iter().map(|(name, version)| Ok((find(name)?, version.as_str()))).collect::<Result<Vec<_>>>()?
+        }
+        (Some(version), None) => {
+            ensure!(
+                options.frontends.iter().collect::<HashSet<_>>().len() == options.frontends.len(),
+                "Select at least one unique --package"
+            );
+            if options.frontends.is_empty() {
+                DISTRIBUTION.frontends.iter().map(|frontend| (frontend, version.as_str())).collect()
+            } else {
+                options.frontends.iter().map(|name| Ok((find(name)?, version.as_str()))).collect::<Result<Vec<_>>>()?
+            }
+        }
+        _ => bail!("Supply either --version or --versions"),
+    };
+    for (frontend, version) in &frontends {
+        let version =
+            Version::parse(version).with_context(|| format!("Supply an exact SemVer version for {}", frontend.name))?;
+        ensure!(version.build.is_empty(), "Supply an exact SemVer version without build metadata");
+    }
+    Ok(frontends)
 }

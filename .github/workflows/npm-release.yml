@@ -37,10 +37,9 @@ jobs:
     env:
       NPM_RELEASE_PACKAGES: ${{ inputs.packages }}
     outputs:
-      version: ${{ steps.plan.outputs.version || steps.verify.outputs.version }}
-      npm_tag: ${{ steps.plan.outputs.npm_tag }}
       sha: ${{ steps.plan.outputs.sha || steps.verify.outputs.sha }}
       packages: ${{ steps.plan.outputs.packages || steps.verify.outputs.packages }}
+      versions: ${{ steps.plan.outputs.versions || steps.verify.outputs.versions }}
     steps:
       - name: Require a tag for a release
         if: ${{ !inputs.verify_only }}
@@ -192,20 +191,14 @@ jobs:
           merge-multiple: true
       - name: Prepare and pack the selected frontends for all eight hosts
         env:
-          VERSION: ${{ needs.plan.outputs.version }}
+          NPM_RELEASE_VERSIONS: ${{ needs.plan.outputs.versions }}
           NPM_RELEASE_PACKAGES: ${{ needs.plan.outputs.packages }}
         run: |
-          IFS=, read -ra packages <<< "$NPM_RELEASE_PACKAGES"
-          package_args=()
-          for package in "${packages[@]}"; do
-            package_args+=(--package "$package")
-          done
-          cargo run --locked -q -p bald-npm-release -- prepare --version "$VERSION" --scope "$NPM_SCOPE" \
+          cargo run --locked -q -p bald-npm-release -- prepare --versions "$NPM_RELEASE_VERSIONS" --scope "$NPM_SCOPE" \
             --artifacts target/npm-artifacts --output target/npm-packages \
             --platform linux-x64-gnu --platform linux-arm64-gnu \
             --platform linux-x64-musl --platform linux-arm64-musl \
-            --platform darwin-x64 --platform darwin-arm64 --platform win32-x64 --platform win32-arm64 \
-            "${package_args[@]}"
+            --platform darwin-x64 --platform darwin-arm64 --platform win32-x64 --platform win32-arm64
           cargo run --locked -q -p bald-npm-release -- pack target/npm-packages target/npm-tarballs
       - uses: actions/upload-artifact@v7
         with:
@@ -261,9 +254,7 @@ jobs:
           path: target/npm-tarballs
       - name: Publish payloads before installer packages
         env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          NPM_TAG: ${{ needs.plan.outputs.npm_tag }}
-          NPM_RELEASE_PACKAGES: ${{ needs.plan.outputs.packages }}
+          NPM_RELEASE_VERSIONS: ${{ needs.plan.outputs.versions }}
           # Optional bootstrap fallback; omit after configuring npm OIDC trust.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: target/debug/bald-npm-release publish target/npm-tarballs "$NPM_SCOPE" "$VERSION" "$NPM_TAG"
+        run: target/debug/bald-npm-release publish target/npm-tarballs "$NPM_SCOPE" "$NPM_RELEASE_VERSIONS"
