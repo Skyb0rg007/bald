@@ -10,7 +10,7 @@ pub struct PeArgs {
     /// lld-link's `-lldmingw`, which lld's MinGW driver passes: MinGW
     /// semantics (auto-import, and a DLL without exports exports all).
     pub lld_mingw: bool,
-    /// GNU --dll alone selects the image kind without --shared auto-export.
+    /// GNU --dll without an active -shared selects a DLL without auto-export.
     pub gnu_dll_only: bool,
     pub gnu_dll: bool,
     /// Packed warning-policy state; use the named accessors below.

@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import time
 
@@ -30,6 +31,32 @@ ANSI = re.compile(rb"\x1b\[[0-9;]*m")
 
 def read_bytes(path):
     return path.read_bytes() if path.is_file() else None
+
+
+def pe_image_mode(path):
+    data = read_bytes(path)
+    if data is None or len(data) < 64 or data[:2] != b"MZ":
+        return None
+    pe = int.from_bytes(data[60:64], "little")
+    # The MinGW fixture is PE32+. GNU can emit an empty export directory.
+    if len(data) < pe + 140 or data[pe:pe + 4] != b"PE\0\0" or data[pe + 24:pe + 26] != b"\x0b\x02":
+        return None
+    dll = bool(data[pe + 23] & 0x20)
+    export_rva = int.from_bytes(data[pe + 136:pe + 140], "little")
+    if not export_rva:
+        return dll, 0
+    sections = int.from_bytes(data[pe + 6:pe + 8], "little")
+    optional_size = int.from_bytes(data[pe + 20:pe + 22], "little")
+    for index in range(sections):
+        at = pe + 24 + optional_size + index * 40
+        if at + 40 > len(data):
+            return None
+        start, size, offset = struct.unpack_from("<III", data, at + 12)
+        if start <= export_rva and export_rva - start + 28 <= size:
+            at = offset + export_rva - start
+            if at + 28 <= len(data):
+                return dll, int.from_bytes(data[at + 24:at + 28], "little")
+    return None
 
 
 def binary(directory, package):
@@ -260,6 +287,32 @@ class Audit:
                     self.check(p["exit"] == 0 and read_bytes(output) == expected,
                                "literal-compatibility-operands-preserve-link", case, p)
 
+    def mingw_output_modes(self, driver, root, obj):
+        if driver.name != "mingw-gnu":
+            return
+        out = root / "output-mode.exe"
+        switches = ("--dll", "-shared", "-pie", "-no-pie")
+        # A DLL header and default exports are separate decisions in GNU PE.
+        sequences = [(), *((flag,) for flag in switches)]
+        sequences.extend(itertools.permutations(switches, 2))
+        sequences.extend(itertools.permutations(switches, 3))
+        for flags, exports in itertools.product(sequences, [(), ("--exclude-all-symbols",)]):
+            args = [*driver.flags, *flags, *exports, str(obj), "-o", out]
+            out.unlink(missing_ok=True)
+            reference = self.invoke([driver.reference, *args], root)
+            expected = pe_image_mode(out)
+            if reference["exit"] != 0 or expected is None:
+                raise RuntimeError(f"GNU MinGW output mode fixture failed for {flags}: {reference['stderr']!r}")
+            for frontend, response in itertools.product(["universal", "standalone"], [False, True]):
+                out.unlink(missing_ok=True)
+                p = self.invoke([*self.bald_command(driver, frontend), *args], root, response)
+                case = f"{flags + exports}/{frontend}/{'rsp' if response else 'argv'}"
+                actual = pe_image_mode(out)
+                self.health(case, p)
+                self.check(p["exit"] == 0 and actual == expected,
+                           "reference-pe-output-mode", case, p,
+                           f"(DLL bit, named export count): GNU {expected}, Bald {actual}")
+
     @staticmethod
     def profile(result):
         stderr = ANSI.sub(b"", result["stderr"])
@@ -387,6 +440,7 @@ class Audit:
             self.warnings(driver, root, obj)
             self.operands(driver, root)
             self.compatibility_operands(driver, root, obj)
+            self.mingw_output_modes(driver, root, obj)
             if sha256_file(obj) != original:
                 raise RuntimeError(f"{driver.name} corrupted the fixture")
             print(f"{driver.name}: {self.invocations - start} invocations, "

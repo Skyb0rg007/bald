@@ -88,6 +88,31 @@ fn sizes(path: &Path) -> ([u64; 4], u32) {
 }
 
 #[test]
+fn gnu_dll_header_and_automatic_exports_follow_independent_controls() {
+    let Some((t, [gnu, bald])) = setup(true) else { return };
+    object(&t, "", true);
+    for flags in [
+        &["--dll", "-no-pie"][..],
+        &["--dll", "-pie"],
+        &["-pie", "--dll"],
+        &["-shared", "-no-pie", "--dll"],
+        &["--dll", "-shared", "-no-pie"],
+        &["-pie"],
+        &["-pie", "--exclude-all-symbols"],
+    ] {
+        let args = [&["-e", "mainCRTStartup", "entry.o"][..], flags].concat();
+        assert!(
+            t.frontend_pair(&bald, &gnu, &args, |path| {
+                let image = Image::read(path);
+                let dll = le(&image.data[image.optional - 2..image.optional]) & 0x2000 != 0;
+                (dll, exports(path))
+            }),
+            "{flags:?}"
+        );
+    }
+}
+
+#[test]
 fn gnu_directive_exports_use_def_grammar_and_extract_members() {
     let Some((t, [gnu, bald])) = setup(true) else { return };
     for directive in [

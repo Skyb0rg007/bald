@@ -104,6 +104,8 @@ link, frontend and response-file equivalence, repeated named-cache links, and
 report destinations that alias inputs or the main output. Failed commands
 must not publish a new image; existing-output deletion follows the native
 drivers' compatibility policy. Wasm preserves the existing output.
+GNU MinGW output mode permutations also compare the DLL header bit and the
+presence of automatic exports against the cross-linker.
 
 The runner collects failures instead of stopping at the first one. Exit 0
 means no findings; exit 1 means findings or an execution failure. Inspect

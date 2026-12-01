@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bald_args_state::ParseState;
-use bald_error::implementation::{literal, message};
+use bald_error::implementation::message;
 
 /// Take the PE spellings whose behavior differs from the format-neutral arm.
 pub fn option<'a>(state: &mut ParseState<'a>, arg: &str, mut next: impl FnMut() -> Option<&'a str>) -> Result<bool> {
@@ -11,14 +11,9 @@ pub fn option<'a>(state: &mut ParseState<'a>, arg: &str, mut next: impl FnMut() 
         return Ok(true);
     }
     if arg == "--dll" {
-        if !state.common.lld && state.common.relocatable {
-            return Err(literal("-r and --dll may not be used together"));
-        }
-        state.common.shared = true;
         state.pe.gnu_dll = true;
-        state.pe.gnu_dll_only = !state.common.lld;
-        if !state.common.lld {
-            state.elf_layout.pie = false;
+        if state.common.lld {
+            state.common.shared = true;
         }
         return Ok(true);
     }
@@ -37,6 +32,12 @@ pub fn option<'a>(state: &mut ParseState<'a>, arg: &str, mut next: impl FnMut() 
 }
 
 pub fn finish(state: &mut ParseState<'_>) {
+    if state.pe.gnu_dll && !state.common.lld {
+        // GNU PE's --dll sets the DLL bit independently of the link mode.
+        // Automatic exports follow the active -shared mode.
+        state.pe.gnu_dll_only = !state.common.shared;
+        state.common.shared |= !state.common.relocatable;
+    }
     if state.common.lld && !state.common.output_explicit && state.common.output.as_os_str().is_empty() {
         super::apply(state);
         state.common.output_explicit = true;
@@ -50,7 +51,6 @@ pub fn finish(state: &mut ParseState<'_>) {
             state.common.output.as_mut_os_string().push(".exe");
         }
     }
-    state.pe.gnu_dll_only &= !state.common.shared_seen;
     if state.common.lld && state.pe.mingw_numeric_subsystem {
         state.pe.subsystem_version = state.pe.mingw_subsystem_version;
     }
