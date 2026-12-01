@@ -146,9 +146,8 @@ supported variants and limitations for each target.
 
 ## Using Bald as a library
 
-Rust applications can link ELF, Mach-O, PE/COFF, or WebAssembly with a typed
-request through `bald-lib`. The request selects the target, names the output,
-and lists the inputs in link order.
+Rust applications can call `link` through `bald-lib` or the format-specific
+crates `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib`, and `bald-wasm-lib`.
 
 ```rust
 use bald_lib::{ElfOptions, Error, LinkInput, LinkOptions, LinkRequest, LinkTarget};
