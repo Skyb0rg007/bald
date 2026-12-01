@@ -147,6 +147,7 @@ pub struct CommonArgs<'arg> {
     /// target, a plugin's output name), wherever it is written.
     pub output_name: PathBuf,
     pub output_explicit: bool,
+    pub version_banner: Option<String>,
     pub entry: String,
     pub entry_native: Option<Vec<u8>>,
     /// Whether `-e` named the entry, rather than the format's default.

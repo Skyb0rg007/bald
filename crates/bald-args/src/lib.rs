@@ -31,7 +31,8 @@ pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> bald_error_core::Result<ParseOutcome<'arg>> {
-    parse_with_diagnostics_inner(diagnostics, argv, program, Default::default()).with_kind(ErrorKind::InvalidInvocation)
+    parse_with_diagnostics_inner(diagnostics, argv, program, Default::default(), false)
+        .with_kind(ErrorKind::InvalidInvocation)
 }
 
 /// A link's parse: [`parse_with_diagnostics_and_program`], with the program
@@ -45,7 +46,7 @@ pub fn parse_link<'arg, I: Iterator<Item = &'arg str>>(
 ) -> bald_error_core::Result<ParseOutcome<'arg>> {
     let process = program.is_none().then(|| std::env::args_os().next()).flatten();
     let program = program.or(process.as_deref());
-    parse_with_diagnostics_inner(diagnostics, argv, program, incremental).with_kind(ErrorKind::InvalidInvocation)
+    parse_with_diagnostics_inner(diagnostics, argv, program, incremental, true).with_kind(ErrorKind::InvalidInvocation)
 }
 
 fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
@@ -53,6 +54,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
     incremental: bald_args_incremental::Hints,
+    defer_version: bool,
 ) -> Result<ParseOutcome<'arg>> {
     // `--chroot` applies to every parser read, wherever the option appears.
     let mut argv: Vec<&'arg str> = argv.collect();
@@ -147,12 +149,15 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
             }
+            let mut version_banner = None;
             if state.common.print_version {
                 if state.macho.ld64_syntax {
                     use std::io::Write as _;
                     let _ = write!(std::io::stderr(), "{}", version());
                 } else if state.input.inputs.is_empty() {
                     return Ok(ControlFlow::Break(version()));
+                } else if defer_version {
+                    version_banner = Some(version());
                 } else {
                     use std::io::Write as _;
                     let _ = write!(std::io::stdout(), "{}", version());
@@ -210,6 +215,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 return Ok(ControlFlow::Break(text));
             }
             let mut args = finish_parse(diagnostics, state, pe_gnu, incremental)?;
+            args.common.version_banner = version_banner;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
                 args.elf.linking.ld_lld = true;
@@ -585,6 +591,7 @@ fn build_common_args<'arg>(
         information: _,
     } = state;
     CommonArgs {
+        version_banner: None,
         inputs,
         lib_dirs: library_dirs,
         output_name: output.clone(),

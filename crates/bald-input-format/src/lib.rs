@@ -92,7 +92,9 @@ pub fn detect_paths<'a>(paths: impl Iterator<Item = &'a Path>) -> Option<InputFo
     let mut archives = Vec::new();
     let mut saw_wasm_stub = false;
     for path in paths {
-        let (header, size) = read_header(None, path).ok()?;
+        // A later input can establish the format and let its backend
+        // diagnose this unreadable input.
+        let Ok((header, size)) = read_header(None, path) else { continue };
         let header = &header[..size];
         match header_evidence(header) {
             HeaderEvidence::Recognized(format) => return Some(format),

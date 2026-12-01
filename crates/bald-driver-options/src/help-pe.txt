@@ -1,6 +1,6 @@
 Common options:
     /out:<file>                          Write the output to <file>
-    /machine:<arch>                      Select x64 or arm64
+    /machine:<arch>                      Select x64, x86, or arm64
     /entry:<symbol>                      Set the entry point
     /subsystem:<name>                    Set the Windows subsystem
     /libpath:<dir>                       Add a library search directory

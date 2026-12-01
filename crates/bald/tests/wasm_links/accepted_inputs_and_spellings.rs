@@ -156,6 +156,70 @@ fn universal_wasm_link_accepts_perf_and_repro_aliases() {
 }
 
 #[test]
+fn autodetected_wasm_reports_the_selected_backend_and_parse_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "entry", "int f(void) { return 42; }", &[]);
+    let run = |args: &[&str]| {
+        Command::new(bald_executable()).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    };
+    let version = run(&["-v", "-r", "entry.o", "-o", "out.wasm"]);
+    assert!(version.status.success());
+    let banner = String::from_utf8(version.stdout).unwrap();
+    assert!(banner.contains("LLD") && banner.lines().count() == 1, "{banner}");
+    let streamed = run(&["-v", "-r", "entry.o", "-o", "-"]);
+    assert!(streamed.status.success() && streamed.stdout.starts_with(b"\0asm"));
+    assert_eq!(streamed.stderr, banner.as_bytes());
+
+    for (extra, message) in [("missing.o", "cannot open missing.o"), ("--threads=5000", "got 5000")] {
+        let output = run(&["--no-entry", extra, "entry.o", "-o", "out.wasm"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && stderr.contains(message), "{stderr}");
+    }
+}
+
+#[test]
+fn wasm_reports_preserve_input_output_and_stdout() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "entry", "int f(void) { return 42; }", &[]);
+    let object = std::fs::read(dir.join("entry.o")).unwrap();
+    let run = |output: &str, flags: &[&str]| bald(dir, &[&["--no-entry", "entry.o", "-o", output][..], flags].concat());
+    for flag in ["--Map", "--why-extract", "--dependency-file", "--time-trace", "--reproduce"] {
+        for path in ["entry.o", "./out.wasm"] {
+            let output = run("out.wasm", &[&format!("{flag}={path}")]);
+            assert!(!output.status.success(), "{flag}={path}");
+            assert_eq!(std::fs::read(dir.join("entry.o")).unwrap(), object);
+            assert!(!dir.join("out.wasm").exists());
+        }
+    }
+    assert!(!run("out.wasm", &["--Map=shared.txt", "--why-extract=./shared.txt"]).status.success());
+    assert!(!dir.join("shared.txt").exists());
+    std::fs::write(dir.join("out.wasm"), b"previous result").unwrap();
+    std::fs::write(dir.join("map.txt"), b"previous map").unwrap();
+    assert!(!run("out.wasm", &["--Map=map.txt", "--time-trace=missing/trace.json"]).status.success());
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), b"previous result");
+    assert_eq!(std::fs::read(dir.join("map.txt")).unwrap(), b"previous map");
+    for flag in ["--trace", "--print-map", "--Map=-", "--why-extract=-", "--dependency-file=-", "--print-gc-sections"] {
+        let output = run("-", &[flag]);
+        assert!(!output.status.success() && output.stdout.is_empty(), "{flag}");
+    }
+
+    assert!(
+        Command::new("llvm-ar")
+            .current_dir(dir)
+            .args(["--format=gnu", "rcsT", "thin.a", "entry.o"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let output = bald(dir, &["--no-entry", "--export=f", "thin.a", "-o", "out.wasm", "--Map=entry.o"]);
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read(dir.join("entry.o")).unwrap(), object);
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), b"previous result");
+}
+
+#[test]
 fn wasm_dependency_file_tracks_thin_archive_members_and_replays() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

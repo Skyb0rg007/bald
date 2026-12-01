@@ -21,14 +21,16 @@ type Writes = Vec<(u64, Vec<u8>)>;
 
 /// Patch the output for `changes` and commit the cache, or say why the
 /// link must run in full. Nothing is written unless every change is proven.
-/// A supplied map must describe the old output; CODE reflow returns its update.
-pub fn patch(
+/// A supplied map must describe the old output. Prepare its replay before
+/// changing the image, keeping the old report available for rollback.
+pub fn patch<T>(
     context: &InputContext<'_>,
     cache: CacheCommit<'_>,
     opts: &Options,
     changes: &ForeignChanges,
     map: Option<&[u8]>,
-) -> Result<Option<Vec<u8>>, bald_relink_reason::Decline> {
+    prepare_report: impl FnOnce(Option<&[u8]>) -> Result<T, String>,
+) -> Result<T, bald_relink_reason::Decline> {
     let cache_path = cache.cache_path().ok_or_else(|| String::from("no relink cache"))?;
     let snapshot_path = path_beside(cache_path);
     let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
@@ -85,6 +87,7 @@ pub fn patch(
     if let Some(id) = &opts.build_id {
         build_id::refresh(id, &mut file, &mut writes, output_size)?;
     }
+    let report = prepare_report(reframed.map.as_deref())?;
     write_staged(&opts.output, file, &writes, output_size)?;
     let dirty: Vec<_> = (writes.iter()).map(|(at, bytes)| *at as usize..*at as usize + bytes.len()).collect();
     bald_fast_relink_commit::commit_foreign(cache, changes, &dirty);
@@ -101,7 +104,7 @@ pub fn patch(
             let _ = std::fs::remove_file(&snapshot_path);
         }
     }
-    Ok(reframed.map)
+    Ok(report)
 }
 
 /// Write the proven patch into the output, then publish and stamp it. The

@@ -128,7 +128,7 @@ any release.
 | --- | --- |
 | ELF | x86-64, i386, AArch64, ARM, RISC-V, LoongArch, PowerPC, s390x, m68k, SPARC V9, and SuperH SH-4 |
 | Mach-O | arm64 and x86-64 |
-| PE/COFF | x86-64 and ARM64 |
+| PE/COFF | x86-64, i386, and ARM64 |
 | WebAssembly | wasm32 and wasm64 |
 
 The [compatibility reference](clanker-docs/compatibility.md) lists the

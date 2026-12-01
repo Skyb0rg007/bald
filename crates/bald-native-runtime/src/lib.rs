@@ -64,8 +64,7 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
-    // Probe once before native output setup so an inferred Wasm link can own
-    // its output, allocator policy and eventual fork.
+    // Select Wasm before native output and process setup.
     let input_remap = parsed.elf.optimization.input_remap();
     let detected = route::detect(&parsed, &parsed.common.inputs, input_remap.as_deref(), target.is_none());
     if target.is_none() && matches!(detected.0, Detection::Recognized(InputFormat::Wasm)) {
@@ -76,6 +75,9 @@ fn run(
                 1,
             ))
         });
+    }
+    if let Some(banner) = parsed.common.version_banner.take() {
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), banner.as_bytes());
     }
     #[cfg(target_os = "linux")]
     if one_shot {

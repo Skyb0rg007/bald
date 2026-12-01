@@ -22,45 +22,22 @@ pub fn link(
     done: Option<i32>,
     publish: impl FnOnce(Linked, Option<&OutputDigests>) -> Result<()>,
 ) -> Result<()> {
-    report_files::check_dependency_destination(opts)?;
     let storage = bald_input_storage::LinkStorage::new();
     // Reuse the workers' compact first block on the calling thread too. Tiny
     // input probes need only ordinary pages; larger links retain arena refill.
     if let Some(seed) = bald_input_storage::CompactArenaSeed::reserve(storage.clone(), 1) {
         seed.install_worker(0);
     }
-    let cache_paths = bald_cache_path_policy::CachePaths::explicit(&bald_env::cache(opts.cache.as_deref(), false));
-    if let Some(paths) = &cache_paths {
-        paths.check_declared(&opts.output)?;
-        for path in [
-            opts.map.as_ref(),
-            opts.why_extract.as_ref(),
-            opts.time_trace.as_ref(),
-            opts.reproduce.as_ref(),
-            opts.dependency_file.as_ref(),
-            opts.lto_object.as_ref(),
-            opts.lto_library.as_ref(),
-            opts.lto_backend.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            paths.check_declared(path)?;
-        }
-        for path in &opts.aux_files {
-            paths.check_declared(path)?;
-        }
-    }
+    let cache_paths = report_files::explicit_cache(opts)?;
     let session = crate::relink::open(&storage, opts, argv);
     let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
-    report_files::check_dependency_cache(opts, cache.commit().cache_path())?;
     // Inputs are opened one at a time, as a narrow pool would: map all but
     // the smallest rather than copying each in turn.
-    let record_dependencies = opts.reproduce.is_some() || opts.dependency_file.is_some();
-    let context =
-        bald_input_load::InputContext::new(&storage, cache.recorder(), record_dependencies, opts.verbose, None)
-            .with_read_cutoff(None, Some(1))
-            .with_cache_paths(cache_paths);
+    let report_files = report_files::has_files(opts);
+    let context = bald_input_load::InputContext::new(&storage, cache.recorder(), report_files, opts.verbose, None)
+        .with_read_cutoff(None, Some(1))
+        .with_cache_paths(cache_paths);
+    report_files::check_outputs(opts, cache.commit().cache_path(), &context)?;
     let mut timer = bald_timing::Timer::new(
         opts.time || opts.stats,
         opts.time_trace.is_some(),
@@ -70,17 +47,26 @@ pub fn link(
     );
     // The fast paths prove and patch on a few workers: a thread per
     // core on a large host costs a null relink most of its time.
-    let fast = |timer: &mut bald_timing::Timer| crate::relink::try_fast(opts, argv, &context, cache.commit(), timer);
+    let fast = |timer: &mut bald_timing::Timer| -> Result<bool> {
+        // Named depfiles can be regenerated without touching the image.
+        // Keep their predecessor until the cached relink has succeeded.
+        let depfile = if opts.dependency_file.is_some() && !crate::relink::side_effects(opts) {
+            report_files::prepare_cached_depfile(opts, &context)?
+        } else {
+            None
+        };
+        let relinked = crate::relink::try_fast(opts, argv, &context, cache.commit(), timer);
+        if relinked && let Some(depfile) = depfile {
+            depfile.commit()?;
+        }
+        Ok(relinked)
+    };
     let few = bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(8)).ok();
     let relinked = match few {
         Some(pool) => pool.install(|| fast(&mut timer)),
         None => fast(&mut timer),
-    };
+    }?;
     if relinked {
-        if opts.dependency_file.is_some() {
-            context.record_cached_dependencies();
-            report_files::write_dependencies(opts, &report_files::dependencies(opts, &context), || Ok(()))?;
-        }
         // Released and kept from this thread, as a full link's output is.
         crate::relink::release_then_retain(opts, argv, cache.commit(), done);
         bald_wasm_replace_relink::settle();
@@ -101,25 +87,41 @@ pub fn link(
     planned_opts.replan = bald_relink_reuse::ReuseStore::Wasm.open_proven(cache.commit().read());
     planned_opts.archive_order_reuse =
         bald_relink_reuse::ReuseStore::WasmArchiveOrder.open_proven(cache.commit().read());
-    let opts = &planned_opts;
+    planned_opts.report_transaction = report_files.then(|| std::sync::Arc::new(Default::default()));
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
-    let mut dependencies = Vec::new();
-    let result = crate::relink::note_side_inputs(&context, opts)
-        .and_then(|()| link_impl(opts, diagnostics, &storage, &context, &mut timer, &mut files))
-        .and_then(|mut linked| {
-            // Room for a re-placing patch (`bald_wasm_room`), recorded with
-            // the snapshot this output's layout is read into. A map was
-            // written of the image without it.
-            let roomy = opts.reserves_room();
-            if let Some(reserved) = (roomy && linked.staged.is_none()).then(|| bald_wasm_room::reserve(&linked.bytes)) {
-                linked.bytes = reserved.unwrap_or(linked.bytes);
-            }
-            let placed = linked.placed.take().map(|placed| (placed, linked.data_end));
-            let digests = bald_input_cache_state::output_digests(cache.commit().read());
-            dependencies = report_files::dependencies(opts, &context);
-            report_files::write_dependencies(opts, &dependencies, || publish(linked, digests)).map(|()| placed)
-        });
+    let linked = crate::relink::note_side_inputs(&context, &planned_opts)
+        .and_then(|()| link_impl(&planned_opts, diagnostics, &storage, &context, &mut timer, &mut files));
+    let mut transaction = planned_opts
+        .report_transaction
+        .take()
+        .map(|transaction| std::sync::Arc::into_inner(transaction).expect("report writers have finished"));
+    let opts = &planned_opts;
+    let dependencies = if report_files { context.dependencies() } else { Vec::new() };
+    if let Some(transaction) = &mut transaction {
+        if linked.is_err() {
+            // A failed link may still write a reproducer or trace, but discard
+            // partially generated map and extraction reports.
+            *transaction = Default::default();
+        }
+        report_files::finish(opts, diagnostics, &dependencies, &timer, transaction, linked.is_ok())?;
+        transaction.publish()?;
+    }
+    let failed_before_publish = linked.is_err();
+    let result = linked.and_then(|mut linked| {
+        if opts.reserves_room() && linked.staged.is_none() {
+            linked.bytes = bald_wasm_room::reserve(&linked.bytes).unwrap_or(linked.bytes);
+        }
+        let placed = linked.placed.take().map(|placed| (placed, linked.data_end));
+        let digests = bald_input_cache_state::output_digests(cache.commit().read());
+        publish(linked, digests).map(|()| placed)
+    });
+    if let Some(transaction) = transaction
+        && (result.is_ok() || failed_before_publish)
+    {
+        transaction.commit()?;
+    }
+    let dependencies = report_files::dependency_order(opts, dependencies);
     let result = result.map(|placed| {
         timer.phase("wasm-write");
         // What was reused is known; report it while the build still listens.
@@ -153,14 +155,6 @@ pub fn link(
         }
     });
     timer.phase("wasm-finish");
-    if let Some(path) = &opts.time_trace {
-        let default_path = opts.output.with_extension("time-trace.json");
-        let path = if path.as_os_str().is_empty() { &default_path } else { path };
-        let transaction = bald_output_io::OutputTransaction::default();
-        bald_timing::write_time_trace(path, 0, timer.samples(), &transaction)?;
-        transaction.commit()?;
-    }
-    report_files::reproduce(opts, diagnostics, &context)?;
     result
 }
 

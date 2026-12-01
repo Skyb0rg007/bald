@@ -1,6 +1,6 @@
 //! Link reports use the same selected inputs and live chunks as code generation.
 use crate::{Options, object::Object};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_input_archive::display_name as member;
 
 pub fn parse<'a>(opts: &Options, name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
@@ -76,7 +76,8 @@ pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()
             text.push_str(symbol);
             text.push('\n');
         }
-        write_report(path, &text)?;
+        opts.write_report(path, &bald_input_file_name::restore(text.as_bytes()))
+            .with_context(|| format!("writing --why-extract {}", path.display()))?;
     }
     Ok(())
 }
@@ -150,17 +151,6 @@ impl<'a> Referrers<'a> {
             None => "<internal>".into(),
         }
     }
-}
-
-/// Like wasm-ld, a report written to `-` goes to standard output.
-fn write_report(path: &std::path::Path, text: &str) -> Result<()> {
-    if path.as_os_str() == "-" {
-        use std::io::Write;
-        std::io::stdout().lock().write_all(&bald_input_file_name::restore(text.as_bytes()))?;
-    } else {
-        std::fs::write(path, bald_input_file_name::restore(text.as_bytes()))?;
-    }
-    Ok(())
 }
 
 pub fn garbage_collection(
@@ -482,7 +472,8 @@ pub fn map(
         std::io::stdout().lock().write_all(&bald_input_file_name::restore(text.as_bytes()))?;
     }
     if let Some(path) = &opts.map {
-        write_report(path, &text)?;
+        opts.write_report(path, &bald_input_file_name::restore(text.as_bytes()))
+            .with_context(|| format!("writing --Map {}", path.display()))?;
     }
     Ok(())
 }

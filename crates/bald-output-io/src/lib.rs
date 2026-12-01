@@ -89,6 +89,12 @@ pub struct OutputTransaction {
     staging: Staging,
 }
 
+impl std::fmt::Debug for OutputTransaction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("OutputTransaction").finish_non_exhaustive()
+    }
+}
+
 impl OutputTransaction {
     fn path_key(&self, path: &Path) -> Result<PathBuf> {
         self.staging.claimed_path(path).map(Ok).unwrap_or_else(|| path_key(path))

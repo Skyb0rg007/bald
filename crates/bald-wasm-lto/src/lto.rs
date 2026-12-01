@@ -629,7 +629,7 @@ impl<'a> Lto<'a> {
                     name.push(index.to_string());
                     name.into()
                 };
-                std::fs::write(&path, bytes).with_context(|| format!("writing LTO object {}", path.display()))?;
+                opts.write_report(&path, bytes).with_context(|| format!("writing LTO object {}", path.display()))?;
             }
         }
         if let Some(mut replay) = replay {

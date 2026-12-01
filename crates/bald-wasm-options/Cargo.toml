@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-output-io.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
 bald-lto-assembly.workspace = true

@@ -103,7 +103,7 @@ fn args_hash(argv: &[&str], aux_hash: u64) -> u64 {
 
 /// Whether this invocation does something besides writing the output — a
 /// report, a trace, a side file — that leaving the output alone would not.
-fn side_effects(opts: &Options) -> bool {
+pub(crate) fn side_effects(opts: &Options) -> bool {
     opts.print_map
         || opts.why_extract.is_some()
         || opts.print_gc
@@ -112,6 +112,7 @@ fn side_effects(opts: &Options) -> bool {
         || opts.verbose
         || opts.time_trace.is_some()
         || opts.reproduce.is_some()
+        || opts.dependency_file.as_deref().is_some_and(bald_special_output::is_special)
         || opts.lto_object.is_some()
         || opts.lto_adapter.save_temps
         // Each link draws a new random identifier.
@@ -124,9 +125,7 @@ pub fn records_patches(opts: &Options) -> bool {
     caching(opts).is_some() && !side_effects(opts) && !opts.compress_relocations
 }
 
-/// Leave the output as it is when the cache proves nothing it was linked
-/// from has changed, or patch in the bytes of objects whose function bodies
-/// and data alone changed. Returns whether it did either.
+/// Try a proven null link or patch before falling back to a full link.
 pub fn try_fast(
     opts: &Options,
     argv: &[&str],
@@ -147,16 +146,21 @@ pub fn try_fast(
         }
         return false;
     }
-    let replay_map = |replacement: Option<&[u8]>| -> bool {
-        let Some((path, bytes)) =
-            opts.map.as_ref().zip(replacement.or_else(|| map.as_ref().and_then(|v| v.as_deref())))
-        else {
-            return true;
-        };
+    let map = map.as_ref().and_then(|v| v.as_deref());
+    let prepare_map = |replacement: Option<&[u8]>| -> Result<_, String> {
+        let Some((path, bytes)) = opts.map.as_ref().zip(replacement.or(map)) else { return Ok(None) };
         let transaction = bald_output_io::OutputTransaction::default();
-        bald_relink_artifact::replay(cache.read(), &opts.output, path, bytes, &transaction)
-            .and_then(|()| Ok(transaction.commit().map(drop)?))
-            .is_ok()
+        bald_output_io::write_artifact(path, bytes, &transaction)
+            .and_then(|()| transaction.publish())
+            .map_err(|error| format!("{error:#}"))?;
+        Ok(Some(transaction))
+    };
+    let finish_map = |report: Option<bald_output_io::OutputTransaction>| {
+        if let Some((transaction, path)) = report.zip(opts.map.as_ref()) {
+            bald_relink_artifact::after_publish(cache.read(), &opts.output, path, &transaction);
+            return transaction.commit().is_ok();
+        }
+        true
     };
     let current = || direct_inputs(opts, argv);
     let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &current, None);
@@ -184,21 +188,23 @@ pub fn try_fast(
                 },
                 ctime_ns: loaded.out_ctime_ns,
             });
-            if bald_fast_relink_commit::commit_null(cache, &plan).is_ok() {
+            if let Ok(report) = prepare_map(None)
+                && bald_fast_relink_commit::commit_null(cache, &plan).is_ok()
+            {
                 if let Some(before) = before {
                     let renamed = plan.rename.as_ref().map_or(&[][..], |rename| &rename.renamed[..]);
                     bald_wasm_incr::follow_null(cache, &opts.output, before, renamed);
                 }
-                if replay_map(None) {
+                if finish_map(report) {
                     timer.phase("null-link");
                     return true;
                 }
             }
         }
         ForeignVerdict::Changed(changes) if opts.record_patch => {
-            match bald_wasm_incr::patch(context, cache, opts, &changes, map.as_ref().and_then(|v| v.as_deref())) {
-                Ok(replacement) => {
-                    if replay_map(replacement.as_deref()) {
+            match bald_wasm_incr::patch(context, cache, opts, &changes, map, prepare_map) {
+                Ok(report) => {
+                    if finish_map(report) {
                         timer.phase("patch-link");
                         return true;
                     }

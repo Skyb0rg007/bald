@@ -21,7 +21,6 @@ bald-wasm-lto.workspace = true
 bald-toolchain-proof.workspace = true
 bald-lto-cache-dir.workspace = true
 bald-relink-args.workspace = true
-bald-cache-path-policy.workspace = true
 bald-subprocess.workspace = true
 bald-error.workspace = true
 bald-wasm-incr-state.workspace = true

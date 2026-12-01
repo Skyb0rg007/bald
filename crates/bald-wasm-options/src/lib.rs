@@ -5,6 +5,10 @@ use bald_wasm_binary::build_id;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
+
+pub fn names_stdout(path: &std::path::Path) -> bool {
+    matches!(path.to_str(), Some("-" | "/dev/stdout" | "/dev/fd/1" | "/proc/self/fd/1"))
+}
 /// What the link produces. wasm-ld rejects `--shared --pie` and `-r -pie`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputKind {
@@ -43,6 +47,7 @@ pub struct Options {
     pub archive_order_reuse: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub reproduce: Option<PathBuf>,
     pub dependency_file: Option<PathBuf>,
+    pub report_transaction: Option<std::sync::Arc<bald_output_io::OutputTransaction>>,
     pub command_line: Vec<String>,
     pub aux_files: Vec<PathBuf>,
     /// FNV-1a over the contents the parser read from `aux_files`, folded
@@ -148,6 +153,16 @@ pub struct Options {
     pub max_memory: Option<u64>,
 }
 impl Options {
+    pub fn write_report(&self, path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+        if let Some(transaction) = &self.report_transaction {
+            return bald_output_io::write_artifact(path, bytes, transaction);
+        }
+        let transaction = bald_output_io::OutputTransaction::default();
+        bald_output_io::write_artifact(path, bytes, &transaction)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn trace_line(&self, line: String) {
         if let Some(trace) = &self.input_trace {
             trace.push(line);
@@ -291,6 +306,7 @@ impl Default for Options {
             output: "a.out.wasm".into(),
             reproduce: None,
             dependency_file: None,
+            report_transaction: None,
             command_line: vec![],
             aux_files: vec![],
             aux_hash: 0,

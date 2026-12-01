@@ -233,7 +233,7 @@ fn parse_with(
     // The -Bstatic/-Bdynamic state at each input; an argument that adds
     // inputs never changes the state.
     let mut input_modes = Vec::new();
-    let mut unsupported = None;
+    let mut option_error = None;
     while let Some(arg) = args.next() {
         input_modes.resize(inputs.len(), static_libraries);
         if let Some(path) = native.file(arg).map_err(anyhow::Error::msg)? {
@@ -256,480 +256,482 @@ fn parse_with(
             .into_iter()
             .find(|prefix| key.starts_with(prefix) && key.len() > prefix.len())
             .map_or((key, inline), |prefix| (prefix, Some(&arg[prefix.len()..])));
-        if inline.is_some()
-            && matches!(
-                key,
-                "--verbose"
-                    | "--print-map"
-                    | "-M"
-                    | "--trace"
-                    | "-t"
-                    | "--time"
-                    | "--stats"
-                    | "--perf"
-                    | "-perf"
-                    | "--repro"
-                    | "-repro"
-                    | "--fork"
-                    | "-fork"
-                    | "--no-fork"
-                    | "-no-fork"
-                    | "--incremental"
-                    | "--no-incremental"
-                    | "--print-gc-sections"
-                    | "--no-print-gc-sections"
-                    | "-r"
-                    | "--relocatable"
-                    | "--shared"
-                    | "-shared"
-                    | "--pie"
-                    | "-pie"
-                    | "--no-pie"
-                    | "--Bsymbolic"
-                    | "-Bsymbolic"
-                    | "--demangle"
-                    | "--no-demangle"
-                    | "--Bstatic"
-                    | "-Bstatic"
-                    | "--static"
-                    | "-static"
-                    | "--non_shared"
-                    | "-non_shared"
-                    | "--dn"
-                    | "-dn"
-                    | "--Bdynamic"
-                    | "-Bdynamic"
-                    | "--call_shared"
-                    | "-call_shared"
-                    | "--dy"
-                    | "-dy"
-                    | "--experimental-pic"
-                    | "--check-features"
-                    | "--no-check-features"
-                    | "--merge-data-segments"
-                    | "--no-merge-data-segments"
-                    | "--shared-memory"
-                    | "--cooperative-threading"
-                    | "--compress-relocations"
-                    | "--no-growable-memory"
-                    | "--emit-relocs"
-                    | "--noinhibit-exec"
-                    | "--allow-multiple-definition"
-                    | "--no-allow-multiple-definition"
-                    | "--save-temps"
-                    | "--thinlto-emit-index-files"
-                    | "--thinlto-emit-imports-files"
-                    | "--lto-debug-pass-manager"
-                    | "--disable-verify"
-                    | "--stack-first"
-                    | "--no-stack-first"
-                    | "--help"
-                    | "--help-all"
-                    | "--help-hidden"
-                    | "-h"
-                    | "--version"
-                    | "-v"
-                    | "--export-dynamic"
-                    | "--no-export-dynamic"
-                    | "--fatal-warnings"
-                    | "--no-fatal-warnings"
-                    | "--no-shlib-sigcheck"
-                    | "--no-color-diagnostics"
-                    | "--warn-unresolved-symbols"
-                    | "--error-unresolved-symbols"
-                    | "--no-warnings"
-                    | "--no-export-memory"
-                    | "--import-table"
-                    | "--export-table"
-                    | "--growable-table"
-                    | "--no-entry"
-                    | "--export-all"
-                    | "--allow-undefined"
-                    | "--import-undefined"
-                    | "--gc-sections"
-                    | "--no-gc-sections"
-                    | "--start-lib"
-                    | "--end-lib"
-                    | "--whole-archive"
-                    | "--no-whole-archive"
-                    | "--strip-all"
-                    | "-s"
-                    | "--strip-debug"
-                    | "-S"
-            )
-        {
-            return Err(message(format!("unknown argument: {arg}")));
-        }
-        let mut value = || {
-            let joined_only = matches!(
-                key,
-                "--initial-memory"
-                    | "--max-memory"
-                    | "--table-base"
-                    | "--initial-heap"
-                    | "--page-size"
-                    | "--extra-features"
-                    | "--why-extract"
-                    | "--thinlto-jobs"
-            );
-            if joined_only && inline.is_none() {
+        match (|| -> Result<bool> {
+            if inline.is_some()
+                && matches!(
+                    key,
+                    "--verbose"
+                        | "--print-map"
+                        | "-M"
+                        | "--trace"
+                        | "-t"
+                        | "--time"
+                        | "--stats"
+                        | "--perf"
+                        | "-perf"
+                        | "--repro"
+                        | "-repro"
+                        | "--fork"
+                        | "-fork"
+                        | "--no-fork"
+                        | "-no-fork"
+                        | "--incremental"
+                        | "--no-incremental"
+                        | "--print-gc-sections"
+                        | "--no-print-gc-sections"
+                        | "-r"
+                        | "--relocatable"
+                        | "--shared"
+                        | "-shared"
+                        | "--pie"
+                        | "-pie"
+                        | "--no-pie"
+                        | "--Bsymbolic"
+                        | "-Bsymbolic"
+                        | "--demangle"
+                        | "--no-demangle"
+                        | "--Bstatic"
+                        | "-Bstatic"
+                        | "--static"
+                        | "-static"
+                        | "--non_shared"
+                        | "-non_shared"
+                        | "--dn"
+                        | "-dn"
+                        | "--Bdynamic"
+                        | "-Bdynamic"
+                        | "--call_shared"
+                        | "-call_shared"
+                        | "--dy"
+                        | "-dy"
+                        | "--experimental-pic"
+                        | "--check-features"
+                        | "--no-check-features"
+                        | "--merge-data-segments"
+                        | "--no-merge-data-segments"
+                        | "--shared-memory"
+                        | "--cooperative-threading"
+                        | "--compress-relocations"
+                        | "--no-growable-memory"
+                        | "--emit-relocs"
+                        | "--noinhibit-exec"
+                        | "--allow-multiple-definition"
+                        | "--no-allow-multiple-definition"
+                        | "--save-temps"
+                        | "--thinlto-emit-index-files"
+                        | "--thinlto-emit-imports-files"
+                        | "--lto-debug-pass-manager"
+                        | "--disable-verify"
+                        | "--stack-first"
+                        | "--no-stack-first"
+                        | "--help"
+                        | "--help-all"
+                        | "--help-hidden"
+                        | "-h"
+                        | "--version"
+                        | "-v"
+                        | "--export-dynamic"
+                        | "--no-export-dynamic"
+                        | "--fatal-warnings"
+                        | "--no-fatal-warnings"
+                        | "--no-shlib-sigcheck"
+                        | "--no-color-diagnostics"
+                        | "--warn-unresolved-symbols"
+                        | "--error-unresolved-symbols"
+                        | "--no-warnings"
+                        | "--no-export-memory"
+                        | "--import-table"
+                        | "--export-table"
+                        | "--growable-table"
+                        | "--no-entry"
+                        | "--export-all"
+                        | "--allow-undefined"
+                        | "--import-undefined"
+                        | "--gc-sections"
+                        | "--no-gc-sections"
+                        | "--start-lib"
+                        | "--end-lib"
+                        | "--whole-archive"
+                        | "--no-whole-archive"
+                        | "--strip-all"
+                        | "-s"
+                        | "--strip-debug"
+                        | "-S"
+                )
+            {
                 return Err(message(format!("unknown argument: {arg}")));
             }
-            inline.or_else(|| args.next()).ok_or_else(|| missing_message(format!("missing value for {key}")))
-        };
-        match key {
-            "--reproduce" => opts.reproduce = Some(value()?.into()),
-            "--repro" | "-repro" => repro = true,
-            "--dependency-file" | "-dependency-file" => {
-                let path = value()?;
-                opts.dependency_file = (!path.is_empty()).then(|| path.into());
-            }
-            "--verbose" => opts.verbose = true,
-            "--rsp-quoting" => ensure!(matches!(value()?, "posix" | "windows"), "invalid response-file quoting"),
-            "--Map" | "-Map" => {
-                let path = value()?;
-                if !opts.print_map {
-                    opts.map = (!path.is_empty()).then(|| path.into());
-                }
-            }
-            "--print-map" | "-M" => {
-                opts.print_map = true;
-                opts.map = None;
-            }
-            "--wrap" | "-wrap" => {
-                let name = value()?;
-                if opts.wrap.insert(name.to_owned()) {
-                    opts.wrap_order.push(name.to_owned());
-                }
-            }
-            "--trace" | "-t" => opts.trace = true,
-            "--time" => opts.time = true,
-            "--stats" | "--perf" | "-perf" => opts.stats = true,
-            "--fork" | "-fork" | "--no-fork" | "-no-fork" => {
-                opts.fork = matches!(key, "--fork" | "-fork");
-                opts.relink_ignored_args.push(original_args.len() - args.len() - 1);
-            }
-            "--incremental" => explicit_incremental = Some(true),
-            "--no-incremental" => explicit_incremental = Some(false),
-            "--time-trace" => opts.time_trace = Some(inline.map_or_else(PathBuf::new, PathBuf::from)),
-            "--trace-symbol" | "-y" => {
-                opts.trace_symbols.insert(value()?.to_owned());
-            }
-            "--why-extract" => {
-                let path = value()?;
-                opts.why_extract = (!path.is_empty()).then(|| path.into());
-            }
-            "--print-gc-sections" => opts.print_gc = true,
-            "--no-print-gc-sections" => opts.print_gc = false,
-            "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
-            "-O" => {
-                opts.optimize = (bald_args_spelling::numbers::llvm_signed(value()?, 10)
-                    .context("invalid optimization level")? as u32)
-                    .min(255) as u8
-            }
-            "-mllvm" | "--mllvm" => {
-                // LLVM's option parser runs on every link, LTO or not.
-                let option = value()?;
-                anyhow::ensure!(option.starts_with('-'), "-mllvm: Unknown command line argument '{option}'");
-                opts.llvm_args.push(option.to_owned());
-            }
-            "--page-size" => {
-                opts.page_size = integer(value()?).context("invalid memory page size")?;
-                ensure!(matches!(opts.page_size, 1 | 65536), "memory page size must be 1 or 65536");
-            }
-            "--initial-heap" => opts.initial_heap = integer(value()?).context("invalid initial heap")?,
-            "-r" | "--relocatable" => {
-                relocatable = true;
-            }
-            "--shared" | "-shared" => {
-                shared = true;
-            }
-            "--pie" | "-pie" => pie = true,
-            "--no-pie" => pie = false,
-            "--Bsymbolic" | "-Bsymbolic" => opts.symbolic = true,
-            "--soname" | "-soname" => opts.soname = Some(value()?.to_owned()),
-            "--demangle" => opts.demangle = true,
-            "--no-demangle" => opts.demangle = false,
-            "--rpath" | "-rpath" => opts.runtime_paths.push(value()?.to_owned()),
-            "--Bstatic" | "-Bstatic" | "--static" | "-static" | "--non_shared" | "-non_shared" | "--dn" | "-dn" => {
-                static_libraries = Some(true)
-            }
-            "--Bdynamic" | "-Bdynamic" | "--call_shared" | "-call_shared" | "--dy" | "-dy" => {
-                static_libraries = Some(false)
-            }
-            "--experimental-pic" => {}
-            "--check-features" => opts.check_features = true,
-            "--no-check-features" => opts.check_features = false,
-            "--features" => opts.features = Some(feature_list(value()?)),
-            "--extra-features" => opts.extra_features = feature_list(value()?),
-            "--merge-data-segments" => explicit_merge_data_segments = Some(true),
-            "--no-merge-data-segments" => explicit_merge_data_segments = Some(false),
-            "--shared-memory" => shared_memory = true,
-            "--cooperative-threading" => cooperative_threading = true,
-            "--compress-relocations" => opts.compress_relocations = true,
-            "--no-growable-memory" => opts.no_growable_memory = true,
-            "--table-base" => {
-                explicit_table_base = true;
-                opts.table_base = integer(value()?).context("invalid table base")?;
-            }
-            "--keep-section" => {
-                opts.keep_sections.insert(value()?.to_owned());
-            }
-            "--emit-relocs" => opts.emit_relocs = true,
-            "--noinhibit-exec" => opts.no_inhibit_exec = true,
-            "--allow-multiple-definition" => opts.allow_multiple_definition = true,
-            "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
-            "--lto-O" => opts.lto_optimization = Some(lto_level(value()?)?),
-            "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
-            "--cache" => opts.cache = Some(bald_env::check_cache_option(value()?).map_err(message)?.to_owned()),
-            "--lto-CGO" => opts.lto_adapter.codegen_level = Some(codegen_level(value()?)?),
-            "--lto-partitions" => {
-                let n = bald_lld_lto_options::lto_partitions(value()?)?;
-                opts.lto_adapter.partitions = Some(n as usize);
-            }
-            "--save-temps" => opts.lto_adapter.save_temps = true,
-            "--thinlto-cache-policy" => opts.lto_adapter.cache_policy = Some(value()?.into()),
-            "--thinlto-emit-index-files" => opts.lto_adapter.emit_indexes = true,
-            "--thinlto-emit-imports-files" => opts.lto_adapter.emit_imports = true,
-            "--thinlto-index-only" => {
-                opts.lto_adapter.index_only = true;
-                opts.lto_adapter.linked_objects = inline.map(Into::into);
-            }
-            "--thinlto-prefix-replace" => {
-                let s = value()?;
-                ensure!(
-                    (2..=3).contains(&s.split(';').count()),
-                    "ThinLTO prefix replacement requires OLD;NEW[;NATIVE]"
+            let mut value = || {
+                let joined_only = matches!(
+                    key,
+                    "--initial-memory"
+                        | "--max-memory"
+                        | "--table-base"
+                        | "--initial-heap"
+                        | "--page-size"
+                        | "--extra-features"
+                        | "--why-extract"
+                        | "--thinlto-jobs"
                 );
-                opts.lto_adapter.prefix_replace = Some(s.into());
-            }
-            "--thinlto-object-suffix-replace" => {
-                let s = value()?;
-                ensure!(s.split(';').count() == 2, "ThinLTO suffix replacement requires OLD;NEW");
-                opts.lto_adapter.suffix_replace = Some(s.into());
-            }
-            "--lto-debug-pass-manager" => opts.lto_adapter.debug_pass_manager = true,
-            "--disable-verify" => opts.llvm_args.push("-disable-llvm-verifier".into()),
-            "--lto-obj-path" => opts.lto_object = Some(value()?.into()),
-            "--thinlto-jobs" => {
-                explicit_lto_jobs = true;
-                let jobs = value()?;
-                opts.lto_threads = if jobs == "all" {
-                    Some(std::thread::available_parallelism()?.get())
-                } else {
-                    let n = integer(jobs).context("invalid ThinLTO job count")?;
-                    (n != 0).then_some(n)
-                };
-            }
-            "--lto-library" => opts.lto_library = Some(value()?.into()),
-            "--lto-backend" => opts.lto_backend = Some(value()?.into()),
-            "--thinlto-cache-dir" => opts.lto_cache = Some(value()?.into()),
-            "--stack-first" => opts.stack_first = true,
-            "--no-stack-first" => opts.stack_first = false,
-            "--global-base" => {
-                // As in wasm-ld, a zero base is no base: data starts at its
-                // default address.
-                let base = integer(value()?).context("invalid global base")?;
-                opts.global_base = (base != 0).then_some(base);
-            }
-            "--help" | "--help-all" | "--help-hidden" | "-h" => {
-                if probe.is_none() {
-                    print!("{HELP}");
+                if joined_only && inline.is_none() {
+                    return Err(message(format!("unknown argument: {arg}")));
                 }
-                return Ok(None);
-            }
-            "--version" => {
-                if probe.is_none() {
-                    print!("{}", bald_args_gnu_defaults::version(true));
+                inline.or_else(|| args.next()).ok_or_else(|| missing_message(format!("missing value for {key}")))
+            };
+            match key {
+                "--reproduce" => opts.reproduce = Some(value()?.into()),
+                "--repro" | "-repro" => repro = true,
+                "--dependency-file" | "-dependency-file" => {
+                    let path = value()?;
+                    opts.dependency_file = (!path.is_empty()).then(|| path.into());
                 }
-                return Ok(None);
-            }
-            // As in wasm-ld, -v prints the version and still links; only
-            // a command line without input files stops there.
-            "-v" => {
-                if probe.is_none() {
-                    print!("{}", bald_args_gnu_defaults::version(true));
+                "--verbose" => opts.verbose = true,
+                "--rsp-quoting" => ensure!(matches!(value()?, "posix" | "windows"), "invalid response-file quoting"),
+                "--Map" | "-Map" => {
+                    let path = value()?;
+                    if !opts.print_map {
+                        opts.map = (!path.is_empty()).then(|| path.into());
+                    }
                 }
-                print_version = true;
-            }
-            "-m" => {
-                opts.memory64 = Some(match value()? {
-                    "wasm32" => false,
-                    "wasm64" => true,
-                    _ => return Err(literal("unsupported WebAssembly emulation")),
-                })
-            }
-            "-mwasm32" => opts.memory64 = Some(false),
-            "-mwasm64" => opts.memory64 = Some(true),
-            "-o" | "--output" => {
-                explicit_output = true;
-                opts.output = value()?.into();
-            }
-            "--undefined" | "-u" => opts.undefined.push(value()?.to_owned()),
-            "--export-dynamic" => explicit_export_dynamic = Some(true),
-            "--no-export-dynamic" => explicit_export_dynamic = Some(false),
-            "--fatal-warnings" => opts.fatal_warnings = true,
-            "--no-fatal-warnings" => opts.fatal_warnings = false,
-            "--no-shlib-sigcheck" => opts.check_shared_signatures = false,
-            "--error-limit" => {
-                opts.error_limit = bald_args_spelling::numbers::llvm_signed(value()?, 10)
-                    .ok_or_else(|| literal("invalid error limit"))? as usize
-            }
-            "--color-diagnostics" => {
-                use std::io::IsTerminal;
-                opts.color_diagnostics = match inline.unwrap_or("always") {
-                    "always" => true,
-                    "never" => false,
-                    "auto" => std::io::stderr().is_terminal(),
-                    _ => return Err(literal("invalid diagnostics color mode")),
-                };
-            }
-            "--no-color-diagnostics" => opts.color_diagnostics = false,
-            "--warn-unresolved-symbols" => opts.warn_unresolved = true,
-            "--error-unresolved-symbols" => opts.warn_unresolved = false,
-            "--no-warnings" => opts.no_warnings = true,
-            "--export" => opts.exports.push(value()?.to_owned()),
-            "--export-if-defined" => opts.export_if_defined.push(value()?.to_owned()),
-            "--import-memory" => {
-                opts.import_memory = Some(("env".into(), "memory".into()));
-                if let Some(v) = inline {
-                    // Like wasm-ld 22+, a bare name imports from `env`.
-                    let (module, name) = v.split_once(',').unwrap_or(("env", v));
-                    named_memory_import = Some((module.into(), name.into()));
+                "--print-map" | "-M" => {
+                    opts.print_map = true;
+                    opts.map = None;
                 }
-            }
-            "--export-memory" => {
-                explicit_memory_export = true;
-                opts.export_memory = Some("memory".into());
-                if let Some(name) = inline {
-                    named_memory_export = Some(name.into());
+                "--wrap" | "-wrap" => {
+                    let name = value()?;
+                    if opts.wrap.insert(name.to_owned()) {
+                        opts.wrap_order.push(name.to_owned());
+                    }
                 }
-            }
-            "--import-table" => opts.import_table = true,
-            "--export-table" => opts.export_table = true,
-            "--growable-table" => opts.growable_table = true,
-            "--entry" | "-e" => {
-                explicit_entry = true;
-                // As in wasm-ld, an empty entry is no entry (--no-entry).
-                opts.entry = Some(value()?.to_owned()).filter(|entry| !entry.is_empty());
-            }
-            "--threads" => {
-                let text = value()?;
-                let n = usize::try_from(auto_radix(text).context("invalid thread count")?)?;
-                invalid_thread_jobs = bald_args_spelling::numbers::llvm_unsigned(text, 10)
-                    .and_then(|n| u32::try_from(n).ok())
-                    .is_none()
-                    .then_some(text);
-                ensure!(n != 0, "thread count must be positive");
-                ensure!(
-                    n <= bald_env::MAX_THREADS,
-                    "--threads: expected a count in 1..={}, got {text}",
-                    bald_env::MAX_THREADS
-                );
-                opts.threads = Some(n);
-            }
-            "--no-entry" => {
-                explicit_entry = true;
-                opts.entry = None;
-            }
-            "--export-all" => opts.export_all = true,
-            "--allow-undefined" => {
-                allow_all_undefined = true;
-                opts.allow_undefined = true;
-                opts.unresolved = Unresolved::IgnoreAll;
-            }
-            "--import-undefined" => opts.allow_undefined = true,
-            "--unresolved-symbols" => match value()? {
-                "report-all" => opts.unresolved = Unresolved::ReportAll,
-                "ignore-all" => opts.unresolved = Unresolved::IgnoreAll,
-                "import-dynamic" => opts.unresolved = Unresolved::ImportDynamic,
-                v => {
-                    return Err(message(format!("unsupported unresolved-symbol policy: {v}")));
+                "--trace" | "-t" => opts.trace = true,
+                "--time" => opts.time = true,
+                "--stats" | "--perf" | "-perf" => opts.stats = true,
+                "--fork" | "-fork" | "--no-fork" | "-no-fork" => {
+                    opts.fork = matches!(key, "--fork" | "-fork");
+                    opts.relink_ignored_args.push(original_args.len() - args.len() - 1);
                 }
-            },
-            "--allow-undefined-file" => {
-                let path = value()?;
-                opts.aux_files.push(path.into());
-                let text = std::fs::read_to_string(path)
-                    .map_err(|error| io_context_message(error, format!("reading {path}")))?;
-                opts.aux_hash = (text.bytes()).fold(opts.aux_hash.rotate_left(5) ^ 0xff, |h, b| {
-                    (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
-                });
-                opts.allowed_undefined
-                    .extend(text.lines().map(trim_allowlist).filter(|s| !s.is_empty()).map(str::to_owned));
-            }
-            "--gc-sections" => explicit_gc = Some(true),
-            "--no-gc-sections" => explicit_gc = Some(false),
-            "--start-lib" => {
-                ensure!(start_lib.is_none(), "nested --start-lib");
-                start_lib = Some(inputs.len());
-            }
-            "--end-lib" => {
-                let start = start_lib.take().ok_or_else(|| missing("stray --end-lib"))?;
-                opts.lazy_inputs.extend(start..inputs.len());
-            }
-            "--whole-archive" => whole = true,
-            "--no-whole-archive" => whole = false,
-            "--strip-all" | "-s" => {
-                opts.strip_all = true;
-                opts.strip_debug = true;
-            }
-            "--strip-debug" | "-S" => opts.strip_debug = true,
-            // As in wasm-ld, a zero size leaves the limit to the layout.
-            "--initial-memory" => {
-                let bytes = integer(value()?).context("invalid initial memory")?;
-                opts.initial_memory = (bytes != 0).then_some(bytes);
-            }
-            "--max-memory" => {
-                let bytes = integer(value()?).context("invalid maximum memory")?;
-                opts.max_memory = (bytes != 0).then_some(bytes);
-            }
-            "-z" => {
-                let v = value()?;
-                if v == "muldefs" {
-                    allow_muldefs = true;
-                    continue;
+                "--incremental" => explicit_incremental = Some(true),
+                "--no-incremental" => explicit_incremental = Some(false),
+                "--time-trace" => opts.time_trace = Some(inline.map_or_else(PathBuf::new, PathBuf::from)),
+                "--trace-symbol" | "-y" => {
+                    opts.trace_symbols.insert(value()?.to_owned());
                 }
-                if v == "stack-size" {
-                    return Err(literal("invalid stack-size:"));
+                "--why-extract" => {
+                    let path = value()?;
+                    opts.why_extract = (!path.is_empty()).then(|| path.into());
                 }
-                if let Some(size) = v.strip_prefix("stack-size=") {
-                    opts.stack_size = auto_radix(size).context("invalid stack size")?;
-                } else {
-                    unknown_z.push(v.to_owned());
+                "--print-gc-sections" => opts.print_gc = true,
+                "--no-print-gc-sections" => opts.print_gc = false,
+                "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
+                "-O" => {
+                    opts.optimize = (bald_args_spelling::numbers::llvm_signed(value()?, 10)
+                        .context("invalid optimization level")? as u32)
+                        .min(255) as u8
                 }
-            }
-            "-L" => search.push(value()?.into()),
-            "-l" => {
-                let n = value()?;
-                inputs.push((Named::Library(n.to_owned()), whole));
-            }
-            "--" => {
-                inputs.extend(args.map(|a| (Named::Path(a.into()), whole)));
-                break;
-            }
-            _ if arg.starts_with("--lto-CGO") => opts.lto_adapter.codegen_level = Some(codegen_level(&arg[9..])?),
-            _ if arg.starts_with("--lto-O") => opts.lto_optimization = Some(lto_level(&arg[7..])?),
-            _ if arg.starts_with("-y") => {
-                opts.trace_symbols.insert(arg[2..].to_owned());
-            }
-            _ if arg.starts_with("-u") => opts.undefined.push(arg[2..].to_owned()),
-            _ if arg.starts_with("-L") => search.push(arg[2..].into()),
-            _ if arg.starts_with("-l") => {
-                inputs.push((Named::Library(arg[2..].to_owned()), whole));
-            }
-            _ if arg.starts_with('-') => {
-                if probe.is_none() {
+                "-mllvm" | "--mllvm" => {
+                    // LLVM's option parser runs on every link, LTO or not.
+                    let option = value()?;
+                    anyhow::ensure!(option.starts_with('-'), "-mllvm: Unknown command line argument '{option}'");
+                    opts.llvm_args.push(option.to_owned());
+                }
+                "--page-size" => {
+                    opts.page_size = integer(value()?).context("invalid memory page size")?;
+                    ensure!(matches!(opts.page_size, 1 | 65536), "memory page size must be 1 or 65536");
+                }
+                "--initial-heap" => opts.initial_heap = integer(value()?).context("invalid initial heap")?,
+                "-r" | "--relocatable" => {
+                    relocatable = true;
+                }
+                "--shared" | "-shared" => {
+                    shared = true;
+                }
+                "--pie" | "-pie" => pie = true,
+                "--no-pie" => pie = false,
+                "--Bsymbolic" | "-Bsymbolic" => opts.symbolic = true,
+                "--soname" | "-soname" => opts.soname = Some(value()?.to_owned()),
+                "--demangle" => opts.demangle = true,
+                "--no-demangle" => opts.demangle = false,
+                "--rpath" | "-rpath" => opts.runtime_paths.push(value()?.to_owned()),
+                "--Bstatic" | "-Bstatic" | "--static" | "-static" | "--non_shared" | "-non_shared" | "--dn" | "-dn" => {
+                    static_libraries = Some(true)
+                }
+                "--Bdynamic" | "-Bdynamic" | "--call_shared" | "-call_shared" | "--dy" | "-dy" => {
+                    static_libraries = Some(false)
+                }
+                "--experimental-pic" => {}
+                "--check-features" => opts.check_features = true,
+                "--no-check-features" => opts.check_features = false,
+                "--features" => opts.features = Some(feature_list(value()?)),
+                "--extra-features" => opts.extra_features = feature_list(value()?),
+                "--merge-data-segments" => explicit_merge_data_segments = Some(true),
+                "--no-merge-data-segments" => explicit_merge_data_segments = Some(false),
+                "--shared-memory" => shared_memory = true,
+                "--cooperative-threading" => cooperative_threading = true,
+                "--compress-relocations" => opts.compress_relocations = true,
+                "--no-growable-memory" => opts.no_growable_memory = true,
+                "--table-base" => {
+                    explicit_table_base = true;
+                    opts.table_base = integer(value()?).context("invalid table base")?;
+                }
+                "--keep-section" => {
+                    opts.keep_sections.insert(value()?.to_owned());
+                }
+                "--emit-relocs" => opts.emit_relocs = true,
+                "--noinhibit-exec" => opts.no_inhibit_exec = true,
+                "--allow-multiple-definition" => opts.allow_multiple_definition = true,
+                "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
+                "--lto-O" => opts.lto_optimization = Some(lto_level(value()?)?),
+                "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
+                "--cache" => opts.cache = Some(bald_env::check_cache_option(value()?).map_err(message)?.to_owned()),
+                "--lto-CGO" => opts.lto_adapter.codegen_level = Some(codegen_level(value()?)?),
+                "--lto-partitions" => {
+                    let n = bald_lld_lto_options::lto_partitions(value()?)?;
+                    opts.lto_adapter.partitions = Some(n as usize);
+                }
+                "--save-temps" => opts.lto_adapter.save_temps = true,
+                "--thinlto-cache-policy" => opts.lto_adapter.cache_policy = Some(value()?.into()),
+                "--thinlto-emit-index-files" => opts.lto_adapter.emit_indexes = true,
+                "--thinlto-emit-imports-files" => opts.lto_adapter.emit_imports = true,
+                "--thinlto-index-only" => {
+                    opts.lto_adapter.index_only = true;
+                    opts.lto_adapter.linked_objects = inline.map(Into::into);
+                }
+                "--thinlto-prefix-replace" => {
+                    let s = value()?;
+                    ensure!(
+                        (2..=3).contains(&s.split(';').count()),
+                        "ThinLTO prefix replacement requires OLD;NEW[;NATIVE]"
+                    );
+                    opts.lto_adapter.prefix_replace = Some(s.into());
+                }
+                "--thinlto-object-suffix-replace" => {
+                    let s = value()?;
+                    ensure!(s.split(';').count() == 2, "ThinLTO suffix replacement requires OLD;NEW");
+                    opts.lto_adapter.suffix_replace = Some(s.into());
+                }
+                "--lto-debug-pass-manager" => opts.lto_adapter.debug_pass_manager = true,
+                "--disable-verify" => opts.llvm_args.push("-disable-llvm-verifier".into()),
+                "--lto-obj-path" => opts.lto_object = Some(value()?.into()),
+                "--thinlto-jobs" => {
+                    explicit_lto_jobs = true;
+                    let jobs = value()?;
+                    opts.lto_threads = if jobs == "all" {
+                        Some(std::thread::available_parallelism()?.get())
+                    } else {
+                        let n = integer(jobs).context("invalid ThinLTO job count")?;
+                        (n != 0).then_some(n)
+                    };
+                }
+                "--lto-library" => opts.lto_library = Some(value()?.into()),
+                "--lto-backend" => opts.lto_backend = Some(value()?.into()),
+                "--thinlto-cache-dir" => opts.lto_cache = Some(value()?.into()),
+                "--stack-first" => opts.stack_first = true,
+                "--no-stack-first" => opts.stack_first = false,
+                "--global-base" => {
+                    // As in wasm-ld, a zero base is no base: data starts at its
+                    // default address.
+                    let base = integer(value()?).context("invalid global base")?;
+                    opts.global_base = (base != 0).then_some(base);
+                }
+                "--help" | "--help-all" | "--help-hidden" | "-h" => {
+                    if probe.is_none() {
+                        print!("{HELP}");
+                    }
+                    return Ok(true);
+                }
+                "--version" => {
+                    if probe.is_none() {
+                        print!("{}", bald_args_gnu_defaults::version(true));
+                    }
+                    return Ok(true);
+                }
+                // As in wasm-ld, -v prints the version and still links; only
+                // a command line without input files stops there.
+                "-v" => {
+                    print_version = true;
+                }
+                "-m" => {
+                    opts.memory64 = Some(match value()? {
+                        "wasm32" => false,
+                        "wasm64" => true,
+                        _ => return Err(literal("unsupported WebAssembly emulation")),
+                    })
+                }
+                "-mwasm32" => opts.memory64 = Some(false),
+                "-mwasm64" => opts.memory64 = Some(true),
+                "-o" | "--output" => {
+                    explicit_output = true;
+                    opts.output = value()?.into();
+                }
+                "--undefined" | "-u" => opts.undefined.push(value()?.to_owned()),
+                "--export-dynamic" => explicit_export_dynamic = Some(true),
+                "--no-export-dynamic" => explicit_export_dynamic = Some(false),
+                "--fatal-warnings" => opts.fatal_warnings = true,
+                "--no-fatal-warnings" => opts.fatal_warnings = false,
+                "--no-shlib-sigcheck" => opts.check_shared_signatures = false,
+                "--error-limit" => {
+                    opts.error_limit = bald_args_spelling::numbers::llvm_signed(value()?, 10)
+                        .ok_or_else(|| literal("invalid error limit"))? as usize
+                }
+                "--color-diagnostics" => {
+                    use std::io::IsTerminal;
+                    opts.color_diagnostics = match inline.unwrap_or("always") {
+                        "always" => true,
+                        "never" => false,
+                        "auto" => std::io::stderr().is_terminal(),
+                        _ => return Err(literal("invalid diagnostics color mode")),
+                    };
+                }
+                "--no-color-diagnostics" => opts.color_diagnostics = false,
+                "--warn-unresolved-symbols" => opts.warn_unresolved = true,
+                "--error-unresolved-symbols" => opts.warn_unresolved = false,
+                "--no-warnings" => opts.no_warnings = true,
+                "--export" => opts.exports.push(value()?.to_owned()),
+                "--export-if-defined" => opts.export_if_defined.push(value()?.to_owned()),
+                "--import-memory" => {
+                    opts.import_memory = Some(("env".into(), "memory".into()));
+                    if let Some(v) = inline {
+                        // Like wasm-ld 22+, a bare name imports from `env`.
+                        let (module, name) = v.split_once(',').unwrap_or(("env", v));
+                        named_memory_import = Some((module.into(), name.into()));
+                    }
+                }
+                "--export-memory" => {
+                    explicit_memory_export = true;
+                    opts.export_memory = Some("memory".into());
+                    if let Some(name) = inline {
+                        named_memory_export = Some(name.into());
+                    }
+                }
+                "--import-table" => opts.import_table = true,
+                "--export-table" => opts.export_table = true,
+                "--growable-table" => opts.growable_table = true,
+                "--entry" | "-e" => {
+                    explicit_entry = true;
+                    // As in wasm-ld, an empty entry is no entry (--no-entry).
+                    opts.entry = Some(value()?.to_owned()).filter(|entry| !entry.is_empty());
+                }
+                "--threads" => {
+                    let text = value()?;
+                    let n = usize::try_from(auto_radix(text).context("invalid thread count")?)?;
+                    invalid_thread_jobs = bald_args_spelling::numbers::llvm_unsigned(text, 10)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .is_none()
+                        .then_some(text);
+                    ensure!(n != 0, "thread count must be positive");
+                    ensure!(
+                        n <= bald_env::MAX_THREADS,
+                        "--threads: expected a count in 1..={}, got {text}",
+                        bald_env::MAX_THREADS
+                    );
+                    opts.threads = Some(n);
+                }
+                "--no-entry" => {
+                    explicit_entry = true;
+                    opts.entry = None;
+                }
+                "--export-all" => opts.export_all = true,
+                "--allow-undefined" => {
+                    allow_all_undefined = true;
+                    opts.allow_undefined = true;
+                    opts.unresolved = Unresolved::IgnoreAll;
+                }
+                "--import-undefined" => opts.allow_undefined = true,
+                "--unresolved-symbols" => match value()? {
+                    "report-all" => opts.unresolved = Unresolved::ReportAll,
+                    "ignore-all" => opts.unresolved = Unresolved::IgnoreAll,
+                    "import-dynamic" => opts.unresolved = Unresolved::ImportDynamic,
+                    v => {
+                        return Err(message(format!("unsupported unresolved-symbol policy: {v}")));
+                    }
+                },
+                "--allow-undefined-file" => {
+                    let path = value()?;
+                    opts.aux_files.push(path.into());
+                    let text = std::fs::read_to_string(path)
+                        .map_err(|error| io_context_message(error, format!("reading {path}")))?;
+                    opts.aux_hash = (text.bytes()).fold(opts.aux_hash.rotate_left(5) ^ 0xff, |h, b| {
+                        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
+                    });
+                    opts.allowed_undefined
+                        .extend(text.lines().map(trim_allowlist).filter(|s| !s.is_empty()).map(str::to_owned));
+                }
+                "--gc-sections" => explicit_gc = Some(true),
+                "--no-gc-sections" => explicit_gc = Some(false),
+                "--start-lib" => {
+                    ensure!(start_lib.is_none(), "nested --start-lib");
+                    start_lib = Some(inputs.len());
+                }
+                "--end-lib" => {
+                    let start = start_lib.take().ok_or_else(|| missing("stray --end-lib"))?;
+                    opts.lazy_inputs.extend(start..inputs.len());
+                }
+                "--whole-archive" => whole = true,
+                "--no-whole-archive" => whole = false,
+                "--strip-all" | "-s" => {
+                    opts.strip_all = true;
+                    opts.strip_debug = true;
+                }
+                "--strip-debug" | "-S" => opts.strip_debug = true,
+                // As in wasm-ld, a zero size leaves the limit to the layout.
+                "--initial-memory" => {
+                    let bytes = integer(value()?).context("invalid initial memory")?;
+                    opts.initial_memory = (bytes != 0).then_some(bytes);
+                }
+                "--max-memory" => {
+                    let bytes = integer(value()?).context("invalid maximum memory")?;
+                    opts.max_memory = (bytes != 0).then_some(bytes);
+                }
+                "-z" => {
+                    let v = value()?;
+                    if v == "muldefs" {
+                        allow_muldefs = true;
+                        return Ok(false);
+                    }
+                    if v == "stack-size" {
+                        return Err(literal("invalid stack-size:"));
+                    }
+                    if let Some(size) = v.strip_prefix("stack-size=") {
+                        opts.stack_size = auto_radix(size).context("invalid stack size")?;
+                    } else {
+                        unknown_z.push(v.to_owned());
+                    }
+                }
+                "-L" => search.push(value()?.into()),
+                "-l" => {
+                    let n = value()?;
+                    inputs.push((Named::Library(n.to_owned()), whole));
+                }
+                "--" => {
+                    inputs.extend(args.by_ref().map(|a| (Named::Path(a.into()), whole)));
+                    return Ok(false);
+                }
+                _ if arg.starts_with("--lto-CGO") => opts.lto_adapter.codegen_level = Some(codegen_level(&arg[9..])?),
+                _ if arg.starts_with("--lto-O") => opts.lto_optimization = Some(lto_level(&arg[7..])?),
+                _ if arg.starts_with("-y") => {
+                    opts.trace_symbols.insert(arg[2..].to_owned());
+                }
+                _ if arg.starts_with("-u") => opts.undefined.push(arg[2..].to_owned()),
+                _ if arg.starts_with("-L") => search.push(arg[2..].into()),
+                _ if arg.starts_with("-l") => {
+                    inputs.push((Named::Library(arg[2..].to_owned()), whole));
+                }
+                _ if arg.starts_with('-') => {
                     return Err(message(format!("unsupported WebAssembly option: {arg}")));
                 }
-                // During autodetection, keep looking for an input that
-                // establishes whether the Wasm diagnostic applies.
-                unsupported.get_or_insert(arg);
+                _ => {
+                    opts.direct_inputs.push((arg.as_ptr() as usize, arg.len()));
+                    inputs.push((Named::Path(arg.into()), whole));
+                }
             }
-            _ => {
-                opts.direct_inputs.push((arg.as_ptr() as usize, arg.len()));
-                inputs.push((Named::Path(arg.into()), whole));
+            Ok(false)
+        })() {
+            Ok(true) => return Ok(None),
+            Ok(false) => {}
+            Err(error) if probe.is_some() => {
+                option_error.get_or_insert(error);
             }
+            Err(error) => return Err(error),
         }
     }
     input_modes.resize(inputs.len(), static_libraries);
@@ -758,19 +760,23 @@ fn parse_with(
         if !*detected {
             return Ok(None);
         }
-        if let Some(arg) = unsupported {
-            return Err(message(format!("unsupported WebAssembly option: {arg}")));
-        }
-        if print_version {
-            print!("{}", bald_args_gnu_defaults::version(true));
+        if let Some(error) = option_error {
+            return Err(error);
         }
     }
     if let Some(value) = invalid_thread_jobs.filter(|_| !explicit_lto_jobs) {
         return Err(message(format!("--thinlto-jobs: invalid job count: {value}")));
     }
-    // wasm-ld stops after -v unless a file was named; -l does not count.
-    if print_version && inputs.iter().all(|(input, _)| matches!(input, Named::Library(_))) {
-        return Ok(None);
+    if print_version {
+        let version = bald_args_gnu_defaults::version(true);
+        if bald_wasm_options::names_stdout(&opts.output) {
+            eprint!("{version}");
+        } else {
+            print!("{version}");
+        }
+        if inputs.iter().all(|(input, _)| matches!(input, Named::Library(_))) {
+            return Ok(None);
+        }
     }
     // As in wasm-ld, an unterminated --start-lib runs to the end.
     if let Some(start) = start_lib {
