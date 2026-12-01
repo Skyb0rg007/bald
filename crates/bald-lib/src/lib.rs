@@ -26,7 +26,8 @@ pub use bald_link_api::LinkOptions;
 #[doc(inline)]
 pub use request_types::{
     ElfOptions, ElfOutput, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions, MachoOutput,
-    MachoPlatform, MachoPlatformVersion, PeOptions, PeSubsystem, WasmAddressWidth, WasmEntry, WasmOptions, WasmOutput,
+    MachoPlatform, MachoPlatformVersion, PeEntry, PeOptions, PeOutput, PeSubsystem, WasmAddressWidth, WasmEntry,
+    WasmOptions, WasmOutput,
 };
 
 /// Link using a typed request. The request selects the format and driver

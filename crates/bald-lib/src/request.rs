@@ -1,6 +1,6 @@
 use crate::{
     ElfOutput, Error, ErrorKind, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOutput, MachoPlatform,
-    PeSubsystem, Result, WasmAddressWidth, WasmEntry, WasmOutput,
+    PeEntry, PeOutput, PeSubsystem, Result, WasmAddressWidth, WasmEntry, WasmOutput,
 };
 use bald_args_spelling::program::Flavor;
 use std::ffi::OsString;
@@ -138,7 +138,22 @@ fn target_arguments(argv: &mut Vec<OsString>, target: &LinkTarget) -> Result<()>
             if options.no_default_libraries {
                 argv.push("/nodefaultlib".into());
             }
-            (options.dll.then_some("/dll"), options.entry.as_ref().map(|entry| ("/entry:", entry)))
+            let kind = match options.kind {
+                PeOutput::Executable => None,
+                PeOutput::Dll => Some("/dll"),
+            };
+            let entry = match &options.entry {
+                PeEntry::Default => None,
+                PeEntry::Symbol(entry) => Some(("/entry:", entry)),
+                PeEntry::None => {
+                    if options.kind != PeOutput::Dll {
+                        return Err(invalid("a PE image without an entry point must be a DLL"));
+                    }
+                    argv.push("/noentry".into());
+                    None
+                }
+            };
+            (kind, entry)
         }
         LinkTarget::Wasm(options) => {
             if let Some(width) = options.address_width {

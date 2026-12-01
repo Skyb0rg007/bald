@@ -132,10 +132,29 @@ pub enum MachoOutput {
 #[non_exhaustive]
 #[derive(Clone, Debug, Default)]
 pub struct PeOptions {
-    pub dll: bool,
-    pub entry: Option<String>,
+    pub kind: PeOutput,
+    pub entry: PeEntry,
     pub subsystem: Option<PeSubsystem>,
     pub no_default_libraries: bool,
+}
+
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PeOutput {
+    #[default]
+    Executable,
+    Dll,
+}
+
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PeEntry {
+    /// Let the COFF driver choose the entry point.
+    #[default]
+    Default,
+    /// Produce a DLL without an entry point.
+    None,
+    Symbol(String),
 }
 
 #[non_exhaustive]

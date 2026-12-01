@@ -1,6 +1,6 @@
 use bald_lib::{
     ElfOptions, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions, MachoOutput, MachoPlatform,
-    MachoPlatformVersion, PeOptions, PeSubsystem, WasmEntry, WasmOptions,
+    MachoPlatformVersion, PeEntry, PeOptions, PeOutput, PeSubsystem, WasmEntry, WasmOptions,
 };
 use bald_link_api::LinkOptions;
 use std::num::NonZeroUsize;
@@ -72,7 +72,7 @@ fn typed_requests_link_all_formats_in_process_and_in_isolation() {
     macho.kind = MachoOutput::StaticExecutable;
     macho.entry = Some("_entry".into());
     let mut pe = PeOptions::default();
-    pe.entry = Some("entry".into());
+    pe.entry = PeEntry::Symbol("entry".into());
     pe.subsystem = Some(PeSubsystem::Console);
     pe.no_default_libraries = true;
     let mut wasm = WasmOptions::default();
@@ -104,6 +104,46 @@ fn typed_requests_link_all_formats_in_process_and_in_isolation() {
                 assert!(!wrong_output_path.exists());
             }
         }
+    }
+}
+
+#[test]
+fn typed_pe_output_and_entry_choices() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "pe") else { return };
+    let output = root.join("image");
+    let options = LinkOptions::default();
+    let isolated = options.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    let request = |kind, entry| {
+        let mut pe = PeOptions::default();
+        pe.kind = kind;
+        pe.entry = entry;
+        pe.subsystem = Some(PeSubsystem::Console);
+        pe.no_default_libraries = true;
+        LinkRequest::new(&output, LinkTarget::Pe(pe), [LinkInput::File(input.clone())])
+    };
+
+    for options in [&options, &isolated] {
+        for (kind, entry, has_entry) in [
+            (PeOutput::Executable, PeEntry::Symbol("entry".into()), true),
+            (PeOutput::Dll, PeEntry::Symbol("entry".into()), true),
+            (PeOutput::Dll, PeEntry::None, false),
+        ] {
+            bald_lib::link(&request(kind, entry), options).unwrap();
+            let image = std::fs::read(&output).unwrap();
+            let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+            assert_eq!(&image[pe..pe + 4], b"PE\0\0");
+            let characteristics = u16::from_le_bytes(image[pe + 22..pe + 24].try_into().unwrap());
+            let entry_rva = u32::from_le_bytes(image[pe + 40..pe + 44].try_into().unwrap());
+            assert_eq!(characteristics & 0x2000 != 0, kind == PeOutput::Dll);
+            assert_eq!(entry_rva != 0, has_entry);
+        }
+        let error = bald_lib::link(&request(PeOutput::Executable, PeEntry::None), options).unwrap_err();
+        assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInvocation);
+        let error = bald_lib::link(&request(PeOutput::Dll, PeEntry::Default), options).unwrap_err();
+        assert_eq!(error.kind(), bald_error_core::ErrorKind::SymbolResolution);
+        assert!(format!("{error:#}").contains("_DllMainCRTStartup"), "{error:#}");
     }
 }
 
