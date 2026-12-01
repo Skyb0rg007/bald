@@ -85,6 +85,9 @@ write other reports or side files (`--print-map`, `--trace`, `--trace-symbol`,
 links with bitcode inputs always run. `--stats` says which way a relink went
 and why.
 
+`--dependency-file=FILE` writes a Make rule for the output and its inputs.
+Null relinks and in-place patches can recreate it from the cached input list.
+
 An `--incremental` image (not `-r`, PIC, `--emit-relocs` or `--Map`) pads
 each body with `nop`s and carries zero-filled `bald.room` custom sections.
 When only rustc codegen units (`*.rcgu.o`) changed, an `--incremental` relink

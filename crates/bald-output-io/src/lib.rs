@@ -601,7 +601,9 @@ pub fn write_pdb_artifact(
     file.write_all(&bytes).map_err(|error| io_msg(error, format!("cannot write PDB {}", path.display())))
 }
 
-fn path_key(path: &Path) -> Result<PathBuf> {
+/// Identify a destination by its parent directory and entry name, including
+/// when the destination does not yet exist.
+pub fn path_key(path: &Path) -> Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {

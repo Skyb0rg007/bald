@@ -33,6 +33,7 @@ wasm32/wasm64 linker taking wasm-ld's options
   --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections
   --error-limit=N  --color-diagnostics=auto|always|never
   --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE
+  --dependency-file=FILE  Write Make dependencies for the linked output
   --rsp-quoting=posix|windows  --verbose
   --lto-CGO0..3  --lto-partitions=N  --save-temps
   --thinlto-cache-policy=POLICY  --thinlto-emit-index-files

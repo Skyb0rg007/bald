@@ -4,7 +4,7 @@ use bald_wasm_features::features;
 use bald_wasm_options::Options;
 use bald_wasm_output::output::Linked;
 use bald_wasm_partial::partial;
-use bald_wasm_reports::reports;
+use bald_wasm_reports::{files as report_files, reports};
 use bald_wasm_resolution::link::signature_mismatch;
 use bald_wasm_select::select::{make_signature_stub, normalize_import_signatures, recover_signature_mismatches};
 use bald_wasm_wrap::wrap;
@@ -22,6 +22,7 @@ pub fn link(
     done: Option<i32>,
     publish: impl FnOnce(Linked, Option<&OutputDigests>) -> Result<()>,
 ) -> Result<()> {
+    report_files::check_dependency_destination(opts)?;
     let storage = bald_input_storage::LinkStorage::new();
     // Reuse the workers' compact first block on the calling thread too. Tiny
     // input probes need only ordinary pages; larger links retain arena refill.
@@ -36,6 +37,7 @@ pub fn link(
             opts.why_extract.as_ref(),
             opts.time_trace.as_ref(),
             opts.reproduce.as_ref(),
+            opts.dependency_file.as_ref(),
             opts.lto_object.as_ref(),
             opts.lto_library.as_ref(),
             opts.lto_backend.as_ref(),
@@ -51,10 +53,12 @@ pub fn link(
     }
     let session = crate::relink::open(&storage, opts, argv);
     let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
+    report_files::check_dependency_cache(opts, cache.commit().cache_path())?;
     // Inputs are opened one at a time, as a narrow pool would: map all but
     // the smallest rather than copying each in turn.
+    let record_dependencies = opts.reproduce.is_some() || opts.dependency_file.is_some();
     let context =
-        bald_input_load::InputContext::new(&storage, cache.recorder(), opts.reproduce.is_some(), opts.verbose, None)
+        bald_input_load::InputContext::new(&storage, cache.recorder(), record_dependencies, opts.verbose, None)
             .with_read_cutoff(None, Some(1))
             .with_cache_paths(cache_paths);
     let mut timer = bald_timing::Timer::new(
@@ -73,6 +77,10 @@ pub fn link(
         None => fast(&mut timer),
     };
     if relinked {
+        if opts.dependency_file.is_some() {
+            context.record_cached_dependencies();
+            report_files::write_dependencies(opts, &report_files::dependencies(opts, &context), || Ok(()))?;
+        }
         // Released and kept from this thread, as a full link's output is.
         crate::relink::release_then_retain(opts, argv, cache.commit(), done);
         bald_wasm_replace_relink::settle();
@@ -96,6 +104,7 @@ pub fn link(
     let opts = &planned_opts;
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
+    let mut dependencies = Vec::new();
     let result = crate::relink::note_side_inputs(&context, opts)
         .and_then(|()| link_impl(opts, diagnostics, &storage, &context, &mut timer, &mut files))
         .and_then(|mut linked| {
@@ -108,7 +117,8 @@ pub fn link(
             }
             let placed = linked.placed.take().map(|placed| (placed, linked.data_end));
             let digests = bald_input_cache_state::output_digests(cache.commit().read());
-            publish(linked, digests).map(|()| placed)
+            dependencies = report_files::dependencies(opts, &context);
+            report_files::write_dependencies(opts, &dependencies, || publish(linked, digests)).map(|()| placed)
         });
     let result = result.map(|placed| {
         timer.phase("wasm-write");
@@ -128,7 +138,7 @@ pub fn link(
         crate::relink::retain(opts, argv, cache.commit());
         timer.phase("wasm-retain");
         let map_manifest = opts.map.as_ref().and_then(|_| bald_relink_artifact::input_manifest(cache.commit().read()));
-        crate::relink::finish(&context, cache.commit(), diagnostics.warnings() > 0, opts, argv);
+        crate::relink::finish(&context, cache.commit(), diagnostics.warnings() > 0, opts, argv, dependencies);
         timer.phase("wasm-cache");
         crate::relink::record(opts, cache.commit(), &files, placed);
         if let Some(((cache, map), manifest)) = cache.commit().cache_path().zip(opts.map.as_ref()).zip(map_manifest) {
@@ -150,25 +160,7 @@ pub fn link(
         bald_timing::write_time_trace(path, 0, timer.samples(), &transaction)?;
         transaction.commit()?;
     }
-    if let Some(path) = &opts.reproduce {
-        let transaction = bald_output_io::OutputTransaction::default();
-        let argv: Vec<_> = opts.command_line.iter().map(String::as_str).collect();
-        bald_reproduce::write(
-            path,
-            &opts.output,
-            &opts.aux_files,
-            context.dependencies(),
-            &argv,
-            env!("CARGO_PKG_VERSION"),
-            &transaction,
-            None,
-            false,
-            false,
-            &[],
-            |path, error| diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display())),
-        )?;
-        transaction.commit()?;
-    }
+    report_files::reproduce(opts, diagnostics, &context)?;
     result
 }
 

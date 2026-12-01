@@ -18779,7 +18779,6 @@ dependencies = [
  "bald-relink-args",
  "bald-relink-artifact",
  "bald-relink-reuse",
- "bald-reproduce",
  "bald-special-output",
  "bald-subprocess",
  "bald-timing",
@@ -19587,8 +19586,15 @@ name = "bald-wasm-reports"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-cache-path-policy",
+ "bald-driver-reports",
+ "bald-env",
  "bald-input-archive",
  "bald-input-file-name",
+ "bald-input-load",
+ "bald-output-io",
+ "bald-reproduce",
  "bald-wasm-archive",
  "bald-wasm-binary",
  "bald-wasm-load-order",

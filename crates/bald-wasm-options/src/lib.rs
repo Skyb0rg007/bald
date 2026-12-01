@@ -42,6 +42,7 @@ pub struct Options {
     /// Archive-order graphs proved independently of whole-output reuse.
     pub archive_order_reuse: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub reproduce: Option<PathBuf>,
+    pub dependency_file: Option<PathBuf>,
     pub command_line: Vec<String>,
     pub aux_files: Vec<PathBuf>,
     /// FNV-1a over the contents the parser read from `aux_files`, folded
@@ -289,6 +290,7 @@ impl Default for Options {
             archive_order_reuse: None,
             output: "a.out.wasm".into(),
             reproduce: None,
+            dependency_file: None,
             command_line: vec![],
             aux_files: vec![],
             aux_hash: 0,

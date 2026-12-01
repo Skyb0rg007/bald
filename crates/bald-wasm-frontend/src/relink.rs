@@ -37,10 +37,10 @@ pub fn open<'link>(storage: &'link LinkStorage, opts: &Options, argv: &[&str]) -
     let hash = args_hash(&argv, opts.aux_hash);
     // rustc names each codegen unit's object anew on every build. The rename
     // key leaves direct input paths out; the cache still proves the bytes of
-    // every renamed file. A map names the inputs, so it keeps the strict key.
+    // every renamed file. Reports that name inputs keep the strict key.
     // The churn key leaves rustc's codegen units out, whose set changes as
     // it repartitions a crate: a re-placing patch adds and removes them.
-    let (rename, churn) = if opts.map.is_some() {
+    let (rename, churn) = if opts.map.is_some() || opts.dependency_file.is_some() {
         (hash, 0)
     } else {
         let inputs = direct_inputs(opts, &argv).into_iter();
@@ -71,7 +71,6 @@ pub(crate) fn release_then_retain(opts: &Options, argv: &[&str], cache: CacheCom
     retain(opts, argv, cache);
 }
 
-/// The arguments the parser took as direct path inputs, in order.
 fn direct_inputs<'a>(opts: &Options, argv: &[&'a str]) -> Vec<&'a str> {
     opts.direct_input_args(argv)
 }
@@ -170,7 +169,7 @@ pub fn try_fast(
     ) {
         bald_input_cache_state::veto_replan(cache.read());
     }
-    if bald_wasm_replace_relink::after_churn(cache, opts, &verdict, &current) {
+    if opts.dependency_file.is_none() && bald_wasm_replace_relink::after_churn(cache, opts, &verdict, &current) {
         timer.phase("replace-link");
         return true;
     }
@@ -266,7 +265,14 @@ pub fn note_toolchain(context: &InputContext<'_>, opts: &Options, toolchain: &ba
 
 /// After the output is published: store what a later null link proves.
 /// Best effort, like every cache write.
-pub fn finish<'a>(context: &InputContext<'_>, cache: CacheCommit<'a>, warned: bool, opts: &Options, argv: &[&'a str]) {
+pub fn finish<'a>(
+    context: &InputContext<'_>,
+    cache: CacheCommit<'a>,
+    warned: bool,
+    opts: &Options,
+    argv: &[&'a str],
+    dependencies: Vec<std::path::PathBuf>,
+) {
     // A null link would not repeat the warnings.
     if warned {
         bald_input_cache_state::veto_null(context.cache_recorder());
@@ -278,7 +284,9 @@ pub fn finish<'a>(context: &InputContext<'_>, cache: CacheCommit<'a>, warned: bo
     let direct =
         if bald_input_cache_state::needs_direct_inputs(cache) { direct_inputs(opts, argv) } else { Vec::new() };
     match bald_input_cache_state::finish_recording(cache, direct) {
-        Ok(finalized) => bald_input_cache_store::persist_best_effort(finalized, true),
+        Ok(finalized) => {
+            bald_input_cache_store::persist_best_effort(finalized.with_dependency_order(dependencies), true)
+        }
         // No rewrite is stored: the old cache must not take this output.
         Err(_) => bald_input_cache_store::disown_output_best_effort(cache),
     }

@@ -59,8 +59,66 @@ fn universal_linker_infers_wasm_from_objects_and_archives() {
     assert!(detailed.status.success());
     let help = String::from_utf8(detailed.stdout).unwrap();
     assert!(help.contains("--import-memory") && help.contains("--export-table"));
+    assert!(help.contains("--dependency-file=FILE") && !help.contains("-run <cmd>"));
     assert!(!run(&["--wasm", "-r", "from_wasm.o", "-o", "out.wasm"]).status.success());
     check(&["-m", "wasm32", "-r", "from_wasm.o", "-o", "out.wasm"]);
+}
+
+#[test]
+fn wasm_dependency_file_tracks_thin_archive_members_and_replays() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "z-entry", "int helper(void); int f(void) { return helper(); }", &[]);
+    compile(dir, "a-member", "int helper(void) { return 42; }", &[]);
+    assert!(
+        Command::new("llvm-ar")
+            .current_dir(dir)
+            .args(["--format=gnu", "rcsT", "libhelper.a", "a-member.o"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(dir.join("allowed.txt"), "").unwrap();
+    let flags = ["--no-entry", "--export=f", "--allow-undefined-file=allowed.txt", "z-entry.o", "-L.", "-lhelper"];
+    let run_with_cache = |cache: Option<&str>, extra: &[&str]| {
+        Command::new(bald_executable())
+            .current_dir(dir)
+            .env_remove("BALD_CACHE")
+            .args(cache)
+            .args(["--incremental", "--stats", "--no-fork"])
+            .args(flags)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let run = |extra: &[&str]| run_with_cache(Some("--cache=cache"), extra);
+    let depfile = dir.join("out.d");
+    let normal = ["--dependency-file", "out.d", "-o", "out file.wasm"];
+    let first = run(&normal);
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    let expected = std::fs::read_to_string(&depfile).unwrap();
+    assert!(expected.starts_with("out\\ file.wasm: "), "{expected}");
+    assert!(expected.contains("z-entry.o:\n"), "{expected}");
+    assert!(expected.contains("libhelper.a:\n"), "{expected}");
+    assert!(expected.contains("a-member.o:\n"), "{expected}");
+    assert!(expected.contains("allowed.txt:\n"), "{expected}");
+    std::fs::remove_file(&depfile).unwrap();
+    let replay = run(&normal);
+    let stderr = String::from_utf8_lossy(&replay.stderr);
+    assert!(replay.status.success() && stderr.contains("null-link:"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&depfile).unwrap(), expected);
+
+    let collision = run(&["--dependency-file=./out file.wasm", "-o", "out file.wasm"]);
+    assert!(!collision.status.success());
+    assert!(std::fs::read(dir.join("out file.wasm")).unwrap().starts_with(b"\0asm"));
+    let cache_collision = run_with_cache(None, &["--dependency-file=default.wasm.bald-cache", "-o", "default.wasm"]);
+    assert!(!cache_collision.status.success());
+    assert!(String::from_utf8_lossy(&cache_collision.stderr).contains("BALD_CACHE namespace conflicts"));
+
+    std::fs::create_dir(dir.join("directory.wasm")).unwrap();
+    let failed_link = run(&["--dependency-file=out.d", "-o", "directory.wasm"]);
+    assert!(!failed_link.status.success());
+    assert_eq!(std::fs::read_to_string(&depfile).unwrap(), expected);
 }
 
 #[test]
@@ -171,11 +229,15 @@ fn relocatable_patch_relinks_refresh_the_build_id() {
     for id in ["--build-id=sha1", "--build-id=fast"] {
         let _ = std::fs::remove_file(dir.join("out.wasm"));
         compile(dir, "b", "int helper(int x) { return x + 7; }\n", &[]);
-        let args = ["--incremental", "--stats", id, "-r", "a.o", "b.o", "-o"];
+        let args = ["--incremental", "--stats", "--dependency-file=out.d", id, "-r", "a.o", "b.o", "-o"];
         linked(dir, &[&args[..], &["out.wasm"]].concat());
+        let depfile = dir.join("out.d");
+        let dependencies = std::fs::read(&depfile).unwrap();
+        std::fs::remove_file(&depfile).unwrap();
         compile(dir, "b", "int helper(int x) { return x + 9; }\n", &[]);
         let log = linked(dir, &[&args[..], &["out.wasm"]].concat());
         assert!(log.contains("patch-link:"), "{log}");
+        assert_eq!(std::fs::read(&depfile).unwrap(), dependencies);
         let cold = Command::new(bald_executable())
             .current_dir(dir)
             .env("BALD_CACHE", "0")

@@ -68,7 +68,6 @@ bald-env.workspace = true
 bald-fast-relink-cache.workspace = true
 bald-fast-relink-commit.workspace = true
 bald-fast-relink-plan.workspace = true
-bald-reproduce.workspace = true
 bald-output-io.workspace = true
 bald-output-stage.workspace = true
 bald-output-retain.workspace = true

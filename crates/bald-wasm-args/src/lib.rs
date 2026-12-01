@@ -372,6 +372,10 @@ fn parse_with(
         };
         match key {
             "--reproduce" => opts.reproduce = Some(value()?.into()),
+            "--dependency-file" | "-dependency-file" => {
+                let path = value()?;
+                opts.dependency_file = (!path.is_empty()).then(|| path.into());
+            }
             "--verbose" => opts.verbose = true,
             "--rsp-quoting" => ensure!(matches!(value()?, "posix" | "windows"), "invalid response-file quoting"),
             "--Map" | "-Map" => {

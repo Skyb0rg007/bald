@@ -97,6 +97,5 @@ OPTIONS:
     --stats, --perf Print per-phase timing to stderr
     --chroot <dir>  Look up absolute paths under <dir>
     --repro         Write a reproducer tar to <output>.repro.tar
-    -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
     --version       Print version and exit
     -v, -V          Print version, then link any inputs
