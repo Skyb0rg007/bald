@@ -103,9 +103,9 @@ The following section describes how to use Bald directly from the command line, 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
 common options or `bald --help-all` for detailed help. Pass `--stats` to print link timings.
 
-To choose which linker's command line Bald accepts, start with
-`-flavor gnu` (GNU ld, for ELF or MinGW), `-flavor darwin` (Apple's ld),
-`-flavor link` (MSVC's link.exe) or `-flavor wasm` (wasm-ld). For example,
+To make Bald act as a particular linker, start with `-flavor gnu` (GNU ld,
+for ELF or MinGW), `-flavor darwin` (Apple's ld), `-flavor link` (MSVC's
+link.exe) or `-flavor wasm` (wasm-ld). For example,
 `bald -flavor link --help` lists the Windows options. For ELF,
 `--personality=gnu` or `--personality=lld` picks whether to behave like
 GNU ld or LLD.
