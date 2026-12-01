@@ -53,12 +53,12 @@ fn implicit_pe_output_exists(args: &Args<'_>) -> bool {
 }
 
 #[inline]
-pub fn transaction(args: &Args<'_>, context: &InputContext<'_>, protect: bool) -> OutputTransaction {
-    if protect { guarded_transaction(args, context) } else { OutputTransaction::default() }
+pub fn transaction(args: &Args<'_>, context: &InputContext<'_>, protect: bool, has_image: bool) -> OutputTransaction {
+    if protect { guarded_transaction(args, context, has_image) } else { OutputTransaction::default() }
 }
 
 #[cold]
-fn guarded_transaction(args: &Args<'_>, context: &InputContext<'_>) -> OutputTransaction {
+fn guarded_transaction(args: &Args<'_>, context: &InputContext<'_>, has_image: bool) -> OutputTransaction {
     let mut declared = args.common.aux_files.clone();
     for (position, input) in args.common.inputs.iter().enumerate() {
         let path = match &input.kind {
@@ -82,23 +82,85 @@ fn guarded_transaction(args: &Args<'_>, context: &InputContext<'_>) -> OutputTra
         cached.snapshot().into_iter().map(|path| bald_chroot::resolve(root.as_deref(), &path).into_owned()).collect()
     });
     OutputTransaction::default().with_artifact_check(Box::new(move |path, publishing| {
-        if publishing && path == output {
+        if publishing && has_image && path == output {
             // Native personality rules govern the image's own input aliasing.
             return Ok(());
         }
         let stdout = path.as_os_str() == "-";
         let destination = if stdout { Path::new("/dev/stdout") } else { path };
         let Ok(identity) = bald_output_stage::followed_identity(destination) else { return Ok(()) };
-        let aliases = |input: &Path| bald_output_stage::followed_identity(input).ok() == Some(identity);
-        if let Some(input) = declared.iter().chain(&cached).find(|input| aliases(input)) {
+        let dependencies = ledger.snapshot();
+        let resolved: Vec<_> = dependencies.iter().map(|input| bald_chroot::resolve(root.as_deref(), input)).collect();
+        let inputs = declared.iter().chain(&cached).map(PathBuf::as_path).chain(resolved.iter().map(|p| p.as_ref()));
+        if let Some(input) = conflicting_input(destination, identity, inputs) {
             return Err(bald_special_output::artifact_overwrites_input(path, input));
-        }
-        for input in ledger.snapshot() {
-            let input = bald_chroot::resolve(root.as_deref(), &input);
-            if aliases(&input) {
-                return Err(bald_special_output::artifact_overwrites_input(path, &input));
-            }
         }
         Ok(())
     }))
+}
+
+fn conflicting_input<'a>(
+    destination: &Path,
+    identity: bald_output_stage::FileIdentity,
+    inputs: impl Iterator<Item = &'a Path>,
+) -> Option<&'a Path> {
+    let inputs: rustc_hash::FxHashSet<_> = inputs.collect();
+    let aliases = |input: &&Path| bald_output_stage::followed_identity(input).ok() == Some(identity);
+    #[cfg(unix)]
+    if inputs.len() >= 32 {
+        use std::os::unix::fs::MetadataExt as _;
+        // A singly linked destination can only alias another spelling of its
+        // own name or a symlink. Amortize that check across object directories.
+        if std::fs::metadata(destination).is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
+            && let Ok(target) = std::fs::canonicalize(destination)
+            && let Some(name) = target.file_name().filter(|name| name.as_encoded_bytes().is_ascii())
+        {
+            return find_in_directories(inputs, name.as_encoded_bytes(), aliases);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = destination;
+    inputs.into_iter().find(aliases)
+}
+
+#[cfg(unix)]
+fn find_in_directories<'a>(
+    inputs: rustc_hash::FxHashSet<&'a Path>,
+    target_name: &[u8],
+    aliases: impl Fn(&&Path) -> bool,
+) -> Option<&'a Path> {
+    let mut directories = rustc_hash::FxHashMap::<_, Vec<_>>::default();
+    for input in inputs {
+        let parent = input.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        directories.entry(parent).or_default().push(input);
+    }
+    for (parent, inputs) in directories {
+        if inputs.len() < 16 {
+            if let Some(input) = inputs.into_iter().find(&aliases) {
+                return Some(input);
+            }
+            continue;
+        }
+        let mut ordinary_files = rustc_hash::FxHashSet::default();
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let bytes = name.as_encoded_bytes();
+                if bytes.is_ascii()
+                    && !bytes.eq_ignore_ascii_case(target_name)
+                    && entry.file_type().is_ok_and(|kind| kind.is_file())
+                {
+                    ordinary_files.insert(name);
+                }
+            }
+        }
+        if let Some(input) = inputs
+            .into_iter()
+            .filter(|path| path.file_name().is_none_or(|name| !ordinary_files.contains(name)))
+            .find(&aliases)
+        {
+            return Some(input);
+        }
+    }
+    None
 }

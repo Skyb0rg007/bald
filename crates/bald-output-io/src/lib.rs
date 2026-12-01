@@ -439,19 +439,22 @@ fn write_file_mode(
 /// Side outputs are not on the ordinary link's hot path, so preserving their
 /// predecessor on failure is more valuable than reusing its page cache.
 pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<std::fs::File> {
+    // `-Map=-`, `--why-extract=-` and the like: standard output, as lld
+    // (and GNU ld's -Map) read the name.
+    let stdout = path.as_os_str() == "-";
+    if stdout || bald_special_output::is_special(path) {
+        if let Some(check) = &transaction.artifact_check {
+            check(path, false)?;
+        }
+        return if stdout { standard_output() } else { open_special_file(path) };
+    }
+    if let Some(file) = try_open_staged(path, transaction, OutputMode::Regular, false)? {
+        return Ok(file.0);
+    }
     if let Some(check) = &transaction.artifact_check {
         check(path, false)?;
     }
-    // `-Map=-`, `--why-extract=-` and the like: standard output, as lld
-    // (and GNU ld's -Map) read the name.
-    if path.as_os_str() == "-" {
-        return standard_output();
-    }
-    if let Some(file) = open_special(path)? {
-        return Ok(file);
-    }
-    let (file, _) = open_output_mode(path, transaction, OutputMode::Regular, false)?;
-    Ok(file)
+    open_in_place(path, transaction, OutputMode::Regular, false).map(|(file, _)| file)
 }
 
 /// This process's standard output as a file of its own. Whatever the
@@ -474,11 +477,14 @@ fn open_special(path: &Path) -> Result<Option<std::fs::File>> {
     if !bald_special_output::is_special(path) {
         return Ok(None);
     }
+    open_special_file(path).map(Some)
+}
+
+fn open_special_file(path: &Path) -> Result<std::fs::File> {
     OpenOptions::new()
         .write(true)
         .truncate(true)
         .open(path)
-        .map(Some)
         .map_err(|error| io_msg(error, format!("cannot open output file {}", path.display())))
 }
 
@@ -679,11 +685,31 @@ fn open_output_mode(
     mode: OutputMode,
     reuse: bool,
 ) -> Result<(std::fs::File, bool)> {
-    if let Some(working) = transaction.staging.working_path(path)
-        && let Some(opened) = open_staged(path, working, transaction, mode, reuse)?
-    {
-        return Ok(opened);
+    match try_open_staged(path, transaction, mode, reuse)? {
+        Some(opened) => Ok(opened),
+        None => open_in_place(path, transaction, mode, reuse),
     }
+}
+
+fn try_open_staged(
+    path: &Path,
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+    reuse: bool,
+) -> Result<Option<(std::fs::File, bool)>> {
+    match transaction.staging.working_path(path) {
+        Some(working) => open_staged(path, working, transaction, mode, reuse),
+        None => Ok(None),
+    }
+}
+
+#[cold]
+fn open_in_place(
+    path: &Path,
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+    reuse: bool,
+) -> Result<(std::fs::File, bool)> {
     // Where no working file can be made (an unwritable directory), write in
     // place. Reusing the existing file preserves allocated page-cache storage. The
     // caller restores the zero contract for bytes not covered by copy jobs.

@@ -131,6 +131,16 @@ fn native_reports_protect_resolved_libraries_and_failed_link_inputs() {
         assert_eq!(std::fs::read(dir.join("elf.o")).unwrap(), input);
         assert_eq!(std::fs::read(dir.join("cached")).unwrap(), image);
         assert_eq!(std::fs::read_link(dir.join("cached.map")).unwrap(), Path::new("elf.o"));
+
+        let mut args = vec!["--personality=gnu", "-r", "--allow-multiple-definition", "-o", "out", "-Map=elf.o"];
+        std::os::unix::fs::symlink("elf.o", dir.join("source-alias.o")).unwrap();
+        args.push("source-alias.o");
+        let names: Vec<_> = (0..40).map(|i| format!("extra-{i}.o")).collect();
+        for name in &names {
+            std::fs::copy(dir.join("elf.o"), dir.join(name)).unwrap();
+            args.push(name);
+        }
+        refuses(dir, &args, "elf.o");
     }
     refuses(dir, &["--personality=lld", "elf.o", "missing.o", "-o", "out", "--reproduce=elf.o"], "elf.o");
 }
