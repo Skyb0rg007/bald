@@ -204,6 +204,34 @@ def main():
                             f"{name}: output operand {literal} changed the format"
                         )
                         (root / literal).unlink()
+            if package in ["bald-macho", "bald-pe"]:
+                for name in ["bald", package]:
+                    for personality in ["gnu", "lld"]:
+                        cache = root / f"{name}-{package}-{personality}.cache"
+                        command = [binary(directory, name), f"--personality={personality}",
+                                   *flags, obj, "-o", output, "--incremental", f"--cache={cache}"]
+                        run(command)
+                        run(command)
+                        previous, cached = output.read_bytes(), cache.read_bytes()
+                        for selector in [["--oformat=binary"], ["--oformat=elf64-x86-64"], ["-m", "elf_x86_64"]]:
+                            failure = run([command[0], *selector, *command[1:]], success=False)
+                            option = "--oformat" if selector[0].startswith("--oformat") else "ELF -m"
+                            assert option in failure.stderr and "requires ELF inputs" in failure.stderr, failure.stderr
+                            assert output.read_bytes() == previous, f"{name}: invalid target changed the output"
+                            assert cache.read_bytes() == cached, f"{name}: invalid target changed the cache"
+                        run(command)
+                        assert output.read_bytes() == previous, f"{name}: valid relink changed the output"
+                print(f"PASS: {package} rejects ELF selectors and preserves cached outputs", flush=True)
+        for name in ["bald", "bald-elf"]:
+            for personality, formats in [("lld", ["binary"]), ("gnu", ["binary", "ihex", "srec"])]:
+                for output_format in formats:
+                    output = root / f"{name}-{personality}-{output_format}"
+                    run([binary(directory, name), f"--personality={personality}", "--no-fork",
+                         "-e", "entry", objects["bald-elf"], f"--oformat={output_format}", "-o", output])
+                    data = output.read_bytes()
+                    assert data and not data.startswith(b"\x7fELF"), f"{name}: ignored --oformat={output_format}"
+                    if output_format in ["ihex", "srec"]:
+                        assert data.startswith(b":" if output_format == "ihex" else b"S"), data[:32]
         for flavor, package, flags in [
             ("darwin", "bald-macho", ["-static", "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0"]),
             ("link", "bald-pe", ["/entry:entry", "/subsystem:console"]),

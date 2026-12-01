@@ -647,6 +647,8 @@ pub struct OptimizationArgs {
     pub osabi: Option<u8>,
     /// Raw output format, including script `OUTPUT_FORMAT`.
     pub oformat: Option<bald_args_elf_formats::RawFormat>,
+    /// The CLI supplied `--oformat`, even if its ELF name leaves `oformat` unset.
+    pub oformat_explicit: bool,
     /// `--print-memory-usage`: report how much of each MEMORY region the
     /// link spent.
     pub print_memory_usage: bool,

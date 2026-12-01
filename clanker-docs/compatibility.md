@@ -167,6 +167,8 @@ departs from it, and limitations.
   `.bss`).
 - `--oformat binary|ihex|srec` images are laid out as GNU ld does; with unwind
   tables they differ only by the 4-byte `.eh_frame` terminator.
+  These formats require ELF inputs. In Bald's native CLI, `--oformat` and
+  ELF `-m` emulations are errors on Mach-O or PE/COFF links.
 - With `--section-start` or `-T<section>`, two LOADs sharing a page are
   refused (GNU ld merges them into one RWX segment).
 

@@ -309,6 +309,10 @@ fn run(
             1,
         ));
     }
+    if let Err(error) = validate_format_options(&parsed, input_format) {
+        failure_cleanup.commit();
+        return Err(error.into());
+    }
     let elf_input = input_format == InputFormat::Elf;
     // A long input list can hide large objects beyond the sampled size prefix.
     // Restore the arena before pool startup even when that sample looks small.
@@ -623,24 +627,7 @@ fn run(
         };
         let link_result = match initial_pool {
             Some(pool) => input_context.retain_executor(pool).install(|| {
-                dispatch(
-                    backend,
-                    LinkRequest {
-                        input_context: &input_context,
-                        diagnostics: &diagnostics,
-                        output_transaction: &output_transaction,
-                        args: &mut parsed,
-                        timer: &mut timer,
-                        input_format,
-                        pe_route,
-                        execution,
-                        cache_commit: cache_handles.commit(),
-                    },
-                )
-            }),
-            None => dispatch(
-                backend,
-                LinkRequest {
+                backend.link(LinkRequest {
                     input_context: &input_context,
                     diagnostics: &diagnostics,
                     output_transaction: &output_transaction,
@@ -650,8 +637,19 @@ fn run(
                     pe_route,
                     execution,
                     cache_commit: cache_handles.commit(),
-                },
-            ),
+                })
+            }),
+            None => backend.link(LinkRequest {
+                input_context: &input_context,
+                diagnostics: &diagnostics,
+                output_transaction: &output_transaction,
+                args: &mut parsed,
+                timer: &mut timer,
+                input_format,
+                pe_route,
+                execution,
+                cache_commit: cache_handles.commit(),
+            }),
         };
         #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
         let mut handoff = Completion::default();
@@ -833,19 +831,27 @@ fn invalid_environment(error: bald_env::EnvError) -> CliFailure {
     CliFailure::new(bald_error::message(ErrorKind::InvalidInvocation, error.to_string()))
 }
 
-fn dispatch<'arg: 'link, 'link>(
-    backend: &impl NativeBackend,
-    request: LinkRequest<'arg, 'link, '_>,
-) -> bald_error_core::Result<()> {
-    validate_format_options(request.args, request.input_format)?;
-    backend.link(request)
-}
-
 fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error_core::Result<()> {
-    if input_format == InputFormat::Coff && args.elf.optimization.emulation.is_some() {
+    let options = &args.elf.optimization;
+    if input_format != InputFormat::Elf
+        && (options.emulation.is_some() || options.oformat_explicit || options.oformat.is_some())
+    {
+        let option = if options.emulation.is_some() {
+            "an ELF -m emulation"
+        } else if options.oformat_explicit {
+            "--oformat"
+        } else {
+            "OUTPUT_FORMAT"
+        };
+        let format = match input_format {
+            InputFormat::Elf => "ELF",
+            InputFormat::Macho => "Mach-O",
+            InputFormat::Coff => "PE/COFF",
+            InputFormat::Wasm => "WebAssembly",
+        };
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
-            "an ELF -m emulation cannot convert COFF inputs to ELF; use ELF objects for this emulation",
+            format!("{option} requires ELF inputs; this link is {format}"),
         ));
     }
     if !args.elf.script.script_targets.is_empty() && !matches!(input_format, InputFormat::Elf | InputFormat::Coff) {
