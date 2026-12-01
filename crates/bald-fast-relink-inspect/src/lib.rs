@@ -174,6 +174,9 @@ pub fn inspect<P: Send>(
     if candidates.is_empty() {
         return Ok(Inspection::empty());
     }
+    // Small cache checks can run before the link creates its worker pool.
+    // Parallel iteration here must use an active pool rather than start Rayon's global one.
+    let parallel = rayon::current_thread_index().is_some();
     let bytes = inspection_bytes(candidates);
     if bytes > limit.limit {
         return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: limit.limit });
@@ -219,7 +222,11 @@ pub fn inspect<P: Send>(
         if cfg!(target_os = "linux") && may && !same.is_empty() {
             use rayon::prelude::*;
             let changed = |c: &&&Candidate<'_, '_>| unchanged(c.check, c.observed).is_none();
-            let changed: Vec<&Candidate<'_, '_>> = same.par_iter().filter(changed).copied().collect();
+            let changed: Vec<&Candidate<'_, '_>> = if parallel {
+                same.par_iter().filter(changed).copied().collect()
+            } else {
+                same.iter().filter(changed).copied().collect()
+            };
             let bytes = bytes.saturating_add(inspection_bytes_of(changed.iter().copied()));
             if bytes > most {
                 return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: most });
@@ -239,9 +246,9 @@ pub fn inspect<P: Send>(
     }
     let backend = if limit.requires_patch_entry { PatchBackend::Elf } else { PatchBackend::Foreign };
     match FAST_RELINK_POLICY.inspection_route(positional_rename, file_count, candidates.len(), backend) {
-        InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build),
-        InspectionRoute::Parallel => inspect_parallel(loaded, candidates, limit, build),
-        InspectionRoute::BulkRename => inspect_bulk_rename(loaded, candidates, limit, build),
+        InspectionRoute::Serial => inspect_serial(loaded, candidates, limit, build, parallel),
+        InspectionRoute::Parallel => inspect_batch(loaded, candidates, limit, build, parallel),
+        InspectionRoute::BulkRename => inspect_bulk_rename(loaded, candidates, limit, build, parallel),
     }
 }
 
@@ -308,6 +315,7 @@ fn inspect_serial<P: Send>(
     candidates: &[Candidate<'_, '_>],
     limit: Reads<'_>,
     build: &Build<'_, P>,
+    parallel: bool,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     use rayon::prelude::*;
     let mut result = Inspection::empty();
@@ -317,7 +325,9 @@ fn inspect_serial<P: Send>(
     // rebuilds hundreds of objects so, and hashing them one by one was
     // most of such a relink.
     for some in candidates.chunks(32) {
-        let same: Vec<Option<Inspected<P>>> = some.par_iter().map(|c| repaired(loaded, c, false)).collect();
+        let repair = |c: &Candidate<'_, '_>| repaired(loaded, c, false);
+        let same: Vec<Option<Inspected<P>>> =
+            if parallel { some.par_iter().map(repair).collect() } else { some.iter().map(repair).collect() };
         for (candidate, same) in some.iter().zip(same) {
             // If the sweep found more candidates than the measured patch ceiling,
             // inspect at most eight actual edits before falling back. Timestamp-
@@ -344,11 +354,12 @@ fn inspect_serial<P: Send>(
     Ok(result)
 }
 
-fn inspect_parallel<P: Send>(
+fn inspect_batch<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
     limit: Reads<'_>,
     build: &Build<'_, P>,
+    parallel: bool,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     // Indexed collection preserves command-line order in the combined patch
     // plan. One failed read or build rejects the whole proof.
@@ -376,22 +387,29 @@ fn inspect_parallel<P: Send>(
     };
     // Private prefix reads retain the cheap timestamp-only path. Sampling
     // changes only I/O; every candidate still needs the complete proof.
-    let first: Vec<_> = candidates[..prefix].par_iter().map(|c| inspect(c, limit)).collect::<Result<_, _>>()?;
+    let sample = |c: &Candidate<'_, '_>| inspect(c, limit);
+    let first: Vec<_> = if parallel {
+        candidates[..prefix].par_iter().map(sample).collect::<Result<_, _>>()?
+    } else {
+        candidates[..prefix].iter().map(sample).collect::<Result<_, _>>()?
+    };
     let enable = prefix != 0 && first.iter().all(|item| matches!(item, Inspected::Patch(_)));
     let mapping = std::sync::atomic::AtomicBool::new(enable);
-    let rest: Vec<_> = candidates[prefix..]
-        .par_iter()
-        .map(|c| {
-            let reads = Reads { map_medium: enable && mapping.load(std::sync::atomic::Ordering::Relaxed), ..limit };
-            let item = inspect(c, reads)?;
-            if reads.map_medium && matches!(&item, Inspected::Repair(_)) {
-                // A mixed batch stops mapping after the first timestamp
-                // repair, apart from candidates already in flight.
-                mapping.store(false, std::sync::atomic::Ordering::Relaxed);
-            }
-            Ok(item)
-        })
-        .collect::<Result<_, FastRelinkMiss>>()?;
+    let collect = |c: &Candidate<'_, '_>| {
+        let reads = Reads { map_medium: enable && mapping.load(std::sync::atomic::Ordering::Relaxed), ..limit };
+        let item = inspect(c, reads)?;
+        if reads.map_medium && matches!(&item, Inspected::Repair(_)) {
+            // A mixed batch stops mapping after the first timestamp
+            // repair, apart from candidates already in flight.
+            mapping.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(item)
+    };
+    let rest: Vec<_> = if parallel {
+        candidates[prefix..].par_iter().map(collect).collect::<Result<_, FastRelinkMiss>>()?
+    } else {
+        candidates[prefix..].iter().map(collect).collect::<Result<_, FastRelinkMiss>>()?
+    };
     let mut result = Inspection::empty();
     for item in first.into_iter().chain(rest) {
         result.push(item);
@@ -404,6 +422,7 @@ fn inspect_bulk_rename<P: Send>(
     candidates: &[Candidate<'_, '_>],
     limit: Reads<'_>,
     build: &Build<'_, P>,
+    parallel: bool,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
     // identities move, but nearly every byte stream is unchanged. Classify
@@ -414,36 +433,34 @@ fn inspect_bulk_rename<P: Send>(
         Repair(CacheMtimeRepair),
         Changed(usize, InputBytes, u64, Option<NoteTime>),
     }
-    let probed: Option<Vec<RenameProbe>> = candidates
-        .par_iter()
-        .enumerate()
-        .map(|(index, candidate)| {
-            let check = candidate.check;
-            // An object of its size that hashes as it did is told by pieces
-            // read through its thread's storage: mapping each of a Rust
-            // build's renamed units had every thread wait for the address
-            // space, 6 ms of a 35 ms ripgrep patch.
-            if candidate.kind == CandidateKind::SameSize
-                && let Some(time) = unchanged(check, candidate.observed)
-            {
-                return Some(RenameProbe::Repair(cache_repair(loaded, check, Some(time))));
-            }
-            let (data, verified_time) = read_candidate(check, candidate.observed, limit)?;
-            if !resize_fits(candidate, &data, limit) {
-                return None;
-            }
-            let content_hash = probe_hash(&data);
-            record_digest(limit, check, &data, content_hash);
-            if candidate.kind == CandidateKind::SameSize
-                && data.len() as u64 == check.size
-                && content_hash == check.chash
-            {
-                Some(RenameProbe::Repair(cache_repair(loaded, check, verified_time)))
-            } else {
-                Some(RenameProbe::Changed(index, data, content_hash, verified_time))
-            }
-        })
-        .collect();
+    let probe = |(index, candidate): (usize, &Candidate<'_, '_>)| {
+        let check = candidate.check;
+        // An object of its size that hashes as it did is told by pieces
+        // read through its thread's storage: mapping each of a Rust
+        // build's renamed units had every thread wait for the address
+        // space, 6 ms of a 35 ms ripgrep patch.
+        if candidate.kind == CandidateKind::SameSize
+            && let Some(time) = unchanged(check, candidate.observed)
+        {
+            return Some(RenameProbe::Repair(cache_repair(loaded, check, Some(time))));
+        }
+        let (data, verified_time) = read_candidate(check, candidate.observed, limit)?;
+        if !resize_fits(candidate, &data, limit) {
+            return None;
+        }
+        let content_hash = probe_hash(&data);
+        record_digest(limit, check, &data, content_hash);
+        if candidate.kind == CandidateKind::SameSize && data.len() as u64 == check.size && content_hash == check.chash {
+            Some(RenameProbe::Repair(cache_repair(loaded, check, verified_time)))
+        } else {
+            Some(RenameProbe::Changed(index, data, content_hash, verified_time))
+        }
+    };
+    let probed: Option<Vec<RenameProbe>> = if parallel {
+        candidates.par_iter().enumerate().map(probe).collect()
+    } else {
+        candidates.iter().enumerate().map(probe).collect()
+    };
     let probed = probed.ok_or(FastRelinkMiss::InputProofFailed)?;
     let mut result = Inspection::empty();
     let mut changed = Vec::new();
@@ -458,10 +475,11 @@ fn inspect_bulk_rename<P: Send>(
     if changed.len() > limit.max_files {
         return Err(FastRelinkMiss::InspectionFilePolicy { candidates: changed.len(), limit: limit.max_files });
     }
-    let built: Result<Vec<P>, FastRelinkMiss> = changed
-        .into_par_iter()
-        .map(|(index, data, hash, mtime)| build(candidates[index].check, data, hash, mtime))
-        .collect();
+    let patch = |(index, data, hash, mtime): (usize, InputBytes, u64, Option<NoteTime>)| {
+        build(candidates[index].check, data, hash, mtime)
+    };
+    let built: Result<Vec<P>, FastRelinkMiss> =
+        if parallel { changed.into_par_iter().map(patch).collect() } else { changed.into_iter().map(patch).collect() };
     result.patch_files = built?;
     Ok(result)
 }

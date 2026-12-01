@@ -44,18 +44,23 @@ int mallopt(int option, int value) {
         subprocess.run(['cc', '-shared', '-fPIC', '-O2', source, '-ldl', '-o', probe], check=True)
         alias = root/'wasm-ld'
         alias.symlink_to(directory/'bald')
-        cases = [(directory/'bald-wasm', [], False),
-                 (directory/'bald', ['-flavor', 'wasm'], False),
-                 (directory/'bald', ['-mwasm32'], False),
-                 (directory/'bald', ['-m', 'wasm64'], False),
-                 (directory/'bald', ['-flavor', 'wasm'], False),
-                 (alias, [], False),
-                 (directory/'bald', [], True)]
+        version_cases = [(directory/'bald-wasm', []),
+                         (directory/'bald', ['-flavor', 'wasm']),
+                         (directory/'bald', ['-mwasm32']),
+                         (directory/'bald', ['-m', 'wasm64']),
+                         (alias, []),
+                         (directory/'bald', [])]
+        cases = [(binary, [*arguments, '--version'], False) for binary, arguments in version_cases]
+        native_source, native_object = root/'entry.c', root/'entry.o'
+        native_source.write_text('int entry(void) { return 0; }\n')
+        subprocess.run(['cc', '-c', native_source, '-o', native_object], check=True)
+        for binary in ('bald', 'bald-elf'):
+            cases.append((directory/binary, ['--no-fork', '-e', 'entry', native_object, '-o', root/'native'], True))
         for binary, arguments, native in cases:
             log.unlink(missing_ok=True)
             env = {**bench_env.controlled_environment(), 'LD_PRELOAD': str(probe),
                    'HEAP_POLICY_LOG': str(log)}
-            subprocess.run([str(binary), *arguments, '--version'], env=env, check=True,
+            subprocess.run([str(binary), *arguments], env=env, check=True,
                            capture_output=True, text=True, timeout=10)
             # Requiring both retention calls proves the observer ran; a static
             # executable ignoring LD_PRELOAD must not silently pass this test.

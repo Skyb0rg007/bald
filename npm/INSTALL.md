@@ -15,6 +15,7 @@ optional dependencies disabled, install the platform package directly, for examp
 All packages install from the npm registry and require no Rust toolchain.
 
 Linux payloads cover glibc and musl (including Alpine) on x64 and ARM64.
+The x64 glibc binaries require glibc 2.36 or newer.
 The install script selects the libc variant used by Node.js. Available host
 architectures and libc variants depend on the platforms included in this release.
 Releases use the default LTO-enabled build. `bald`, `bald-macho`, and `bald-pe`

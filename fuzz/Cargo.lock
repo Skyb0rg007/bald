@@ -418,7 +418,6 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-chroot",
- "bald-driver-options",
  "bald-error",
  "bald-temporal-profile",
 ]
@@ -447,6 +446,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-gnu-defaults",
  "bald-args-lto",
  "bald-args-native",
  "bald-args-parse-a",
@@ -466,6 +466,8 @@ dependencies = [
  "bald-error",
  "bald-native-argv",
  "bald-response",
+ "bald-script-targets",
+ "bald-special-output",
 ]
 
 [[package]]
@@ -510,6 +512,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-pe",
  "bald-args-spelling",
+ "bald-driver-options",
  "bald-env",
 ]
 
@@ -1018,6 +1021,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-driver-reports"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-diagnostics",
+ "bald-args-types",
+ "bald-chroot",
+ "bald-env",
+ "bald-error",
+ "bald-error-core",
+ "bald-input-cache-notes",
+ "bald-input-file-name",
+ "bald-input-format",
+ "bald-input-load",
+ "bald-output-io",
+ "bald-output-stage",
+ "bald-reproduce",
+ "bald-special-output",
+ "bald-timing",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-dso-definitions"
 version = "1.0.0"
 dependencies = [
@@ -1377,6 +1404,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error-core",
+ "bald-input-file-name",
 ]
 
 [[package]]
@@ -1898,6 +1926,28 @@ dependencies = [
  "bald-input-window-proof",
  "bytemuck",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-input-format"
+version = "1.0.0"
+dependencies = [
+ "bald-ar",
+ "bald-args-common",
+ "bald-binary-read",
+ "bald-chroot",
+ "bald-coff",
+ "bald-coff-archive",
+ "bald-coff-types",
+ "bald-elf-types",
+ "bald-execution",
+ "bald-input-archive",
+ "bald-input-load",
+ "bald-input-storage",
+ "bald-llvm-lto",
+ "bald-macho-fat",
+ "bald-macho-read",
+ "bald-performance-policy",
 ]
 
 [[package]]
@@ -4554,7 +4604,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-cache-path-policy",
  "bald-env",
  "bald-error",
  "bald-error-core",
@@ -4576,7 +4625,6 @@ dependencies = [
  "bald-relink-args",
  "bald-relink-artifact",
  "bald-relink-reuse",
- "bald-reproduce",
  "bald-special-output",
  "bald-subprocess",
  "bald-timing",
@@ -4763,7 +4811,6 @@ name = "bald-wasm-image-prefix"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-dso",
  "bald-wasm-object",
@@ -5049,6 +5096,7 @@ dependencies = [
 name = "bald-wasm-memory-types"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-ragged-table",
  "bald-wasm-const-expr",
  "bald-wasm-definitions",
@@ -5108,10 +5156,16 @@ name = "bald-wasm-options"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-cache-path-policy",
+ "bald-env",
  "bald-input-file-name",
  "bald-llvm-lto-adapter",
+ "bald-llvm-lto-types",
  "bald-lto-assembly",
+ "bald-output-io",
+ "bald-output-stage",
  "bald-relink-reuse",
+ "bald-special-output",
  "bald-wasm-binary",
  "tempfile",
 ]
@@ -5173,6 +5227,7 @@ dependencies = [
  "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-emit",
+ "bald-wasm-memory-types",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -5356,8 +5411,18 @@ name = "bald-wasm-reports"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-cache-path-policy",
+ "bald-driver-reports",
+ "bald-env",
  "bald-input-archive",
+ "bald-input-cache-notes",
  "bald-input-file-name",
+ "bald-input-load",
+ "bald-output-io",
+ "bald-reproduce",
+ "bald-special-output",
+ "bald-timing",
  "bald-wasm-archive",
  "bald-wasm-binary",
  "bald-wasm-load-order",

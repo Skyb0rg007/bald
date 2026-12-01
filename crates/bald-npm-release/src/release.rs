@@ -123,14 +123,18 @@ fn publish_packages(
     let directory = std::path::absolute(directory)?;
     let packages: Vec<Package> = serde_json::from_reader(File::open(directory.join(INVENTORY))?)?;
     let package_versions = validate_packages(&packages, &directory, scope, versions)?;
+    let mut missing = Vec::new();
     for (package, version) in packages.into_iter().zip(package_versions) {
         let spec = format!("{}@{version}", package.name);
         if let Some(existing) = registry_integrity(&spec)? {
             ensure!(existing == package.integrity, "{spec} already exists with different contents");
             println!("Already published: {spec}");
         } else {
-            publish(&directory.join(package.file), npm_tag(version))?;
+            missing.push((package.file, npm_tag(version)));
         }
+    }
+    for (file, tag) in missing {
+        publish(&directory.join(file), tag)?;
     }
     Ok(())
 }
@@ -227,15 +231,20 @@ mod tests {
         )
         .expect_err("registry error");
         assert!(error.to_string().contains("E401"));
+        let mut checked = 0;
         let error = publish_packages(
             directory.path(),
             SCOPE,
             &versions,
-            |_| Ok(Some("sha512-different".into())),
+            |_| {
+                checked += 1;
+                Ok((checked == 2).then(|| "sha512-different".into()))
+            },
             |_, _| panic!("must not publish"),
         )
         .expect_err("conflicting bytes");
         assert!(error.to_string().contains("already exists with different contents"));
+        assert_eq!(checked, 2);
         Ok(())
     }
 

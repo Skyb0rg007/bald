@@ -44,6 +44,7 @@ class LtoCompanion(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='bald-wasm-test-')
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
+        self.link_env = {**os.environ, 'XDG_CACHE_HOME': str(self.dir / 'cache')}
 
     def obj(self, name, source, *flags, compiler=None):
         c = self.dir / (name + '.c')
@@ -86,7 +87,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
         proxy.write_text('#!/bin/sh\nset -e\n/bin/rm -- '+shlex.quote(str(response))+
                          '\nexec '+shlex.quote(str(companion))+' "$@"\n')
         proxy.chmod(0o755)
-        run(binary, '@'+str(response))
+        run(binary, '@'+str(response), env=self.link_env)
         self.assertFalse(response.exists())
         self.assertEqual(self.execute(output, 'e.result()'), 42)
 
@@ -105,7 +106,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
             obj = self.obj('tiny_'+mode, 'int result(void){return 42;}', '-flto='+mode)
             out = self.dir/(mode+'.wasm')
             run(binary, *shlex.split(os.environ.get('BALD_WASM_ARGS', '')),
-                '--no-entry', '--export=result', obj, '-o', out)
+                '--no-entry', '--export=result', obj, '-o', out, env=self.link_env)
             self.assertEqual(self.execute(out, 'e.result()'), 42)
 
 

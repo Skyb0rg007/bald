@@ -37,7 +37,8 @@ class Tests(unittest.TestCase):
                 for flag in ('--no-stack-first', '--global-base=1024'):
                     self.assertNotIn(flag, partial)
                     self.assertIn(flag, final)
-                self.assertEqual(final[2:-1], [*export, '--export=user_root', '--no-stack-first',
+                self.assertEqual(final[:3], ['/linker', '-flavor', 'wasm'])
+                self.assertEqual(final[3:-1], [*export, '--export=user_root', '--no-stack-first',
                                              '--global-base=1024', '-o', str(Path(tmp)/'out.wasm')])
 
     def test_response_expansion(self):

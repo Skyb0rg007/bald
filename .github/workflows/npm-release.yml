@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: ${{ inputs.verify_only && format('npm-native-check-{0}', github.ref) || 'npm-release' }}
-  cancel-in-progress: false
+  queue: max
 
 env:
   RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -222,8 +222,36 @@ jobs:
       - name: Attach npm tarballs and integrity inventory to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        # Existing assets are never silently overwritten.
-        run: gh release upload "$RELEASE_TAG" target/npm-tarballs/* --repo "$GH_REPO"
+        run: |
+          shopt -s nullglob
+          tarballs=(target/npm-tarballs/*.tgz)
+          inventory=target/npm-tarballs/npm-release.json
+          test "${#tarballs[@]}" -gt 0
+          test -f "$inventory"
+          release_id=$(gh release view --repo "$GH_REPO" --json databaseId --jq '.databaseId' -- "$RELEASE_TAG")
+          assets=$(gh api --paginate "repos/$GH_REPO/releases/$release_id/assets?per_page=100" \
+            --jq '.[] | [.name, (.digest // "")] | @tsv')
+          declare -A digests=()
+          while IFS=$'\t' read -r name digest; do
+            if [[ -n "$name" ]]; then digests["$name"]=$digest; fi
+          done <<< "$assets"
+          missing=()
+          for file in "${tarballs[@]}" "$inventory"; do
+            name=${file##*/}
+            if [[ ${digests[$name]+present} ]]; then
+              digest=$(sha256sum < "$file")
+              if [[ ${digests[$name]} != "sha256:${digest%% *}" ]]; then
+                printf 'Existing release asset %s does not match the retained artifact\n' "$name" >&2
+                exit 1
+              fi
+              printf 'Already attached %s\n' "$name"
+            else
+              missing+=("$file")
+            fi
+          done
+          if ((${#missing[@]})); then
+            gh release upload --repo "$GH_REPO" -- "$RELEASE_TAG" "${missing[@]}"
+          fi
 
   publish:
     needs: [plan, attach]

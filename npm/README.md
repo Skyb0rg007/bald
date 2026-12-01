@@ -143,11 +143,10 @@ uses Node.js 24. Trusted publishing requires npm 11.5.1 or newer and Node.js 22.
 Create the trusted publisher configuration just before the intended publication:
 npm expires new configurations that do not publish successfully within two days.
 
-If publication fails partway, rerun only the failed publishing job so it
-reuses the retained tarballs (kept 30 days); already published versions are
-skipped only when their registry integrity matches exactly. Release assets
-are never overwritten, so rerunning the package job requires removing them
-first.
+If attachment or publication fails partway, rerun the failed jobs to reuse the
+retained tarballs (kept 30 days). The workflow skips GitHub assets and npm
+versions whose checksums match the retained artifacts. It stops on a checksum
+mismatch before writing to GitHub or npm in the affected job.
 
 ## Validate locally
 

@@ -41,7 +41,8 @@ class PartialDriver(unittest.TestCase):
                 index = calls[1].index(exports[0])
                 self.assertEqual(calls[1][index:index+len(exports)], exports)
                 for call in calls:
-                    self.assertNotIn('-flavor', call)
+                    self.assertEqual(call[:2], ['-flavor', 'wasm'])
+                    self.assertNotIn('-flavor', call[2:])
                     for token in options + codegen: self.assertIn(token, call)
                     index = call.index('-mllvm')
                     self.assertEqual(call[index:index+len(codegen)], codegen)
