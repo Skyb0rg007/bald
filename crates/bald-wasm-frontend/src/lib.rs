@@ -82,13 +82,12 @@ fn recording_lock(output: &std::path::Path) -> Option<std::fs::File> {
     Some(file)
 }
 
-/// Write a linked image to the output.
 fn publish(
     opts: &bald_wasm_options::Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     linked: bald_wasm_output::output::Linked,
     digests: Option<&OutputDigests>,
-    reports: Option<&bald_output_io::OutputTransaction>,
+    check: impl FnOnce(&[(std::path::PathBuf, std::path::PathBuf)]) -> Result<()>,
 ) -> Result<()> {
     let bald_wasm_output::output::Linked { mut bytes, staged, .. } = linked;
     if opts.lto_adapter.index_only {
@@ -102,9 +101,6 @@ fn publish(
         return Err(bald_error::message(bald_error_core::ErrorKind::FatalWarnings, message).into());
     }
     if let Some(saved) = &opts.saved_lto {
-        let check = |files: &[(std::path::PathBuf, std::path::PathBuf)]| {
-            bald_wasm_reports::files::check_saved_outputs(opts, reports, files)
-        };
         let full_image = staged.is_none();
         let mut tmp = if let Some(staged) = staged {
             staged.complete(&bytes)?

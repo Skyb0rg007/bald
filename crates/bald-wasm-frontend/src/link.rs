@@ -28,12 +28,12 @@ pub fn link(
     let cache_paths = report_files::explicit_cache(opts)?;
     let session = crate::relink::open(&storage, opts, argv);
     let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
-    // Inputs are opened one at a time, as a narrow pool would: map all but
-    // the smallest rather than copying each in turn.
     let report_files = report_files::has_files(opts);
-    let context = bald_input_load::InputContext::new(&storage, cache.recorder(), report_files, opts.verbose, None)
-        .with_read_cutoff(None, Some(1))
-        .with_cache_paths(cache_paths);
+    let record_dependencies = report_files || opts.saved_lto.is_some();
+    let context =
+        bald_input_load::InputContext::new(&storage, cache.recorder(), record_dependencies, opts.verbose, None)
+            .with_read_cutoff(None, Some(1))
+            .with_cache_paths(cache_paths);
     report_files::check_outputs(opts, cache.commit().cache_path(), &context)?;
     let mut timer = bald_timing::Timer::new(
         opts.time || opts.stats,
@@ -70,7 +70,6 @@ pub fn link(
         return Ok(());
     }
     let mut planned_opts = opts.clone();
-    // An incremental link naming no ThinLTO cache keeps one beside its relink cache.
     let adapter = &planned_opts.lto_adapter;
     let wants =
         opts.incremental && opts.lto_cache.is_none() && !(adapter.index_only || adapter.emit_llvm || adapter.emit_asm);
@@ -78,9 +77,6 @@ pub fn link(
         planned_opts.lto_cache = Some(chosen);
         planned_opts.lto_adapter.cache_policy.get_or_insert_with(|| bald_lto_cache_dir::POLICY.to_owned());
     }
-    // Every retained transform and planner proves its current inputs. Reports,
-    // LTO and an externally replaced image must still run, but none invalidates
-    // these independent derived results.
     planned_opts.replan = bald_relink_reuse::ReuseStore::Wasm.open_proven(cache.commit().read());
     planned_opts.archive_order_reuse =
         bald_relink_reuse::ReuseStore::WasmArchiveOrder.open_proven(cache.commit().read());
@@ -94,7 +90,7 @@ pub fn link(
         .take()
         .map(|transaction| std::sync::Arc::into_inner(transaction).expect("report writers have finished"));
     let opts = &planned_opts;
-    let dependencies = if report_files { context.dependencies() } else { Vec::new() };
+    let dependencies = if record_dependencies { context.dependencies() } else { Vec::new() };
     if let Some(transaction) = &mut transaction {
         if linked.is_err() {
             // A failed link may still write a reproducer or trace, but discard
@@ -111,7 +107,16 @@ pub fn link(
         }
         let placed = linked.placed.take().map(|placed| (placed, linked.data_end));
         let digests = bald_input_cache_state::output_digests(cache.commit().read());
-        crate::publish(opts, diagnostics, linked, digests, transaction.as_ref()).map(|()| placed)
+        crate::publish(opts, diagnostics, linked, digests, |files| {
+            report_files::check_saved_outputs(
+                opts,
+                transaction.as_ref(),
+                &dependencies,
+                cache.commit().cache_path(),
+                files,
+            )
+        })
+        .map(|()| placed)
     });
     if let Some(transaction) = transaction
         && (result.is_ok() || failed_before_publish)
@@ -121,7 +126,6 @@ pub fn link(
     let dependencies = report_files::dependency_order(opts, dependencies);
     let result = result.map(|placed| {
         timer.phase("wasm-write");
-        // What was reused is known; report it while the build still listens.
         if opts.stats
             && let Some(reuse) = &opts.replan
         {
@@ -130,7 +134,6 @@ pub fn link(
         // The output's identity is final before the build is released; the
         // kept copy follows in teardown.
         bald_input_cache_store::settle_output_before_release(cache.commit(), done.is_some());
-        // The output is complete: release the waiting parent.
         if let Some(fd) = done {
             let _ = bald_subprocess::notify_parent(fd);
         }

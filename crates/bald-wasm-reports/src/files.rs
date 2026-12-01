@@ -104,17 +104,26 @@ fn contains_destination(keys: &[PathBuf], path: &Path) -> bool {
 pub fn check_saved_outputs(
     opts: &Options,
     reports: Option<&OutputTransaction>,
+    dependencies: &[PathBuf],
+    cache: Option<&Path>,
     files: &[(PathBuf, PathBuf)],
 ) -> Result<()> {
-    let Some(reports) = reports else { return Ok(()) };
+    if files.is_empty() {
+        return Ok(());
+    }
     let default_trace = opts.output.with_extension("time-trace.json");
     let mut claimed = report_paths(opts, &default_trace)
         .into_iter()
         .flatten()
-        .chain(reports.paths().iter().map(PathBuf::as_path))
+        .chain(reports.map_or_else(Vec::new, OutputTransaction::paths).iter().map(PathBuf::as_path))
         .map(destination_key)
         .collect::<Result<Vec<_>>>()?;
     claimed.push(destination_key(&opts.output)?);
+    let first_saved = claimed.len();
+    let cache = cache.map_or_else(
+        || CachePaths::explicit(&bald_env::cache(opts.cache.as_deref(), false)),
+        |path| CachePaths::explicit(&bald_env::CacheMode::Path(path.to_owned())),
+    );
     for (_, path) in files {
         let key = destination_key(path)?;
         ensure!(
@@ -122,9 +131,15 @@ pub fn check_saved_outputs(
             "output artifact path {} is used more than once (--save-temps)",
             path.display()
         );
+        if let Some(cache) = &cache {
+            cache.check_declared(path)?;
+        }
         claimed.push(key);
     }
-    Ok(())
+    check_inputs(
+        &claimed[first_saved..],
+        dependencies.iter().chain(&opts.aux_files).chain(opts.lto_library.iter()).chain(opts.lto_backend.iter()),
+    )
 }
 
 fn check_inputs<'a>(keys: &[PathBuf], inputs: impl IntoIterator<Item = &'a PathBuf>) -> Result<()> {

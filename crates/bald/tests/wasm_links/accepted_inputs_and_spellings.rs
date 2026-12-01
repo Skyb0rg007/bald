@@ -240,6 +240,22 @@ fn wasm_save_temps_cannot_replace_a_report() {
     assert!(!output.status.success() && stderr.contains("used more than once (--save-temps)"), "{stderr}");
     assert_eq!(std::fs::read(&stage).unwrap(), b"previous report");
     assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), b"previous module");
+
+    compile(dir, "other", "int g(void) { return 7; }", &[]);
+    let input = std::fs::read(dir.join("other.o")).unwrap();
+    std::fs::write(&stage, &input).unwrap();
+    let output = bald(dir, &[&flags[..], &["--cache=0", "out.wasm.0.0.preopt.bc"]].concat());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("would replace input"), "{stderr}");
+    assert_eq!(std::fs::read(&stage).unwrap(), input);
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), b"previous module");
+
+    std::fs::remove_file(&stage).unwrap();
+    let output = bald(dir, &[&flags[..], &["--cache=out.wasm.0.0.preopt.bc"]].concat());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("BALD_CACHE namespace conflicts"), "{stderr}");
+    assert!(!stage.exists());
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), b"previous module");
 }
 
 #[test]
