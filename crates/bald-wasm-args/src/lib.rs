@@ -195,6 +195,7 @@ fn parse_with(
     let mut opts =
         Options { reproduce: bald_env::get(bald_env::Var::LldReproduce).map(PathBuf::from), ..Options::default() };
     let mut explicit_output = false;
+    let mut repro = false;
     let mut explicit_table_base = false;
     opts.lto_adapter.process_lifetime = process_lifetime;
     let original_args = args;
@@ -232,6 +233,7 @@ fn parse_with(
     // The -Bstatic/-Bdynamic state at each input; an argument that adds
     // inputs never changes the state.
     let mut input_modes = Vec::new();
+    let mut unsupported = None;
     while let Some(arg) = args.next() {
         input_modes.resize(inputs.len(), static_libraries);
         if let Some(path) = native.file(arg).map_err(anyhow::Error::msg)? {
@@ -264,6 +266,10 @@ fn parse_with(
                     | "-t"
                     | "--time"
                     | "--stats"
+                    | "--perf"
+                    | "-perf"
+                    | "--repro"
+                    | "-repro"
                     | "--fork"
                     | "-fork"
                     | "--no-fork"
@@ -372,6 +378,7 @@ fn parse_with(
         };
         match key {
             "--reproduce" => opts.reproduce = Some(value()?.into()),
+            "--repro" | "-repro" => repro = true,
             "--dependency-file" | "-dependency-file" => {
                 let path = value()?;
                 opts.dependency_file = (!path.is_empty()).then(|| path.into());
@@ -396,7 +403,7 @@ fn parse_with(
             }
             "--trace" | "-t" => opts.trace = true,
             "--time" => opts.time = true,
-            "--stats" => opts.stats = true,
+            "--stats" | "--perf" | "-perf" => opts.stats = true,
             "--fork" | "-fork" | "--no-fork" | "-no-fork" => {
                 opts.fork = matches!(key, "--fork" | "-fork");
                 opts.relink_ignored_args.push(original_args.len() - args.len() - 1);
@@ -711,7 +718,12 @@ fn parse_with(
                 inputs.push((Named::Library(arg[2..].to_owned()), whole));
             }
             _ if arg.starts_with('-') => {
-                return Err(message(format!("unsupported WebAssembly option: {arg}")));
+                if probe.is_none() {
+                    return Err(message(format!("unsupported WebAssembly option: {arg}")));
+                }
+                // During autodetection, keep looking for an input that
+                // establishes whether the Wasm diagnostic applies.
+                unsupported.get_or_insert(arg);
             }
             _ => {
                 opts.direct_inputs.push((arg.as_ptr() as usize, arg.len()));
@@ -726,6 +738,9 @@ fn parse_with(
         }));
         if !*detected {
             return Ok(None);
+        }
+        if let Some(arg) = unsupported {
+            return Err(message(format!("unsupported WebAssembly option: {arg}")));
         }
         if print_version {
             print!("{}", bald_args_gnu_defaults::version(true));
@@ -897,6 +912,11 @@ fn parse_with(
     };
     ensure!(explicit_output, "no output file specified");
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
+    if repro && opts.reproduce.is_none() {
+        let mut path = opts.output.clone().into_os_string();
+        path.push(".repro.tar");
+        opts.reproduce = Some(path.into());
+    }
     let diagnostics = bald_args_diagnostics::Diagnostics::default();
     diagnostics.set_color(opts.color_diagnostics);
     diagnostics.set_error_limit(opts.error_limit);

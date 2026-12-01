@@ -65,6 +65,43 @@ fn universal_linker_infers_wasm_from_objects_and_archives() {
 }
 
 #[test]
+fn universal_wasm_link_accepts_perf_and_repro_aliases() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "entry", "int f(void) { return 42; }", &[]);
+    let run = |extra: &[&str]| {
+        Command::new(bald_executable())
+            .current_dir(dir)
+            .env("BALD_CACHE", "0")
+            .env_remove("LLD_REPRODUCE")
+            .args(["--no-entry", "--export=f"])
+            .args(extra)
+            .args(["entry.o", "-o", "out.wasm"])
+            .output()
+            .unwrap()
+    };
+    let unsupported = run(&["--bad-wasm-flag"]);
+    let stderr = String::from_utf8_lossy(&unsupported.stderr);
+    assert!(
+        !unsupported.status.success() && stderr.contains("unsupported WebAssembly option: --bad-wasm-flag"),
+        "{stderr}"
+    );
+
+    let output = run(&["--perf", "--repro"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && stderr.contains("wasm-inputs:"), "{stderr}");
+    let archive = dir.join("out.wasm.repro.tar");
+    assert!(archive.is_file());
+    std::fs::remove_file(&archive).unwrap();
+
+    let output = run(&["-perf", "--reproduce=custom.tar", "-repro"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && stderr.contains("wasm-inputs:"), "{stderr}");
+    assert!(dir.join("custom.tar").is_file());
+    assert!(!archive.exists());
+}
+
+#[test]
 fn wasm_dependency_file_tracks_thin_archive_members_and_replays() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
