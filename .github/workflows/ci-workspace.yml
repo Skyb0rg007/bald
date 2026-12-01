@@ -52,7 +52,12 @@ jobs:
         if: runner.os == 'Linux'
       - name: Workspace crates
         if: matrix.suite == 'workspace'
-        run: scripts/test-all.sh --workspace-tests --workspace --exclude bald
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export CARGO_PROFILE_CI_TEST_OPT_LEVEL=1
+            export CARGO_PROFILE_CI_TEST_DEBUG=0
+          fi
+          scripts/test-all.sh --workspace-tests --workspace --exclude bald
       - name: Restore linker compiler cache
         if: runner.os == 'Linux' && matrix.suite == 'linker'
         id: linker-cache
