@@ -405,6 +405,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .chain(abi_dsos.iter().map(|d| (&*d.name, d.e_flags))),
             if arch == Arch::Ppc64V1 { 1 } else { 2 },
             args.elf.linking.ld_lld,
+            arch.big_endian(),
         )?
     } else if arch == Arch::Ppc32 && !args.elf.linking.ld_lld {
         flags::ppc32(object_flags)?

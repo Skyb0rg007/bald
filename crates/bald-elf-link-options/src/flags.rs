@@ -28,7 +28,8 @@ pub fn ppc32(inputs: impl Iterator<Item = u32>) -> Result<u32> {
     Ok(flags.unwrap_or(0))
 }
 
-pub fn ppc64<'a>(inputs: impl Iterator<Item = (&'a str, u32)>, expected: u32, lld: bool) -> Result<u32> {
+pub fn ppc64<'a>(inputs: impl Iterator<Item = (&'a str, u32)>, expected: u32, lld: bool, big: bool) -> Result<u32> {
+    const GNU_ELFV1: &str = " in LLD mode; select --personality=gnu for an ELFv1 link";
     let mut output = if lld { expected } else { 0 };
     for (name, flags) in inputs {
         if flags > 2 {
@@ -36,7 +37,8 @@ pub fn ppc64<'a>(inputs: impl Iterator<Item = (&'a str, u32)>, expected: u32, ll
         }
         if flags != 0 {
             if output != 0 && flags != output {
-                bail!("{name}: ppc64 ELFv{flags} ABI is incompatible with ELFv{output}");
+                let hint = if lld && flags == 1 && big { GNU_ELFV1 } else { "" };
+                bail!("{name}: ppc64 ELFv{flags} ABI is incompatible with ELFv{output}{hint}");
             }
             output = flags;
         }

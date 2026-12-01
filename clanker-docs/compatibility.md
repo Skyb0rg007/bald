@@ -652,7 +652,8 @@ limitations.
 
 ## ppc64 ELF (big-endian, ELFv1)
 
-Big-endian ELFCLASS64 with e_flags ABI 1 or 0 (`-m elf64ppc`). Shares
+Big-endian ELFCLASS64 with e_flags ABI 1 or 0 (`-m elf64ppc`). Select GNU
+compatibility with `--personality=gnu` or an `ld.bfd` alias. Shares
 ppc64le's relocation, TLS and thunk rules, plus ELFv1 specifics following
 mold's `arch-ppc64v1.cc` and GNU ld.
 

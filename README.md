@@ -76,6 +76,8 @@ For a single-format build, replace the Cargo package name `bald` with
 
 For ELF, Bald follows LLD's behavior by default. Pass
 `-Wl,--personality=gnu` through the compiler driver to select GNU ld behavior.
+Big-endian PowerPC64 ELFv1 links require GNU behavior. With GCC you can also
+select it with `-fuse-ld=bfd` and an `ld.bfd` alias for Bald in your `-B` directory.
 
 ### Cargo
 
