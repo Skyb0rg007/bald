@@ -52,6 +52,8 @@ impl<'input> UnreadableInput<'input> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HeaderEvidence {
     Recognized(InputFormat),
+    /// A text marker that yields to any recognized object or archive.
+    WasmStub,
     Bitcode,
     Unknown,
 }
@@ -73,6 +75,8 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
         HeaderEvidence::Recognized(InputFormat::Elf)
     } else if data.starts_with(b"\0asm") {
         HeaderEvidence::Recognized(InputFormat::Wasm)
+    } else if data == b"#STUB" || data.starts_with(b"#STUB\n") || data.starts_with(b"#STUB\r\n") {
+        HeaderEvidence::WasmStub
     } else if bald_llvm_lto::is_bitcode(data) {
         // Raw LLVM bitcode is format-neutral. The command normally carries a
         // backend-specific plugin/LTO option, but the host OS is not evidence
@@ -86,27 +90,33 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
 /// Detect a backend from paths found during a speculative parse or search.
 pub fn detect_paths<'a>(paths: impl Iterator<Item = &'a Path>) -> Option<InputFormat> {
     let mut archives = Vec::new();
+    let mut saw_wasm_stub = false;
     for path in paths {
         let (header, size) = read_header(None, path).ok()?;
         let header = &header[..size];
-        if let HeaderEvidence::Recognized(format) = header_evidence(header) {
-            return Some(format);
+        match header_evidence(header) {
+            HeaderEvidence::Recognized(format) => return Some(format),
+            HeaderEvidence::WasmStub => saw_wasm_stub = true,
+            HeaderEvidence::Bitcode | HeaderEvidence::Unknown => {}
         }
         if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC) {
             archives.push(path);
         }
     }
-    archives.into_iter().find_map(|archive| {
-        let storage = bald_input_storage::LinkStorage::new();
-        let context = bald_input_load::InputContext::new(&storage, Default::default(), false, false, None);
-        // Inspect large archives through the loader's mapping path so a
-        // library-only native link needn't read the full archive to rule out Wasm.
-        let data = bald_input_load::mmap_input(&context, archive).ok()?;
-        match inspect_archive(&context, archive, data, &mut None, &mut false) {
-            Detection::Recognized(format) => Some(format),
-            Detection::Unknown { .. } | Detection::Unreadable(_) | Detection::AmbiguousBitcode { .. } => None,
-        }
-    })
+    archives
+        .into_iter()
+        .find_map(|archive| {
+            let storage = bald_input_storage::LinkStorage::new();
+            let context = bald_input_load::InputContext::new(&storage, Default::default(), false, false, None);
+            // Inspect large archives through the loader's mapping path so a
+            // library-only native link needn't read the full archive to rule out Wasm.
+            let data = bald_input_load::mmap_input(&context, archive).ok()?;
+            match inspect_archive(&context, archive, data, &mut None, &mut false) {
+                Detection::Recognized(format) => Some(format),
+                Detection::Unknown { .. } | Detection::Unreadable(_) | Detection::AmbiguousBitcode { .. } => None,
+            }
+        })
+        .or(saw_wasm_stub.then_some(InputFormat::Wasm))
 }
 
 /// Probe explicit library search paths when no positional input settled the
@@ -228,7 +238,7 @@ fn inspect_archive<'input, 'data>(
             saw_bitcode = true;
             false
         }
-        HeaderEvidence::Unknown => false,
+        HeaderEvidence::WasmStub | HeaderEvidence::Unknown => false,
     };
     if archive::probe_archive(input_context, archive_path, path, data, thin, &mut probe).is_ok()
         && let Some(format) = recognized
@@ -312,6 +322,7 @@ fn detect_inner<'input>(
     let mut first_unknown: Option<&Path> = None;
     let mut first_bitcode: Option<&Path> = None;
     let mut saw_module_definition = false;
+    let mut saw_wasm_stub = false;
     // The first object normally decides, so the first inputs are read in
     // turn; the rest are read in parallel, then judged in order.
     const SERIAL: usize = 16;
@@ -364,6 +375,7 @@ fn detect_inner<'input>(
             HeaderEvidence::Bitcode => {
                 first_bitcode.get_or_insert(path);
             }
+            HeaderEvidence::WasmStub => saw_wasm_stub = true,
             HeaderEvidence::Unknown => {
                 first_unknown.get_or_insert(path);
             }
@@ -412,6 +424,8 @@ fn detect_inner<'input>(
     }
     if saw_module_definition {
         Detection::Recognized(InputFormat::Coff)
+    } else if saw_wasm_stub {
+        Detection::Recognized(InputFormat::Wasm)
     } else if let Some(path) = first_bitcode {
         Detection::AmbiguousBitcode { path }
     } else {
@@ -624,6 +638,8 @@ mod input_format_tests {
         assert_eq!(header_evidence(&macho::MH_MAGIC_64.to_le_bytes()), HeaderEvidence::Recognized(InputFormat::Macho));
         assert_eq!(header_evidence(&coff_header), HeaderEvidence::Recognized(InputFormat::Coff));
         assert_eq!(header_evidence(b"\0asm\x01\0\0\0"), HeaderEvidence::Recognized(InputFormat::Wasm));
+        assert_eq!(header_evidence(b"#STUB\r\nname: dep"), HeaderEvidence::WasmStub);
+        assert_eq!(header_evidence(b"#STUB is an ordinary comment"), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(b"not an object"), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(&[0; 64]), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(b"BC\xc0\xde"), HeaderEvidence::Bitcode);
@@ -637,6 +653,20 @@ mod input_format_tests {
         assert_eq!(archived_format(&macho::MH_MAGIC_64.to_le_bytes()), InputFormat::Macho);
         assert_eq!(archived_format(&coff_header), InputFormat::Coff);
         assert_eq!(archived_format(b"\0asm\x01\0\0\0"), InputFormat::Wasm);
+    }
+
+    #[test]
+    fn archive_members_outweigh_a_wasm_stub_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("stub.txt");
+        let library = dir.path().join("native.a");
+        std::fs::write(&stub, "#STUB\n").unwrap();
+        std::fs::write(&library, ar_with_member(&bald_elf_types::ELF_MAGIC)).unwrap();
+        let paths = [stub.as_path(), library.as_path()];
+        assert_eq!(detect_paths(paths.into_iter()), Some(InputFormat::Elf));
+        let args =
+            bald_args::parse(paths.map(|path| path.to_str().unwrap()).into_iter()).unwrap().continue_value().unwrap();
+        assert!(matches!(detect(&args.common.inputs, &[]), Detection::Recognized(InputFormat::Elf)));
     }
 
     #[test]

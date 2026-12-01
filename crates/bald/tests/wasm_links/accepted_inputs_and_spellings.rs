@@ -61,6 +61,10 @@ fn universal_linker_infers_wasm_from_objects_and_archives() {
     assert!(help.contains("--import-memory") && help.contains("--export-table"));
     assert!(help.contains("--dependency-file=FILE") && !help.contains("-run <cmd>"));
     assert!(help.contains("--cache=0|PATH"));
+    let wasm_help = run(&["-flavor", "wasm", "--help-all"]);
+    let hidden = run(&["-flavor", "wasm", "--help-hidden"]);
+    assert!(wasm_help.status.success() && hidden.status.success());
+    assert_eq!(hidden.stdout, wasm_help.stdout);
     assert!(!run(&["--wasm", "-r", "from_wasm.o", "-o", "out.wasm"]).status.success());
     check(&["-m", "wasm32", "-r", "from_wasm.o", "-o", "out.wasm"]);
 }
@@ -84,12 +88,15 @@ fn universal_linker_infers_wasm_from_library_search() {
     let run = |args: &[&str]| {
         Command::new(bald_executable()).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
     };
+    std::fs::write(dir.join("imports.stub"), "#STUB\nunused: f\n").unwrap();
     for name in ["-lregular", "-l:libthin.a"] {
         for flags in [&["--no-entry", "--export=f"][..], &["-r", "--whole-archive"]] {
-            let args = [flags, &["-Llibs", name, "-o", "out.wasm"]].concat();
-            let output = run(&args);
-            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
-            assert!(std::fs::read(dir.join("out.wasm")).unwrap().starts_with(b"\0asm"));
+            for inputs in [&[][..], &["imports.stub"]] {
+                let args = [flags, inputs, &["-Llibs", name, "-o", "out.wasm"]].concat();
+                let output = run(&args);
+                assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+                assert!(std::fs::read(dir.join("out.wasm")).unwrap().starts_with(b"\0asm"));
+            }
         }
     }
     let output = run(&["--no-entry", "--bad-wasm-flag", "-Llibs", "-lregular", "-o", "out.wasm"]);
