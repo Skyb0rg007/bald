@@ -1,8 +1,9 @@
 #![forbid(clippy::pub_use)]
 use std::ffi::OsStr;
 pub mod info;
-// Parent slot + 1, child base, exact mask, joined mask, Separate '=' mask.
-type Node = (u16, u16, u8, u8, u8);
+pub mod scan;
+// Parent slot + 1, child base, exact mask, joined mask, Separate '=' mask, operands.
+type Node = (u16, u16, u8, u8, u8, u8);
 include!(concat!(env!("OUT_DIR"), "/schema.rs"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

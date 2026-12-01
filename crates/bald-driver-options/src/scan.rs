@@ -1,0 +1,177 @@
+//! Identify options without interpreting their operands as new switches.
+use crate::{Driver, GNU, Node};
+use std::ffi::OsStr;
+
+fn exact(nodes: &[Node], arg: &str, coff: bool) -> Option<usize> {
+    let (mut index, mut node) = (0, nodes[0]);
+    for mut byte in arg.bytes() {
+        if coff {
+            byte = byte.to_ascii_lowercase();
+        }
+        let next = node.1 as usize + byte as usize;
+        let child = *nodes.get(next)?;
+        if child.0 as usize != index + 1 {
+            return None;
+        }
+        (index, node) = (next, child);
+    }
+    (node.2 != 0).then_some(node.5 as usize)
+}
+
+fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
+    if !arg.starts_with('-') {
+        return 0;
+    }
+    if arg == "--threads" && matches!(driver, Driver::Native | Driver::Gnu | Driver::GnuPe) {
+        return usize::from(next.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())));
+    }
+    if arg == "-G" && matches!(driver, Driver::Native | Driver::Gnu | Driver::GnuPe) {
+        return usize::from(next.is_some_and(|s| {
+            s.starts_with(|c: char| c.is_ascii_digit()) && bald_args_spelling::numbers::gnu_unsigned(s).is_some()
+        }));
+    }
+    if matches!(
+        arg,
+        "--cache"
+            | "--chroot"
+            | "-chroot"
+            | "--lto-adapter"
+            | "--lto-library"
+            | "--dependency-file"
+            | "--reproduce"
+            | "--filler"
+            | "--discard-section"
+            | "--no-discard-section"
+            | "--physical-image-base"
+            | "--section-align"
+            | "--section-order"
+            | "--print-symbol-counts"
+            | "-flavor"
+    ) {
+        return 1;
+    }
+    if matches!(driver, Driver::Gnu | Driver::GnuPe)
+        && let Some(count) = bald_args_spelling::scan::gnu_operands(arg)
+    {
+        return count;
+    }
+    let table = match driver {
+        Driver::Native => GNU,
+        Driver::Gnu | Driver::GnuPe => crate::MINGW,
+        Driver::Elf | Driver::Macho | Driver::Coff | Driver::Mingw => driver.schema(),
+    };
+    if !table.is_empty()
+        && let Some(count) = exact(table, arg, driver == Driver::Coff)
+    {
+        return count;
+    }
+    if !driver.llvm() {
+        return bald_args_spelling::scan::gnu_operands(arg).unwrap_or(0);
+    }
+    0
+}
+
+pub struct Options<'a, 'arg> {
+    args: &'a [&'arg str],
+    at: usize,
+    driver: Driver,
+}
+impl<'a, 'arg> Options<'a, 'arg> {
+    pub fn new(args: &'a [&'arg str], driver: Driver) -> Self {
+        Self { args, at: 0, driver }
+    }
+}
+impl<'a, 'arg> Iterator for Options<'a, 'arg> {
+    type Item = (&'arg str, &'a [&'arg str]);
+    fn next(&mut self) -> Option<Self::Item> {
+        let arg = *self.args.get(self.at)?;
+        if arg == "--" {
+            self.at = self.args.len();
+            return None;
+        }
+        self.at += 1;
+        let start = self.at;
+        self.at += operands(self.driver, arg, self.args.get(self.at).copied()).min(self.args.len() - self.at);
+        Some((arg, &self.args[start..self.at]))
+    }
+}
+
+fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {
+    let driver = Driver::for_program(program, false, program.is_some_and(bald_args_spelling::names_ld_lld));
+    if driver == Driver::Gnu && macho_options(args) { Driver::Macho } else { driver }
+}
+
+pub fn macho_options(args: &[&str]) -> bool {
+    let marker = bald_args_spelling::program::macho_option;
+    args.iter().any(|arg| marker(arg)) && Options::new(args, Driver::Native).any(|(arg, _)| marker(arg))
+}
+
+/// Supply only actual root controls and their operands to the root resolver.
+pub fn chroot_args<'a, 'arg>(program: Option<&OsStr>, args: &'a [&'arg str]) -> impl Iterator<Item = &'arg str> + 'a {
+    let marker = |arg: &str| {
+        arg.starts_with('-')
+            && (matches!(arg, "--chroot" | "-chroot") || arg.starts_with("--chroot=") || arg.starts_with("-chroot="))
+    };
+    let active = args.iter().any(|arg| marker(arg));
+    let selected = if active { driver(program, args) } else { Driver::Native };
+    let mut options = Options::new(args, selected);
+    if !active {
+        options.at = args.len();
+    }
+    options
+        .filter(move |(arg, _)| marker(arg))
+        .flat_map(|(arg, values)| std::iter::once(arg).chain(values.iter().copied()))
+}
+
+/// Consume only real personality switches, preserving option operands verbatim.
+pub fn take_personality(program: Option<&OsStr>, args: &mut Vec<&str>) -> Result<Option<bool>, String> {
+    let Some(last) = args.iter().rposition(|arg| arg.starts_with("--personality=")) else {
+        return bald_args_spelling::requested_personality(program, &[]);
+    };
+    let selected = driver(program, args);
+    // Nothing after the final candidate can change the personality. In
+    // particular, ordinary inputs need no operand classification here.
+    let mut end = last + 1;
+    let (mut at, mut choice) = (0, None);
+    while at < end {
+        let arg = args[at];
+        if arg == "--" {
+            break;
+        }
+        if arg.starts_with("--personality=") {
+            choice = bald_args_spelling::requested_personality(program, &[arg])?;
+            args.remove(at);
+            end -= 1;
+        } else {
+            at += 1 + operands(selected, arg, args.get(at + 1).copied());
+        }
+    }
+    choice.map(Some).map(Ok).unwrap_or_else(|| bald_args_spelling::requested_personality(program, &[]))
+}
+
+#[inline]
+pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
+    use bald_args_spelling::program::{Flavor, flavor, request_flavor};
+    if let Some(flavor) = request_flavor(program) {
+        return flavor == Flavor::Wasm;
+    }
+    if flavor(program) == Some(Flavor::Wasm) {
+        return true;
+    }
+    wasm_options(args, program)
+}
+
+fn wasm_options(args: &[&str], program: Option<&OsStr>) -> bool {
+    let mut previous = "";
+    if !args.iter().any(|&arg| {
+        let pair = (previous, arg);
+        previous = arg;
+        matches!(arg, "-mwasm32" | "-mwasm64") || matches!(pair, ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm"))
+    }) {
+        return false;
+    }
+    Options::new(args, driver(program, args)).any(|(arg, values)| {
+        matches!(arg, "-mwasm32" | "-mwasm64")
+            || matches!((arg, values.first().copied()), ("-m", Some("wasm32" | "wasm64")) | ("-flavor", Some("wasm")))
+    })
+}

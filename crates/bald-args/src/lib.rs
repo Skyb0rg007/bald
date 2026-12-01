@@ -9,6 +9,7 @@ use bald_args_spelling::{names_ld_lld, names_lld_link_or_ld64};
 use bald_args_state::{CommonState, InputState, ParseState, PrintRequest};
 use bald_args_types::Args;
 use bald_args_values::{expand_sysroot_path, print_text};
+use bald_driver_options::scan;
 use bald_error::ResultExt as _;
 use bald_error::implementation::anyhow_context as context_error_literal;
 use bald_error_core::ErrorKind;
@@ -59,15 +60,14 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     // `--chroot` applies to every parser read, wherever the option appears.
     let mut argv: Vec<&'arg str> = argv.collect();
     let native_argv = bald_native_argv::Parse::prepare(&mut argv);
-    let chroot = bald_chroot::prescan(argv.iter().copied());
-    let requested = bald_args_spelling::requested_personality(program, &argv).map_err(anyhow::Error::msg)?;
-    bald_args_spelling::strip_personality(&mut argv);
+    let chroot = bald_chroot::prescan(scan::chroot_args(program, &argv));
+    let requested = scan::take_personality(program, &mut argv).map_err(anyhow::Error::msg)?;
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     // The program name picks the option grammar; ld.lld's is LLVM's.
     let syntax = program.is_some_and(names_ld_lld);
     let script_remap = if syntax { remap::option_files(&mut argv, chroot.as_deref())? } else { None };
     let driver = bald_driver_options::Driver::for_program(program, pe_gnu, syntax);
-    let driver = if driver == bald_driver_options::Driver::Gnu && bald_args_spelling::program::macho_options(&argv) {
+    let driver = if driver == bald_driver_options::Driver::Gnu && scan::macho_options(&argv) {
         bald_driver_options::Driver::Macho
     } else {
         driver
@@ -238,12 +238,13 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
 /// `--version` probe. `ldemul_choose_mode` drops a leading "gld".
 fn gnu_emulation_prescan(argv: &[&str]) -> Result<()> {
     let mut chosen = bald_env::get_string(bald_env::Var::LdEmulation);
-    let mut args = argv.iter();
     // Only the separate spelling: bald's own grammar takes ld64 and PE
     // options that also begin with -m (-map, -major-os-version=...).
-    while let Some(&arg) = args.next() {
-        if arg == "-m" {
-            chosen = args.next().map(|name| (*name).to_owned());
+    if argv.contains(&"-m") {
+        for (arg, values) in scan::Options::new(argv, bald_driver_options::Driver::Gnu) {
+            if arg == "-m" {
+                chosen = values.first().map(|name| (*name).to_owned());
+            }
         }
     }
     match chosen {

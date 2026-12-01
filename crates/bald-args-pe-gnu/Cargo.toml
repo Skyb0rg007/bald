@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 bald-env.workspace = true
 bald-args-spelling.workspace = true
+bald-driver-options.workspace = true
 bald-args-pe.workspace = true
 
 [lints]

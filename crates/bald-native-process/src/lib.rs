@@ -89,7 +89,7 @@ fn run(
         std::process::exit(0);
     }
 
-    if bald_args_spelling::program::is_wasm_invocation(&argv, arguments.program()) {
+    if bald_driver_options::scan::is_wasm_invocation(&argv, arguments.program()) {
         bald_memory_advice::process_heap::advise();
         bald_bumpalloc::prefer_huge_pages();
         let wasm = wasm.ok_or_else(|| {

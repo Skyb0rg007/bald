@@ -31,10 +31,10 @@ def binary(directory, name):
     return directory / (name + (".exe" if os.name == "nt" else ""))
 
 
-def run(command, *, success=True, env=None):
+def run(command, *, success=True, env=None, cwd=ROOT):
     result = subprocess.run(
         list(map(str, command)),
-        cwd=ROOT,
+        cwd=cwd,
         env=ENVIRONMENT if env is None else env,
         text=True,
         capture_output=True,
@@ -197,6 +197,13 @@ def main():
                 dependency_file = root / f"{package}.d"
                 run([binary(directory, package), *flags, obj, "--dependency-file", dependency_file, "-o", output])
                 assert str(obj) in dependency_file.read_text(), f"{package}: missing dependency"
+                for name in ["bald", package]:
+                    for literal in ["--personality=invalid", "--chroot=missing-root", "-mwasm32", "-mi386pep", "-arch"]:
+                        run([binary(directory, name), *flags, obj, "-o", literal], cwd=root)
+                        assert (root / literal).read_bytes()[:4] == output.read_bytes()[:4], (
+                            f"{name}: output operand {literal} changed the format"
+                        )
+                        (root / literal).unlink()
         for flavor, package, flags in [
             ("darwin", "bald-macho", ["-static", "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0"]),
             ("link", "bald-pe", ["/entry:entry", "/subsystem:console"]),

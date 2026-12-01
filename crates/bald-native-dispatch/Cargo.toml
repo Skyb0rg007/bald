@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 bald-error-core.workspace = true
 bald-args-spelling.workspace = true
+bald-driver-options.workspace = true
 bald-elf-frontend.workspace = true
 bald-macho-frontend.workspace = true
 bald-pe-frontend.workspace = true

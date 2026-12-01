@@ -7,6 +7,7 @@ struct Branch {
     exact: u8,
     joined: u8,
     separate: u8,
+    operands: u8,
 }
 
 fn table(groups: &[(&str, bool)]) -> String {
@@ -29,6 +30,12 @@ fn table(groups: &[(&str, bool)]) -> String {
             }
             let bit = 1 << flavor;
             trie[index].exact |= bit;
+            let operands = match kind {
+                1 | 3 => 1,
+                6..=8 => kind - 4,
+                _ => 0,
+            };
+            trie[index].operands = trie[index].operands.max(operands);
             let separator = if coff && !name.starts_with("--") { ':' } else { '=' };
             if matches!(kind, 2 | 3) && (!name.ends_with(['=', ':']) || name.ends_with(separator)) {
                 trie[index].joined |= bit;
@@ -40,7 +47,7 @@ fn table(groups: &[(&str, bool)]) -> String {
     }
     // A double-array trie has only integers in read-only data: no per-option
     // pointers, dynamic relocations, allocation or initialization at startup.
-    let mut slots = vec![(u16::MAX, 0u16, 0u8, 0u8, 0u8)];
+    let mut slots = vec![(u16::MAX, 0u16, 0u8, 0u8, 0u8, 0u8)];
     let mut pending = VecDeque::from([(0, 0)]);
     while let Some((branch, at)) = pending.pop_front() {
         let node = &trie[branch];
@@ -53,7 +60,7 @@ fn table(groups: &[(&str, bool)]) -> String {
             for (&byte, &child) in &node.children {
                 let next = base + byte as usize;
                 if next >= slots.len() {
-                    slots.resize(next + 1, (0, 0, 0, 0, 0));
+                    slots.resize(next + 1, (0, 0, 0, 0, 0, 0));
                 }
                 slots[next].0 = u16::try_from(at + 1).unwrap();
                 pending.push_back((child, next));
@@ -63,6 +70,7 @@ fn table(groups: &[(&str, bool)]) -> String {
         slots[at].2 = node.exact;
         slots[at].3 = node.joined;
         slots[at].4 = node.separate;
+        slots[at].5 = node.operands;
     }
     format!("&{slots:?}")
 }

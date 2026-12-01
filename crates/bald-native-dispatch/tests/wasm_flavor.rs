@@ -1,4 +1,20 @@
-use bald_args_spelling::program::is_wasm_invocation;
+use bald_driver_options::scan::is_wasm_invocation;
+
+#[test]
+fn option_operands_do_not_select_wasm() {
+    for args in [
+        vec!["-o", "-mwasm32", "native.o"],
+        vec!["--output", "-mwasm64", "native.o"],
+        vec!["-o", "-m", "wasm32"],
+        vec!["-o", "-flavor", "wasm"],
+        vec!["-e", "-mwasm32", "native.o"],
+        vec!["-Map", "-mwasm64", "native.o"],
+        vec!["-rpath", "-mwasm32", "native.o"],
+    ] {
+        assert!(!is_wasm_invocation(&args, None), "{args:?}");
+    }
+    assert!(is_wasm_invocation(&["-o", "--", "-m", "wasm32"], None));
+}
 use std::ffi::OsStr;
 
 #[test]

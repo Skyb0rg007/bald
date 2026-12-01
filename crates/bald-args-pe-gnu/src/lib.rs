@@ -34,11 +34,16 @@ fn long_option_name(name: &str) -> bool {
 /// MinGW linker's name (`x86_64-w64-mingw32-ld`), whose default it is.
 pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
     let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe" | "thumb2pe");
+    let default = program_machine(program).is_some();
+    if !default && !argv.iter().any(|arg| pe(arg) || arg.strip_prefix("-m").is_some_and(pe)) {
+        return false;
+    }
     let mut selected = None;
     let lld = program.is_some_and(bald_args_spelling::names_ld_lld);
-    for (index, arg) in argv.iter().copied().take_while(|arg| *arg != "--").enumerate() {
+    let driver = bald_driver_options::Driver::for_program(program, false, lld);
+    for (arg, values) in bald_driver_options::scan::Options::new(argv, driver) {
         if arg == "-m" {
-            selected = argv.get(index + 1).copied();
+            selected = values.first().copied();
             if lld {
                 break;
             }
@@ -46,7 +51,7 @@ pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
             selected = Some(name);
         }
     }
-    selected.map_or_else(|| program_machine(program).is_some(), pe)
+    selected.map_or(default, pe)
 }
 
 /// `--name[=value]` for a one-dash `-name[=value]` naming one of the PE

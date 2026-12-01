@@ -93,3 +93,30 @@ fn gnu_obsolete_architecture_short_option() {
         assert!(super::validate(Driver::Elf, arg).is_none());
     }
 }
+
+#[test]
+fn control_scans_skip_every_declared_operand() {
+    assert_eq!(std::mem::size_of::<super::Node>(), 8, "the trie must retain its packed size");
+    for (driver, source) in [
+        (Driver::Elf, include_str!("elf.txt")),
+        (Driver::Macho, include_str!("macho.txt")),
+        (Driver::Coff, include_str!("coff.txt")),
+        (Driver::Mingw, include_str!("mingw.txt")),
+    ] {
+        for (name, kind) in rows(source) {
+            let count = match kind {
+                1 | 3 => 1,
+                6..=8 => usize::from(kind - 4),
+                _ => 0,
+            };
+            let mut args = vec![name];
+            args.extend(std::iter::repeat_n("--personality=invalid", count));
+            args.push("--personality=gnu");
+            let mut options = super::scan::Options::new(&args, driver);
+            let (flag, values) = options.next().unwrap();
+            assert_eq!(flag, name);
+            assert_eq!(values.len(), count, "{driver:?} {name}");
+            assert_eq!(options.next().unwrap().0, "--personality=gnu", "{driver:?} {name}");
+        }
+    }
+}

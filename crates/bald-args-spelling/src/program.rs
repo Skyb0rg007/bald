@@ -85,47 +85,25 @@ pub fn target(program: Option<&OsStr>) -> Option<&str> {
         })
 }
 
-/// Unambiguous Darwin switches let the conventional name `ld` serve clang.
-pub fn macho_options(argv: &[&str]) -> bool {
-    argv.iter().copied().take_while(|arg| *arg != "--").any(|arg| {
-        matches!(
-            arg,
-            "-arch"
-                | "-platform_version"
-                | "-syslibroot"
-                | "-dynamic"
-                | "-dylib"
-                | "-bundle"
-                | "-dead_strip"
-                | "-all_load"
-                | "-search_paths_first"
-                | "-no_deduplicate"
-                | "-U"
-        ) || arg.starts_with('-') && arg.ends_with("_version_min")
-    })
+/// An unambiguous Darwin switch lets the conventional name `ld` serve clang.
+pub fn macho_option(arg: &str) -> bool {
+    matches!(
+        arg,
+        "-arch"
+            | "-platform_version"
+            | "-syslibroot"
+            | "-dynamic"
+            | "-dylib"
+            | "-bundle"
+            | "-dead_strip"
+            | "-all_load"
+            | "-search_paths_first"
+            | "-no_deduplicate"
+            | "-U"
+    ) || arg.starts_with('-') && arg.ends_with("_version_min")
 }
 
 /// GNU embedded emulations use the target's firmware layout defaults.
 pub fn bare_metal_emulation(name: &str) -> bool {
     matches!(name, "armelf" | "armelfb" | "aarch64elf" | "aarch64elfb")
-}
-
-/// Whether command-line conventions explicitly request the Wasm driver.
-pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
-    if let Some(flavor) = request_flavor(program) {
-        return flavor == Flavor::Wasm;
-    }
-    if flavor(program) == Some(Flavor::Wasm) {
-        return true;
-    }
-    let mut previous = "";
-    for arg in args.iter().copied().take_while(|arg| *arg != "--") {
-        if matches!(arg, "-mwasm32" | "-mwasm64")
-            || matches!((previous, arg), ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm"))
-        {
-            return true;
-        }
-        previous = arg;
-    }
-    false
 }

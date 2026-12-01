@@ -640,6 +640,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-pe",
  "bald-args-spelling",
+ "bald-driver-options",
  "bald-env",
 ]
 
@@ -10720,6 +10721,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-spelling",
  "bald-bumpalloc",
+ "bald-driver-options",
  "bald-elf-frontend",
  "bald-error-core",
  "bald-input-format",
@@ -10740,6 +10742,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-spelling",
  "bald-bumpalloc",
+ "bald-driver-options",
  "bald-dynamic-library",
  "bald-env",
  "bald-error",

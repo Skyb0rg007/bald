@@ -17,6 +17,14 @@ fn main() {
     let option_file = Path::new("src/gnu-options.txt");
     println!("cargo:rerun-if-changed={}", option_file.display());
     let options = std::fs::read_to_string(option_file).unwrap();
+    let required = options
+        .lines()
+        .filter_map(|line| {
+            let (name, identity) = line.split_once(' ')?;
+            identity.contains("@required_argument:").then(|| format!("{name:?}"))
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
     let single_patterns = single.iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(" | ");
     let patterns = names.iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(" | ");
     // Integer slices into one blob avoid hundreds of PIE loader relocations.
@@ -40,7 +48,7 @@ fn main() {
     let output = Path::new(&std::env::var_os("OUT_DIR").unwrap()).to_path_buf();
     std::fs::write(
         output.join("long_options.rs"),
-        format!("fn parsed_long_option(name: &str) -> bool {{ matches!(name, {patterns}) }}\n"),
+        format!("fn parsed_long_option(name: &str) -> bool {{ matches!(name, {patterns}) }}\nfn gnu_required_option(name: &str) -> bool {{ matches!(name, {required}) }}\n"),
     )
     .unwrap();
     std::fs::write(output.join("driver_options.rs"),

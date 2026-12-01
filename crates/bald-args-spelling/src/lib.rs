@@ -1,6 +1,7 @@
 pub mod program;
 
 pub mod numbers;
+pub mod scan;
 
 include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
 include!(concat!(env!("OUT_DIR"), "/driver_options.rs"));
@@ -585,16 +586,6 @@ pub fn requested_personality(program: Option<&std::ffi::OsStr>, argv: &[&str]) -
     }
     let personality = bald_env::personality().map_err(|error| error.to_string())?;
     Ok(personality.map(|personality| personality == bald_env::Personality::Lld))
-}
-
-/// Drop `--personality=` options, which `requested_personality` has read.
-pub fn strip_personality(argv: &mut Vec<&str>) {
-    let end = argv.iter().position(|arg| *arg == "--").unwrap_or(argv.len());
-    let mut index = 0;
-    argv.retain(|arg| {
-        index += 1;
-        index > end || !arg.starts_with("--personality=")
-    });
 }
 
 /// All aliases for the COFF and Darwin LLVM drivers expose LLD's version.
