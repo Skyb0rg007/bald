@@ -94,6 +94,8 @@ and Windows SDK libraries.
 
 Other languages such as Go are also supported.
 
+The following section describes how to use Bald directly from the command line, but it still contains relevant information (e.g. incremental linking settings) for those using Bald from a compiler.
+
 ## Using Bald from the command line
 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
