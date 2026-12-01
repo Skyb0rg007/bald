@@ -72,11 +72,11 @@ pub fn requested(options: &bald_llvm_lto_adapter::adapter::Options) -> bool {
     options.index_only || options.emit_indexes
 }
 
-pub fn report_paths<'a>(opts: &'a Options, default_trace: &'a Path) -> [Option<&'a Path>; 6] {
+pub fn report_paths<'a>(opts: &'a Options, trace: Option<&'a Path>) -> [Option<&'a Path>; 6] {
     [
         opts.map.as_deref().filter(|path| !names_stdout(path)),
         opts.why_extract.as_deref().filter(|path| !names_stdout(path)),
-        opts.time_trace.as_deref().map(|path| if path.as_os_str().is_empty() { default_trace } else { path }),
+        trace,
         opts.reproduce.as_deref(),
         opts.dependency_file.as_deref(),
         opts.lto_object.as_deref(),
@@ -145,8 +145,8 @@ pub fn check_thin_outputs(opts: &Options, modules: &[Cow<'_, str>], skipped: &[S
     }
     paths.extend(adapter.linked_objects.iter().filter(|path| !path.as_os_str().is_empty()).cloned());
 
-    let default_trace = opts.output.with_extension("time-trace.json");
-    let mut claimed = report_paths(opts, &default_trace)
+    let trace = opts.time_trace_file();
+    let mut claimed = report_paths(opts, trace.as_deref())
         .into_iter()
         .flatten()
         .chain([opts.output.as_path()])

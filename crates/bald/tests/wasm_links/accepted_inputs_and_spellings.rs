@@ -195,6 +195,12 @@ fn wasm_reports_preserve_input_output_and_stdout() {
     }
     assert!(!run("out.wasm", &["--Map=shared.txt", "--why-extract=./shared.txt"]).status.success());
     assert!(!dir.join("shared.txt").exists());
+    let default_trace = dir.join("out.wasm.time-trace.json");
+    std::fs::write(&default_trace, &object).unwrap();
+    let output = bald(dir, &["--no-entry", "out.wasm.time-trace.json", "-o", "out.wasm", "--time-trace"]);
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read(&default_trace).unwrap(), object);
+    assert!(!dir.join("out.wasm").exists());
     std::fs::write(dir.join("out.wasm"), b"previous result").unwrap();
     std::fs::write(dir.join("map.txt"), b"previous map").unwrap();
     assert!(!run("out.wasm", &["--Map=map.txt", "--time-trace=missing/trace.json"]).status.success());

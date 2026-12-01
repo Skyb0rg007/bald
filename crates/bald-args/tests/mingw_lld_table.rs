@@ -20,7 +20,6 @@ fn mingw_lld_rejects_gnu_options_and_ignores_group_brackets() {
         "--Bshareable",
         "--color-diagnostics=never",
         "--no-color-diagnostics",
-        "--time-trace",
         "--add-stdcall-alias",
         "--plugin-opt=foo",
     ] {

@@ -87,6 +87,30 @@ def check_equivalence(directory, package, objects, flags, output):
     print(f"PASS: {package} direct and response-file output", flush=True)
 
 
+def check_time_trace(directory, name, objects, flags, output):
+    default = Path(str(output) + ".time-trace.json")
+    first, chosen = output.with_name("first-trace.json"), output.with_name("chosen-trace.json")
+    command = [binary(directory, name), *flags, *objects, "-o", output, "--no-fork"]
+    run(command)
+    expected = output.read_bytes()
+    for options, destination in [
+        (["--time-trace"], default),
+        (["--time-trace="], default),
+        ([f"--time-trace={first}", "--time-trace"], default),
+        ([f"--time-trace={first}", "--time-trace="], default),
+        (["--time-trace", f"--time-trace={chosen}"], chosen),
+        ([f"--time-trace={first}", f"--time-trace={chosen}"], chosen),
+    ]:
+        for path in [default, first, chosen]:
+            path.unlink(missing_ok=True)
+        run([*command, *options])
+        assert output.read_bytes() == expected, f"{name}: timing changed the linked output"
+        trace = json.loads(destination.read_text())
+        assert trace["traceEvents"], f"{name}: missing timing events"
+        assert {path for path in [default, first, chosen] if path.exists()} == {destination}, options
+    print(f"PASS: {name} timing uses the final destination and preserves output", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="directory containing all five binaries")
@@ -205,6 +229,8 @@ def main():
             objects[package] = obj
             output = root / package
             check_equivalence(directory, package, [obj], flags, output)
+            for name in ["bald", package]:
+                check_time_trace(directory, name, [obj], flags, root / f"{package}.linked")
             if package in ["bald-macho", "bald-pe", "bald-wasm"]:
                 expected = output.read_bytes()
                 for override in [["--lto-library=unused-runtime"], ["--lto-library", "unused-runtime"]]:
@@ -242,6 +268,9 @@ def main():
                         run(command)
                         assert output.read_bytes() == previous, f"{name}: valid relink changed the output"
                 print(f"PASS: {package} rejects ELF selectors and preserves cached outputs", flush=True)
+        for name in ["bald", "bald-pe"]:
+            check_time_trace(directory, name, [objects["bald-pe"]],
+                             ["-flavor", "gnu", "-m", "i386pep", "-e", "entry"], root / "mingw.exe")
         for name in ["bald", "bald-elf"]:
             for personality, formats in [("lld", ["binary"]), ("gnu", ["binary", "ihex", "srec"])]:
                 for output_format in formats:

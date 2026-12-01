@@ -20,8 +20,8 @@ pub fn has_files(opts: &Options) -> bool {
 pub fn explicit_cache(opts: &Options) -> Result<Option<CachePaths>> {
     let cache = CachePaths::explicit(&bald_env::cache(opts.cache.as_deref(), false));
     if let Some(paths) = &cache {
-        let default_trace = opts.output.with_extension("time-trace.json");
-        for path in report_paths(opts, &default_trace)
+        let trace = opts.time_trace_file();
+        for path in report_paths(opts, trace.as_deref())
             .into_iter()
             .flatten()
             .chain([&opts.output].into_iter().chain(&opts.aux_files).map(PathBuf::as_path))
@@ -49,10 +49,10 @@ pub fn check_outputs(opts: &Options, cache: Option<&Path>, context: &InputContex
     if !has_files(opts) {
         return Ok(());
     }
-    let default_trace = opts.output.with_extension("time-trace.json");
+    let trace = opts.time_trace_file();
     let mut claimed = vec![destination_key(&opts.output)?];
     let cache = cache.and_then(|path| CachePaths::explicit(&bald_env::CacheMode::Path(path.to_owned())));
-    for path in report_paths(opts, &default_trace).into_iter().flatten() {
+    for path in report_paths(opts, trace.as_deref()).into_iter().flatten() {
         ensure!(!path.is_dir(), "output artifact path {} is a directory", path.display());
         let key = destination_key(path)?;
         ensure!(
@@ -88,8 +88,8 @@ pub fn check_saved_outputs(
     if files.is_empty() {
         return Ok(());
     }
-    let default_trace = opts.output.with_extension("time-trace.json");
-    let mut claimed = report_paths(opts, &default_trace)
+    let trace = opts.time_trace_file();
+    let mut claimed = report_paths(opts, trace.as_deref())
         .into_iter()
         .flatten()
         .chain(reports.map_or_else(Vec::new, OutputTransaction::paths).iter().map(PathBuf::as_path))
@@ -163,7 +163,7 @@ pub fn finish(
     succeeded: bool,
     cache: Option<&Path>,
 ) -> Result<()> {
-    let default_trace = opts.output.with_extension("time-trace.json");
+    let trace = opts.time_trace_file();
     let written = transaction.paths();
     let cache = cache.map_or_else(
         || CachePaths::explicit(&bald_env::cache(opts.cache.as_deref(), false)),
@@ -182,7 +182,7 @@ pub fn finish(
             );
         }
     }
-    let keys = report_paths(opts, &default_trace)
+    let keys = report_paths(opts, trace.as_deref())
         .into_iter()
         .flatten()
         .map(destination_key)
@@ -193,8 +193,7 @@ pub fn finish(
         "a report would replace the WebAssembly output"
     );
     check_inputs(&keys, dependencies)?;
-    if let Some(path) = &opts.time_trace {
-        let path = if path.as_os_str().is_empty() { &default_trace } else { path };
+    if let Some(path) = trace.as_deref() {
         bald_timing::write_time_trace(path, 0, timer.samples(), transaction)?;
     }
     if let Some(path) = &opts.reproduce {

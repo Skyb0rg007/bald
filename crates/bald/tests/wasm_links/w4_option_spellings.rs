@@ -33,7 +33,7 @@ fn opt_in_phase_timing_preserves_output() {
     let p =
         t.run(Linker::Bald, &argv(&[&"--time-trace", &"--no-entry", &"--export=result", &inputs[0], &"-o", &other]));
     assert!(p.ok(), "{}", p.stderr);
-    assert!(t.path("later.time-trace.json").exists());
+    assert!(t.path("later.wasm.time-trace.json").exists());
 }
 
 #[test]

@@ -120,6 +120,7 @@ fn extension(driver: Driver, arg: &str) -> bool {
             | "--fork"
             | "-fork"
             | "--stats"
+            | "--time-trace"
             | "-stats"
             | "--perf"
             | "-perf"
@@ -210,7 +211,7 @@ pub fn normalize_coff(arg: &str) -> Option<String> {
     arg.strip_prefix("/?").or_else(|| arg.strip_prefix("-?")).map(|rest| format!("/{rest}"))
 }
 
-/// An empty report name disables that optional side output.
+/// An empty report name supplies no explicit destination.
 pub fn report_path(value: &str) -> Option<std::path::PathBuf> {
     (!value.is_empty()).then(|| value.into())
 }

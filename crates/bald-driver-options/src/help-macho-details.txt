@@ -18,5 +18,6 @@ Additional Mach-O options:
     -t                                  Print each input as it is loaded
     -why_live <symbol>                  Explain why a symbol is retained
     --dependency-file=<file>            Write Make dependencies
-    --time-trace[=<file>]               Write a JSON timing trace
+    --time-trace[=<file>]               Write JSON to <output>.time-trace.json by default
+      Last occurrence wins; an empty filename selects the default.
     --lto-library=<file>                Select the LLVM LTO runtime

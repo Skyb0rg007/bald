@@ -91,21 +91,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--compress-sections" => state.elf_layout.compress_rules.push(parse_compress_rule(diagnostics, next(arg)?)?),
         // These diagnostics write separate reports without changing the output.
-        "--time-trace" => state.common.time_trace_on = true,
+        "--time-trace" => {
+            state.common.time_trace_on = true;
+            state.common.time_trace = None;
+        }
         s if s.starts_with("--time-trace=") => {
             state.common.time_trace_on = true;
             state.common.time_trace = bald_driver_options::report_path(&s["--time-trace=".len()..]);
-            state.common.time_trace_on = state.common.time_trace.is_some();
         }
         "--time-trace-file" => {
             state.common.time_trace_on = true;
             state.common.time_trace = bald_driver_options::report_path(next(arg)?);
-            state.common.time_trace_on = state.common.time_trace.is_some();
         }
         s if s.starts_with("--time-trace-file=") => {
             state.common.time_trace_on = true;
             state.common.time_trace = bald_driver_options::report_path(&s["--time-trace-file=".len()..]);
-            state.common.time_trace_on = state.common.time_trace.is_some();
         }
         "--time-trace-granularity" => {
             state.common.time_trace_granularity =

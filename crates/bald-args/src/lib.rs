@@ -517,15 +517,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         .diagnostics
         .separate_debug_on
         .then(|| state.diagnostics.separate_debug_file.take().unwrap_or_else(|| beside_output(".dbg")));
-    let time_trace = state.common.time_trace_on.then(|| {
-        state.common.time_trace.take().unwrap_or_else(|| {
-            beside_output(if state.common.llvm_grammar || state.pe.lld_link {
-                ".time-trace.json"
-            } else {
-                ".time-trace"
-            })
-        })
-    });
+    let time_trace = state
+        .common
+        .time_trace_on
+        .then(|| state.common.time_trace.take().unwrap_or_else(|| beside_output(".time-trace.json")));
     Ok(FinalizedPaths { auxiliary_files: std::mem::take(&mut state.common.aux_files), separate_debug_file, time_trace })
 }
 

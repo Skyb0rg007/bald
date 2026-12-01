@@ -120,7 +120,6 @@ pub fn handle(arg: &str, original: &str, build_id: &mut BuildId) -> Result<bool>
                 | "--Bshareable"
                 | "--color-diagnostics"
                 | "--no-color-diagnostics"
-                | "--time-trace"
                 | "--add-stdcall-alias"
         )
     };

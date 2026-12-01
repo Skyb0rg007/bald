@@ -155,6 +155,19 @@ pub struct Options {
     pub max_memory: Option<u64>,
 }
 impl Options {
+    /// Resolve a requested trace lazily; default names retain the output's extension.
+    pub fn time_trace_file(&self) -> Option<Cow<'_, std::path::Path>> {
+        self.time_trace.as_deref().map(|path| {
+            if path.as_os_str().is_empty() {
+                let mut name = self.output.as_os_str().to_owned();
+                name.push(".time-trace.json");
+                Cow::Owned(PathBuf::from(name))
+            } else {
+                Cow::Borrowed(path)
+            }
+        })
+    }
+
     pub fn write_report(&self, path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
         if let Some(transaction) = &self.report_transaction {
             return bald_output_io::write_artifact(path, bytes, transaction);

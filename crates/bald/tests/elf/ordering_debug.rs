@@ -1028,7 +1028,7 @@ fn time_trace_writes_phase_spans_inside_the_link() {
     let mut t2 = TestDir::new();
     t2.compile("tt2.c", "int main(void){return 0;}\n", &[]);
     let exe = t2.link_ok(&["-e", "main", "--time-trace"]);
-    assert!(exe.with_file_name("out.time-trace").exists(), "no default trace beside the output");
+    assert!(exe.with_file_name("out.time-trace.json").exists(), "no default trace beside the output");
 }
 
 /// Required output artifacts are one transaction: if a report written after

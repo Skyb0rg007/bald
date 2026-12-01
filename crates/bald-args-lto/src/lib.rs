@@ -154,7 +154,7 @@ fn plugin_alias<'a>(arg: &str, argv: &mut impl Iterator<Item = &'a str>, state: 
     };
     if let Some(path) = option.strip_prefix("time-trace=") {
         state.common.time_trace = (!path.is_empty()).then(|| path.into());
-        state.common.time_trace_on = state.common.time_trace.is_some();
+        state.common.time_trace_on = true;
     } else {
         let option = match option {
             "emit-asm" => bald_lto_control::Control::EmitAsm.to_string(),

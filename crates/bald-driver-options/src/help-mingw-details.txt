@@ -12,5 +12,6 @@ Additional GNU-style PE/COFF options:
     -s, --strip-all                     Omit symbols and debug information
     -S, --strip-debug                   Omit debug information
     --dependency-file=<file>            Write Make dependencies
-    --time-trace[=<file>]               Write a JSON timing trace
+    --time-trace[=<file>]               Write JSON to <output>.time-trace.json by default
+      Last occurrence wins; an empty filename selects the default.
     --lto-library=<file>                Select the LLVM LTO runtime

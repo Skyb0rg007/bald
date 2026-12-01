@@ -108,7 +108,8 @@ OPTIONS:
     --threads=<n>   Set the worker limit (1 to 4096)
     --personality=gnu|lld  Select ELF compatibility behavior (default: lld)
     --stats, --perf Print per-phase timing to stderr
-    --time-trace[=<file>]  Write a JSON timing trace
+    --time-trace[=<file>]  Write JSON to <output>.time-trace.json by default
+      Last occurrence wins; an empty filename selects the default.
     --why-extract=<file>  Report which references extract archive members
     --chroot <dir>  Look up absolute paths under <dir>
     --repro         Write a reproducer tar to <output>.repro.tar
