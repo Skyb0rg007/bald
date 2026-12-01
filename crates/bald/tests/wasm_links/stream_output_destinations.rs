@@ -140,16 +140,16 @@ fn streamed_modules_match_wasm_ld_through_every_destination() {
             assert_eq!(std::fs::symlink_metadata(&pipe).unwrap().ino(), identity, "{}", why("FIFO"));
             assert!(!pipe_cache.exists(), "{}", why("FIFO"));
             std::fs::remove_file(&pipe).unwrap();
-            let mut child = Command::new(linker)
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            let closed = Command::new(linker)
                 .current_dir(t.path(""))
                 .env("BALD_CACHE", "0")
                 .args(args(&["-o", "-"]))
-                .stdout(Stdio::piped())
+                .stdout(writer)
                 .stderr(Stdio::piped())
-                .spawn()
+                .output()
                 .unwrap();
-            drop(child.stdout.take());
-            let closed = child.wait_with_output().unwrap();
             assert!(!closed.status.success(), "{}", why("closed pipe"));
             if label == "candidate" {
                 assert!(!closed.stderr.is_empty(), "{}", why("closed pipe"));
