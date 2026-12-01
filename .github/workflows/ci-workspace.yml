@@ -45,6 +45,12 @@ jobs:
       - name: macOS LLVM tools
         if: runner.os == 'macOS'
         run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - name: macOS compiler cache tool
+        if: runner.os == 'macOS' && matrix.suite == 'linker'
+        run: |
+          if ! command -v sccache >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install sccache
+          fi
       - uses: actions/setup-node@v6
         with:
           node-version: '24.19.0'
@@ -59,7 +65,7 @@ jobs:
           fi
           scripts/test-all.sh --workspace-tests --workspace --exclude bald
       - name: Restore linker compiler cache
-        if: runner.os == 'Linux' && matrix.suite == 'linker'
+        if: matrix.suite == 'linker'
         id: linker-cache
         uses: actions/cache/restore@v5
         with:
@@ -70,15 +76,18 @@ jobs:
       - name: Linker executable and integration tests
         if: matrix.suite == 'linker'
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            export RUSTC_WRAPPER=sccache
-            export SCCACHE_DIR="$RUNNER_TEMP/bald-sccache"
-            export SCCACHE_CACHE_SIZE=2G
-            trap 'sccache --show-stats || true; sccache --stop-server || true' EXIT
+          export RUSTC_WRAPPER=sccache
+          export SCCACHE_DIR="$RUNNER_TEMP/bald-sccache"
+          export SCCACHE_CACHE_SIZE=2G
+          trap 'sccache --show-stats || true; sccache --stop-server || true' EXIT
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            # Keep compiler statistics until the integration tests finish.
+            export SCCACHE_IDLE_TIMEOUT=0
+            sccache --start-server
           fi
           scripts/test-all.sh --workspace-tests -p bald
       - name: Save linker compiler cache
-        if: runner.os == 'Linux' && matrix.suite == 'linker' && steps.linker-cache.outputs.cache-hit != 'true'
+        if: matrix.suite == 'linker' && steps.linker-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/bald-sccache
