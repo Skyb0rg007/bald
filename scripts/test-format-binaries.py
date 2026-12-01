@@ -145,6 +145,14 @@ def main():
             failure = run([binary(directory, name), *flags, "--obviously-invalid"], success=False)
             assert ("\x1b[" in failure.stderr) == colored, failure.stderr
             assert failure.stderr.count("error[") == 1, failure.stderr
+        if name != "bald-wasm":
+            for flags, colored in [
+                (["-o", "--color-diagnostics=always"], False),
+                (["--color-diagnostics=always", "-o", "--color-diagnostics=never"], True),
+                (["-o", "--", "--color-diagnostics=always"], True),
+            ]:
+                failure = run([binary(directory, name), *flags, "--obviously-invalid"], success=False)
+                assert ("\x1b[" in failure.stderr) == colored, failure.stderr
         allowed = {"bald-elf": {"gnu"}, "bald-macho": {"darwin"},
                    "bald-pe": {"link", "gnu"}, "bald-wasm": {"wasm"}}
         if name in allowed:
@@ -244,6 +252,36 @@ def main():
                     assert data and not data.startswith(b"\x7fELF"), f"{name}: ignored --oformat={output_format}"
                     if output_format in ["ihex", "srec"]:
                         assert data.startswith(b":" if output_format == "ihex" else b"S"), data[:32]
+            for extra, output_name, success, label in [
+                ([], "--fatal-warnings", True, "warning:"),
+                (["--fatal-warnings"], "--no-fatal-warnings", False, "error:"),
+                ([], "--no-warnings", True, "warning:"),
+                (["--no-warnings"], "quiet-output", True, None),
+            ]:
+                result = run([binary(directory, name), "--personality=lld", "--no-fork",
+                              "--warn-section-align", *extra, objects["bald-elf"], "-e", "entry",
+                              "-o", output_name], cwd=root, success=success)
+                if label is None:
+                    assert result.stderr == "", result.stderr
+                else:
+                    assert label in result.stderr, result.stderr
+                if label == "warning:":
+                    assert "error:" not in result.stderr, result.stderr
+            print(f"PASS: {name} warning switches respect operands and final LLVM policy", flush=True)
+        for operand_flag in ["--cache", "--lto-library", "--threads"]:
+            failure = run([binary(directory, "bald"), "-flavor", "link", "/invalid", operand_flag, "--version"], success=False)
+            assert "unknown option /invalid" in failure.stderr, failure.stderr
+            assert failure.stdout == "", failure.stdout
+        run([binary(directory, "bald"), "-flavor", "link", "/invalid", "--version"])
+        for wx in ["/WX", "/?wX", "-?WX"]:
+            result = run([binary(directory, "bald"), "-flavor", "link", "/WX:no", "--unknown",
+                          "--lto-library", wx, objects["bald-pe"], "/entry:entry", "/subsystem:console",
+                          f"/out:{root / 'warning-output.exe'}", "--no-fork"])
+            assert "warning:" in result.stderr and "error:" not in result.stderr, result.stderr
+            failure = run([binary(directory, "bald"), "-flavor", "link", "--unknown", wx,
+                           objects["bald-pe"], "/entry:entry", "/subsystem:console",
+                           f"/out:{root / 'fatal-output.exe'}", "--no-fork"], success=False)
+            assert "error:" in failure.stderr and "warning:" not in failure.stderr, failure.stderr
         for flavor, package, flags in [
             ("darwin", "bald-macho", ["-static", "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0"]),
             ("link", "bald-pe", ["/entry:entry", "/subsystem:console"]),

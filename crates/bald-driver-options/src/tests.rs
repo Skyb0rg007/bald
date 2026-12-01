@@ -120,3 +120,26 @@ fn control_scans_skip_every_declared_operand() {
         }
     }
 }
+
+#[test]
+fn warning_controls_ignore_operands_and_literal_inputs() {
+    use super::scan::warning_controls;
+    for driver in [Driver::Native, Driver::Elf] {
+        assert_eq!(warning_controls(&["-o", "--fatal-warnings"], driver, true), (None, false));
+        assert_eq!(
+            warning_controls(&["--fatal-warnings", "-o", "--no-fatal-warnings"], driver, true),
+            (Some(true), false)
+        );
+        assert_eq!(warning_controls(&["--", "--fatal-warnings", "--no-warnings"], driver, true), (None, false));
+        assert_eq!(warning_controls(&["-o", "--", "--fatal-warnings"], driver, true), (Some(true), false));
+        assert_eq!(warning_controls(&["-o", "--no-warnings"], driver, true), (None, false));
+        assert_eq!(warning_controls(&["--no-warnings"], driver, true), (None, true));
+    }
+    assert_eq!(warning_controls(&["--fatal-warnings", "--no-warnings"], Driver::Gnu, false), (None, false));
+    assert_eq!(warning_controls(&["--no-warnings"], Driver::Coff, false), (None, false));
+    assert_eq!(warning_controls(&["-fatal_warnings", "-w"], Driver::Macho, false), (Some(true), true));
+    for wx in ["/WX", "/?wX", "-?WX"] {
+        assert_eq!(warning_controls(&[wx], Driver::Coff, false), (Some(true), false));
+        assert_eq!(warning_controls(&["/WX:no", "--lto-library", wx], Driver::Coff, false), (Some(false), false));
+    }
+}

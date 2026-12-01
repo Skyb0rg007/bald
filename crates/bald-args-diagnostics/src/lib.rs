@@ -3,28 +3,38 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 /// Resolve the last diagnostic color setting before the positional separator.
 pub fn requested_color(args: &[&str]) -> bool {
-    enum Color {
-        Always,
-        Never,
-        Auto,
+    color_from(args.iter().copied().take_while(|arg| *arg != "--"))
+}
+
+enum Color {
+    Always,
+    Never,
+    Auto,
+}
+#[inline]
+fn color_setting(arg: &str) -> Option<Color> {
+    match arg {
+        "--color-diagnostics" | "-color-diagnostics" | "--color-diagnostics=always" | "-color-diagnostics=always" => {
+            Some(Color::Always)
+        }
+        "--no-color-diagnostics"
+        | "-no-color-diagnostics"
+        | "--color-diagnostics=never"
+        | "-color-diagnostics=never" => Some(Color::Never),
+        "--color-diagnostics=auto" | "-color-diagnostics=auto" => Some(Color::Auto),
+        _ => None,
     }
-    let choice = args
-        .iter()
-        .take_while(|arg| **arg != "--")
-        .filter_map(|arg| match *arg {
-            "--color-diagnostics"
-            | "-color-diagnostics"
-            | "--color-diagnostics=always"
-            | "-color-diagnostics=always" => Some(Color::Always),
-            "--no-color-diagnostics"
-            | "-no-color-diagnostics"
-            | "--color-diagnostics=never"
-            | "-color-diagnostics=never" => Some(Color::Never),
-            "--color-diagnostics=auto" | "-color-diagnostics=auto" => Some(Color::Auto),
-            _ => None,
-        })
-        .last();
-    match choice {
+}
+
+/// Recognize settings before consulting a command's operand grammar.
+#[inline]
+pub fn is_color_option(arg: &str) -> bool {
+    color_setting(arg).is_some()
+}
+
+/// Resolve color from option tokens supplied by the selected grammar.
+pub fn color_from<'a>(args: impl Iterator<Item = &'a str>) -> bool {
+    match args.filter_map(color_setting).last() {
         Some(Color::Always) => true,
         Some(Color::Auto) => std::io::IsTerminal::is_terminal(&std::io::stderr()),
         Some(Color::Never) | None => false,

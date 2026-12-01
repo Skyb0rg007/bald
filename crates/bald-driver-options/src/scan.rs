@@ -37,6 +37,7 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
             | "-chroot"
             | "--lto-adapter"
             | "--lto-library"
+            | "--threads"
             | "--dependency-file"
             | "--reproduce"
             | "--filler"
@@ -94,6 +95,68 @@ impl<'a, 'arg> Iterator for Options<'a, 'arg> {
         self.at += operands(self.driver, arg, self.args.get(self.at).copied()).min(self.args.len() - self.at);
         Some((arg, &self.args[start..self.at]))
     }
+}
+
+/// Visit candidate switches through the last possible match, skipping operands.
+/// Without a candidate, no grammar lookup or driver selection is needed.
+pub fn controls<'a, 'arg>(
+    args: &'a [&'arg str],
+    selected: impl FnOnce() -> Driver,
+    wanted: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = &'arg str> + 'a {
+    let end = args.iter().rposition(|arg| wanted(arg)).map_or(0, |at| at + 1);
+    let driver = if end == 0 { Driver::Native } else { selected() };
+    Options::new(&args[..end], driver).filter_map(move |(arg, _)| wanted(arg).then_some(arg))
+}
+
+/// Select the grammar lazily when a diagnostic control might be present.
+pub fn controls_for_program<'a, 'arg>(
+    program: Option<&'a OsStr>,
+    args: &'a [&'arg str],
+    wanted: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = &'arg str> + 'a {
+    controls(args, move || driver(program, args), wanted)
+}
+
+#[inline]
+fn fatal_option(driver: Driver, arg: &str) -> Option<bool> {
+    if driver == Driver::Coff {
+        let name =
+            arg.strip_prefix("/?").or_else(|| arg.strip_prefix("-?")).or_else(|| arg.strip_prefix(['/', '-']))?;
+        if name.eq_ignore_ascii_case("wx") {
+            Some(true)
+        } else if name.eq_ignore_ascii_case("wx:no") {
+            Some(false)
+        } else {
+            None
+        }
+    } else {
+        match arg {
+            "--fatal-warnings" | "-fatal-warnings" | "-fatal_warnings" => Some(true),
+            "--no-fatal-warnings" | "-no-fatal-warnings" => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// LLVM's final warning policy applies even to warnings raised while parsing.
+/// GNU's warning policy remains positional and is set by the parser itself.
+pub fn warning_controls(args: &[&str], driver: Driver, lld: bool) -> (Option<bool>, bool) {
+    if !lld && !driver.llvm() {
+        return (None, false);
+    }
+    let quiet = |arg: &str| driver != Driver::Coff && matches!(arg, "-w" | "--no-warnings" | "-no-warnings");
+    let wanted = |arg: &str| fatal_option(driver, arg).is_some() || quiet(arg);
+    let (mut fatal, mut silent) = (None, false);
+    for arg in controls(args, || driver, wanted) {
+        if super::validate(driver, arg).is_some() {
+            if let Some(on) = fatal_option(driver, arg) {
+                fatal = Some(on);
+            }
+            silent |= quiet(arg);
+        }
+    }
+    (fatal, silent)
 }
 
 fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {

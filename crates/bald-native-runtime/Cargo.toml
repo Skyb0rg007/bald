@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-driver-options.workspace = true
 bald-error-core.workspace = true
 bald-lto-control.workspace = true
 bald-teardown-marker.workspace = true

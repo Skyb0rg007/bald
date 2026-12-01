@@ -107,22 +107,12 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     }
     // lld reads its whole command line before warning: a later /WX or
     // --fatal-warnings still makes an option's warning an error.
-    let fatal = argv.iter().rev().find_map(|arg| {
-        if matches!(driver, bald_driver_options::Driver::Coff) {
-            let arg = arg.strip_prefix(['/', '-']).unwrap_or(arg).to_ascii_lowercase();
-            (arg == "wx").then_some(true).or((arg == "wx:no").then_some(false))
-        } else if lld {
-            match arg.trim_start_matches('-') {
-                "fatal-warnings" => Some(true),
-                "no-fatal-warnings" => Some(false),
-                _ => None,
-            }
-        } else {
-            None
-        }
-    });
+    let (fatal, silent) = scan::warning_controls(&argv, driver, lld);
     if fatal == Some(true) {
         diagnostics.report_warnings_as_errors();
+    }
+    if silent {
+        diagnostics.silence();
     }
     let mut argv = argv.into_iter();
     let parsed = bald_args_parser::parse_options(
@@ -137,7 +127,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         Ok(parsed) => parsed,
         Err(error) => {
             if driver == bald_driver_options::Driver::Coff
-                && argv.as_slice().iter().any(|arg| arg.eq_ignore_ascii_case("--version"))
+                && scan::controls(argv.as_slice(), || driver, |arg| arg.eq_ignore_ascii_case("--version"))
+                    .next()
+                    .is_some()
             {
                 return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(true)));
             }

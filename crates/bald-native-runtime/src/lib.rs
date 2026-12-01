@@ -26,7 +26,11 @@ pub fn link(
                 .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?,
         )
     };
-    let color = bald_args_diagnostics::requested_color(argv);
+    let color = bald_args_diagnostics::color_from(bald_driver_options::scan::controls_for_program(
+        invocation.program(),
+        argv,
+        bald_args_diagnostics::is_color_option,
+    ));
     bald_execution::install(|| run(argv, invocation, color, target, backend))
         .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?
         .map_err(|failure| failure.with_color(color))
