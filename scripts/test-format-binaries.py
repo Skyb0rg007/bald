@@ -156,6 +156,14 @@ def main():
             assert option in help_text, f"{flavor} {flag}: missing {option}"
             assert "elf64-x86-64" not in help_text, f"{flavor} {flag}: ELF help leaked"
     check_dependencies()
+    for name in ["bald", "bald-pe"]:
+        for flags in [["-m", "i386pep"], ["-flavor", "gnu", "-m", "i386pep"]]:
+            for option in ["--help", "--help-all"]:
+                help_text = run([binary(directory, name), *flags, option]).stdout
+                assert "GNU-style PE/COFF" in help_text, help_text
+                assert "--out-implib=" in help_text, help_text
+                assert "elf64-x86-64" not in help_text, help_text
+                assert "/machine:" not in help_text, help_text
     with tempfile.TemporaryDirectory(prefix="bald-format-binaries-") as temporary:
         root = Path(temporary)
         source = root / "entry.c"

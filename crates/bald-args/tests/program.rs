@@ -42,6 +42,49 @@ fn compatible_driver_help_uses_the_selected_format() {
 }
 
 #[test]
+fn mingw_help_uses_the_selected_grammar_and_format() {
+    for (program, flags) in [
+        ("bald", &["-m", "i386pep"][..]),
+        ("bald-pe", &["-m", "i386pe"][..]),
+        ("ld", &["-m", "i386pep"][..]),
+        ("ld.lld", &["-m", "arm64pe"][..]),
+        ("x86_64-w64-mingw32-ld", &[][..]),
+    ] {
+        for flag in ["--help", "--help-all", "--help-hidden"] {
+            for arguments in [[flags, &[flag]].concat(), [&[flag], flags].concat()] {
+                let ControlFlow::Break(help) = parse_with_diagnostics_and_program(
+                    &Diagnostics::default(),
+                    arguments.into_iter(),
+                    Some(OsStr::new(program)),
+                )
+                .unwrap() else {
+                    panic!("{program} {flag} did not return help")
+                };
+                assert!(help.lines().next().unwrap().contains("GNU-style PE/COFF"), "{program}: {help}");
+                assert!(help.contains("--out-implib="), "{program}: {help}");
+                for foreign in ["DT_RUNPATH", "elf64-x86-64", "/machine:", "lib<name>.so"] {
+                    assert!(!help.contains(foreign), "{program}: {foreign} in MinGW help");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn conventional_ld_help_uses_the_darwin_driver_selected_by_options() {
+    for flags in [["-arch", "x86_64", "--help"], ["--help", "-arch", "x86_64"]] {
+        let ControlFlow::Break(help) =
+            parse_with_diagnostics_and_program(&Diagnostics::default(), flags.into_iter(), Some(OsStr::new("ld")))
+                .unwrap()
+        else {
+            panic!("ld did not return help")
+        };
+        assert!(help.contains("Mach-O") && help.contains("-platform_version"), "{help}");
+        assert!(!help.contains("elf64-x86-64"), "{help}");
+    }
+}
+
+#[test]
 fn retained_program_name_selects_mingw_defaults() {
     let diagnostics = Diagnostics::default();
     let argv = ["-base-file", "a.base", "a.o"];

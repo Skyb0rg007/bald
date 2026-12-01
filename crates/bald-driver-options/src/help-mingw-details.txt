@@ -1,0 +1,16 @@
+
+Additional GNU-style PE/COFF options:
+    --image-base=<address>              Set the image base address
+    --stack=<reserve>[,<commit>]        Set stack memory reservations
+    --heap=<reserve>[,<commit>]         Set heap memory reservations
+    --file-alignment=<size>             Set the file alignment
+    --section-alignment=<size>          Set the section alignment
+    --dynamicbase, --disable-dynamicbase  Enable or disable address randomization
+    --nxcompat, --disable-nxcompat      Enable or disable data execution prevention compatibility
+    --enable-auto-import, --disable-auto-import  Control imports of DLL data
+    --whole-archive, --no-whole-archive  Control inclusion of following archive members
+    -s, --strip-all                     Omit symbols and debug information
+    -S, --strip-debug                   Omit debug information
+    --dependency-file=<file>            Write Make dependencies
+    --time-trace[=<file>]               Write a JSON timing trace
+    --lto-library=<file>                Select the LLVM LTO runtime

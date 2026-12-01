@@ -89,7 +89,8 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         || bald_driver_options::info::version(program).unwrap_or_else(|| bald_args_gnu_defaults::version(lld_version));
     let render = |request| {
         if matches!(request, PrintRequest::Help | PrintRequest::DetailedHelp)
-            && let Some(help) = bald_driver_options::info::help(program, matches!(request, PrintRequest::DetailedHelp))
+            && let Some(help) =
+                bald_driver_options::info::help(program, driver, matches!(request, PrintRequest::DetailedHelp))
         {
             return help;
         }

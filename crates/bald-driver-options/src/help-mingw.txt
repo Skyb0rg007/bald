@@ -1,0 +1,15 @@
+Common options:
+    -o <file>                           Write the output to <file>
+    -m <emulation>                      Select i386pep, i386pe, or arm64pe
+    -e <symbol>, --entry=<symbol>        Set the entry point
+    --subsystem=<name>                  Set the Windows subsystem
+    -L <dir>, -l<name>                  Search for and link a library
+    -shared, --dll                      Build a DLL
+    --out-implib=<file>                 Write an import library
+    --export-all-symbols                Export eligible global symbols
+    --exclude-symbols=<list>            Exclude named symbols from automatic exports
+    --gc-sections, --no-gc-sections      Enable or disable unused-section removal
+    -Map <file>                         Write a link map
+    --stats                             Print link timings
+    --version                           Print the version
+    --help-all                          Show detailed GNU-style PE/COFF help
