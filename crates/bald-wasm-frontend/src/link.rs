@@ -84,15 +84,20 @@ pub fn link(
     let mut files = Vec::new();
     let linked = crate::relink::note_side_inputs(&context, &planned_opts)
         .and_then(|()| link_impl(&planned_opts, diagnostics, &storage, &context, &mut timer, &mut files));
-    let mut transaction = planned_opts
+    let transaction = planned_opts
         .report_transaction
         .take()
         .map(|transaction| std::sync::Arc::into_inner(transaction).expect("report writers have finished"));
     let opts = &planned_opts;
     let dependencies = if record_dependencies { context.dependencies() } else { Vec::new() };
-    if let Some(transaction) = &mut transaction {
+    if let Some(transaction) = &transaction {
         if linked.is_err() {
-            *transaction = Default::default();
+            // An extraction report helps diagnose a failed link.
+            for path in transaction.paths() {
+                if opts.why_extract.as_ref() != Some(&path) {
+                    transaction.discard(&path)?;
+                }
+            }
         }
         report_files::finish(
             opts,

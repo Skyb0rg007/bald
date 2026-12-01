@@ -37,7 +37,12 @@ pub fn explicit_cache(opts: &Options) -> Result<Option<CachePaths>> {
 pub fn check_outputs(opts: &Options, cache: Option<&Path>, context: &InputContext<'_>) -> Result<()> {
     if names_stdout(&opts.output) {
         ensure!(
-            !opts.trace && opts.trace_symbols.is_empty() && !opts.print_map && !opts.print_gc,
+            !opts.trace
+                && opts.trace_symbols.is_empty()
+                && !opts.print_map
+                && !opts.print_gc
+                && !opts.map.as_deref().is_some_and(names_stdout)
+                && !opts.why_extract.as_deref().is_some_and(names_stdout),
             "cannot write both a WebAssembly module and text reports to standard output"
         );
     }

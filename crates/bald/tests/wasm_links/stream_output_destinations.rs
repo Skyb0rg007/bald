@@ -111,6 +111,14 @@ fn streamed_modules_match_wasm_ld_through_every_destination() {
                 assert_eq!(std::fs::metadata(&sink).unwrap().ino(), identity, "{}", why(destination));
             }
             for report in ["--print-map", "--trace", "--verbose", "--Map=-"] {
+                if label == "candidate" && report != "--verbose" {
+                    let args = args(&[report, "-o", "-"]);
+                    let args: Vec<_> = args.iter().map(String::as_str).collect();
+                    let mixed = t.run_cached(linker, &args, "0");
+                    assert!(!mixed.status.success() && mixed.stdout.is_empty(), "{}", why(report));
+                    assert!(String::from_utf8_lossy(&mixed.stderr).contains("text reports to standard output"));
+                    continue;
+                }
                 let mixed = run(&[report, "-o", "-"], "0").stdout;
                 let start = mixed.windows(4).position(|window| window == b"\0asm");
                 let start = start.unwrap_or_else(|| panic!("{}", why(report)));

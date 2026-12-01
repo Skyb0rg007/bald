@@ -86,11 +86,15 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             c.env_remove("BALD_LTO_ADAPTER");
             c.env("PATH", &bare_path);
             c.env("BALD_CACHE", path("link-cache"));
-            c.args(["--no-fork", "--stats", "-o"]).arg(output);
+            if !macho {
+                c.args(["-flavor", "link"]);
+            }
+            c.args(["--no-fork", "--stats"]);
             if macho {
-                c.args(["-arch", "arm64", "-platform_version", "macos", "13", "13"]);
+                c.arg("-o").arg(output).args(["-arch", "arm64", "-platform_version", "macos", "13", "13"]);
             } else {
-                c.args(["/entry:main", "/nodefaultlib", "/subsystem:console", "/incremental"]);
+                c.arg(format!("/out:{}", output.display()))
+                    .args(["/entry:main", "/nodefaultlib", "/subsystem:console", "/incremental"]);
             }
             // Mach-O's compatibility -lto_library spelling is ignored.
             // The explicit override must select this isolated SDK mirror.

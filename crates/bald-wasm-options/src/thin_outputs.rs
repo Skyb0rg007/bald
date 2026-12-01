@@ -74,8 +74,8 @@ pub fn requested(options: &bald_llvm_lto_adapter::adapter::Options) -> bool {
 
 pub fn report_paths<'a>(opts: &'a Options, default_trace: &'a Path) -> [Option<&'a Path>; 6] {
     [
-        opts.map.as_deref(),
-        opts.why_extract.as_deref(),
+        opts.map.as_deref().filter(|path| !names_stdout(path)),
+        opts.why_extract.as_deref().filter(|path| !names_stdout(path)),
         opts.time_trace.as_deref().map(|path| if path.as_os_str().is_empty() { default_trace } else { path }),
         opts.reproduce.as_deref(),
         opts.dependency_file.as_deref(),
