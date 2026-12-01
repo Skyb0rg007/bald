@@ -95,6 +95,7 @@ pub fn link(
     request: LinkRequest<'_, '_>,
     timer: &mut Timer,
 ) -> bald_error_core::Result<()> {
+    validate_output_options(&request)?;
     if input_context.cache_recorder().is_enabled() {
         diagnostics.retain_warnings();
     }
@@ -106,6 +107,43 @@ pub fn link(
         }
     }
     result
+}
+
+/// Validate before cache replay, LTO or writing any artifacts.
+fn validate_output_options(request: &LinkRequest<'_, '_>) -> bald_error_core::Result<()> {
+    let args = request.options;
+    let relocatable = request.relocatable;
+    let executable = !relocatable && !request.shared && !args.bundle;
+    let static_output = executable && request.static_executable;
+    let conflict = if args.stack_size.is_some() && !executable {
+        Some("-stack_size requires an executable output")
+    } else if args.pagezero_size.is_some_and(|size| size != 0) && !executable {
+        Some("-pagezero_size requires an executable output when nonzero")
+    } else if !request.rpaths.is_empty() && (relocatable || static_output) {
+        Some("-rpath requires a dynamic final linked image")
+    } else if !args.dyld_env.is_empty() && (!executable || static_output) {
+        Some("-dyld_env can only be used when creating executable output with dyld")
+    } else if args.fixup_chains == Some(true) && (relocatable || static_output) {
+        Some("-fixup_chains requires a dynamic final linked image")
+    } else if relocatable && args.dead_strip {
+        Some("-r and -dead_strip cannot be used together")
+    } else if relocatable && args.client_name.is_some() {
+        Some("-client_name requires a final linked image")
+    } else if request.init.is_some() && (!request.shared || args.bundle || relocatable) {
+        Some("-init requires -dylib")
+    } else {
+        None
+    };
+    if let Some(message) = conflict {
+        return Err(bald_error::message(ErrorKind::InvalidInvocation, message));
+    }
+    if relocatable {
+        if request.map_file.is_some() {
+            return Err(bald_error::message(ErrorKind::UnsupportedFeature, "-map is not supported with Mach-O -r"));
+        }
+        args.validate_partial_options().map_err(anyhow::Error::msg).with_kind(ErrorKind::UnsupportedFeature)?;
+    }
+    Ok(())
 }
 
 #[expect(clippy::wildcard_enum_match_arm)]
@@ -149,8 +187,6 @@ fn link_inner(
     bald_macho_driver_ld64::validate_namespace(macho_args, shared)?;
     let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
     let static_output = static_executable && !shared && !macho_args.bundle;
-    anyhow::ensure!(!static_output || rpaths.is_empty(), "-rpath requires a dynamic final linked image");
-    anyhow::ensure!(init.is_none() || (shared && !macho_args.bundle), "-init can only be used with -dynamiclib");
     // LLD's LTO options are checked whether or not an input is bitcode.
     let lto = bald_macho_driver_lto::settings::settings(macho_args)?.adapter;
     let (index_only, emit_llvm) = (lto.index_only, lto.emit_llvm);
@@ -482,7 +518,6 @@ fn link_inner(
     })
     .map_err(anyhow::Error::msg)?;
     if relocatable {
-        macho_args.validate_partial_options().map_err(anyhow::Error::msg)?;
         if explicit_dylibs > 0 {
             diagnostics.warn(format_args!("-r ignores dynamic libraries on the command line"));
         }
@@ -574,7 +609,6 @@ fn link_inner(
     )?;
     let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
     if let Some(size) = macho_args.stack_size {
-        anyhow::ensure!(!shared && !macho_args.bundle, "-stack_size requires an executable output");
         anyhow::ensure!(size % page == 0, "-stack_size must be a multiple of segment alignment");
         anyhow::ensure!(
             target_cputype != bald_macho_types::CPU_TYPE_ARM64 || size <= 512 * 1024 * 1024,

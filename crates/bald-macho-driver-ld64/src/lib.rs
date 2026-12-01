@@ -197,10 +197,6 @@ pub fn apply(
     if args.no_pie && executable && arch == Some(Arch::Arm64) {
         diagnostics.warn(format_args!("-no_pie ignored for arm64"));
     }
-    if executable && args.static_executable {
-        anyhow::ensure!(args.dyld_env.is_empty(), "-dyld_env requires a dynamic executable");
-        anyhow::ensure!(args.fixup_chains != Some(true), "-fixup_chains requires a dynamic image");
-    }
     if args.preload && args.fixup_chains == Some(true) {
         bail!("-fixup_chains is incompatible with -preload");
     }
@@ -219,9 +215,6 @@ pub fn apply(
     }
     if args.reexported_symbols.is_some() && !matches!(kind, OutputKind::Dylib) {
         bail!("-reexported_symbols_list can only be used when creating a dynamic library");
-    }
-    if !args.dyld_env.is_empty() && !executable {
-        bail!("-dyld_env can only be used when creating executable output");
     }
     if args.warn_dylib_install_name
         && !matches!(kind, OutputKind::Dylib)

@@ -8,7 +8,7 @@ Common options:
     -dylib, -bundle                      Select a dynamic library or bundle
     -install_name <name>                 Set the dynamic library's install name
     -dead_strip                          Remove unreachable code and data
-    -map <file>                          Write a link map
+    -map <file>                          Write a link map for a final image
     --stats                              Print link timings
     --version                            Print the version
     --help-all                           Show detailed Mach-O help

@@ -174,6 +174,35 @@ fn static_executable_rejects_dyld_only_options() {
     assert!(accepted.is_empty(), "-static accepted dyld-only options: {accepted:?}");
 }
 
+#[test]
+fn relocatable_output_rejects_final_image_options_before_writing() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = assemble(&t, "arm64-apple-macos13", "entry.s", "\t.globl _entry\n_entry:\n\tret\n");
+    let out = t.path("partial.o");
+    let map = t.path("partial.map");
+    let base = ["-arch", "arm64", "-platform_version", "macos", "13", "13", "-r"];
+    assert_success(&bald(&base, &[&object], &out), "plain Mach-O -r");
+    let previous = std::fs::read(&out).unwrap();
+    for extra in [
+        &["-dead_strip"][..],
+        &["-rpath", "@loader_path"],
+        &["-dyld_env", "A=B"],
+        &["-fixup_chains"],
+        &["-stack_size", "0x100000"],
+        &["-pagezero_size", "0x4000"],
+        &["-map", map.to_str().unwrap()],
+    ] {
+        let output = bald(&[&base[..], extra].concat(), &[&object], &out);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && stderr.contains(extra[0]), "{extra:?}: {stderr}");
+        assert_eq!(std::fs::read(&out).unwrap(), previous, "{extra:?}");
+        assert!(!map.exists());
+    }
+}
+
 /// ld64.lld 23 warns "<dylib> has version 13.0.0, which is newer than target
 /// minimum of 12" for a binary dylib whose LC_BUILD_VERSION `minos` exceeds the
 /// `-platform_version` minimum (`checkCompatibility` runs for dylib files too);

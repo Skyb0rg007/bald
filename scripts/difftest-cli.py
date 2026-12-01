@@ -340,6 +340,25 @@ class Audit:
             (("-r", "-pie"), 0, False, "-r and -pie"),
             (("-pie", "-r"), 0, False, "-r and -pie"),
         ])
+        # Check both sides of each output-kind restriction.
+        finals = ("-execute", "-static", "-bundle", "-dylib")
+        for extra, supported in [
+            (("-stack_size", "0x100000"), ("-execute", "-static")),
+            (("-pagezero_size", "0x4000"), ("-execute", "-static")),
+            (("-pagezero_size", "0"), tuple(kinds)),
+            (("-rpath", "@loader_path"), ("-execute", "-bundle", "-dylib")),
+            (("-dyld_env", "A=B"), ("-execute",)),
+            (("-dead_strip",), finals),
+            (("-client_name", "client"), finals),
+            (("-init", "_entry"), ("-dylib",)),
+        ]:
+            for mode in kinds:
+                conflict = None if mode in supported else extra[0]
+                cases.append(((mode, *extra), kinds[mode], mode == "-execute", conflict))
+        cases.extend([
+            (("-r", "-fixup_chains"), 0, False, "-fixup_chains"),
+            (("-r", "-map", "partial.map"), 0, False, "-map is not supported"),
+        ])
         # Place output switches before -arch on the autodetected CLI.
         architecture = [flag for flag in driver.flags if flag != "-dylib"]
         for flags, kind, dynamic, conflict in cases:

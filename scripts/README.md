@@ -107,7 +107,8 @@ drivers' compatibility policy. Wasm preserves the existing output.
 GNU MinGW output mode permutations also compare the DLL header bit and the
 presence of automatic exports against the cross-linker.
 Mach-O mode cases inspect the file type and dyld flag, and check that
-conflicting PIE controls report an error and preserve existing output.
+conflicting PIE controls and options that require a different output kind
+report an error and preserve existing output.
 
 The runner collects failures instead of stopping at the first one. Exit 0
 means no findings; exit 1 means findings or an execution failure. Inspect
