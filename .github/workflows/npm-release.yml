@@ -3,20 +3,24 @@ name: npm release
 on:
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: Build and pack the selected ref as CI artifacts
+        type: boolean
+        default: false
       tag:
         description: Existing published GitHub release tag (v1.0.0 or v1.0.0-rc.1)
-        required: true
+        required: false
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: npm-release
+  group: ${{ inputs.verify_only && format('npm-native-check-{0}', github.ref) || 'npm-release' }}
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  RELEASE_TAG: ${{ inputs.tag }}
   NPM_SCOPE: ${{ vars.NPM_SCOPE || '@bald-linker' }}
   GH_REPO: ${{ github.repository }}
 
@@ -25,13 +29,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      version: ${{ steps.plan.outputs.version }}
+      version: ${{ steps.plan.outputs.version || steps.verify.outputs.version }}
       npm_tag: ${{ steps.plan.outputs.npm_tag }}
-      sha: ${{ steps.plan.outputs.sha }}
+      sha: ${{ steps.plan.outputs.sha || steps.verify.outputs.sha }}
     steps:
+      - name: Require a tag for a release
+        if: ${{ !inputs.verify_only }}
+        run: test -n "$RELEASE_TAG"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.verify_only && github.sha || env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -39,7 +46,15 @@ jobs:
           package-manager-cache: false
       - name: Set up Rust
         run: rustup toolchain install
+      - name: Read the version and commit for verification
+        if: inputs.verify_only
+        id: verify
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bald/Cargo.toml)
+          test -n "$version"
+          printf 'version=%s\nsha=%s\n' "$version" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Check release metadata and Cargo versions
+        if: ${{ !inputs.verify_only }}
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -150,8 +165,6 @@ jobs:
     needs: [plan, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -184,16 +197,29 @@ jobs:
           path: target/npm-tarballs/
           if-no-files-found: error
           retention-days: 30
+
+  attach:
+    needs: package
+    if: ${{ !inputs.verify_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-release-tarballs
+          path: target/npm-tarballs
       - name: Attach npm tarballs and integrity inventory to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         # Existing assets are never silently overwritten.
-        run: gh release upload "$RELEASE_TAG" target/npm-tarballs/*
+        run: gh release upload "$RELEASE_TAG" target/npm-tarballs/* --repo "$GH_REPO"
 
   publish:
-    needs: [plan, package]
+    needs: [plan, attach]
     # Keep release preparation usable before npm publication is enabled.
-    if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' }}
+    if: ${{ !inputs.verify_only && vars.NPM_PUBLISH_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
