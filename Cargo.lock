@@ -19331,11 +19331,16 @@ name = "bald-wasm-options"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-cache-path-policy",
+ "bald-env",
  "bald-input-file-name",
  "bald-llvm-lto-adapter",
+ "bald-llvm-lto-types",
  "bald-lto-assembly",
  "bald-output-io",
+ "bald-output-stage",
  "bald-relink-reuse",
+ "bald-special-output",
  "bald-wasm-binary",
  "tempfile",
 ]

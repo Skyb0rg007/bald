@@ -9,6 +9,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-cache-path-policy.workspace = true
+bald-env.workspace = true
+bald-llvm-lto-types.workspace = true
+bald-output-stage.workspace = true
+bald-special-output.workspace = true
 bald-output-io.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true

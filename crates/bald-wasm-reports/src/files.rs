@@ -1,21 +1,11 @@
 use anyhow::{Result, ensure};
 use bald_input_load::InputContext;
 use bald_output_io::OutputTransaction;
+use bald_wasm_options::thin_outputs::{check_inputs, contains_destination, destination_key, report_paths};
 use bald_wasm_options::{Options, names_stdout};
 use std::path::{Path, PathBuf};
 
 type CachePaths = bald_cache_path_policy::CachePaths;
-
-fn report_paths<'a>(opts: &'a Options, default_trace: &'a Path) -> [Option<&'a Path>; 6] {
-    [
-        opts.map.as_deref(),
-        opts.why_extract.as_deref(),
-        opts.time_trace.as_deref().map(|path| if path.as_os_str().is_empty() { default_trace } else { path }),
-        opts.reproduce.as_deref(),
-        opts.dependency_file.as_deref(),
-        opts.lto_object.as_deref(),
-    ]
-}
 
 #[inline]
 pub fn has_files(opts: &Options) -> bool {
@@ -83,24 +73,6 @@ fn cached_dependencies(context: &InputContext<'_>) -> Vec<PathBuf> {
     ledger.snapshot()
 }
 
-fn destination_key(path: &Path) -> Result<PathBuf> {
-    if names_stdout(path) {
-        return Ok("-".into());
-    }
-    if bald_special_output::is_special(path) {
-        return Ok(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
-    }
-    bald_output_io::path_key(path)
-}
-
-fn contains_destination(keys: &[PathBuf], path: &Path) -> bool {
-    keys.iter().any(|key| {
-        key == path
-            || (cfg!(any(windows, target_os = "macos"))
-                && key.as_os_str().as_encoded_bytes().eq_ignore_ascii_case(path.as_os_str().as_encoded_bytes()))
-    })
-}
-
 pub fn check_saved_outputs(
     opts: &Options,
     reports: Option<&OutputTransaction>,
@@ -119,6 +91,9 @@ pub fn check_saved_outputs(
         .map(destination_key)
         .collect::<Result<Vec<_>>>()?;
     claimed.push(destination_key(&opts.output)?);
+    if let Some(state) = &opts.thin_outputs {
+        claimed.extend(state.destinations.lock().unwrap().iter().cloned());
+    }
     let first_saved = claimed.len();
     let cache = cache.map_or_else(
         || CachePaths::explicit(&bald_env::cache(opts.cache.as_deref(), false)),
@@ -140,18 +115,6 @@ pub fn check_saved_outputs(
         &claimed[first_saved..],
         dependencies.iter().chain(&opts.aux_files).chain(opts.lto_library.iter()).chain(opts.lto_backend.iter()),
     )
-}
-
-fn check_inputs<'a>(keys: &[PathBuf], inputs: impl IntoIterator<Item = &'a PathBuf>) -> Result<()> {
-    for input in inputs {
-        ensure!(
-            !std::fs::canonicalize(input).is_ok_and(|path| contains_destination(keys, &path))
-                && !bald_output_io::path_key(input).is_ok_and(|path| contains_destination(keys, &path)),
-            "output artifact would replace input {}",
-            input.display()
-        );
-    }
-    Ok(())
 }
 
 #[inline]

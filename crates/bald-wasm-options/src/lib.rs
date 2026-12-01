@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod saved;
+pub mod thin_outputs;
 pub mod trace;
 use bald_wasm_binary::build_id;
 use std::borrow::Cow;
@@ -48,6 +49,7 @@ pub struct Options {
     pub reproduce: Option<PathBuf>,
     pub dependency_file: Option<PathBuf>,
     pub report_transaction: Option<std::sync::Arc<bald_output_io::OutputTransaction>>,
+    pub thin_outputs: Option<std::sync::Arc<thin_outputs::ThinOutputs>>,
     pub command_line: Vec<String>,
     pub aux_files: Vec<PathBuf>,
     /// FNV-1a over the contents the parser read from `aux_files`, folded
@@ -307,6 +309,7 @@ impl Default for Options {
             reproduce: None,
             dependency_file: None,
             report_transaction: None,
+            thin_outputs: None,
             command_line: vec![],
             aux_files: vec![],
             aux_hash: 0,

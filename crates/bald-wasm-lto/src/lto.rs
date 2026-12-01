@@ -468,6 +468,7 @@ impl<'a> Lto<'a> {
             .map(|name| bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf).into_owned())
             .collect();
         let mut adapter = opts.lto_adapter.clone();
+        bald_wasm_options::thin_outputs::check_thin_outputs(opts, &compiler_names, &skipped_names)?;
         adapter.stage_wasm_temps = opts.saved_lto.is_some();
         adapter.preserve_relocation_model = opts.relocatable();
         adapter

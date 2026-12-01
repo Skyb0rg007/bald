@@ -20,8 +20,6 @@ pub fn link(
     done: Option<i32>,
 ) -> Result<()> {
     let storage = bald_input_storage::LinkStorage::new();
-    // Reuse the workers' compact first block on the calling thread too. Tiny
-    // input probes need only ordinary pages; larger links retain arena refill.
     if let Some(seed) = bald_input_storage::CompactArenaSeed::reserve(storage.clone(), 1) {
         seed.install_worker(0);
     }
@@ -29,7 +27,8 @@ pub fn link(
     let session = crate::relink::open(&storage, opts, argv);
     let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
     let report_files = report_files::has_files(opts);
-    let record_dependencies = report_files || opts.saved_lto.is_some();
+    let thin_outputs = bald_wasm_options::thin_outputs::requested(&opts.lto_adapter);
+    let record_dependencies = report_files || opts.saved_lto.is_some() || thin_outputs;
     let context =
         bald_input_load::InputContext::new(&storage, cache.recorder(), record_dependencies, opts.verbose, None)
             .with_read_cutoff(None, Some(1))
@@ -42,8 +41,6 @@ pub fn link(
         None,
         None,
     );
-    // The fast paths prove and patch on a few workers: a thread per
-    // core on a large host costs a null relink most of its time.
     let fast = |timer: &mut bald_timing::Timer| -> Result<bool> {
         // Named depfiles can be regenerated without touching the image.
         // Keep their predecessor until the cached relink has succeeded.
@@ -81,6 +78,7 @@ pub fn link(
     planned_opts.archive_order_reuse =
         bald_relink_reuse::ReuseStore::WasmArchiveOrder.open_proven(cache.commit().read());
     planned_opts.report_transaction = report_files.then(|| std::sync::Arc::new(Default::default()));
+    planned_opts.thin_outputs = thin_outputs.then(|| bald_wasm_options::thin_outputs::new(cache.commit().cache_path()));
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
     let linked = crate::relink::note_side_inputs(&context, &planned_opts)
@@ -131,8 +129,6 @@ pub fn link(
         {
             reuse.report_with(opts.archive_order_reuse.as_deref());
         }
-        // The output's identity is final before the build is released; the
-        // kept copy follows in teardown.
         bald_input_cache_store::settle_output_before_release(cache.commit(), done.is_some());
         if let Some(fd) = done {
             let _ = bald_subprocess::notify_parent(fd);
@@ -186,6 +182,9 @@ fn link_impl<'a>(
         diagnostics.warn(format_args!("archive member '{member}' is neither Wasm object file nor LLVM bitcode"));
     }
     *files = input_files;
+    if let Some(outputs) = &opts.thin_outputs {
+        *outputs.inputs.lock().unwrap() = context.dependencies();
+    }
     let Some(bald_wasm_archive_resolve::archive_resolve::Resolved {
         lazy_data,
         stubs,

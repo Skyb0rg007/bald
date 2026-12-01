@@ -220,6 +220,42 @@ fn wasm_reports_preserve_input_output_and_stdout() {
 }
 
 #[test]
+fn wasm_thinlto_side_outputs_cannot_replace_inputs_or_reports() {
+    if !crate::harness::lto_helper() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "entry", "int f(void) { return 42; }", &["-flto=thin"]);
+    let input = dir.join("entry.o");
+    let bytes = std::fs::read(&input).unwrap();
+    let run = |flags: &[&str]| {
+        bald(dir, &[&["--cache=0", "--no-entry", "--export=f", "entry.o", "-o", "out.wasm"][..], flags].concat())
+    };
+    let index = dir.join("entry.o.thinlto.bc");
+    let imports = dir.join("entry.o.imports");
+    for (args, expected) in [
+        (&["--thinlto-index-only=entry.o"][..], "would replace input"),
+        (&["--thinlto-emit-index-files", "--Map=./entry.o.thinlto.bc"], "used more than once (ThinLTO)"),
+        (
+            &["--thinlto-emit-index-files", "--thinlto-emit-imports-files", "--Map=entry.o.imports"],
+            "used more than once (ThinLTO)",
+        ),
+        (&["--thinlto-emit-index-files", "--cache=entry.o.thinlto.bc"], "BALD_CACHE namespace conflicts"),
+    ] {
+        let output = run(args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && stderr.contains(expected), "{args:?}: {stderr}");
+        assert_eq!(std::fs::read(&input).unwrap(), bytes);
+        assert!(!index.exists() && !imports.exists() && !dir.join("out.wasm").exists());
+    }
+    let output = run(&["--thinlto-emit-index-files", "--thinlto-emit-imports-files", "--Map=out.map"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(std::fs::read(&index).unwrap().starts_with(b"BC\xc0\xde"));
+    assert!(imports.exists() && dir.join("out.map").exists());
+}
+
+#[test]
 fn wasm_save_temps_cannot_replace_a_report() {
     if !crate::harness::lto_helper() {
         return;

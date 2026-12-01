@@ -115,7 +115,7 @@ pub(crate) fn side_effects(opts: &Options) -> bool {
         || opts.dependency_file.as_deref().is_some_and(bald_special_output::is_special)
         || opts.lto_object.is_some()
         || opts.lto_adapter.save_temps
-        // Each link draws a new random identifier.
+        || bald_wasm_options::thin_outputs::requested(&opts.lto_adapter)
         || matches!(opts.build_id, Some(bald_wasm_binary::build_id::BuildId::Uuid))
 }
 
