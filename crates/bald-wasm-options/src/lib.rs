@@ -2,6 +2,7 @@
 pub mod saved;
 pub mod trace;
 use bald_wasm_binary::build_id;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 /// What the link produces. wasm-ld rejects `--shared --pie` and `-r -pie`.
@@ -57,6 +58,10 @@ pub struct Options {
     pub stats: bool,
     /// `--cache=0|PATH`, which `bald_env::cache` prefers to `BALD_CACHE`.
     pub cache: Option<String>,
+    /// Let a one-shot process record its incremental cache after returning.
+    pub fork: bool,
+    /// Positions of process-control flags, which do not affect link outputs.
+    pub relink_ignored_args: Vec<usize>,
     /// Record where each object's chunks went, for a later patch. Set by
     /// the link, not by an option.
     pub record_patch: bool,
@@ -180,6 +185,20 @@ impl Options {
         argv.iter().copied().filter(|arg| direct.contains(&(arg.as_ptr() as usize, arg.len()))).collect()
     }
 
+    pub fn relink_args<'a>(&self, argv: &'a [&'a str]) -> Cow<'a, [&'a str]> {
+        if self.relink_ignored_args.is_empty() {
+            return Cow::Borrowed(argv);
+        }
+        let mut ignored = self.relink_ignored_args.iter().copied().peekable();
+        Cow::Owned(
+            argv.iter()
+                .copied()
+                .enumerate()
+                .filter_map(|(index, arg)| if ignored.next_if_eq(&index).is_some() { None } else { Some(arg) })
+                .collect(),
+        )
+    }
+
     pub fn relocatable(&self) -> bool {
         matches!(self.output_kind, OutputKind::Relocatable | OutputKind::RelocatableShared)
     }
@@ -279,6 +298,8 @@ impl Default for Options {
             time: false,
             stats: false,
             cache: None,
+            fork: true,
+            relink_ignored_args: Vec::new(),
             record_patch: false,
             incremental: false,
             time_trace: None,

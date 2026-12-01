@@ -61,11 +61,10 @@ pub fn run_impl(
     }
     opts.record_patch = relink::records_patches(&opts);
     opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty()).then(|| std::sync::Arc::new(Default::default()));
-    // Fork before creating threads so patch recording can finish after publication.
-    let forks = process && opts.record_patch && opts.output.as_os_str() != "-";
-    // The child keeps the lock until the cache is complete.
-    let _recording = forks.then(|| recording_lock(&opts.output)).flatten();
-    let done = forks.then(|| bald_subprocess::fork_early_exit(&opts.output)).flatten();
+    let recording = process && opts.record_patch && opts.output.as_os_str() != "-";
+    // Wait for the previous link's cache even when recording synchronously.
+    let _recording = recording.then(|| recording_lock(&opts.output)).flatten();
+    let done = (recording && opts.fork).then(|| bald_subprocess::fork_early_exit(&opts.output)).flatten();
     let result =
         link::link(&opts, &diagnostics, args, done, |linked, digests| publish(&opts, &diagnostics, linked, digests));
     if let Some(trace) = &opts.input_trace {

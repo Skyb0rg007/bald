@@ -13,6 +13,17 @@ fn static_inputs(args: &[&str]) -> Vec<usize> {
 }
 
 #[test]
+fn fork_flags_take_the_last_value_and_leave_operands_in_the_relink_key() {
+    let args = ["-o", "--no-fork", "--fork", "-no-fork", "--", "--fork"];
+    let (opts, _) = bald_wasm_args::parse(&args, true).unwrap().unwrap();
+    assert!(!opts.fork);
+    assert_eq!(&*opts.relink_args(&args), &["-o", "--no-fork", "--", "--fork"]);
+    assert!(parse(&["input.o"], true).unwrap().unwrap().0.fork);
+    assert!(parse(&["--no-fork", "-fork", "input.o"], true).unwrap().unwrap().0.fork);
+    assert!(parse(&["--no-fork=true", "input.o"], true).is_err());
+}
+
+#[test]
 fn link_mode_applies_to_later_inputs() {
     let shared = ["--shared", "-Bstatic", "a.o", "-Bdynamic", "b.o", "-dn", "--", "c.o"];
     assert_eq!(static_inputs(&shared), [0, 2]);

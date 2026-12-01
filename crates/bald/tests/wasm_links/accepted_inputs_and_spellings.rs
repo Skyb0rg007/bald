@@ -63,6 +63,32 @@ fn universal_linker_infers_wasm_from_objects_and_archives() {
     check(&["-m", "wasm32", "-r", "from_wasm.o", "-o", "out.wasm"]);
 }
 
+#[test]
+fn wasm_fork_controls_share_the_incremental_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "entry", "int f(void) { return 42; }", &[]);
+    let run = |flags: &[&str]| {
+        let result = Command::new(bald_executable())
+            .current_dir(dir)
+            .env("BALD_CACHE", dir.join("cache"))
+            .args(flags)
+            .args(["--incremental", "--stats", "--no-entry", "--export=f", "entry.o", "-o", "out.wasm"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert!(result.status.success(), "{flags:?}: {stderr}");
+        stderr
+    };
+    run(&["--no-fork"]);
+    let expected = std::fs::read(dir.join("out.wasm")).unwrap();
+    for flags in [&[][..], &["-flavor", "wasm", "--fork"], &["--fork", "--no-fork"]] {
+        let stderr = run(flags);
+        assert!(stderr.contains("null-link:"), "{flags:?}: {stderr}");
+        assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), expected);
+    }
+}
+
 /// A weak undefined function taken only by address has no function index;
 /// `--emit-relocs` and the link map leave it out instead of panicking.
 #[test]
