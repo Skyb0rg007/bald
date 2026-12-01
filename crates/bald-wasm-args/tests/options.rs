@@ -35,6 +35,15 @@ fn explicit_lto_paths_cannot_be_empty() {
 }
 
 #[test]
+fn lto_optimization_uses_the_last_spelling() {
+    for (flags, level) in [(["--lto-O3", "-mllvm", "-O0", "a.o"], 0), (["-mllvm", "-O0", "--lto-O3", "a.o"], 3)] {
+        let (opts, _) = parse(&flags, false).unwrap().unwrap();
+        assert_eq!(opts.lto_optimization, Some(level));
+        assert!(opts.llvm_args.is_empty());
+    }
+}
+
+#[test]
 fn link_mode_applies_to_later_inputs() {
     let shared = ["--shared", "-Bstatic", "a.o", "-Bdynamic", "b.o", "-dn", "--", "c.o"];
     assert_eq!(static_inputs(&shared), [0, 2]);

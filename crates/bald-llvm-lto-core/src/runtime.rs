@@ -77,8 +77,15 @@ impl Runtime {
         let values = args
             .iter()
             .filter(|s| !matches!(s.as_str(), "-O0" | "-O1" | "-O2" | "-O3"))
-            .map(|s| CString::new(s.as_str()))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .map(|s| {
+                if s.starts_with("-O") || s.starts_with("--O") {
+                    return Err(bald_error::invalid_invocation(format!(
+                        "invalid LLVM LTO optimization option {s:?}: expected -O0, -O1, -O2 or -O3"
+                    )));
+                }
+                Ok(CString::new(s.as_str())?)
+            })
+            .collect::<Result<Vec<_>>>()?;
         if bald_execution::embedded() && !values.is_empty() {
             return Err(bald_error::unsupported(
                 "LLVM backend command-line options require LinkOptions::with_isolated_linker; their parser may terminate its process",

@@ -119,14 +119,16 @@ pub fn mingw_lto(
     }
     let mut from_mllvm = llvm_options.to_vec();
     let tuning = &mut pe.lto_tuning;
+    let mut optimize = None;
     for option in plugin_opts {
-        if option.starts_with('-') {
+        let level = option.strip_prefix('O').or_else(|| option.strip_prefix("-O"));
+        if let Some(level) = level.filter(|level| matches!(*level, "0" | "1" | "2" | "3")) {
+            optimize = Some(level);
+        } else if option.starts_with('-') {
             match from_mllvm.iter().position(|taken| taken == option) {
                 Some(at) => _ = from_mllvm.remove(at),
                 None => tuning.backend.push(option.clone()),
             }
-        } else if let Some(level) = option.strip_prefix('O').filter(|level| matches!(*level, "0" | "1" | "2" | "3")) {
-            tuning.backend.push(format!("-O{level}"));
         } else if let Some(cpu) = option.strip_prefix("mcpu=") {
             tuning.backend.push(format!("-mcpu={cpu}"));
         } else if let Some(count) = option.strip_prefix("jobs=") {
@@ -153,6 +155,9 @@ pub fn mingw_lto(
         } else if option == "disable-verify" {
             tuning.backend.push("-disable-llvm-verifier".into());
         }
+    }
+    if let Some(level) = optimize {
+        tuning.backend.push(format!("-O{level}"));
     }
     Ok(())
 }

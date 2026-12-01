@@ -57,3 +57,22 @@ fn xlink_accepts_input_files_and_llvm_options() {
     assert_eq!(args.common.llvm_options, ["-time-passes"]);
     assert_eq!(diagnostics.warnings(), 0);
 }
+
+#[test]
+fn pe_lto_optimization_uses_the_last_spelling() {
+    for (program, flags, expected) in [
+        ("lld-link", ["--lto-O3", "/mllvm:-O0", "/opt:ref"], "-O0"),
+        ("lld-link", ["/mllvm:-O0", "/opt:lldlto=3", "/opt:ref"], "-O3"),
+        ("ld.lld", ["--lto-O3", "-mllvm", "-O0"], "-O0"),
+        ("ld.lld", ["-mllvm", "-O0", "--lto-O3"], "-O3"),
+    ] {
+        let args = ["input.o"].into_iter();
+        let args = ["-m", "i386pep"].into_iter().take(if program == "ld.lld" { 2 } else { 0 }).chain(flags).chain(args);
+        let std::ops::ControlFlow::Continue(args) =
+            parse_with_diagnostics_and_program(&Diagnostics::default(), args, Some(OsStr::new(program))).unwrap()
+        else {
+            panic!("unexpected informational option")
+        };
+        assert_eq!(args.pe.lto_tuning.backend.last().map(String::as_str), Some(expected), "{program} {flags:?}");
+    }
+}

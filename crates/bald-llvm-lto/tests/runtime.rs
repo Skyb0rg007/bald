@@ -47,6 +47,12 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
         Compiler::open(&adapter, session.runtime()).unwrap();
         let same = Session::open_with_options(&library, &["-O3".into()]).unwrap();
         assert_eq!(session.version().unwrap(), same.version().unwrap());
+        for option in ["-O", "-O4", "-O=4", "-O-1", "-Obad", "--O4"] {
+            let error = Session::open_with_options(&library, &[option.into()])
+                .err()
+                .expect("invalid optimization options must fail");
+            assert!(error.to_string().contains("expected -O0, -O1, -O2 or -O3"), "{option}: {error:#}");
+        }
         let error = Session::open_with_options(&library, &["-inline-threshold=7".into()])
             .err()
             .expect("conflicting options must fail");
