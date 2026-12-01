@@ -777,11 +777,7 @@ fn run(
                     && !bald_special_output::input_is_output(&error)
                     && output_transaction.paths().iter().any(|path| path == &parsed.common.output);
                 bald_link_outcome::rollback_output_reporting(color, output_transaction, redirect.as_ref());
-                if remove_previous {
-                    let _ = std::fs::remove_file(&parsed.common.output);
-                }
                 bald_link_outcome::disown_failed_commit(cache_handles.commit());
-                // Write side reports for failed links too.
                 let dependencies = input_context.dependencies();
                 let report_transaction =
                     bald_driver_reports::protection::transaction(&parsed, &input_context, record_dependencies, false);
@@ -794,11 +790,13 @@ fn run(
                     timer.samples(),
                     elf_input,
                 ) {
+                    if bald_special_output::input_is_output(side.as_ref()) {
+                        return Err(bald_error::categorize(ErrorKind::InvalidInvocation, side).into());
+                    }
                     bald_link_outcome::report_boundary_error(color, ErrorKind::Environment, side);
                     bald_link_outcome::rollback_output_reporting(color, report_transaction, None);
                 } else {
                     match report_transaction.commit() {
-                        // The dropped transaction rolls back.
                         Err(failure) => {
                             bald_link_outcome::report_boundary_error(color, ErrorKind::Environment, failure.error)
                         }
@@ -808,6 +806,9 @@ fn run(
                             }
                         }
                     }
+                }
+                if remove_previous {
+                    let _ = std::fs::remove_file(&parsed.common.output);
                 }
                 return Err(error.into());
             }

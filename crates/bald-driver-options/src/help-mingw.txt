@@ -6,6 +6,7 @@ Common options:
     -L <dir>, -l<name>                  Search for and link a library
     -shared, --dll                      Build a DLL
     --out-implib=<file>                 Write an import library
+    --enable-auto-import                Import DLL data without explicit declarations
     --export-all-symbols                Export eligible global symbols
     --exclude-symbols=<list>            Exclude named symbols from automatic exports
     --gc-sections, --no-gc-sections      Enable or disable unused-section removal
