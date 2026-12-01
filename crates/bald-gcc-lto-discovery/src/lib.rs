@@ -20,7 +20,14 @@ fn compiler_artifact(argument: &str) -> Option<PathBuf> {
 /// pass `-plugin`. This avoids baking a host architecture, multiarch tuple, or
 /// GCC installation layout into the linker.
 pub fn default_plugin() -> Option<String> {
-    compiler_artifact("-print-file-name=liblto_plugin.so").map(|path| path.display().to_string())
+    let plugin = compiler_artifact("-print-file-name=liblto_plugin.so");
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    let plugin = plugin.or_else(|| {
+        // Alpine installs the GCC plugin in the system binutils directory.
+        let path = Path::new("/usr/lib/bfd-plugins/liblto_plugin.so");
+        path.is_file().then(|| path.to_owned())
+    });
+    plugin.map(|path| path.display().to_string())
 }
 
 pub fn default_lto_wrapper() -> Option<PathBuf> {
