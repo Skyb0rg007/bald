@@ -431,7 +431,6 @@ pub fn finish_link_expanded<'link>(
         } else {
             Vec::new()
         };
-        // Finished binning read the old alignments; classification did not.
         let binned = matches!(pre_core, Some(bald_layout_bin_types::PreLayout::Core(_)));
         if edited || !added.is_empty() || merge_aligned || align_icf && binned {
             pre_core = None;
@@ -577,6 +576,7 @@ pub fn finish_link_expanded<'link>(
                 |args, files| native_object_only(input_context, args, layout_tuning, files),
             )?;
         }
+        args.common.map_file.as_deref().map(|path| output_transaction.check_artifact(path)).transpose()?;
         bald_output_rel::write(
             storage,
             bald_output_rel::RelocatableOutput {

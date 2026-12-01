@@ -98,6 +98,11 @@ impl std::fmt::Debug for OutputTransaction {
 }
 
 impl OutputTransaction {
+    /// Validate a side output before any existing main output is reused.
+    pub fn check_artifact(&self, path: &Path) -> Result<()> {
+        self.artifact_check.as_ref().map_or(Ok(()), |check| check(path, false))
+    }
+
     pub fn with_artifact_check(mut self, check: ArtifactCheck) -> Self {
         self.artifact_check = Some(check);
         self
@@ -443,17 +448,13 @@ pub fn create_artifact(path: &Path, transaction: &OutputTransaction) -> Result<s
     // (and GNU ld's -Map) read the name.
     let stdout = path.as_os_str() == "-";
     if stdout || bald_special_output::is_special(path) {
-        if let Some(check) = &transaction.artifact_check {
-            check(path, false)?;
-        }
+        transaction.check_artifact(path)?;
         return if stdout { standard_output() } else { open_special_file(path) };
     }
     if let Some(file) = try_open_staged(path, transaction, OutputMode::Regular, false)? {
         return Ok(file.0);
     }
-    if let Some(check) = &transaction.artifact_check {
-        check(path, false)?;
-    }
+    transaction.check_artifact(path)?;
     open_in_place(path, transaction, OutputMode::Regular, false).map(|(file, _)| file)
 }
 
