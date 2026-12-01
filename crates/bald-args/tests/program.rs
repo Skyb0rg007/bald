@@ -85,6 +85,31 @@ fn conventional_ld_help_uses_the_darwin_driver_selected_by_options() {
 }
 
 #[test]
+fn macho_output_switches_replace_the_kind_but_reject_conflicting_pie_controls() {
+    for program in ["bald", "ld", "ld64.lld"] {
+        let parse = |flags: &[&'static str]| {
+            parse_with_diagnostics_and_program(
+                &Diagnostics::default(),
+                flags.iter().copied().chain(["-arch", "x86_64", "a.o"]),
+                Some(OsStr::new(program)),
+            )
+        };
+        let ControlFlow::Continue(executable) = parse(&["-r", "-execute"]).unwrap() else {
+            panic!("unexpected print request");
+        };
+        assert!(!executable.common.relocatable && !executable.common.shared, "{program}");
+        let ControlFlow::Continue(object) = parse(&["-bundle", "-r"]).unwrap() else {
+            panic!("unexpected print request");
+        };
+        assert!(object.common.relocatable && !object.common.shared && !object.macho.bundle, "{program}");
+        for flags in [["-pie", "-no_pie"], ["-no_pie", "-pie"]] {
+            let error = parse(&flags).err().expect("contradictory PIE options should fail");
+            assert!(error.to_string().contains("-pie and -no_pie"), "{program}: {error}");
+        }
+    }
+}
+
+#[test]
 fn retained_program_name_selects_mingw_defaults() {
     let diagnostics = Diagnostics::default();
     let argv = ["-base-file", "a.base", "a.o"];

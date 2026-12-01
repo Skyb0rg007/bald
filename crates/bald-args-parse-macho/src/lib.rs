@@ -51,10 +51,13 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         }
         // ld64 spells the link map `-map <file>`; GNU spells it `-Map`.
         "-map" => state.common.map_file = bald_driver_options::report_path(next(arg)?),
-        // The last of -execute, -dylib and -bundle decides, as in ld64.
-        "-dylib" | "--dylib" => {
-            state.common.shared = true;
-            state.macho.bundle = false;
+        // ld64 replaces the current output kind with these options.
+        "-dylib" | "--dylib" | "-bundle" | "-execute" => {
+            state.common.macho_output_options = true;
+            state.common.relocatable = false;
+            state.common.shared = arg != "-execute";
+            state.macho.bundle = arg == "-bundle";
+            state.macho.static_executable &= arg == "-execute";
         }
         "-install_name" | "--install_name" | "-dylib_install_name" | "-dylinker_install_name" => {
             state.common.soname = Some(next(arg)?.to_string())

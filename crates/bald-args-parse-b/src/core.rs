@@ -227,9 +227,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-why_load" | "-whyload" => state.macho.why_load = true,
         // GNU -Ur also binds start/stop symbols within this partial output.
         "-r" | "--relocatable" | "-i" | "-Ur" => {
-            if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
+            if state.macho.ld64_syntax || state.common.macho_output_options {
+                state.common.shared = false;
+                state.macho.bundle = false;
+            } else if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
                 return Err(literal("-r and -shared/-pie may not be used together"));
             }
+            state.macho.static_executable = false;
             state.elf_link.relocatable_constructors |= arg == "-Ur";
             state.common.relocatable = true;
         }

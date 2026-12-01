@@ -74,7 +74,10 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             value(name)?;
         }
         // ld64 ignores -no_pie for arm64, warning; see the Mach-O driver.
-        "-no_pie" => macho.no_pie = true,
+        "-no_pie" => {
+            macho.no_pie = true;
+            state.common.macho_output_options = true;
+        }
         "--keep-icf-stabs" => macho.keep_icf_stabs = true,
         "-encryptable" => macho.encryptable = Some(true),
         "-no_encryption" => macho.encryptable = Some(false),
@@ -86,10 +89,6 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Obsolete in ld64; in lld it undoes -all_load.
         "-noall_load" => macho.all_load = false,
         "-Z" => macho.no_default_search = true,
-        "-execute" => {
-            state.common.shared = false;
-            macho.bundle = false;
-        }
         "-export_dynamic" => macho.export_dynamic = true,
         "-dyld_env" => {
             let entry = value(name)?;

@@ -339,7 +339,13 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             return Err(error);
         }
     }
-    anyhow::ensure!(!(lld && state.common.shared && state.elf_layout.pie), "-shared and -pie may not be used together");
+    anyhow::ensure!(
+        !(lld
+            && state.common.shared
+            && state.elf_layout.pie
+            && !(state.macho.ld64_syntax || state.common.macho_output_options)),
+        "-shared and -pie may not be used together"
+    );
     if let Some(name) = state.common.information.output_format.as_deref() {
         bald_args_parse_c::optimization::oformat(lld, name)?;
     }

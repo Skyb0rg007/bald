@@ -589,6 +589,7 @@ fn build_common_args<'arg>(
         print_version: _,
         deferred_print: _,
         shared_seen: _,
+        macho_output_options: _,
         lld: _,
         llvm_grammar: _,
         cross_driver_options: _,

@@ -215,6 +215,8 @@ pub struct CommonState {
     pub no_warnings: bool,
     pub shared: bool,
     pub shared_seen: bool,
+    /// An explicit Mach-O output option on the native CLI, where -arch is optional.
+    pub macho_output_options: bool,
     pub soname: Option<String>,
     pub rpath: Vec<String>,
     pub aux_hash: u64,
@@ -455,7 +457,14 @@ impl ParseState<'_> {
 
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.macho.finish_syslibroots();
-        if self.common.lld && self.common.shared && self.elf_layout.pie {
+        if self.macho.ld64_syntax || self.common.macho_output_options {
+            if self.elf_layout.pie && self.macho.no_pie {
+                return Err("-pie and -no_pie may not be used together");
+            }
+            if self.elf_layout.pie && self.common.relocatable {
+                return Err("-r and -pie may not be used together");
+            }
+        } else if self.common.lld && self.common.shared && self.elf_layout.pie {
             return Err("-shared and -pie may not be used together");
         }
         self.input.finish_default_dirlist();
@@ -732,6 +741,7 @@ impl Default for CommonState {
             no_warnings: false,
             shared: false,
             shared_seen: false,
+            macho_output_options: false,
             soname: None,
             rpath: Vec::new(),
             aux_hash: 0,

@@ -313,6 +313,58 @@ class Audit:
                            "reference-pe-output-mode", case, p,
                            f"(DLL bit, named export count): GNU {expected}, Bald {actual}")
 
+    def macho_output_modes(self, driver, root, obj):
+        if driver.name != "macho":
+            return
+        out = root / "macho-output"
+        stub = root / "libSystem.tbd"
+        stub.write_text(
+            "--- !tapi-tbd-v3\narchs: [ x86_64 ]\nplatform: macosx\n"
+            "install-name: /usr/lib/libSystem.B.dylib\nexports:\n"
+            "  - archs: [ x86_64 ]\n    symbols: [ dyld_stub_binder ]\n...\n"
+        )
+        # Apple's ld64 implements all these output kinds. The pinned
+        # ld64.lld ignores -r and -static, so use the ld64 mode rules here.
+        kinds = {"-r": 1, "-execute": 2, "-dylib": 6, "-bundle": 8, "-static": 2}
+        cases = []
+        for flags in [*((flag,) for flag in kinds), *itertools.permutations(kinds, 2)]:
+            mode = flags[-1]
+            if flags in (("-r", "-static"), ("-static", "-execute")):
+                mode = flags[0]
+            cases.append((flags, kinds[mode], mode == "-execute", None))
+        cases.extend([
+            (("-r", "-no_pie"), 1, False, None),
+            (("-r", "-pie", "-dylib"), 6, False, None),
+            (("-pie", "-no_pie"), 0, False, "-pie and -no_pie"),
+            (("-no_pie", "-pie"), 0, False, "-pie and -no_pie"),
+            (("-r", "-pie"), 0, False, "-r and -pie"),
+            (("-pie", "-r"), 0, False, "-r and -pie"),
+        ])
+        # Place output switches before -arch on the autodetected CLI.
+        architecture = [flag for flag in driver.flags if flag != "-dylib"]
+        for flags, kind, dynamic, conflict in cases:
+            for frontend, response in itertools.product(["universal", "standalone", "autodetect"], [False, True]):
+                launcher = ([binary(self.directory, "bald"), "--no-fork", "--no-incremental"]
+                            if frontend == "autodetect" else self.bald_command(driver, frontend))
+                inputs = [obj, stub] if dynamic or conflict == "-pie and -no_pie" else [obj]
+                args = [*flags, *architecture, "-e", "_entry", *inputs, "-o", out]
+                out.write_bytes(SENTINEL)
+                result = self.invoke([*launcher, *args], root, response)
+                case = f"{flags}/{frontend}/{'rsp' if response else 'argv'}"
+                self.health(case, result)
+                image = read_bytes(out)
+                if conflict is not None:
+                    self.check(result["exit"] != 0 and conflict.encode() in result["stderr"] and image == SENTINEL,
+                               "macho-output-conflict", case, result,
+                               f"expected {conflict} diagnostic and preserved output")
+                else:
+                    actual = None
+                    if image is not None and len(image) >= 32 and image[:4] == b"\xcf\xfa\xed\xfe":
+                        actual = (int.from_bytes(image[12:16], "little"), bool(image[24] & 4))
+                    expected = (kind, dynamic or kind in (6, 8))
+                    self.check(result["exit"] == 0 and actual == expected,
+                               "macho-output-kind", case, result, f"expected {expected}, received {actual}")
+
     @staticmethod
     def profile(result):
         stderr = ANSI.sub(b"", result["stderr"])
@@ -441,6 +493,7 @@ class Audit:
             self.operands(driver, root)
             self.compatibility_operands(driver, root, obj)
             self.mingw_output_modes(driver, root, obj)
+            self.macho_output_modes(driver, root, obj)
             if sha256_file(obj) != original:
                 raise RuntimeError(f"{driver.name} corrupted the fixture")
             print(f"{driver.name}: {self.invocations - start} invocations, "

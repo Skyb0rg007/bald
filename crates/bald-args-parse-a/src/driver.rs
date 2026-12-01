@@ -60,12 +60,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.input.inputs.push(Input { weak: arg == "-weak_framework", ..state.input.input(kind, false) });
         }
         "-b" | "--format" => set_input_format(&mut state, next(arg)?)?,
-        // This exact ld64 option must precede the joined `-bFORMAT`
-        // spelling below, or `-bundle` is misread as `-b undle`.
-        "-bundle" if macho => {
-            state.common.shared = true;
-            state.macho.bundle = true;
-        }
         s if s.starts_with("--format=") => set_input_format(&mut state, &s[9..])?,
         s if s.starts_with("-b") && s.len() > 2 => set_input_format(&mut state, &s[2..])?,
         "-l" if state.macho.ld64_syntax => state.input.push(InputKind::Lib(String::new())),
@@ -131,7 +125,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-static" | "--static" => {
             state.elf_layout.static_mode |= state.input.inputs.is_empty();
             state.input.link_static = true;
-            state.macho.static_executable = true;
+            state.macho.static_executable = !state.common.relocatable;
+            if state.macho.static_executable && (state.macho.ld64_syntax || state.common.macho_output_options) {
+                state.common.shared = false;
+                state.macho.bundle = false;
+            }
         }
         // Positional library-search toggles (GNU ld / Solaris ld spellings):
         // they steer the inputs after them between lib<name>.a and
@@ -143,19 +141,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.input.link_static = true;
         }
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
-        // Also undoes ld64's -no_pie. -pie, -no-pie and -shared each undo
-        // the others: GNU ld takes the last, so `-shared -no-pie` links a
-        // position-dependent executable (lld refuses -shared -pie, and
-        // ignores -no-pie beside -shared).
+        // GNU ELF takes the last of -pie, -no-pie and -shared. LLD rejects
+        // -shared -pie and treats -no-pie beside -shared as redundant.
         "-pie" | "--pic-executable" => {
-            if !state.common.lld && state.common.relocatable {
-                bail!("-r and -pie may not be used together");
-            }
-            state.elf_layout.pie = true;
-            state.macho.no_pie = false;
-            if !state.common.lld && !state.macho.ld64_syntax {
+            if !state.common.lld && !(state.macho.ld64_syntax || state.common.macho_output_options) {
+                if state.common.relocatable {
+                    bail!("-r and -pie may not be used together");
+                }
                 state.common.shared = false;
             }
+            state.elf_layout.pie = true;
         }
         "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => {
             state.elf_layout.pie = false;
