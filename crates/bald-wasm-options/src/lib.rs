@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 pub fn names_stdout(path: &std::path::Path) -> bool {
-    matches!(path.to_str(), Some("-" | "/dev/stdout" | "/dev/fd/1" | "/proc/self/fd/1"))
+    bald_special_output::names_stdout(path)
 }
 /// What the link produces. wasm-ld rejects `--shared --pie` and `-r -pie`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

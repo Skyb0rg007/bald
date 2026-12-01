@@ -159,6 +159,8 @@ pub struct MachoArgs {
     pub ld64_syntax: bool,
     /// `-no_pie`: an x86-64 executable loaded where it was linked.
     pub no_pie: bool,
+    /// A Mach-O output switch that must agree with the detected input format.
+    pub output_option: Option<&'static str>,
     /// `-data_const` / `-no_data_const`, when given.
     pub data_const: Option<bool>,
     /// Explicit LC_DATA_IN_CODE policy; None uses the output-kind default.
@@ -310,6 +312,7 @@ impl Default for MachoArgs {
             version_load_command: false,
             ld64_syntax: false,
             no_pie: false,
+            output_option: None,
             data_const: None,
             no_data_in_code: None,
             no_default_search: false,

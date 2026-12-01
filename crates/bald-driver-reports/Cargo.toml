@@ -15,6 +15,7 @@ bald-input-load.workspace = true
 bald-output-stage.workspace = true
 bald-special-output.workspace = true
 bald-error-core.workspace = true
+bald-input-format.workspace = true
 bald-env.workspace = true
 bald-input-file-name.workspace = true
 bald-args-common.workspace = true

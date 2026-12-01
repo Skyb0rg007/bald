@@ -266,13 +266,14 @@ class Audit:
         self.check(not re.search(rb"panicked at|internal compiler error", result["stderr"]),
                    "no-panic", case, result)
 
-    def bald_command(self, driver, frontend):
+    def bald_command(self, driver, frontend, incremental=False):
         package = "bald" if frontend == "universal" else driver.package
         personality = [] if driver.name == "wasm" else [f"--personality={driver.personality}"]
         flavor = [] if driver.name in ("elf-gnu", "native-gnu", "mingw-gnu") else ["-flavor", driver.flavor]
         alias = {"elf-gnu": "ld", "mingw-gnu": "x86_64-w64-mingw32-ld"}.get(driver.name)
         executable = binary(self.work / "drivers" / frontend, alias) if alias else binary(self.directory, package)
-        return [executable, *flavor, *personality, "--no-fork", "--no-incremental"]
+        return [executable, *flavor, *personality, "--no-fork",
+                "--incremental" if incremental else "--no-incremental"]
 
     def operands(self, driver, root):
         # Every operand position is tested, including Mach-O's multiarg flags.
@@ -546,15 +547,27 @@ class Audit:
                        str(flags), p, str(results))
         for frontend, response in itertools.product(["universal", "standalone"], [False, True]):
             cache = root / f"{frontend}-{response}.cache"
+            out.unlink(missing_ok=True)
+            warm_expected = None
             for attempt in range(2):
-                # Leave the first output intact so the second invocation can
-                # actually reuse it. This is separate from failure sentinels.
-                p = self.invoke([*self.bald_command(driver, frontend), *base,
-                                 f"--cache={cache}"], root, response)
+                p = self.invoke([*self.bald_command(driver, frontend, incremental=True), *base,
+                                 "--stats", f"--cache={cache}"], root, response)
                 case = f"cache-{attempt}/{frontend}/{'rsp' if response else 'argv'}"
                 self.health(case, p)
-                self.check(p["exit"] == 0 and read_bytes(out) == expected,
-                           "cached-link-preserves-image", case, p)
+                image = read_bytes(out)
+                if attempt == 0:
+                    warm_expected = image
+                self.check(p["exit"] == 0 and bool(image) and image == warm_expected,
+                           "incremental-link-preserves-image", case, p)
+                self.check((b"null-link:" in p["stderr"]) == bool(attempt),
+                           "incremental-link-reuses-output", case, p)
+            out.unlink(missing_ok=True)
+            p = self.invoke([*self.bald_command(driver, frontend, incremental=True), *base,
+                             "--stats", "--cache=0"], root, response)
+            case = f"cache-disabled/{frontend}/{'rsp' if response else 'argv'}"
+            self.health(case, p)
+            self.check(p["exit"] == 0 and read_bytes(out) == warm_expected and b"null-link:" not in p["stderr"],
+                       "explicit-cache-disable-preserves-incremental-layout", case, p)
         # Destination validation must protect inputs and reject reports that
         # would be published at the main image's destination.
         map_option = {"macho": "-map", "coff": "/lldmap:"}.get(driver.name, "--Map=")
@@ -573,6 +586,54 @@ class Audit:
                     self.check(read_bytes(out) in allowed, "rejected-report-does-not-publish-image", case, p)
                     if read_bytes(obj) != before:
                         obj.write_bytes(before)
+
+    def format_and_stream_contracts(self, driver, root, obj):
+        out = root / "format-conflict"
+        # Exercise the default grammar, where these switches are recognized
+        # before the object determines the format.
+        if driver.name == "native-gnu":
+            commands = {
+                "universal": binary(self.directory, "bald"),
+                "standalone": binary(self.directory, "bald-elf"),
+            }
+            for frontend, response, (flags, diagnostic) in itertools.product(
+                commands, [False, True], [
+                    (["--dll"], b"--dll requires PE/COFF inputs"),
+                    (["/dll"], b"/dll requires PE/COFF inputs"),
+                    (["-dylib"], b"-dylib requires Mach-O inputs"),
+                    (["-bundle"], b"-bundle requires Mach-O inputs"),
+                    (["-execute"], b"-execute requires Mach-O inputs"),
+                    (["-arch", "x86_64"], b"Mach"),
+                ]
+            ):
+                out.write_bytes(SENTINEL)
+                p = self.invoke([commands[frontend], "--no-fork", *flags, *driver.flags,
+                                 obj, "-o", out], root, response)
+                case = f"{flags}/{frontend}/{'rsp' if response else 'argv'}"
+                self.health(case, p)
+                self.check(p["exit"] != 0 and diagnostic in p["stderr"] and read_bytes(out) == SENTINEL,
+                           "reject-foreign-output-option", case, p)
+        destination = ["/out:-"] if driver.name == "coff" else ["-o", "-"]
+        candidates = {
+            "macho": (["-t"], ["-map", "-"]),
+            "coff": (["/lldmap:-"],),
+            "mingw": (["--Map=-"], ["--dependency-file=-"]),
+        }.get(driver.name, (["--print-map"], ["--Map=-"]))
+        for frontend, response in itertools.product(["universal", "standalone"], [False, True]):
+            command = [*self.bald_command(driver, frontend), *driver.flags, obj, *destination]
+            case = f"{frontend}/{'rsp' if response else 'argv'}"
+            p = self.invoke([*command, "--stats"], root, response)
+            self.health(case, p)
+            magic = (b"\x7fELF" if driver.name in ("elf-gnu", "native-gnu", "elf-lld")
+                     else {"macho": b"\xcf\xfa\xed\xfe", "wasm": b"\0asm"}.get(driver.name, b"MZ"))
+            self.check(p["exit"] == 0 and p["stdout"].startswith(magic),
+                       "stream-output-starts-with-image", case, p)
+            for flags in candidates:
+                p = self.invoke([*command, *flags], root, response)
+                description = f"{flags}/{case}"
+                self.health(description, p)
+                self.check(p["exit"] != 0 and not p["stdout"] and b"text reports to standard output" in p["stderr"],
+                           "stream-output-rejects-text-report", description, p)
 
     def run(self, selected, clang):
         for driver in selected:
@@ -601,6 +662,7 @@ class Audit:
             self.mingw_output_modes(driver, root, obj)
             self.macho_output_modes(driver, root, obj)
             self.wasm_partial_memory(driver, root, obj)
+            self.format_and_stream_contracts(driver, root, obj)
             if sha256_file(obj) != original:
                 raise RuntimeError(f"{driver.name} corrupted the fixture")
             print(f"{driver.name}: {self.invocations - start} invocations, "

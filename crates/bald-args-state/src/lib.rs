@@ -215,8 +215,8 @@ pub struct CommonState {
     pub no_warnings: bool,
     pub shared: bool,
     pub shared_seen: bool,
-    /// An explicit Mach-O output option on the native CLI, where -arch is optional.
-    pub macho_output_options: bool,
+    /// The spelling of an explicit PE DLL switch.
+    pub pe_dll_option: Option<&'static str>,
     pub soname: Option<String>,
     pub rpath: Vec<String>,
     pub aux_hash: u64,
@@ -457,7 +457,7 @@ impl ParseState<'_> {
 
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.macho.finish_syslibroots();
-        if self.macho.ld64_syntax || self.common.macho_output_options {
+        if self.macho.ld64_syntax || self.macho.output_option.is_some() {
             if self.elf_layout.pie && self.macho.no_pie {
                 return Err("-pie and -no_pie may not be used together");
             }
@@ -741,7 +741,7 @@ impl Default for CommonState {
             no_warnings: false,
             shared: false,
             shared_seen: false,
-            macho_output_options: false,
+            pe_dll_option: None,
             soname: None,
             rpath: Vec::new(),
             aux_hash: 0,

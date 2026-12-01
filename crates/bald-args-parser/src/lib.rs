@@ -343,7 +343,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         !(lld
             && state.common.shared
             && state.elf_layout.pie
-            && !(state.macho.ld64_syntax || state.common.macho_output_options)),
+            && !(state.macho.ld64_syntax || state.macho.output_option.is_some())),
         "-shared and -pie may not be used together"
     );
     if let Some(name) = state.common.information.output_format.as_deref() {

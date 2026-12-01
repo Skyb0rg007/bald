@@ -16,15 +16,15 @@ Common options:
     -h <name>       Set the ELF shared library name (same as --soname)
     -Map <file>     Write a link map (ELF, WebAssembly)
     --stats         Print link timings
-    --incremental, --no-incremental  Enable or disable incremental linking
-    --cache=0|<path>  Disable the link cache or set its path
+    --incremental, --no-incremental  Enable or disable layout for patch relinks
+    --cache=0|<path>  Disable the relink cache or set its path
     --threads=<n>   Set the worker limit (1 to 4096)
     --personality=gnu|lld  Select ELF compatibility behavior (default: lld)
     --version       Print the version
     --help-all      Show detailed help
 
-Incremental linking defaults to enabled for debug-like builds and disabled
-for release-like builds. --cache=0 disables the cache used for relinking.
+Layout defaults depend on the driver and its debug and optimization options.
+Use --cache=0 to disable reuse of unchanged output.
 
 Compiler setup and target-specific options:
     https://github.com/kevinheavey/bald#using-bald-from-a-compiler

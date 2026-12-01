@@ -181,6 +181,8 @@ pub struct CommonArgs<'arg> {
     pub reproduce: Option<PathBuf>,
     pub aux_files: Vec<PathBuf>,
     pub shared: bool,
+    /// Validate the PE-only DLL switch after input detection.
+    pub pe_dll_option: Option<&'static str>,
     pub soname: Option<String>,
     pub rpath: Vec<String>,
     pub allow_multiple_def: bool,

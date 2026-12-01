@@ -50,6 +50,10 @@ pub fn finish(state: &mut ParseState<'_>, pe_gnu: bool, program: Option<&OsStr>)
             if state.input.inputs.is_empty() {
                 return Ok(Some(text));
             }
+            anyhow::ensure!(
+                !bald_special_output::names_stdout(&state.common.output),
+                "cannot write both the linked image and text reports to standard output"
+            );
             use std::io::Write as _;
             let _ = std::io::stdout().write_all(text.as_bytes());
         }

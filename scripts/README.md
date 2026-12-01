@@ -100,8 +100,9 @@ as literal operands too. Advisory compatibility options also get successful
 link cases with flag-looking values. Wasm's separate operands are explicitly
 enumerated. It checks warning-policy combinations
 against the pinned reference linkers, observability controls against a plain
-link, frontend and response-file equivalence, repeated named-cache links, and
-report destinations that alias inputs or the main output. Failed commands
+link, frontend and response-file equivalence, actual reuse on a repeated
+incremental link with a named cache, and report destinations that alias
+inputs or the main output. Failed commands
 must not publish a new image; existing-output deletion follows the native
 drivers' compatibility policy. Wasm preserves the existing output.
 GNU MinGW output mode permutations also compare the DLL header bit and the
@@ -111,6 +112,8 @@ conflicting PIE controls and options that require a different output kind
 report an error and preserve existing output.
 Relocatable Wasm cases compare the encoded memory limits and page size
 against wasm-ld and check that invalid limits preserve existing output.
+The sweep also rejects output switches for the wrong object format and
+checks that streaming a binary image reserves standard output for its bytes.
 
 The runner collects failures instead of stopping at the first one. Exit 0
 means no findings; exit 1 means findings or an execution failure. Inspect

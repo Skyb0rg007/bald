@@ -27,6 +27,7 @@ bald-args-state.workspace = true
 bald-driver-options.workspace = true
 bald-native-argv.workspace = true
 bald-response.workspace = true
+bald-special-output.workspace = true
 bald-args-native.workspace = true
 bald-args-lto.workspace = true
 bald-args-pe-compat.workspace = true

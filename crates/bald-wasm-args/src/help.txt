@@ -28,9 +28,10 @@ wasm32/wasm64 linker taking wasm-ld's options
   --features=LIST  --extra-features=LIST  --[no-]check-features
   --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify
   --wrap=NAME  --emit-relocs  --Map=FILE  --print-map
-  --time  --time-trace[=FILE]  --stats, --perf  --[no-]incremental
+  --time  --time-trace[=FILE]  --stats, --perf
     Trace default: <output>.time-trace.json; last option wins; empty FILE uses the default.
-  --cache=0|PATH  Disable or name the relink cache
+  --incremental, --no-incremental  Enable or disable layout for patch relinks
+  --cache=0|PATH  Disable or name the relink cache, including unchanged output reuse
   --fork  --no-fork
   --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections
   --error-limit=N  --color-diagnostics=auto|always|never

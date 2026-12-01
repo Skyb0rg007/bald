@@ -74,6 +74,9 @@ fn run(
             ))
         });
     }
+    if bald_special_output::names_stdout(&parsed.common.output) {
+        bald_driver_reports::check_stdout(&parsed)?;
+    }
     if let Some(banner) = parsed.common.version_banner.take() {
         let _ = std::io::Write::write_all(&mut std::io::stdout(), banner.as_bytes());
     }
@@ -309,7 +312,7 @@ fn run(
             1,
         ));
     }
-    if let Err(error) = validate_format_options(&parsed, input_format) {
+    if let Err(error) = bald_driver_reports::validate_format_options(&parsed, input_format) {
         failure_cleanup.commit();
         return Err(error.into());
     }
@@ -833,61 +836,6 @@ const LLD_HINT: &str = "this command line looks written for ld.lld; run bald thr
 #[inline(never)]
 fn invalid_environment(error: bald_env::EnvError) -> CliFailure {
     CliFailure::new(bald_error::message(ErrorKind::InvalidInvocation, error.to_string()))
-}
-
-fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error_core::Result<()> {
-    let options = &args.elf.optimization;
-    if input_format != InputFormat::Elf
-        && (options.emulation.is_some() || options.oformat_explicit || options.oformat.is_some())
-    {
-        let option = if options.emulation.is_some() {
-            "an ELF -m emulation"
-        } else if options.oformat_explicit {
-            "--oformat"
-        } else {
-            "OUTPUT_FORMAT"
-        };
-        let format = match input_format {
-            InputFormat::Elf => "ELF",
-            InputFormat::Macho => "Mach-O",
-            InputFormat::Coff => "PE/COFF",
-            InputFormat::Wasm => "WebAssembly",
-        };
-        return Err(bald_error::message(
-            ErrorKind::UnsupportedFeature,
-            format!("{option} requires ELF inputs; this link is {format}"),
-        ));
-    }
-    if !args.elf.script.script_targets.is_empty() && !matches!(input_format, InputFormat::Elf | InputFormat::Coff) {
-        return Err(bald_error::message(
-            ErrorKind::UnsupportedFeature,
-            format!(
-                "OUTPUT_FORMAT/OUTPUT_ARCH in a linker script constrains an ELF target; this link is {input_format:?}"
-            ),
-        ));
-    }
-    let script = &args.elf.script;
-    if script.script_sections.is_some()
-        && !script.defsyms_only
-        && !matches!(input_format, InputFormat::Elf | InputFormat::Coff)
-    {
-        return Err(bald_error::message(
-            ErrorKind::UnsupportedFeature,
-            "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
-        ));
-    }
-    if let Some(be8) = args.elf.optimization.arm_be8
-        && input_format != InputFormat::Elf
-    {
-        return Err(bald_error::message(
-            ErrorKind::InvalidInvocation,
-            format!(
-                "--be{} applies to big-endian ARM ELF only; this link is {input_format:?}",
-                if be8 { 8 } else { 32 }
-            ),
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]

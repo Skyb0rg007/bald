@@ -7,6 +7,21 @@ Formats: ELF (x86-64 and the targets below), Mach-O (arm64, x86-64), PE/COFF
 (x86-64, ARM64) and WebAssembly. Mach-O and PE/COFF cross-link natively on
 Linux given target objects and SDK libraries.
 
+## Shared CLI controls
+
+- The universal model is format detection from inputs, with an explicit
+  driver selectable by executable name or `-flavor`. Output switches such
+  as `--dll`, `-dylib`, and `-bundle` apply to their own formats.
+- Use `--threads=N` and `--no-threads` across drivers. The CLI overrides
+  `BALD_THREADS`, and the last worker limit takes effect. Bare
+  `--threads` has the selected driver's compatibility grammar.
+- Use `--stats` for stderr, `--time-trace[=FILE]` for timing JSON, and
+  `--dependency-file=FILE` for Make dependencies. An omitted or empty
+  time-trace path uses `<output>.time-trace.json`. With a streamed image,
+  choose named destinations for the reports.
+- `--cache=0|PATH` controls the relink cache. ThinLTO object caching uses
+  the [selected driver's option](../crates/bald-wasm/LTO.md#advanced-overrides).
+
 ## ELF
 
 The sections below apply to every ELF target; each architecture's own section
@@ -200,8 +215,9 @@ departs from it, and limitations.
 - One-dash spellings ld.lld and ld read differently
   (`-export-dynamic-symbol=x`, `-undefined-version`, `-library=b`, ...) are
   refused.
-- Of `-shared`, `-pie` and `-no-pie` the last wins in both personalities (lld
-  refuses `-shared -pie`).
+- GNU treats `-shared`, `-pie`, and `-no-pie` as ordered mode selectors.
+  The LLD personality rejects a shared link with PIE enabled and allows
+  `-no-pie` with a shared link.
 - Glob patterns match bytes in the C locale (GNU ld uses `LC_CTYPE`).
 - The GNU, gold, mold and LLVM option vocabularies work in either
   personality, including gold's `--demangle[=STYLE]` (`none`, `auto`,
@@ -220,6 +236,11 @@ departs from it, and limitations.
   the [README](../README.md#using-bald-from-a-compiler)).
 
 ### Incremental layout
+
+The layout used for patch relinks and the cache used for replaying unchanged
+output are separate controls. Use `--cache=0` when you need a link to run
+without reusing saved state. With caching enabled, an unchanged ELF, Mach-O,
+or Wasm link can reuse the previous output even with `--no-incremental`.
 
 Unlike GNU ld and lld, a link leaves room in its output for relinks to
 patch, unless given `--no-incremental` or any of `-O1` and above, an LTO
@@ -323,11 +344,13 @@ choice.
 
 ## PE/COFF
 
-### 32-bit x86
-
-- lld-link's `/incremental` is ignored for i386.
-
 ### Linking
+
+- The COFF driver defaults to incremental layout with `/DEBUG` unless
+  explicit `/OPT:REF` or `/OPT:ICF` disables the default. `/INCREMENTAL[:NO]`
+  and Bald's `--incremental` and `--no-incremental` set the same layout
+  control. The last explicit setting wins. Explicit `/OPT:REF` disables
+  incremental layout and warns if the command also requests it.
 
 - **Imports.** Without `/OPT:REF` lld-link also makes jump thunks for
   `dllimport`-only imports; bald deliberately does not (nothing can reach

@@ -11,6 +11,7 @@ pub fn option<'a>(state: &mut ParseState<'a>, arg: &str, mut next: impl FnMut() 
         return Ok(true);
     }
     if arg == "--dll" {
+        state.common.pe_dll_option = Some("--dll");
         state.pe.gnu_dll = true;
         if state.common.lld {
             state.common.shared = true;

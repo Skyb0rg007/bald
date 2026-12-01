@@ -53,7 +53,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         "-map" => state.common.map_file = bald_driver_options::report_path(next(arg)?),
         // ld64 replaces the current output kind with these options.
         "-dylib" | "--dylib" | "-bundle" | "-execute" => {
-            state.common.macho_output_options = true;
+            state.macho.output_option = Some(match arg {
+                "-bundle" => "-bundle",
+                "-execute" => "-execute",
+                "--dylib" => "--dylib",
+                _ => "-dylib",
+            });
             state.common.relocatable = false;
             state.common.shared = arg != "-execute";
             state.macho.bundle = arg == "-bundle";

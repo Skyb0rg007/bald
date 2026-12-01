@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result as AnyResult};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_error_core::ErrorKind;
+use bald_input_format::InputFormat;
 use bald_output_io::OutputTransaction;
 
 pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
@@ -47,6 +48,117 @@ pub fn reports_reading_inputs(args: &Args<'_>) -> bool {
         // Split DWARF units are backend outputs, not part of the image cache.
         || args.pe.lto_tuning.dwo_dir.is_some()
         || args.pe.lto_tuning.save_temps.is_some()
+}
+
+/// Check switches that only make sense for the detected input format.
+pub fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> bald_error_core::Result<()> {
+    if input_format != InputFormat::Macho
+        && let Some(option) = args.macho.output_option.or(args.macho.arch.is_some().then_some("-arch"))
+    {
+        return Err(bald_error::message(ErrorKind::InvalidInvocation, format!("{option} requires Mach-O inputs")));
+    }
+    if input_format != InputFormat::Coff
+        && let Some(option) = args.common.pe_dll_option
+    {
+        return Err(bald_error::message(ErrorKind::InvalidInvocation, format!("{option} requires PE/COFF inputs")));
+    }
+    let options = &args.elf.optimization;
+    if input_format != InputFormat::Elf
+        && (options.emulation.is_some() || options.oformat_explicit || options.oformat.is_some())
+    {
+        let option = if options.emulation.is_some() {
+            "an ELF -m emulation"
+        } else if options.oformat_explicit {
+            "--oformat"
+        } else {
+            "OUTPUT_FORMAT"
+        };
+        let format = match input_format {
+            InputFormat::Elf => "ELF",
+            InputFormat::Macho => "Mach-O",
+            InputFormat::Coff => "PE/COFF",
+            InputFormat::Wasm => "WebAssembly",
+        };
+        return Err(bald_error::message(
+            ErrorKind::UnsupportedFeature,
+            format!("{option} requires ELF inputs; this link is {format}"),
+        ));
+    }
+    if !args.elf.script.script_targets.is_empty() && !matches!(input_format, InputFormat::Elf | InputFormat::Coff) {
+        return Err(bald_error::message(
+            ErrorKind::UnsupportedFeature,
+            format!(
+                "OUTPUT_FORMAT/OUTPUT_ARCH in a linker script constrains an ELF target; this link is {input_format:?}"
+            ),
+        ));
+    }
+    let script = &args.elf.script;
+    if script.script_sections.is_some()
+        && !script.defsyms_only
+        && !matches!(input_format, InputFormat::Elf | InputFormat::Coff)
+    {
+        return Err(bald_error::message(
+            ErrorKind::UnsupportedFeature,
+            "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
+        ));
+    }
+    if let Some(be8) = args.elf.optimization.arm_be8
+        && input_format != InputFormat::Elf
+    {
+        return Err(bald_error::message(
+            ErrorKind::InvalidInvocation,
+            format!(
+                "--be{} applies to big-endian ARM ELF only; this link is {input_format:?}",
+                if be8 { 8 } else { 32 }
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Check the output stream before any of the link's reports write to it.
+#[cold]
+pub fn check_stdout(args: &Args<'_>) -> bald_error_core::Result<()> {
+    let common = &args.common;
+    let diagnostics = &args.elf.diagnostics;
+    let linking = &args.elf.linking;
+    let paths = [
+        common.map_file.as_deref(),
+        common.dependency_file.as_deref(),
+        common.time_trace.as_deref(),
+        diagnostics.why_extract.as_deref(),
+        diagnostics.print_archive_stats.as_deref(),
+        diagnostics.print_symbol_counts.as_deref(),
+        diagnostics.print_symbol_order.as_deref(),
+        linking.print_gc_sections_file.as_deref(),
+        args.pe.map.as_deref(),
+        args.pe.lld_map.as_deref(),
+        args.pe.output_def.as_deref(),
+        args.pe.manifest_file.as_deref(),
+        args.pe.full_path_rsp.as_deref(),
+        args.pe.print_symbol_order.as_deref(),
+    ];
+    if common.version_banner.is_some()
+        || common.trace != 0
+        || diagnostics.print_map
+        || diagnostics.cref && common.map_file.is_none()
+        || diagnostics.print_dependencies
+        || !diagnostics.why_live.is_empty()
+        || !diagnostics.trace_symbols.is_empty()
+        || args.elf.optimization.print_memory_usage
+        || args.elf.layout.print_icf_sections
+        || linking.print_gc_sections && linking.ld_lld && linking.print_gc_sections_file.is_none()
+        || args.macho.why_load
+        || args.macho.print_dylib_search
+        || args.pe.print_search_paths
+        || paths.into_iter().flatten().any(bald_special_output::names_stdout)
+    {
+        return Err(bald_error::message(
+            ErrorKind::InvalidInvocation,
+            "cannot write both the linked image and text reports to standard output",
+        ));
+    }
+    Ok(())
 }
 
 pub fn write_side_reports(

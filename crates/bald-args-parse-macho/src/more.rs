@@ -76,7 +76,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ld64 ignores -no_pie for arm64, warning; see the Mach-O driver.
         "-no_pie" => {
             macho.no_pie = true;
-            state.common.macho_output_options = true;
+            state.macho.output_option = Some("-no_pie");
         }
         "--keep-icf-stabs" => macho.keep_icf_stabs = true,
         "-encryptable" => macho.encryptable = Some(true),

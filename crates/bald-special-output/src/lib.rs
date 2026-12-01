@@ -29,6 +29,12 @@ enum Sink {
     Target,
 }
 
+/// Command-line spellings that name standard output.
+#[inline]
+pub fn names_stdout(path: &Path) -> bool {
+    matches!(path.as_os_str().as_encoded_bytes(), b"-" | b"/dev/stdout" | b"/dev/fd/1" | b"/proc/self/fd/1")
+}
+
 /// If `output` names an existing file that is neither regular nor a
 /// directory, point the link at a temporary file instead and return where
 /// the bytes belong. A redirected link keeps the relink cache off: the

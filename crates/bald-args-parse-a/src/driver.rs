@@ -126,7 +126,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.static_mode |= state.input.inputs.is_empty();
             state.input.link_static = true;
             state.macho.static_executable = !state.common.relocatable;
-            if state.macho.static_executable && (state.macho.ld64_syntax || state.common.macho_output_options) {
+            if state.macho.static_executable && (state.macho.ld64_syntax || state.macho.output_option.is_some()) {
                 state.common.shared = false;
                 state.macho.bundle = false;
             }
@@ -144,7 +144,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // GNU ELF takes the last of -pie, -no-pie and -shared. LLD rejects
         // -shared -pie and treats -no-pie beside -shared as redundant.
         "-pie" | "--pic-executable" => {
-            if !state.common.lld && !(state.macho.ld64_syntax || state.common.macho_output_options) {
+            if !state.common.lld && !(state.macho.ld64_syntax || state.macho.output_option.is_some()) {
                 if state.common.relocatable {
                     bail!("-r and -pie may not be used together");
                 }
@@ -160,6 +160,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
         }
         "-shared" | "--shared" | "-Bshareable" | "--dll" => {
+            if arg == "--dll" {
+                state.common.pe_dll_option = Some("--dll");
+            }
             if !state.common.lld && state.common.relocatable {
                 bail!("-r and -shared may not be used together");
             }

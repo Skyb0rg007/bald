@@ -111,11 +111,16 @@ For ELF, `--personality=gnu|lld` selects compatibility behavior within that
 format; it does not select an output format. Bald's cache, threading,
 incremental, and reporting options preserve the selected driver.
 
-Incremental linking is opt-out for debug-like builds (`--no-incremental`)
-and opt-in for release-like builds (`--incremental`). Bald uses debug information
-and the link options to choose the default.
+Use `--incremental` to enable the layout for patching a previous link, or
+`--no-incremental` to disable it. The default depends on the selected
+driver and debug and optimization options. Use `--cache=0` to disable the
+relink cache, including reusing the output of an unchanged link.
 See the [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
 for details.
+
+Use `-o -` (or `/out:-` with the COFF driver) to write the linked image to
+standard output. When streaming the image, send link maps and other text
+reports to a named file. `--stats` writes to standard error.
 
 Below is a table of env vars and command line options read by Bald:
 

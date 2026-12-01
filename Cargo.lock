@@ -597,6 +597,7 @@ dependencies = [
  "bald-native-argv",
  "bald-response",
  "bald-script-targets",
+ "bald-special-output",
 ]
 
 [[package]]
@@ -1451,6 +1452,7 @@ dependencies = [
  "bald-error-core",
  "bald-input-cache-notes",
  "bald-input-file-name",
+ "bald-input-format",
  "bald-input-load",
  "bald-output-io",
  "bald-output-stage",

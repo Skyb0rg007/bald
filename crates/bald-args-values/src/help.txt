@@ -103,8 +103,8 @@ OPTIONS:
     -z dead-reloc-in-nonalloc=<glob>=<value>  Set discarded-reference tombstones
     -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
     --no-fork       Do not fork (fork hides teardown latency from the caller)
-    --incremental, --no-incremental  Enable or disable incremental linking
-    --cache=0|<path>  Disable the link cache or set its path
+    --incremental, --no-incremental  Enable or disable layout for patch relinks
+    --cache=0|<path>  Disable the relink cache or set its path
     --threads=<n>   Set the worker limit (1 to 4096)
     --personality=gnu|lld  Select ELF compatibility behavior (default: lld)
     --stats, --perf Print per-phase timing to stderr
@@ -116,8 +116,8 @@ OPTIONS:
     --version       Print version and exit
     -v, -V          Print version, then link any inputs
 
-Incremental linking defaults to enabled for debug-like builds and disabled
-for release-like builds. --cache=0 disables the cache used for relinking.
+Layout defaults depend on the driver and its debug and optimization options.
+Use --cache=0 to disable reuse of unchanged output.
 
 Compiler setup and compatibility:
     https://github.com/kevinheavey/bald#using-bald-from-a-compiler
