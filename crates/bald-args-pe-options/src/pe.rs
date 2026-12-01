@@ -59,7 +59,8 @@ pub fn handle(
             diagnostics.warn(format_args!("ignoring /lib since it's not the first argument"));
         }
         "out" => {
-            state.common.output = value.ok_or_else(|| msg(format!("{arg} requires a value")))?.into();
+            let output = value.ok_or_else(|| msg(format!("{arg} requires a value")))?;
+            state.common.output = state.input.native_argv.output(output).map_err(msg)?;
             state.common.output_explicit = !state.common.output.as_os_str().is_empty();
         }
         "entry" => {

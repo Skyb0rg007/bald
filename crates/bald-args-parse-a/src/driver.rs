@@ -21,7 +21,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "-o" | "--output" => {
             let output = next("-o")?;
-            state.common.output = PathBuf::from(if output.is_empty() && state.common.lld { "a.out" } else { output });
+            let path = if output.is_empty() && state.common.lld { "a.out" } else { output };
+            state.common.output = state.input.native_argv.output(path).map_err(anyhow::Error::msg)?;
             state.common.output_explicit = !state.common.lld || !output.is_empty();
         }
         "-e" | "--entry" => {

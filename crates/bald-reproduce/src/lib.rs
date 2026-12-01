@@ -214,7 +214,12 @@ pub fn write(
     let mut native = bald_native_argv::Parse::prepare(&mut original);
     for arg in &original {
         if let Some(path) = native.file(arg).map_err(anyhow::Error::msg)? {
-            response.push(stored_path(&path, &base));
+            let value = if matches!(kept_value.take(), Some(KeptValue::FileName)) {
+                native_file_name(&path).into_owned()
+            } else {
+                stored_path(&path, &base)
+            };
+            response.push(value);
             continue;
         }
         if let Some((kind, value)) = native.path_option(arg).map_err(anyhow::Error::msg)? {
@@ -340,10 +345,13 @@ pub fn write(
         } else if let Some((flag, value)) = arg.split_once('=')
             && names_a_report(flag)
         {
-            format!("{flag}={}", file_name(value))
+            let path = native.file(value).map_err(anyhow::Error::msg)?;
+            let name = path.as_deref().map_or_else(|| file_name(value).into(), native_file_name);
+            format!("{flag}={name}")
         } else if let Some(value) = arg.strip_prefix("-o")
             && !value.is_empty()
             && !value.starts_with('-')
+            && !(pe && bald_response::names_lld_link_output(arg.as_bytes()))
         {
             // A joined `-o/dir/out`, as the ELF parser reads it.
             format!("-o{}", file_name(value))
@@ -387,7 +395,9 @@ pub fn write(
         } else if windows && let Some((flag, value)) = arg.split_once(':') {
             // lld-link joins every value with a colon: `/def:x.def`.
             if names_a_pe_report(flag) {
-                format!("{flag}:{}", file_name(value))
+                let path = native.file(value).map_err(anyhow::Error::msg)?;
+                let name = path.as_deref().map_or_else(|| file_name(value).into(), native_file_name);
+                format!("{flag}:{name}")
             } else if flag.eq_ignore_ascii_case("/libpath") || flag.eq_ignore_ascii_case("-libpath") {
                 format!("{flag}:{}", stored_dir(bald_input_file_name::path(value).as_ref(), &base))
             } else if value.starts_with('@')
@@ -535,6 +545,10 @@ fn names_a_pe_report(flag: &str) -> bool {
 /// `path` without its directories, as LLVM's `path::filename` gives it.
 fn file_name(path: &str) -> &str {
     Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path)
+}
+
+fn native_file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    bald_input_file_name::encode(path.file_name().unwrap_or(path.as_os_str()).as_encoded_bytes())
 }
 
 /// One ustar member. Names too long for the 100-byte field use the ustar

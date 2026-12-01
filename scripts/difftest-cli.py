@@ -239,8 +239,10 @@ class Audit:
             launcher = command[:3] if command[1:2] == ["-flavor"] else command[:1]
             windows = os.name == "nt" or launcher[1:] == ["-flavor", "link"]
             values = command[len(launcher):]
-            text = subprocess.list2cmdline(values) if windows else shlex.join(values)
-            rsp.write_text(text + "\n", encoding="utf-8")
+            text = subprocess.list2cmdline(values) if windows else " ".join(
+                '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"' for value in values
+            )
+            rsp.write_bytes(os.fsencode(text) + b"\n")
             command = [*launcher, "@" + str(rsp)]
         self.invocations += 1
         try:
@@ -635,6 +637,57 @@ class Audit:
                 self.check(p["exit"] != 0 and not p["stdout"] and b"text reports to standard output" in p["stderr"],
                            "stream-output-rejects-text-report", description, p)
 
+    def paths(self, driver, root, obj):
+        examples = [
+            ("spaces", "input dir/input name.o", "output with spaces"),
+            ("unicode", "日本語 München/δοκιμή.o", "wynik ćma"),
+            ("punctuation", "O'Brian & family/input #1.o", "result #1"),
+            ("leading-at", "./@input.o", "output"),
+        ]
+        if os.name == "posix":
+            examples.extend([
+                ("backslashes", r"input dir\name.o", r"output dir\name"),
+                ("double-quotes", 'input "quote".o', 'output "quote"'),
+                ("native-input", os.fsdecode(b"input-\xff.o"), "output"),
+                ("native-output", "input.o", os.fsdecode(b"output-\xff.bin")),
+                ("joined-native-output", "input.o", os.fsdecode(b"output-\xff.bin")),
+            ])
+        original = obj.read_bytes()
+        for label, src, dest in examples:
+            cwd = root / ("path-" + label)
+            input_path = cwd / src
+            input_path.parent.mkdir(parents=True)
+            input_path.write_bytes(original)
+            output_path = cwd / dest
+            if driver.name == "coff":
+                output_args = [("/OUT:" if label == "joined-native-output" else "/out:") + dest]
+            elif label == "joined-native-output":
+                output_args = ["--output=" + dest]
+            else:
+                output_args = ["-o", dest]
+            flags = [*driver.flags, *output_args, src]
+            reference = self.invoke([driver.reference, *flags], cwd)
+            reference_output = read_bytes(output_path)
+            if reference["exit"] != 0 or reference_output is None:
+                # Some reference drivers only accept separated output spelling.
+                self.health(label + "/reference", reference)
+                if label != "joined-native-output":
+                    self.check(False, "reference-path-links", label, reference)
+                continue
+            baseline = None
+            for frontend, response in itertools.product(("universal", "standalone"), (False, True)):
+                output_path.unlink(missing_ok=True)
+                result = self.invoke([*self.bald_command(driver, frontend), *flags], cwd, response)
+                case = f"{label}/{frontend}/{'response' if response else 'argv'}"
+                output = read_bytes(output_path)
+                self.health(case, result)
+                self.check(result["exit"] == 0 and output is not None, "path-links", case, result)
+                self.check(read_bytes(input_path) == original, "path-preserves-input", case, result)
+                if output is not None:
+                    if baseline is None:
+                        baseline = output
+                    self.check(output == baseline, "path-output-bytes", case, result)
+
     def run(self, selected, clang):
         for driver in selected:
             self.current = driver
@@ -663,6 +716,7 @@ class Audit:
             self.macho_output_modes(driver, root, obj)
             self.wasm_partial_memory(driver, root, obj)
             self.format_and_stream_contracts(driver, root, obj)
+            self.paths(driver, root, obj)
             if sha256_file(obj) != original:
                 raise RuntimeError(f"{driver.name} corrupted the fixture")
             print(f"{driver.name}: {self.invocations - start} invocations, "
@@ -728,7 +782,7 @@ def save_report(audit, work, start):
         example = next(f for f in findings if (f["driver"], f["contract"]) == (driver, contract))
         lines += [f"\n{driver}: {contract} ({count})", f"  {example['case']}",
                   f"  cd {shlex.quote(example['cwd'])} && {shlex.join(example['command'])}"]
-    (work / "summary.txt").write_text("\n".join(lines) + "\n")
+    (work / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", errors="backslashreplace")
     print(lines[0])
     print(f"Full report and reproductions: {work / 'findings.json'}")
 

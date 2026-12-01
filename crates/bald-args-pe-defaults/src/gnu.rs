@@ -6,7 +6,7 @@ use bald_error::implementation::message;
 pub fn option<'a>(state: &mut ParseState<'a>, arg: &str, mut next: impl FnMut() -> Option<&'a str>) -> Result<bool> {
     if state.common.lld && matches!(arg, "-o" | "--output") {
         let output = next().ok_or_else(|| message(format!("{arg}: missing argument")))?;
-        state.common.output = output.into();
+        state.common.output = state.input.native_argv.output(output).map_err(message)?;
         state.common.output_explicit = !output.is_empty();
         return Ok(true);
     }

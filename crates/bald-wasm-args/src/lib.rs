@@ -554,7 +554,7 @@ fn parse_with(
                 "-mwasm64" => opts.memory64 = Some(true),
                 "-o" | "--output" => {
                     explicit_output = true;
-                    opts.output = value()?.into();
+                    opts.output = native.output(value()?).map_err(message)?;
                 }
                 "--undefined" | "-u" => opts.undefined.push(value()?.to_owned()),
                 "--export-dynamic" => explicit_export_dynamic = Some(true),

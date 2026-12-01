@@ -1,5 +1,4 @@
-//! Cold typed transport for native positional paths through UTF-8 argv snapshots.
-//! Hex payloads are explicit input instructions, never surrogate filenames.
+//! Cold typed transport for native paths through UTF-8 argv snapshots.
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -22,6 +21,24 @@ pub enum PathOption {
 fn marker(text: &str) -> Option<&str> {
     [FILE, LITERAL, RPATH, RPATH_LINK, DEFAULTLIB, OSO_PREFIX].into_iter().find_map(|prefix| text.strip_prefix(prefix))
 }
+
+fn output_prefix(bytes: &[u8]) -> Option<usize> {
+    if bytes.starts_with(b"--output=") {
+        return Some(b"--output=".len());
+    }
+    let head = bytes.get(..5)?;
+    (head.eq_ignore_ascii_case(b"/out:") || head.eq_ignore_ascii_case(b"-out:")).then_some(head.len())
+}
+
+fn joined_output_token(text: &str) -> Option<&str> {
+    let value = &text[output_prefix(text.as_bytes())?..];
+    value.starts_with(FILE).then_some(value)
+}
+
+fn needs_escape(text: &str) -> bool {
+    marker(text).is_some() || joined_output_token(text).is_some()
+}
+
 fn encode(prefix: &str, bytes: &[u8]) -> String {
     let mut text = String::with_capacity(prefix.len() + bytes.len() * 2);
     text.push_str(prefix);
@@ -54,7 +71,7 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
                 // After `--` every argument is an input, as for joined paths.
                 path_value = !literal
                     && matches!(text.as_str(), "-rpath" | "--rpath" | "-rpath-link" | "--rpath-link" | "-oso_prefix");
-                if marker(&text).is_some() {
+                if needs_escape(&text) {
                     result.push(format!("{LITERAL}{text}"));
                 } else {
                     literal |= text == "--";
@@ -72,6 +89,12 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
                     };
                     result.push(encode(prefix, bytes));
                     path_value = false;
+                    continue;
+                }
+                if !literal && let Some(prefix) = output_prefix(bytes) {
+                    let mut joined = String::from(std::str::from_utf8(&bytes[..prefix]).unwrap());
+                    joined.push_str(&encode(FILE, &bytes[prefix..]));
+                    result.push(joined);
                     continue;
                 }
                 let option = [
@@ -116,11 +139,11 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
 /// Quote a transport-looking response token as its original UTF-8 text. The
 /// parser restores it before option handling, without granting input capability.
 pub fn escape_response(text: &str) -> Option<String> {
-    marker(text).map(|_| format!("{LITERAL}{text}"))
+    needs_escape(text).then(|| format!("{LITERAL}{text}"))
 }
 
-/// Parser-local accounting proves each transported token was used as an input,
-/// rather than swallowed as a UTF-8 output/symbol/library option operand.
+/// Parser-local accounting proves each transported token reached a handler
+/// that accepts native bytes.
 #[derive(Default)]
 pub struct Parse {
     active: bool,
@@ -143,6 +166,8 @@ impl Parse {
                 tokens.push((text.as_ptr() as usize, text.len()));
             } else if marker(text).is_some() {
                 options.push((text.as_ptr() as usize, text.len()));
+            } else if let Some(value) = joined_output_token(text) {
+                tokens.push((value.as_ptr() as usize, value.len()));
             }
         }
         Self { active: true, tokens, options, consumed: 0 }
@@ -172,6 +197,10 @@ impl Parse {
         self.consumed += 1;
         Ok(Some(path))
     }
+
+    pub fn output(&mut self, text: &str) -> Result<PathBuf, String> {
+        Ok(self.file(text)?.unwrap_or_else(|| PathBuf::from(text)))
+    }
     pub fn path_option(&mut self, text: &str) -> Result<Option<(PathOption, String)>, String> {
         if !self.active || !self.options.contains(&(text.as_ptr() as usize, text.len())) {
             return Ok(None);
@@ -191,7 +220,7 @@ impl Parse {
     }
     pub fn finish(&self) -> Result<(), String> {
         if self.tokens.len() + self.options.len() != self.consumed {
-            return Err("a non-UTF-8 argument was used as an option operand, rather than an input file".into());
+            return Err("a non-UTF-8 argument was used where native filename bytes are unsupported".into());
         }
         Ok(())
     }

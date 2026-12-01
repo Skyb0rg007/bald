@@ -75,9 +75,19 @@ pub fn response_whitespace(byte: u8, gnu: bool) -> bool {
     }
 }
 
+#[inline]
+pub fn gnu_response_escapes(quote: Option<u8>, next: Option<u8>) -> bool {
+    match quote {
+        Some(b'\'') => false,
+        Some(b'"') => matches!(next, None | Some(b'\\' | b'"' | b'$' | b'`' | b'\n')),
+        _ => true,
+    }
+}
+
 /// Native tokens use the same POSIX or Windows quotation rules as UTF-8
 /// response files, then share the ordinary typed argv transport.
 pub fn tokens(bytes: &[u8], windows: bool, gnu: bool) -> Result<Vec<String>> {
+    let gnu = gnu && !windows;
     let bytes = if gnu { &bytes[..nul_len(bytes)] } else { bytes };
     let whitespace = |b: u8| {
         if windows { windows_response_whitespace(b) } else { response_whitespace(b, gnu) }
@@ -119,11 +129,15 @@ pub fn tokens(bytes: &[u8], windows: bool, gnu: bool) -> Result<Vec<String>> {
                         at += 1;
                     }
                 }
-            } else if byte == b'\\' {
+            } else if byte == b'\\' && (!gnu || gnu_response_escapes(quote, bytes.get(at + 1).copied())) {
                 at += 1;
                 if at < bytes.len() {
-                    token.push(bytes[at]);
+                    if !gnu || bytes[at] != b'\n' {
+                        token.push(bytes[at]);
+                    }
                     at += 1;
+                } else if !gnu {
+                    token.push(b'\\');
                 }
             } else if quote == Some(byte) {
                 quote = None;

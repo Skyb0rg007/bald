@@ -77,7 +77,7 @@ fn gnu_discarded_native_tail_is_accounted_without_weakening_operand_validation()
         panic!()
     };
     assert_eq!(args.common.inputs.len(), 1);
-    for option in ["-o", "-e", "--library"] {
+    for option in ["-e", "--library"] {
         let operand = OsString::from_vec(b"invalid-operand-\xff".to_vec());
         let argv = transport(vec![option.into(), operand, "input.o".into(), "--".into(), "ignored.o".into()]).unwrap();
         assert!(

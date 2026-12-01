@@ -196,6 +196,7 @@ impl Arguments {
                 _ => continue,
             }
         }
+        self.gnu_response &= self.quoting != Quoting::Windows;
     }
 
     /// lld-link's `LINK` and `_LINK_` environment variables: options,
@@ -500,12 +501,16 @@ impl Arguments {
                 if quote.is_none() && response_whitespace(byte, GNU) {
                     break;
                 }
-                if byte == b'\\' {
+                if byte == b'\\'
+                    && (!GNU || bald_response_bytes::gnu_response_escapes(quote, bytes.get(index + 1).copied()))
+                {
                     index += 1;
                     if index < bytes.len() {
-                        self.decoded.push(bytes[index]);
+                        if !GNU || bytes[index] != b'\n' {
+                            self.decoded.push(bytes[index]);
+                        }
                         index += 1;
-                    } else if !self.gnu_response {
+                    } else if !GNU {
                         self.decoded.push(b'\\');
                     }
                 } else if quote == Some(byte) {
@@ -645,6 +650,31 @@ fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gnu_response_escapes_depend_on_the_quote() {
+        let input = concat!(
+            r#"'one\two' "three\four" plain\ path "quote\"here" "both\\slashes" "a\$b" "#,
+            "continued\\\nword \"quoted\\\nword\" 'literal\\\nnewline' trail\\"
+        );
+        let mut args = Arguments { buffers: vec![input.into()], gnu_response: true, ..Arguments::default() };
+        args.expanded = args.tokenize_response(0).unwrap();
+        assert_eq!(
+            args.iter().collect::<Vec<_>>(),
+            [
+                r"one\two",
+                r"three\four",
+                "plain path",
+                "quote\"here",
+                r"both\slashes",
+                "a$b",
+                "continuedword",
+                "quotedword",
+                "literal\\\nnewline",
+                "trail",
+            ]
+        );
+    }
+
     #[test]
     fn windows_and_gnu_separator_bytes_have_independent_contracts() {
         for separator in [' ', '\t', '\n', '\r', '\u{b}', '\u{c}'] {

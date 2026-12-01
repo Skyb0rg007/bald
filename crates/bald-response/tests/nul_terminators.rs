@@ -106,6 +106,15 @@ fn main() {
         // a response file selected the quoting. Bytes after GNU's NUL remain ignored.
         for (payload, flags, expected) in [
             (
+                b"'dir\\entry\xff.o' \"dir\\entry\xff.o\"".as_slice(),
+                vec![],
+                vec![
+                    "--bald-internal-native-argv",
+                    "--bald-internal-native-file=6469725c656e747279ff2e6f",
+                    "--bald-internal-native-file=6469725c656e747279ff2e6f",
+                ],
+            ),
+            (
                 b"entry\xff\0".as_slice(),
                 vec![],
                 vec!["--bald-internal-native-argv", "--bald-internal-native-file=656e747279ff"],
@@ -116,6 +125,11 @@ fn main() {
                 vec!["--bald-internal-native-argv", "/out:bad", "entry", "--bald-internal-native-file=ff"],
             ),
             (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"], vec!["--bald-internal-native-argv", "entry"]),
+            (
+                b"entry\0\xff".as_slice(),
+                vec!["--rsp-quoting=windows"],
+                vec!["--bald-internal-native-argv", "--rsp-quoting=windows", "entry", "--bald-internal-native-file=ff"],
+            ),
             (
                 b"entry\0\xff".as_slice(),
                 vec!["/out:bad"],

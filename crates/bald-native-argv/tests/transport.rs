@@ -27,13 +27,42 @@ fn native_inputs_and_literal_decoys_survive_utf8_handoffs() {
 
 #[test]
 fn option_operands_cannot_silently_become_surrogate_paths() {
-    let args = transport(vec!["-o".into(), raw(b"raw\xff"), "entry.o".into()]).unwrap();
+    let args = transport(vec!["-e".into(), raw(b"raw\xff"), "entry.o".into()]).unwrap();
     let mut argv: Vec<_> = args.iter().map(String::as_str).collect();
     let parse = Parse::prepare(&mut argv);
     assert!(parse.finish().is_err());
     assert!(transport(vec![raw(b"--bad\xff")]).is_err());
     assert!(transport(vec![raw(b"@raw\xff.rsp")]).is_err());
     assert!(transport(vec!["--".into(), raw(b"--bad\xff")]).is_ok());
+}
+
+#[test]
+fn primary_output_operands_keep_native_bytes() {
+    let path = b"out\xff";
+    let decoy = "--output=--bald-internal-native-file=ff";
+    let args = transport(vec![
+        "-o".into(),
+        raw(path),
+        raw(b"--output=out\xff"),
+        raw(b"/OUT:out\xff"),
+        raw(b"-Out:out\xff"),
+        decoy.into(),
+    ])
+    .unwrap();
+    let snapshot = args.join("\0");
+    let escaped = escape_response(decoy).unwrap();
+    let mut argv: Vec<_> = snapshot.split('\0').chain([escaped.as_str()]).collect();
+    let mut parse = Parse::prepare(&mut argv);
+    for (arg, prefix) in argv[1..5].iter().zip(["", "--output=", "/OUT:", "-Out:"]) {
+        let value = arg.strip_prefix(prefix).unwrap();
+        assert_eq!(parse.output(value).unwrap().as_os_str().as_bytes(), path);
+    }
+    for arg in &argv[5..] {
+        assert_eq!(*arg, decoy);
+        let value = arg.strip_prefix("--output=").unwrap();
+        assert_eq!(parse.output(value).unwrap().as_os_str(), value);
+    }
+    parse.finish().unwrap();
 }
 
 #[test]

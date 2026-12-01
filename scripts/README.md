@@ -102,7 +102,8 @@ enumerated. It checks warning-policy combinations
 against the pinned reference linkers, observability controls against a plain
 link, frontend and response-file equivalence, actual reuse on a repeated
 incremental link with a named cache, and report destinations that alias
-inputs or the main output. Failed commands
+inputs or the main output. It tests paths containing spaces, quotes,
+backslashes, Unicode and, on Unix, non-UTF-8 bytes. Failed commands
 must not publish a new image; existing-output deletion follows the native
 drivers' compatibility policy. Wasm preserves the existing output.
 GNU MinGW output mode permutations also compare the DLL header bit and the
