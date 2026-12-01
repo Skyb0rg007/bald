@@ -25,13 +25,26 @@ fn run_plan(release_json: Option<&Path>, automatic: bool) -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let frontends = if automatic { frontend_names().collect() } else { selected_frontends()? };
     let mut versions = plan::read_versions(&root, &frontends)?;
+    let mut attached = false;
     if let Some(release_json) = release_json {
         let tag = env::var("RELEASE_TAG").context("RELEASE_TAG is required")?;
         let release: plan::GitHubRelease = serde_json::from_reader(fs::File::open(release_json)?)?;
         let version = release.version(&tag)?;
         plan::check_bald(&versions, &version)?;
-        if automatic {
-            let repo = env::var("GH_REPO").context("GH_REPO is required")?;
+        let repo = env::var("GH_REPO").context("GH_REPO is required")?;
+        if let Some(inventory) = github::attached_inventory(&repo, &release)? {
+            let scope = env::var("NPM_SCOPE").context("NPM_SCOPE is required")?;
+            let selected = release::attached_versions(&inventory, &scope, &release.assets)?;
+            plan::check_bald(&selected, &version)?;
+            for (name, version) in &selected {
+                ensure!(versions.get(name) == Some(version), "Attached {name}@{version} differs from the release plan");
+            }
+            if !automatic && env::var_os("NPM_RELEASE_PACKAGES").is_some_and(|value| !value.is_empty()) {
+                ensure!(selected == versions, "The package selection differs from the attached npm release");
+            }
+            versions = selected;
+            attached = true;
+        } else if automatic {
             let previous = github::previous_versions(&repo, &version)?;
             plan::select_changed(&mut versions, &previous);
             ensure!(versions.contains_key("bald"), "The bald Cargo version must increase for each release");
@@ -44,7 +57,11 @@ fn run_plan(release_json: Option<&Path>, automatic: bool) -> Result<()> {
     git.args(["rev-parse", "HEAD"]).current_dir(root);
     let sha = npm::checked_output(&mut git)?;
     let mut output = fs::OpenOptions::new().append(true).create(true).open(output_path)?;
-    writeln!(output, "sha={}\npackages={packages}\nversions={versions}", str::from_utf8(&sha)?.trim())?;
+    writeln!(
+        output,
+        "sha={}\npackages={packages}\nversions={versions}\nattached={attached}",
+        str::from_utf8(&sha)?.trim()
+    )?;
     Ok(())
 }
 

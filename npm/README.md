@@ -124,9 +124,11 @@ versions use `latest` and prerelease package versions use `next`.
 
 For a rehearsal, run **npm release** manually with `verify_only` enabled and
 leave `tag` blank. The run builds the selected branch and uploads CI artifacts.
-You can also dispatch a release manually for an existing published tag. For
-either manual mode, enter a `packages` list such as `bald,bald-elf`, or leave it
-blank to select all five frontends.
+You can also dispatch a release manually for an existing published tag. Leave
+`packages` blank to reuse the release's attached tarballs and package versions.
+If the release has no inventory attached, enter a list such as `bald,bald-elf`
+or leave it blank to select all five frontends. Rehearsals use the same list
+and default to all five.
 
 ### npm account setup
 
@@ -146,7 +148,10 @@ npm expires new configurations that do not publish successfully within two days.
 If attachment or publication fails partway, rerun the failed jobs to reuse the
 retained tarballs (kept 30 days). The workflow skips GitHub assets and npm
 versions whose checksums match the retained artifacts. It stops on a checksum
-mismatch before writing to GitHub or npm in the affected job.
+mismatch before writing to GitHub or npm in the affected job. Once the release
+has its inventory and tarballs attached, you can rerun the workflow or dispatch
+it for that tag to publish the same bytes. This also works after the CI
+artifacts expire or after enabling npm publication later.
 
 ## Validate locally
 

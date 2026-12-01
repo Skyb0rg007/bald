@@ -13,6 +13,13 @@ pub(crate) struct GitHubRelease {
     pub(crate) tag_name: String,
     is_draft: bool,
     is_prerelease: bool,
+    #[serde(default)]
+    pub(crate) assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ReleaseAsset {
+    pub(crate) name: String,
 }
 
 impl GitHubRelease {
@@ -70,7 +77,7 @@ pub(crate) fn manifest_version(cargo: &str, frontend: &str) -> Result<Version> {
     parse_version(version, frontend)
 }
 
-fn parse_version(version: &str, frontend: &str) -> Result<Version> {
+pub(crate) fn parse_version(version: &str, frontend: &str) -> Result<Version> {
     let version =
         Version::parse(version).with_context(|| format!("{frontend} must declare an exact SemVer version"))?;
     ensure!(version.build.is_empty(), "{frontend} version must have no build metadata");
@@ -100,7 +107,8 @@ mod tests {
 
     #[test]
     fn validates_stable_and_prerelease_tags() -> Result<()> {
-        let mut release = GitHubRelease { tag_name: "v1.0.0".into(), is_draft: false, is_prerelease: false };
+        let mut release =
+            GitHubRelease { tag_name: "v1.0.0".into(), is_draft: false, is_prerelease: false, assets: vec![] };
         assert_eq!(release.version("v1.0.0")?, Version::new(1, 0, 0));
         assert!(release.version("1.0.0").is_err());
         release.is_draft = true;
@@ -128,7 +136,7 @@ mod tests {
     #[test]
     fn rejects_invalid_tags_and_package_versions() {
         for tag in ["main", "v01.0.0", "v1.0.0+build", "v1.0.0-01", "v1.0.0\ninjected=x"] {
-            let release = GitHubRelease { tag_name: tag.into(), is_draft: false, is_prerelease: false };
+            let release = GitHubRelease { tag_name: tag.into(), is_draft: false, is_prerelease: false, assets: vec![] };
             assert!(release.version(tag).is_err());
         }
         for json in [r#"{"bald":"1.0.0+build"}"#, r#"{"bald":"v1.0.0"}"#, r#"{"bald":"1.0.0","unknown":"1.0.0"}"#, "{}"]

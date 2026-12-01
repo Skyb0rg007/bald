@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -11,9 +12,9 @@ use sha2::{Digest, Sha512};
 use bald_npm_build::distribution::{frontend_names, platform_names};
 
 use crate::npm;
-use crate::plan::{Versions, npm_tag};
+use crate::plan::{ReleaseAsset, Versions, npm_tag, parse_version};
 
-const INVENTORY: &str = "npm-release.json";
+pub(crate) const INVENTORY: &str = "npm-release.json";
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -40,7 +41,7 @@ fn tarball_path(directory: &Path, file: &str) -> Result<PathBuf> {
     let mut components = Path::new(file).components();
     ensure!(
         file.ends_with(".tgz")
-            && !file.contains(['/', '\\', ':'])
+            && file.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
             && matches!(components.next(), Some(Component::Normal(_)))
             && components.next().is_none(),
         "Invalid tarball filename: {file}"
@@ -84,9 +85,9 @@ pub(crate) fn pack(input: &Path, output: &Path, frontends: &[&'static str]) -> R
 
 fn validate_packages<'a>(
     packages: &[Package],
-    directory: &Path,
     scope: &str,
     versions: &'a Versions,
+    check_tarball: impl Fn(&Package) -> Result<()>,
 ) -> Result<Vec<&'a Version>> {
     let frontends: Vec<_> = frontend_names().filter(|name| versions.contains_key(name)).collect();
     let expected: Vec<_> = package_directories(&frontends).collect();
@@ -94,6 +95,7 @@ fn validate_packages<'a>(
         packages.len() == expected.len(),
         "Release inventory must contain the selected packages' platform payloads followed by their installers"
     );
+    let mut files = HashSet::with_capacity(packages.len());
     packages
         .iter()
         .zip(expected)
@@ -106,11 +108,30 @@ fn validate_packages<'a>(
                 package.name,
                 package.version
             );
-            let path = tarball_path(directory, &package.file)?;
-            ensure!(integrity(&path)? == package.integrity, "Tarball integrity mismatch: {}", package.file);
+            ensure!(files.insert(&package.file), "Duplicate release tarball: {}", package.file);
+            check_tarball(package)?;
             Ok(version)
         })
         .collect()
+}
+
+pub(crate) fn attached_versions(inventory: &[u8], scope: &str, assets: &[ReleaseAsset]) -> Result<Versions> {
+    let packages: Vec<Package> = serde_json::from_slice(inventory).context("Reading attached npm release inventory")?;
+    let prefix = format!("{scope}/");
+    let versions: Versions = packages
+        .iter()
+        .filter_map(|package| {
+            let name = package.name.strip_prefix(&prefix)?;
+            let frontend = frontend_names().find(|&frontend| frontend == name)?;
+            Some(parse_version(&package.version, frontend).map(|version| (frontend, version)))
+        })
+        .collect::<Result<_>>()?;
+    validate_packages(&packages, scope, &versions, |package| {
+        tarball_path(Path::new(""), &package.file)?;
+        ensure!(assets.iter().any(|asset| asset.name == package.file), "Missing release asset: {}", package.file);
+        Ok(())
+    })?;
+    Ok(versions)
 }
 
 fn publish_packages(
@@ -122,7 +143,11 @@ fn publish_packages(
 ) -> Result<()> {
     let directory = std::path::absolute(directory)?;
     let packages: Vec<Package> = serde_json::from_reader(File::open(directory.join(INVENTORY))?)?;
-    let package_versions = validate_packages(&packages, &directory, scope, versions)?;
+    let package_versions = validate_packages(&packages, scope, versions, |package| {
+        let path = tarball_path(&directory, &package.file)?;
+        ensure!(integrity(&path)? == package.integrity, "Tarball integrity mismatch: {}", package.file);
+        Ok(())
+    })?;
     let mut missing = Vec::new();
     for (package, version) in packages.into_iter().zip(package_versions) {
         let spec = format!("{}@{version}", package.name);
@@ -152,8 +177,10 @@ mod tests {
     use bald_npm_build::distribution::frontend_names;
     use semver::Version;
 
-    use super::{INVENTORY, Package, integrity, package_directories, publish_packages, validate_packages};
-    use crate::plan::{Versions, decode_versions};
+    use super::{
+        INVENTORY, Package, attached_versions, integrity, package_directories, publish_packages, validate_packages,
+    };
+    use crate::plan::{ReleaseAsset, Versions, decode_versions};
 
     const SCOPE: &str = "@bald-linker";
 
@@ -210,10 +237,28 @@ mod tests {
         assert!(published.ends_with(&["bald.tgz".into(), "bald-elf.tgz".into()]));
         assert_eq!(packages.len(), 18);
         let umbrella_only = decode_versions(r#"{"bald":"1.0.2"}"#)?;
-        assert!(validate_packages(&packages, directory.path(), SCOPE, &umbrella_only).is_err());
-        assert!(validate_packages(&packages, directory.path(), SCOPE, &all_versions()).is_err());
+        assert!(validate_packages(&packages, SCOPE, &umbrella_only, |_| Ok(())).is_err());
+        assert!(validate_packages(&packages, SCOPE, &all_versions(), |_| Ok(())).is_err());
         let wrong_elf_version = decode_versions(r#"{"bald":"1.0.2","bald-elf":"2.0.0"}"#)?;
-        assert!(validate_packages(&packages, directory.path(), SCOPE, &wrong_elf_version).is_err());
+        assert!(validate_packages(&packages, SCOPE, &wrong_elf_version, |_| Ok(())).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn an_attached_subset_recovers_its_own_versions() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let versions = decode_versions(r#"{"bald":"1.0.2","bald-elf":"2.0.0-rc.1"}"#)?;
+        let mut packages = inventory(directory.path(), &versions)?;
+        let mut assets: Vec<_> = packages.iter().map(|package| ReleaseAsset { name: package.file.clone() }).collect();
+        let saved = fs::read(directory.path().join(INVENTORY))?;
+        assert_eq!(attached_versions(&saved, SCOPE, &assets)?, versions);
+        assert!(attached_versions(&saved, "@other", &assets).is_err());
+        packages[0].file = packages[1].file.clone();
+        assert!(attached_versions(&serde_json::to_vec(&packages)?, SCOPE, &assets).is_err());
+        packages[0].file = "*.tgz".into();
+        assert!(attached_versions(&serde_json::to_vec(&packages)?, SCOPE, &assets).is_err());
+        assets.pop();
+        assert!(attached_versions(&saved, SCOPE, &assets).unwrap_err().to_string().contains("Missing release asset"));
         Ok(())
     }
 
@@ -253,9 +298,9 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let versions = all_versions();
         let mut packages = inventory(directory.path(), &versions)?;
-        assert!(validate_packages(&packages[1..], directory.path(), SCOPE, &versions).is_err());
+        assert!(validate_packages(&packages[1..], SCOPE, &versions, |_| Ok(())).is_err());
         packages.reverse();
-        assert!(validate_packages(&packages, directory.path(), SCOPE, &versions).is_err());
+        assert!(validate_packages(&packages, SCOPE, &versions, |_| Ok(())).is_err());
         packages.reverse();
         fs::write(directory.path().join(&packages[0].file), b"different contents")?;
         let error = publish_packages(

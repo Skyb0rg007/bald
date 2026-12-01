@@ -7,6 +7,26 @@ use semver::Version;
 use crate::npm::checked_output;
 use crate::plan::{GitHubRelease, Versions, manifest_version};
 
+pub(crate) fn attached_inventory(repo: &str, release: &GitHubRelease) -> Result<Option<Vec<u8>>> {
+    let inventory = crate::release::INVENTORY;
+    if !release.assets.iter().any(|asset| asset.name == inventory) {
+        return Ok(None);
+    }
+    checked_output(Command::new("gh").args([
+        "release",
+        "download",
+        "--repo",
+        repo,
+        "--pattern",
+        inventory,
+        "--output",
+        "-",
+        "--",
+        &release.tag_name,
+    ]))
+    .map(Some)
+}
+
 pub(crate) fn previous_versions(repo: &str, current: &Version) -> Result<Versions> {
     let releases = checked_output(Command::new("gh").args([
         "api",
