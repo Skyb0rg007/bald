@@ -17,16 +17,17 @@ fn selected_frontends() -> Result<Vec<&'static str>> {
     release_frontends(selection.to_str().context("NPM_RELEASE_PACKAGES must be UTF-8")?)
 }
 
-fn run_plan(release_json: Option<&Path>) -> Result<()> {
-    let frontends = selected_frontends()?;
+fn run_plan(release_json: Option<&Path>, automatic: bool) -> Result<()> {
     let output_path = env::var_os("GITHUB_OUTPUT").context("GITHUB_OUTPUT is required")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let (version, npm_tag) = if let Some(release_json) = release_json {
+    let (version, npm_tag, frontends) = if let Some(release_json) = release_json {
         let tag = env::var("RELEASE_TAG").context("RELEASE_TAG is required")?;
         let release = serde_json::from_reader(fs::File::open(release_json)?)?;
-        plan::plan(&tag, &release, &root, &frontends)?
+        let frontends = if automatic { None } else { Some(selected_frontends()?) };
+        plan::plan(&tag, &release, &root, frontends)?
     } else {
-        (plan::verify(&root, &frontends)?, "")
+        let frontends = selected_frontends()?;
+        (plan::verify(&root, &frontends)?, "", frontends)
     };
     let mut git = Command::new("git");
     git.args(["rev-parse", "HEAD"]).current_dir(root);
@@ -48,8 +49,8 @@ fn run() -> Result<()> {
             native::build(key.to_str().context("Platform must be UTF-8")?, &selected_frontends()?)
         }
         [mode, args @ ..] if mode == "prepare" => prepare::prepare(args),
-        [mode, input] if mode == "plan" => run_plan(Some(input.as_ref())),
-        [mode] if mode == "verify" => run_plan(None),
+        [mode, input] if mode == "plan" || mode == "plan-auto" => run_plan(Some(input.as_ref()), mode == "plan-auto"),
+        [mode] if mode == "verify" => run_plan(None, false),
         [mode, input, output] if mode == "pack" => {
             release::pack(input.as_ref(), output.as_ref(), &selected_frontends()?)
         }
@@ -60,7 +61,7 @@ fn run() -> Result<()> {
             release::publish(directory.as_ref(), scope, version, tag, &selected_frontends()?)
         }
         _ => bail!(
-            "Usage: bald-npm-release plan RELEASE_JSON | verify | build PLATFORM | prepare --version VERSION --artifacts DIR --output DIR --platform KEY ... | pack INPUT OUTPUT | publish DIR SCOPE VERSION TAG"
+            "Usage: bald-npm-release plan RELEASE_JSON | plan-auto RELEASE_JSON | verify | build PLATFORM | prepare --version VERSION --artifacts DIR --output DIR --platform KEY ... | pack INPUT OUTPUT | publish DIR SCOPE VERSION TAG"
         ),
     }
 }

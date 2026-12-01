@@ -1,6 +1,8 @@
 name: npm release
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       verify_only:
@@ -24,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ inputs.tag }}
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
   NPM_SCOPE: ${{ vars.NPM_SCOPE || '@bald-linker' }}
   GH_REPO: ${{ github.repository }}
 
@@ -45,7 +47,7 @@ jobs:
         run: test -n "$RELEASE_TAG"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.verify_only && github.sha || env.RELEASE_TAG }}
+          ref: ${{ (inputs.verify_only || github.event_name == 'release') && github.sha || format('refs/tags/{0}', env.RELEASE_TAG) }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -62,10 +64,11 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          PLAN_MODE: ${{ github.event_name == 'release' && 'plan-auto' || 'plan' }}
         run: |
           mkdir -p target
-          gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease > target/github-release.json
-          cargo run --locked -q -p bald-npm-release -- plan target/github-release.json
+          gh release view --json tagName,isDraft,isPrerelease -- "$RELEASE_TAG" > target/github-release.json
+          cargo run --locked -q -p bald-npm-release -- "$PLAN_MODE" target/github-release.json
       - name: Test npm distribution tools
         run: |
           cargo test --locked -p bald-npm-build -p bald-npm-release

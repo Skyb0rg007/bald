@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use bald_npm_build::distribution::frontend_names;
 use semver::Version;
 use serde::Deserialize;
 
@@ -21,8 +22,8 @@ pub(crate) fn plan(
     tag: &str,
     release: &GitHubRelease,
     root: &Path,
-    frontends: &[&str],
-) -> Result<(Version, &'static str)> {
+    frontends: Option<Vec<&'static str>>,
+) -> Result<(Version, &'static str, Vec<&'static str>)> {
     let version_text = tag.strip_prefix('v').unwrap_or(tag);
     let version = Version::parse(version_text)
         .context("Release tag must be an exact SemVer version, optionally prefixed with v")?;
@@ -32,9 +33,29 @@ pub(crate) fn plan(
         release.is_prerelease == !version.pre.is_empty(),
         "GitHub prerelease status must match the SemVer prerelease suffix"
     );
-    check_versions(root, frontends, version_text)?;
+    let frontends = if let Some(frontends) = frontends {
+        check_versions(root, &frontends, version_text)?;
+        frontends
+    } else {
+        matching_frontends(root, version_text)?
+    };
     let npm_tag = npm_tag(&version);
-    Ok((version, npm_tag))
+    Ok((version, npm_tag, frontends))
+}
+
+fn matching_frontends(root: &Path, version: &str) -> Result<Vec<&'static str>> {
+    let mut frontends = Vec::new();
+    for frontend in frontend_names() {
+        let current = frontend_version(root, frontend)?;
+        ensure!(
+            frontend != "bald" || current == version,
+            "bald Cargo version {current} does not match release {version}"
+        );
+        if current == version {
+            frontends.push(frontend);
+        }
+    }
+    Ok(frontends)
 }
 
 pub(crate) fn verify(root: &Path, frontends: &[&str]) -> Result<Version> {
@@ -93,21 +114,23 @@ mod tests {
         let frontends = release_frontends("")?;
         write_versions(root.path(), "1.0.0")?;
         let mut release = GitHubRelease { tag_name: "v1.0.0".into(), is_draft: false, is_prerelease: false };
-        let (version, tag) = plan("v1.0.0", &release, root.path(), &frontends)?;
+        let (version, tag, selected) = plan("v1.0.0", &release, root.path(), Some(frontends.clone()))?;
         assert_eq!(version.to_string(), "1.0.0");
         assert_eq!(tag, "latest");
-        assert!(plan("1.0.0", &release, root.path(), &frontends).is_err());
+        assert_eq!(selected, frontends);
+        assert!(plan("1.0.0", &release, root.path(), None).is_err());
         release.is_draft = true;
-        assert!(plan("v1.0.0", &release, root.path(), &frontends).is_err());
+        assert!(plan("v1.0.0", &release, root.path(), None).is_err());
         release.is_draft = false;
         release.is_prerelease = true;
-        assert!(plan("v1.0.0", &release, root.path(), &frontends).is_err());
+        assert!(plan("v1.0.0", &release, root.path(), None).is_err());
         release.tag_name = "v1.0.0-rc.1".into();
-        assert!(plan("v1.0.0-rc.1", &release, root.path(), &frontends).is_err());
+        assert!(plan("v1.0.0-rc.1", &release, root.path(), None).is_err());
         write_versions(root.path(), "1.0.0-rc.1")?;
-        let (version, tag) = plan("v1.0.0-rc.1", &release, root.path(), &frontends)?;
+        let (version, tag, selected) = plan("v1.0.0-rc.1", &release, root.path(), None)?;
         assert_eq!(version.to_string(), "1.0.0-rc.1");
         assert_eq!(tag, "next");
+        assert_eq!(selected, frontends);
         Ok(())
     }
 
@@ -124,11 +147,19 @@ mod tests {
         for frontend in &frontends {
             fs::write(root.path().join("crates").join(frontend).join("Cargo.toml"), "version = \"1.0.1\"\n")?;
         }
-        assert_eq!(plan("v1.0.1", &release, root.path(), &frontends)?.0.to_string(), "1.0.1");
+        let (version, tag, selected) = plan("v1.0.1", &release, root.path(), None)?;
+        assert_eq!(version.to_string(), "1.0.1");
+        assert_eq!(tag, "latest");
+        assert_eq!(selected, frontends);
+        assert_eq!(plan("v1.0.1", &release, root.path(), Some(frontends.clone()))?.2, frontends);
+        assert_eq!(plan("v1.0.1", &release, root.path(), Some(vec!["bald"]))?.2, ["bald"]);
         assert_eq!(verify(root.path(), &frontends)?.to_string(), "1.0.1");
         let all = release_frontends("")?;
-        assert!(plan("v1.0.1", &release, root.path(), &all).is_err());
         assert!(verify(root.path(), &all).is_err());
+        assert!(plan("v1.0.1", &release, root.path(), Some(all)).is_err());
+        fs::write(root.path().join("crates/bald/Cargo.toml"), "version = \"1.0.0\"\n")?;
+        let error = plan("v1.0.1", &release, root.path(), None).expect_err("bald must match the release");
+        assert!(error.to_string().contains("bald Cargo version 1.0.0 does not match release 1.0.1"));
         Ok(())
     }
 
@@ -137,7 +168,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         for tag in ["main", "v01.0.0", "v1.0.0+build", "v1.0.0-01", "v1.0.0\ninjected=x", "v1.0.0\n"] {
             let release = GitHubRelease { tag_name: tag.into(), is_draft: false, is_prerelease: false };
-            let error = plan(tag, &release, root.path(), &["bald"]).expect_err("invalid SemVer");
+            let error = plan(tag, &release, root.path(), None).expect_err("invalid SemVer");
             assert!(error.to_string().contains("SemVer"));
         }
         Ok(())
