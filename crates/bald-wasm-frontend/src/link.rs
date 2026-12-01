@@ -12,7 +12,6 @@ use hashbrown::HashSet;
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
 
-/// Link and publish the image, or reuse the output through the relink cache.
 pub fn link(
     opts: &Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -123,6 +122,9 @@ pub fn link(
     }
     let dependencies = report_files::dependency_order(opts, dependencies);
     let result = result.map(|placed| {
+        if let Some(outputs) = &opts.thin_outputs {
+            outputs.commit();
+        }
         timer.phase("wasm-write");
         if opts.stats
             && let Some(reuse) = &opts.replan

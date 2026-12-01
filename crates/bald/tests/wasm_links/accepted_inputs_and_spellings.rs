@@ -253,6 +253,28 @@ fn wasm_thinlto_side_outputs_cannot_replace_inputs_or_reports() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(std::fs::read(&index).unwrap().starts_with(b"BC\xc0\xde"));
     assert!(imports.exists() && dir.join("out.map").exists());
+
+    std::fs::write(&index, b"previous index").unwrap();
+    std::fs::remove_file(&imports).unwrap();
+    let module = std::fs::read(dir.join("out.wasm")).unwrap();
+    let failed = bald(
+        dir,
+        &[
+            "--cache=0",
+            "--no-entry",
+            "--export=missing",
+            "--thinlto-emit-index-files",
+            "--thinlto-emit-imports-files",
+            "entry.o",
+            "-o",
+            "out.wasm",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(!failed.status.success() && stderr.contains("symbol exported via --export not found"), "{stderr}");
+    assert_eq!(std::fs::read(&index).unwrap(), b"previous index");
+    assert!(!imports.exists());
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), module);
 }
 
 #[test]

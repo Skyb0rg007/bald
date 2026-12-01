@@ -1,16 +1,71 @@
 use crate::{Options, names_stdout};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use bald_cache_path_policy::CachePaths;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Default)]
 pub struct ThinOutputs {
     pub inputs: Mutex<Vec<PathBuf>>,
     pub destinations: Mutex<Vec<PathBuf>>,
     pub cache: Option<PathBuf>,
+    originals: Mutex<Vec<Original>>,
+    committed: AtomicBool,
+}
+
+#[derive(Debug)]
+struct Original {
+    target: PathBuf,
+    backup: Option<tempfile::TempPath>,
+}
+
+impl ThinOutputs {
+    pub fn commit(&self) {
+        self.committed.store(true, Ordering::Relaxed);
+    }
+
+    fn protect(&self, paths: Vec<PathBuf>) -> Result<()> {
+        let mut originals = self.originals.lock().unwrap();
+        for target in paths {
+            let backup = match std::fs::symlink_metadata(&target) {
+                Ok(metadata) => {
+                    ensure!(metadata.is_file(), "ThinLTO output {} must be a regular file", target.display());
+                    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                    let backup =
+                        tempfile::Builder::new().prefix(".bald-thinlto-").tempfile_in(parent)?.into_temp_path();
+                    std::fs::rename(&target, &backup).with_context(|| format!("protecting {}", target.display()))?;
+                    Some(backup)
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error).with_context(|| format!("inspecting {}", target.display())),
+            };
+            originals.push(Original { target, backup });
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ThinOutputs {
+    fn drop(&mut self) {
+        let committed = *self.committed.get_mut();
+        for Original { target, backup } in self.originals.get_mut().unwrap().drain(..).rev() {
+            let installed = target.symlink_metadata().is_ok();
+            if committed && installed {
+                continue;
+            }
+            if let Some(backup) = backup {
+                if let Err(error) = std::fs::rename(&backup, &target) {
+                    eprintln!("bald: cannot restore {} from {}: {error}", target.display(), backup.display());
+                    let _ = backup.keep();
+                }
+            } else if installed && let Err(error) = std::fs::remove_file(&target) {
+                eprintln!("bald: cannot remove failed ThinLTO output {}: {error}", target.display());
+            }
+        }
+    }
 }
 
 pub fn requested(options: &bald_llvm_lto_adapter::adapter::Options) -> bool {
@@ -47,7 +102,9 @@ pub fn contains_destination(keys: &[PathBuf], path: &Path) -> bool {
 }
 
 pub fn new(cache: Option<&Path>) -> Arc<ThinOutputs> {
-    Arc::new(ThinOutputs { cache: cache.map(Path::to_owned), ..Default::default() })
+    let mut outputs = ThinOutputs::default();
+    outputs.cache = cache.map(Path::to_owned);
+    Arc::new(outputs)
 }
 
 pub fn check_thin_outputs(opts: &Options, modules: &[Cow<'_, str>], skipped: &[String]) -> Result<()> {
@@ -140,12 +197,14 @@ pub fn check_thin_outputs(opts: &Options, modules: &[Cow<'_, str>], skipped: &[S
         }
     }
     let mut destinations = state.destinations.lock().unwrap();
-    for path in claimed.drain(first_thin..) {
-        if !contains_destination(&destinations, &path) {
-            destinations.push(path);
+    let mut new_paths = Vec::new();
+    for (key, path) in claimed.drain(first_thin..).zip(paths) {
+        if !contains_destination(&destinations, &key) {
+            destinations.push(key);
+            new_paths.push(path);
         }
     }
-    Ok(())
+    state.protect(new_paths)
 }
 
 fn thin_destination_key(path: &Path) -> Result<PathBuf> {
