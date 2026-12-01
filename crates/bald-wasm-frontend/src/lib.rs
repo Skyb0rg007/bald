@@ -56,7 +56,7 @@ pub fn run_impl(
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, e))?,
     };
     let Some((mut opts, diagnostics)) = parsed else { return Ok(()) };
-    if opts.lto_adapter.save_temps && !opts.lto_adapter.index_only {
+    if opts.lto_adapter.save_temps {
         opts.saved_lto = Some(std::sync::Arc::new(bald_wasm_options::saved::Saved::new(&opts.output)?));
     }
     opts.record_patch = relink::records_patches(&opts);
@@ -91,7 +91,7 @@ fn publish(
 ) -> Result<()> {
     let bald_wasm_output::output::Linked { mut bytes, staged, .. } = linked;
     if opts.lto_adapter.index_only {
-        return Ok(());
+        return opts.saved_lto.as_ref().map_or(Ok(()), |saved| saved.publish(None, check));
     }
     if let Some(build_id) = &opts.build_id {
         build_id.append(&mut bytes)?;

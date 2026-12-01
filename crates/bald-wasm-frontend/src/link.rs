@@ -41,8 +41,6 @@ pub fn link(
         None,
     );
     let fast = |timer: &mut bald_timing::Timer| -> Result<bool> {
-        // Named depfiles can be regenerated without touching the image.
-        // Keep their predecessor until the cached relink has succeeded.
         let depfile = if opts.dependency_file.is_some() && !crate::relink::side_effects(opts) {
             report_files::prepare_cached_depfile(opts, &context)?
         } else {
@@ -60,7 +58,6 @@ pub fn link(
         None => fast(&mut timer),
     }?;
     if relinked {
-        // Released and kept from this thread, as a full link's output is.
         crate::relink::release_then_retain(opts, argv, cache.commit(), done);
         bald_wasm_replace_relink::settle();
         return Ok(());
@@ -90,12 +87,17 @@ pub fn link(
     let dependencies = if record_dependencies { context.dependencies() } else { Vec::new() };
     if let Some(transaction) = &mut transaction {
         if linked.is_err() {
-            // A failed link may still write a reproducer or trace, but discard
-            // partially generated map and extraction reports.
             *transaction = Default::default();
         }
-        report_files::finish(opts, diagnostics, &dependencies, &timer, transaction, linked.is_ok())?;
-        transaction.publish()?;
+        report_files::finish(
+            opts,
+            diagnostics,
+            &dependencies,
+            &timer,
+            transaction,
+            linked.is_ok(),
+            cache.commit().cache_path(),
+        )?;
     }
     let failed_before_publish = linked.is_err();
     let result = linked.and_then(|mut linked| {
@@ -236,7 +238,6 @@ fn link_impl<'a>(
     };
     reports::extracted(opts, &extraction_rows)?;
     timer.phase("wasm-resolution");
-    // Archive closure is complete; release metadata for unused bitcode members.
     drop(lazy);
     let mut definition_stubs = HashSet::new();
     let mut suppressed_exports = HashSet::new();
@@ -244,7 +245,6 @@ fn link_impl<'a>(
         diagnostics.warn(format_args!("{warning}"));
     }
     for (name, resolution) in variants {
-        // wasm-ld does not transfer an export_name from a signature variant.
         for object in &mut objects {
             let indices: Vec<_> = object
                 .symbols

@@ -275,6 +275,26 @@ fn wasm_thinlto_side_outputs_cannot_replace_inputs_or_reports() {
     assert_eq!(std::fs::read(&index).unwrap(), b"previous index");
     assert!(!imports.exists());
     assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), module);
+
+    let stage = dir.join("out.wasm.0.0.preopt.bc");
+    let failed = run(&["--save-temps", "--thinlto-index-only=out.wasm.0.0.preopt.bc"]);
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(!failed.status.success() && stderr.contains("used more than once (--save-temps)"), "{stderr}");
+    assert!(!stage.exists() && !imports.exists());
+    assert_eq!(std::fs::read(&index).unwrap(), b"previous index");
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), module);
+    let output = run(&["--save-temps", "--thinlto-index-only=listing"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(std::fs::read(&stage).unwrap().starts_with(b"BC\xc0\xde"));
+    assert_eq!(std::fs::read_to_string(dir.join("listing")).unwrap().trim(), "entry.o");
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), module);
+
+    compile(dir, "second", "int g(void) { return 7; }", &["-flto=thin"]);
+    let output = run(&["--cache=task1", "--lto-obj-path=task", "--export=g", "second.o"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("BALD_CACHE namespace conflicts"), "{stderr}");
+    assert!(!dir.join("task").exists() && !dir.join("task1").exists());
+    assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), module);
 }
 
 #[test]

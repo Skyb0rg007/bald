@@ -156,13 +156,32 @@ pub fn finish(
     timer: &bald_timing::Timer,
     transaction: &OutputTransaction,
     succeeded: bool,
+    cache: Option<&Path>,
 ) -> Result<()> {
     let default_trace = opts.output.with_extension("time-trace.json");
+    let written = transaction.paths();
+    let cache = cache.map_or_else(
+        || CachePaths::explicit(&bald_env::cache(opts.cache.as_deref(), false)),
+        |path| CachePaths::explicit(&bald_env::CacheMode::Path(path.to_owned())),
+    );
+    let thin = opts.thin_outputs.as_ref().map(|state| state.destinations.lock().unwrap());
+    for path in &written {
+        if let Some(cache) = &cache {
+            cache.check_declared(path)?;
+        }
+        if let Some(thin) = &thin {
+            ensure!(
+                !contains_destination(thin, &destination_key(path)?),
+                "output artifact path {} is used more than once (ThinLTO)",
+                path.display()
+            );
+        }
+    }
     let keys = report_paths(opts, &default_trace)
         .into_iter()
         .flatten()
         .map(destination_key)
-        .chain(transaction.paths().iter().map(|path| destination_key(path)))
+        .chain(written.iter().map(|path| destination_key(path)))
         .collect::<Result<Vec<_>>>()?;
     ensure!(
         !contains_destination(&keys, &destination_key(&opts.output)?),
@@ -193,5 +212,5 @@ pub fn finish(
     if succeeded {
         write_depfile(opts, dependencies, transaction)?;
     }
-    Ok(())
+    transaction.publish()
 }
