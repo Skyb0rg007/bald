@@ -56,6 +56,15 @@ fn run(link: Link, args: &[String], options: &LinkOptions) -> bald_error_core::R
     link(args.to_vec(), options)
 }
 
+fn pe_image_fields(output: &Path) -> (bool, u32) {
+    let image = std::fs::read(output).unwrap();
+    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+    assert_eq!(&image[pe..pe + 4], b"PE\0\0");
+    let characteristics = u16::from_le_bytes(image[pe + 22..pe + 24].try_into().unwrap());
+    let entry_rva = u32::from_le_bytes(image[pe + 40..pe + 44].try_into().unwrap());
+    (characteristics & 0x2000 != 0, entry_rva)
+}
+
 #[test]
 fn typed_requests_link_all_formats_in_process_and_in_isolation() {
     let directory = tempfile::tempdir().unwrap();
@@ -131,12 +140,8 @@ fn typed_pe_output_and_entry_choices() {
             (PeOutput::Dll, PeEntry::None, false),
         ] {
             bald_lib::link(&request(kind, entry), options).unwrap();
-            let image = std::fs::read(&output).unwrap();
-            let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
-            assert_eq!(&image[pe..pe + 4], b"PE\0\0");
-            let characteristics = u16::from_le_bytes(image[pe + 22..pe + 24].try_into().unwrap());
-            let entry_rva = u32::from_le_bytes(image[pe + 40..pe + 44].try_into().unwrap());
-            assert_eq!(characteristics & 0x2000 != 0, kind == PeOutput::Dll);
+            let (dll, entry_rva) = pe_image_fields(&output);
+            assert_eq!(dll, kind == PeOutput::Dll);
             assert_eq!(entry_rva != 0, has_entry);
         }
         let error = bald_lib::link(&request(PeOutput::Executable, PeEntry::None), options).unwrap_err();
@@ -145,6 +150,55 @@ fn typed_pe_output_and_entry_choices() {
         assert_eq!(error.kind(), bald_error_core::ErrorKind::SymbolResolution);
         assert!(format!("{error:#}").contains("_DllMainCRTStartup"), "{error:#}");
     }
+}
+
+#[test]
+fn typed_pe_uses_library_search_without_cli_environment_options() {
+    const CHILD: &str = "BALD_TEST_TYPED_PE_ENV_CHILD";
+    let linker = env!("CARGO_BIN_EXE_bald");
+    let library = "typed-pe-entry";
+    if std::env::var_os(CHILD).is_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let Some(input) = object(root, "pe") else { return };
+        let libraries = root.join("libraries");
+        std::fs::create_dir(&libraries).unwrap();
+        std::fs::rename(input, libraries.join(format!("{library}.lib"))).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "embedded_library_api::typed_pe_uses_library_search_without_cli_environment_options"])
+            .current_dir(root)
+            .env(CHILD, "1")
+            .env("LIB", &libraries)
+            .env("LINK", "/DLL")
+            .env("_LINK_", "/DLL")
+            .env("BALD_CACHE", "0")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(root.join("cli.dll").is_file(), "the child test did not run");
+        return;
+    }
+
+    let mut pe = PeOptions::default();
+    pe.entry = PeEntry::Symbol("entry".into());
+    pe.subsystem = Some(PeSubsystem::Console);
+    pe.no_default_libraries = true;
+    let embedded = LinkOptions::default();
+    let isolated = embedded.clone().with_isolated_linker(linker);
+    for (name, options) in [("embedded.exe", embedded), ("isolated.exe", isolated)] {
+        let request = LinkRequest::new(name, LinkTarget::Pe(pe.clone()), [LinkInput::Library(library.into())]);
+        bald_lib::link(&request, &options).unwrap();
+        let (dll, entry_rva) = pe_image_fields(Path::new(name));
+        assert!(!dll && entry_rva != 0, "{name}");
+    }
+
+    let status = Command::new(linker)
+        .args(["-flavor", "link", "/out:cli.dll", "/entry:entry", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("{library}.lib"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(pe_image_fields(Path::new("cli.dll")).0);
 }
 
 #[test]

@@ -12,8 +12,18 @@ mod child;
 /// Arguments that are not UTF-8 use the command line's typed transport;
 /// ordinary arguments are borrowed as they are.
 pub fn run(argv: &[&OsStr], options: &LinkOptions, embedded: impl FnOnce(&[&str]) -> Result<()>) -> Result<()> {
+    run_without_env(argv, options, &[], embedded)
+}
+
+/// Run a library link with the named variables removed from an isolated child.
+pub fn run_without_env(
+    argv: &[&OsStr],
+    options: &LinkOptions,
+    removed_env: &[&str],
+    embedded: impl FnOnce(&[&str]) -> Result<()>,
+) -> Result<()> {
     if options.isolated_linker().is_some() {
-        return link(argv, options);
+        return link(argv, options, removed_env);
     }
     if let Some(text) = argv.iter().map(|arg| arg.to_str()).collect::<Option<Vec<&str>>>() {
         return embedded(&text);
@@ -28,11 +38,14 @@ fn native(argv: &[&OsStr], embedded: impl FnOnce(&[&str]) -> Result<()>) -> Resu
     embedded(&text.iter().map(String::as_str).collect::<Vec<&str>>())
 }
 
-fn link(args: &[&OsStr], options: &LinkOptions) -> Result<()> {
+fn link(args: &[&OsStr], options: &LinkOptions, removed_env: &[&str]) -> Result<()> {
     let path = options.isolated_linker().ok_or_else(|| {
         bald_error::message(ErrorKind::UnsupportedFeature, "isolated linking needs a Bald executable")
     })?;
     let mut command = Command::new(path);
+    for name in removed_env {
+        command.env_remove(name);
+    }
     if let Some(program) = options.program() {
         #[cfg(unix)]
         {

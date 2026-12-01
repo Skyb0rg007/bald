@@ -35,6 +35,10 @@ pub use request_types::{
 /// Use the universal `bald` or a matching format-specific Bald executable
 /// for isolation.
 ///
+/// For PE requests, the typed arguments take the place of the `LINK` and
+/// `_LINK_` command-line defaults. Library search paths from `LIB` are
+/// available in either mode.
+///
 /// Use UTF-8 paths for the output, library search directories, and archives
 /// named by [`LinkInput::WholeArchive`] in Mach-O and PE requests. On Unix,
 /// [`LinkInput::File`] accepts non-UTF-8 paths.
@@ -48,7 +52,10 @@ pub fn link(request: &LinkRequest, options: &LinkOptions) -> Result<()> {
         return bald_wasm_lib::link(&argv[2..], &options);
     }
     let argv = argv.iter().map(std::ffi::OsString::as_os_str).collect::<Vec<_>>();
-    bald_link_isolate::run(&argv, &options, |argv| {
+    // The COFF CLI prepends switches from these variables. An embedded
+    // request goes straight to the parser and skips that CLI startup.
+    let removed_env: &[&str] = if flavor == Flavor::Coff { &["LINK", "_LINK_"] } else { &[] };
+    bald_link_isolate::run_without_env(&argv, &options, removed_env, |argv| {
         let invocation = bald_native_types::Invocation::embedded()
             .with_program(Some(std::ffi::OsStr::new(program)))
             .with_max_threads(options.max_threads());
