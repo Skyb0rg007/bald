@@ -60,9 +60,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             return Ok(ParseAction::Print(PrintRequest::TargetHelp));
         }
         "-w" | "--no-warnings" => {
-            // ld64's final fatal policy overrides -w. Its prescan has already
-            // configured diagnostics, including when -w precedes the fatal flag.
-            if !state.macho.ld64_syntax {
+            // An explicitly selected ld64 driver has already read its fatal policy.
+            if !state.macho.ld64_syntax || !diagnostics.warnings_are_errors() {
                 diagnostics.silence();
             }
             state.common.no_warnings = diagnostics.silenced();

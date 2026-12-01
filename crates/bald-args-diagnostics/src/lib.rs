@@ -198,6 +198,10 @@ impl Diagnostics {
         self.fatal.store(true, Ordering::Relaxed);
     }
 
+    pub fn warnings_are_errors(&self) -> bool {
+        self.fatal.load(Ordering::Relaxed)
+    }
+
     pub fn begin_fatal_warnings(&self) {
         self.fatal_warning_baseline.store(self.warnings(), Ordering::Relaxed);
     }

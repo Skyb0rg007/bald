@@ -67,12 +67,12 @@ fn library_warnings_follow_live_references_and_warning_controls() {
     let (ok, stderr) = link(&["-warn_unused_dylibs"]);
     assert!(ok && stderr.contains("unused dylib: /example/libunreferenced.dylib"), "{stderr}");
     assert!(!stderr.contains("unused dylib: /example/libunused.dylib"), "{stderr}");
-    let (ok, stderr) = link(&[&flags[..], &["--fatal-warnings"]].concat());
-    assert!(!ok && stderr.contains("warning:"), "{stderr}");
-    for disable in
-        [vec!["-no_warn_unused_dylibs", "-no_warn_duplicate_libraries"], vec!["--no-warnings", "--fatal-warnings"]]
-    {
-        let (ok, stderr) = link(&[&flags[..], &disable].concat());
+    for fatal in [&["--fatal-warnings"][..], &["-w", "--fatal-warnings"]] {
+        let (ok, stderr) = link(&[&flags[..], fatal].concat());
+        assert!(!ok && stderr.contains("error: duplicate library:"), "{stderr}");
+    }
+    for disable in [&["-no_warn_unused_dylibs", "-no_warn_duplicate_libraries"][..], &["-w"]] {
+        let (ok, stderr) = link(&[&flags[..], disable].concat());
         assert!(ok && !stderr.contains("warning:"), "{stderr}");
     }
 }
