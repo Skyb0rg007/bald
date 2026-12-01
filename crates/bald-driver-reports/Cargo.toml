@@ -19,6 +19,7 @@ bald-input-format.workspace = true
 bald-env.workspace = true
 bald-input-file-name.workspace = true
 bald-args-common.workspace = true
+bald-args-spelling.workspace = true
 anyhow.workspace = true
 bald-args-diagnostics.workspace = true
 bald-args-types.workspace = true

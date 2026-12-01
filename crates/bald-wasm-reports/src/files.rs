@@ -204,7 +204,7 @@ pub fn finish(
             &opts.aux_files,
             dependencies.iter().cloned(),
             &argv,
-            env!("CARGO_PKG_VERSION"),
+            bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION")),
             transaction,
             None,
             false,

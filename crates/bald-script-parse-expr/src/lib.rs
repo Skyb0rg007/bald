@@ -270,7 +270,8 @@ impl<'a> ExprParser for Parser<'a> {
             "LINKER_VERSION" if self.src[self.pos - 1] != b'"' => {
                 self.eat(";");
                 if self.st.linker_version {
-                    let mut bytes = format!("bald {}", env!("CARGO_PKG_VERSION")).into_bytes();
+                    let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
+                    let mut bytes = format!("bald {version}").into_bytes();
                     bytes.push(0);
                     self.string_bytes(&bytes, out);
                 }

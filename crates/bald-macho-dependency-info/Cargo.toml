@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-args-macho.workspace = true
+bald-args-spelling.workspace = true
 bald-output-io.workspace = true
 [lints]
 workspace = true

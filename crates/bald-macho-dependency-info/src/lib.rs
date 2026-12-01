@@ -19,7 +19,8 @@ pub fn write(
         bytes.extend_from_slice(value);
         bytes.push(0);
     };
-    record(0x00, concat!("bald ", env!("CARGO_PKG_VERSION")).as_bytes());
+    let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
+    record(0x00, format!("bald {version}").as_bytes());
     let cwd = inputs
         .iter()
         .chain(&options.sectcreate_paths)

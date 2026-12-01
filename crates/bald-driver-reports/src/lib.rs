@@ -233,7 +233,7 @@ fn write_reproduction(
         &args.common.aux_files,
         dependencies.iter().cloned(),
         &argv,
-        env!("CARGO_PKG_VERSION"),
+        bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION")),
         output_transaction,
         args.common.chroot.as_deref(),
         elf,

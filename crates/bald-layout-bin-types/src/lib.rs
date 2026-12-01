@@ -107,7 +107,8 @@ impl<'link> Bin<'link> {
     pub fn append_linker_version(&mut self) {
         let section = self.outsecs.get_default_sec(b".comment", 0, bald_elf_types::SHT_PROGBITS);
         let output = &mut self.outsecs.secs[section];
-        let pattern = concat!("bald ", env!("CARGO_PKG_VERSION"), "\0").as_bytes().to_vec();
+        let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
+        let pattern = format!("bald {version}\0").into_bytes();
         let offset = output.size;
         output.size += pattern.len() as u64;
         self.script_fills.push(ScriptWrite { out_sec: section, offset, len: pattern.len() as u64, pattern });

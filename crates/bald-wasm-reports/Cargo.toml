@@ -10,6 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 bald-args-diagnostics.workspace = true
+bald-args-spelling.workspace = true
 bald-cache-path-policy.workspace = true
 bald-driver-reports.workspace = true
 bald-env.workspace = true

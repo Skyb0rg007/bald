@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-args-spelling.workspace = true
 bald-script-name-lex.workspace = true
 bald-script-parse-policy.workspace = true
 bald-script-sort-kind.workspace = true

@@ -17,6 +17,7 @@ import shlex
 import shutil
 import struct
 import subprocess
+import tarfile
 import time
 
 from reference_lld import reference_lld
@@ -688,6 +689,31 @@ class Audit:
                         baseline = output
                     self.check(output == baseline, "path-output-bytes", case, result)
 
+    def reproduction_version(self, driver, root, obj):
+        for frontend in ("universal", "standalone"):
+            cwd = root / ("repro-version-" + frontend)
+            cwd.mkdir()
+            command = self.bald_command(driver, frontend)
+            banner = self.invoke([*command, "--version"], cwd)
+            self.health(frontend, banner)
+            match = re.search(rb"\bbald-([0-9]+\.[0-9]+\.[0-9][0-9A-Za-z.+-]*)", banner["stdout"])
+            self.check(banner["exit"] == 0 and match is not None, "frontend-version-banner", frontend, banner)
+            if match is None:
+                continue
+            flags = ["/out:out", "/reproduce:link.tar"] if driver.name == "coff" else [
+                "-o", "out", "--reproduce=link.tar",
+            ]
+            result = self.invoke([*command, *driver.flags, *flags, obj], cwd)
+            self.health(frontend, result)
+            try:
+                with tarfile.open(cwd / "link.tar") as archive:
+                    version = archive.extractfile("link/version.txt").read().strip()
+            except (OSError, tarfile.TarError, KeyError) as error:
+                self.check(False, "reproduction-version", frontend, result, str(error))
+                continue
+            self.check(result["exit"] == 0 and version == b"bald " + match[1], "reproduction-version",
+                       frontend, result, f"banner version {match[1]!r}, archived {version!r}")
+
     def run(self, selected, clang):
         for driver in selected:
             self.current = driver
@@ -717,6 +743,7 @@ class Audit:
             self.wasm_partial_memory(driver, root, obj)
             self.format_and_stream_contracts(driver, root, obj)
             self.paths(driver, root, obj)
+            self.reproduction_version(driver, root, obj)
             if sha256_file(obj) != original:
                 raise RuntimeError(f"{driver.name} corrupted the fixture")
             print(f"{driver.name}: {self.invocations - start} invocations, "
