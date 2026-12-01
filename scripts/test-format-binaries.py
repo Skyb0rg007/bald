@@ -96,11 +96,21 @@ def main():
         raise SystemExit("clang is required for the format-binary gate")
     for name in ["bald", *PIPELINES]:
         assert binary(directory, name).is_file(), f"missing binary: {binary(directory, name)}"
-        for option in ["--help", "--version"]:
-            run([binary(directory, name), option])
-        # --help names the executable the user ran.
-        title = run([binary(directory, name), "--help"]).stdout.splitlines()[0]
+        summary = run([binary(directory, name), "--help"]).stdout
+        detailed = run([binary(directory, name), "--help-all"]).stdout
+        version = run([binary(directory, name), "--version"]).stdout
+        title = summary.splitlines()[0]
         assert title.startswith(f"{name} "), title
+        if name == "bald-wasm":
+            assert detailed == summary, "bald-wasm --help-all differs from --help"
+        if name in ["bald-macho", "bald-pe"]:
+            option = "-platform_version" if name == "bald-macho" else "/machine:"
+            assert option in summary and option in detailed, f"{name}: missing {option} in help"
+            assert "elf64-x86-64" not in detailed, f"{name}: ELF targets leaked into help"
+            assert version.startswith(f"{name} "), version
+    for flavor in ["darwin", "link", "wasm"]:
+        version = run([binary(directory, "bald"), "-flavor", flavor, "--version"]).stdout
+        assert "LLD" in version, f"{flavor}: missing compatibility version: {version}"
     check_dependencies()
     with tempfile.TemporaryDirectory(prefix="bald-format-binaries-") as temporary:
         root = Path(temporary)

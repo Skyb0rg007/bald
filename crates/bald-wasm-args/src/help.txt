@@ -1,5 +1,6 @@
 bald-wasm [options] objects... (or run as wasm-ld)
 wasm32/wasm64 linker taking wasm-ld's options
+  --help, --help-all  --version
   --shared  --pie  -Bsymbolic
   --rpath=PATH  -Bstatic  -Bdynamic
   -r, --relocatable

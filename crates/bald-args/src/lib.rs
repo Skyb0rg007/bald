@@ -83,7 +83,14 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     };
     // All LLD-named frontends expose their compatibility level to build tools.
     let lld_version = syntax || program.is_some_and(names_lld_link_or_ld64);
+    let version =
+        || bald_driver_options::info::version(program).unwrap_or_else(|| bald_args_gnu_defaults::version(lld_version));
     let render = |request| {
+        if matches!(request, PrintRequest::Help | PrintRequest::DetailedHelp)
+            && let Some(help) = bald_driver_options::info::help(program, matches!(request, PrintRequest::DetailedHelp))
+        {
+            return help;
+        }
         // Toolchains inspect the traditional help when invoking a compatible driver.
         let request = if matches!(request, PrintRequest::Help) && driver != bald_driver_options::Driver::Native {
             PrintRequest::DetailedHelp
@@ -143,12 +150,12 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if state.common.print_version {
                 if state.macho.ld64_syntax {
                     use std::io::Write as _;
-                    let _ = write!(std::io::stderr(), "{}", bald_args_gnu_defaults::version(lld_version));
+                    let _ = write!(std::io::stderr(), "{}", version());
                 } else if state.input.inputs.is_empty() {
-                    return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)));
+                    return Ok(ControlFlow::Break(version()));
                 } else {
                     use std::io::Write as _;
-                    let _ = write!(std::io::stdout(), "{}", bald_args_gnu_defaults::version(lld_version));
+                    let _ = write!(std::io::stdout(), "{}", version());
                 }
             }
             if !pe_gnu
@@ -183,7 +190,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             }
             match state.common.deferred_print.take() {
                 Some(PrintRequest::Version) => {
-                    return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)));
+                    return Ok(ControlFlow::Break(version()));
                 }
                 Some(request) => return Ok(ControlFlow::Break(render(request))),
                 None => {}
@@ -214,9 +221,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             }
             Ok(ControlFlow::Continue(args))
         }
-        ControlFlow::Break(PrintRequest::Version) => {
-            Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)))
-        }
+        ControlFlow::Break(PrintRequest::Version) => Ok(ControlFlow::Break(version())),
         ControlFlow::Break(request) => Ok(ControlFlow::Break(render(request))),
     }
 }

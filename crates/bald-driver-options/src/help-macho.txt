@@ -1,0 +1,14 @@
+Common options:
+    -o <file>                            Write the output to <file>
+    -arch <arch>                         Select arm64 or x86_64
+    -platform_version <os> <min> <sdk>   Set the platform and deployment versions
+    -e <symbol>                          Set the entry point
+    -L <dir>, -l<name>                   Search for and link a library
+    -F <dir>, -framework <name>          Search for and link a framework
+    -dylib, -bundle                      Select a dynamic library or bundle
+    -install_name <name>                 Set the dynamic library's install name
+    -dead_strip                          Remove unreachable code and data
+    -map <file>                          Write a link map
+    --stats                              Print link timings
+    --version                            Print the version
+    --help-all                           List Mach-O option spellings

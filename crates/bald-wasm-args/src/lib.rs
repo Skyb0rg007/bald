@@ -314,6 +314,7 @@ fn parse_with(
                     | "--stack-first"
                     | "--no-stack-first"
                     | "--help"
+                    | "--help-all"
                     | "-h"
                     | "--version"
                     | "-v"
@@ -511,7 +512,7 @@ fn parse_with(
                 let base = integer(value()?).context("invalid global base")?;
                 opts.global_base = (base != 0).then_some(base);
             }
-            "--help" | "-h" => {
+            "--help" | "--help-all" | "-h" => {
                 if probe.is_none() {
                     print!("{HELP}");
                 }
