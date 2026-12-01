@@ -110,8 +110,8 @@ link.exe) or `-flavor wasm` (wasm-ld). For example,
 `--personality=gnu` or `--personality=lld` picks whether to behave like
 GNU ld or LLD.
 
-Links with debug information are incremental by default, unless an option
-such as `-O1` or LTO turns it off. `--incremental` and `--no-incremental`
+Links with debug information are incremental by default, except optimized
+ones, such as those using `-O1` or LTO. `--incremental` and `--no-incremental`
 override the default. `--cache=0` stops Bald reusing anything from earlier
 links, including the output of an unchanged one. See the
 [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
