@@ -577,6 +577,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-args-gnu-defaults",
  "bald-args-lto",
  "bald-args-native",
  "bald-args-parse-a",
@@ -596,6 +597,7 @@ dependencies = [
  "bald-error",
  "bald-native-argv",
  "bald-response",
+ "bald-script-targets",
 ]
 
 [[package]]

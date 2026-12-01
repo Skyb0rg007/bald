@@ -1,4 +1,5 @@
 #![forbid(clippy::pub_use)]
+pub mod information;
 mod pe_lld;
 mod short;
 use anyhow::{Result, bail};

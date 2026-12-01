@@ -56,3 +56,34 @@ pub fn version(program: Option<&OsStr>) -> Option<String> {
     let Frontend { name, format, .. } = frontend(program, Driver::Native)?;
     Some(format!("{name} {} ({format} linker)\n", env!("CARGO_PKG_VERSION")))
 }
+
+/// GNU's configured-output probe has BFD names for ELF and PE, not Mach-O.
+#[cold]
+pub fn output_format(
+    program: Option<&OsStr>,
+    pe: bool,
+    macho: bool,
+    machine: Option<u16>,
+    relocatable: bool,
+    explicit: Option<&str>,
+) -> Result<Option<&'static str>, &'static str> {
+    use bald_args_spelling::program::{Flavor, flavor, name};
+    let frontend = name(program);
+    if macho || frontend == Some("bald-macho") || flavor(program) == Some(Flavor::Macho) {
+        return Err("--print-output-format is only available for ELF and PE/COFF targets");
+    }
+    if !pe && machine.is_none() && frontend != Some("bald-pe") && flavor(program) != Some(Flavor::Coff) {
+        return Ok(None);
+    }
+    if explicit.is_some() {
+        return Err("--oformat requires ELF inputs; this link selects PE/COFF");
+    }
+    Ok(Some(match (machine.unwrap_or(0x8664), relocatable) {
+        (0x14c, false) => "pei-i386",
+        (0x14c, true) => "pe-i386",
+        (0xaa64, false) => "pei-aarch64-little",
+        (0xaa64, true) => "pe-aarch64-little",
+        (_, false) => "pei-x86-64",
+        (_, true) => "pe-x86-64",
+    }))
+}

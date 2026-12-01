@@ -212,7 +212,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.aux_hash ^= (arch as u64).wrapping_add(1).rotate_left(29)
                     ^ u64::from(state.optimization.osabi.unwrap_or(0)).rotate_left(41);
             }
-            if let Some(text) = finish_information(&mut state, pe_gnu) {
+            if (state.common.information.print_output_format || state.elf_link.verbose)
+                && let Some(text) = bald_args_parser::information::finish(&mut state, pe_gnu, program)?
+            {
                 return Ok(ControlFlow::Break(text));
             }
             let mut args = finish_parse(diagnostics, state, pe_gnu, incremental)?;
@@ -755,54 +757,6 @@ fn finish_parse<'arg>(
         elf.linking.out_implib = pe.out_implib.clone();
     }
     Ok(Args { relink_ignored_args, common, macho, pe, elf })
-}
-
-fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String> {
-    if !state.common.information.print_output_format && !state.elf_link.verbose {
-        return None;
-    }
-    let arch = state.optimization.emulation.unwrap_or_else(bald_args_gnu_defaults::host);
-    let format = state.common.information.output_format.as_deref().unwrap_or_else(|| {
-        if pe_gnu {
-            match (state.pe.machine.unwrap_or(0x8664), state.common.relocatable) {
-                (0x14c, false) => "pei-i386",
-                (0x14c, true) => "pe-i386",
-                (0xaa64, false) => "pei-aarch64-little",
-                (0xaa64, true) => "pe-aarch64-little",
-                (_, false) => "pei-x86-64",
-                (_, true) => "pe-x86-64",
-            }
-        } else {
-            bald_script_targets::canonical_format(arch)
-        }
-    });
-    if state.common.information.print_output_format {
-        return Some(format!("{format}\n"));
-    }
-    if state.elf_link.verbose && !state.common.lld && !pe_gnu && !state.pe.lld_link && !state.macho.ld64_syntax {
-        let dirs = if state.common.information.no_standard_libraries {
-            Vec::new()
-        } else {
-            bald_args_gnu_defaults::search_dirs(arch)
-        };
-        if state.elf_link.verbose {
-            let text = bald_args_gnu_defaults::verbose_with_bind_now(
-                format,
-                arch,
-                state.common.image_base.unwrap_or_else(|| {
-                    if state.common.shared || state.elf_layout.pie { 0 } else { arch.default_image_base() }
-                }),
-                &dirs,
-                state.elf_link.z.now,
-            );
-            if state.input.inputs.is_empty() {
-                return Some(text);
-            }
-            use std::io::Write as _;
-            let _ = std::io::stdout().write_all(text.as_bytes());
-        }
-    }
-    None
 }
 
 // Wrapped command definitions use the same persistent provenance as scripts.

@@ -30,6 +30,7 @@ OPTIONS:
     --push-state, --pop-state  Save and restore positional input options
     --sysroot=<dir>  Set the root for system library searches
     --build-id[=style]  Emit a build ID (fast, sha1, uuid, 0xHEX, none)
+    --hash-style=sysv|gnu|both  Select dynamic symbol hash tables
     --eh-frame-hdr  Emit the exception-unwind lookup header
     --enable-new-dtags, --disable-new-dtags  Select RUNPATH or RPATH tags
     --plugin <file>  Select the ELF LTO plugin

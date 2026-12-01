@@ -69,6 +69,54 @@ fn prefixed_mingw_defaults_keep_pe_machine_and_information() {
 }
 
 #[test]
+fn native_pe_output_probes_follow_the_machine_and_output_kind() {
+    assert_eq!(printed("bald-pe", &["--print-output-format"]), "pei-x86-64\n");
+    assert_eq!(printed("bald-pe", &["-r", "--print-output-format"]), "pe-x86-64\n");
+    for (machine, image, object) in [
+        ("x64", "pei-x86-64\n", "pe-x86-64\n"),
+        ("x86", "pei-i386\n", "pe-i386\n"),
+        ("arm64", "pei-aarch64-little\n", "pe-aarch64-little\n"),
+    ] {
+        let option = format!("/machine:{machine}");
+        for program in ["bald", "bald-pe"] {
+            for flags in [["--print-output-format", option.as_str()], [option.as_str(), "--print-output-format"]] {
+                assert_eq!(printed(program, &flags), image);
+                assert_eq!(printed(program, &["-r", flags[0], flags[1]]), object);
+            }
+        }
+    }
+}
+
+#[test]
+fn macho_output_probes_do_not_claim_an_elf_target() {
+    for (program, flags) in [
+        ("bald-macho", vec!["--print-output-format"]),
+        ("bald", vec!["-arch", "x86_64", "--print-output-format"]),
+        ("bald", vec!["--print-output-format", "-arch", "x86_64"]),
+    ] {
+        let error =
+            parse_with_diagnostics_and_program(&Diagnostics::default(), flags.into_iter(), Some(OsStr::new(program)))
+                .err()
+                .expect("Mach-O probe returned an ELF format");
+        assert!(error.to_string().contains("only available for ELF and PE/COFF"), "{error}");
+    }
+}
+
+#[test]
+fn native_non_elf_verbose_probes_do_not_return_an_elf_default_script() {
+    for program in ["bald-pe", "bald-macho"] {
+        let error = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            ["--personality=gnu", "--verbose"].into_iter(),
+            Some(OsStr::new(program)),
+        )
+        .err()
+        .expect("non-ELF frontend returned an ELF default script");
+        assert!(error.to_string().contains("no input files"), "{error}");
+    }
+}
+
+#[test]
 fn info_waits_for_the_selected_emulation_and_uses_recognisable_versions() {
     for options in [["--print-output-format", "-m", "elf_i386"], ["-m", "elf_i386", "--print-output-format"]] {
         assert_eq!(printed("ld", &options), "elf32-i386\n");

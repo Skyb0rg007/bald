@@ -856,7 +856,7 @@ pub fn print_text(request: PrintRequest) -> String {
         PrintRequest::Help => return HELP.to_string(),
         PrintRequest::DetailedHelp => format!("{DETAILED_HELP}\n{SUPPORTED_TARGETS}"),
         PrintRequest::Version => return bald_args_gnu_defaults::version(false),
-        PrintRequest::TargetHelp => "bald: no target-specific options; see --help".to_string(),
+        PrintRequest::TargetHelp => "See --help-all for target-specific options.".to_string(),
         PrintRequest::OutputFormat => if cfg!(target_arch = "aarch64") {
             "elf64-littleaarch64"
         } else if cfg!(target_arch = "riscv64") {

@@ -9,6 +9,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-args-gnu-defaults.workspace = true
+bald-script-targets.workspace = true
 bald-error.workspace = true
 bald-args-targets.workspace = true
 bald-env.workspace = true

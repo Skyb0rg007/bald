@@ -93,7 +93,7 @@ fn informational_options_return_output_without_terminating_the_process() {
     assert!(help.starts_with("bald — a fast ELF linker\n"));
     assert!(!help.contains(": supported targets:"));
     assert!(!help.lines().any(|line| line.trim() == "--Bdynamic"));
-    assert_eq!(printed(&["--target-help"]), "bald: no target-specific options; see --help\n");
+    assert_eq!(printed(&["--target-help"]), "See --help-all for target-specific options.\n");
     assert_eq!(printed(&["--print-sysroot"]), "\n");
     assert_eq!(printed(&["--sysroot", "/toolchain", "--print-sysroot"]), "/toolchain\n");
     let output_format = if cfg!(target_arch = "aarch64") {

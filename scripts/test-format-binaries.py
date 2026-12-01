@@ -113,6 +113,18 @@ def main():
             assert option in summary and option in detailed, f"{name}: missing {option} in help"
             assert "elf64-x86-64" not in detailed, f"{name}: ELF targets leaked into help"
             assert version.startswith(f"{name} "), version
+            verbose = run([binary(directory, name), "--personality=gnu", "--verbose"], success=False)
+            assert "OUTPUT_FORMAT" not in verbose.stdout, verbose.stdout
+            assert "no input files" in verbose.stderr, verbose.stderr
+        if name == "bald-macho":
+            failure = run([binary(directory, name), "--print-output-format"], success=False)
+            assert "only available for ELF and PE/COFF" in failure.stderr, failure.stderr
+        if name == "bald-pe":
+            assert run([binary(directory, name), "--print-output-format"]).stdout == "pei-x86-64\n"
+            for machine, output_format in [("x64", "x86-64"), ("x86", "i386"), ("arm64", "aarch64-little")]:
+                for flags, prefix in [([], "pei-"), (["-r"], "pe-")]:
+                    result = run([binary(directory, name), f"/machine:{machine}", *flags, "--print-output-format"])
+                    assert result.stdout == prefix + output_format + "\n", result.stdout
         for variable, value in [
             ("BALD_INCREMENTAL", "bad"), ("BALD_THREADS", "bad"),
             ("BALD_CACHE", ""), ("BALD_LTO_ADAPTER", ""), ("BALD_PERSONALITY", "bad"),
