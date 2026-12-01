@@ -97,7 +97,7 @@ fn link(wide: bool, no_gc: bool, custom_name: &str) -> anyhow::Result<Vec<u8>> {
         args.push("--no-gc-sections");
     }
     args.extend([first.to_str().unwrap(), second.to_str().unwrap(), "-o", output.to_str().unwrap()]);
-    bald_wasm_frontend::run_impl(&args, false)?;
+    bald_wasm_frontend::run_impl(&args, false, None)?;
     Ok(std::fs::read(output).unwrap())
 }
 

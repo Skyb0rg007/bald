@@ -64,7 +64,7 @@ def main():
         binary = relocated/'bin'/a.linker.name
         backend_dir = relocated/'lib/bald/wasm-lto'
         library = backend_dir/(definition['library'] if definition else 'LTO.dll')
-        base = [wine, str(binary), *(['--wasm'] if a.linker.stem == 'bald' else [])]
+        base = [wine, str(binary), *(['-flavor', 'wasm'] if a.linker.stem == 'bald' else [])]
         controls = ['--lto-CGO3', '--thinlto-jobs=2', '--verbose'] if a.backend else ['--lto-library='+windows(library)]
         def link(arguments, expect_backend=False):
             result = run([*base, *controls, *arguments], capture_output=True, text=True)

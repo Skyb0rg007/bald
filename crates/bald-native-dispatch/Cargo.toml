@@ -17,6 +17,10 @@ bald-pe-frontend.workspace = true
 bald-input-format.workspace = true
 bald-native-types.workspace = true
 bald-native-runtime.workspace = true
+bald-wasm-frontend.workspace = true
+bald-wasm-args.workspace = true
+bald-memory-advice.workspace = true
+bald-bumpalloc.workspace = true
 
 [lints]
 workspace = true

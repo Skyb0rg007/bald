@@ -55,7 +55,7 @@ def main():
                                 '-c', str(source), '-o', str(native)], check=True)
                 for name in ['bald-wasm', 'bald']:
                     binary = relocated/'bin'/(name+suffix)
-                    command = [str(binary), *(['--wasm'] if name == 'bald' else []),
+                    command = [str(binary), *(['-flavor', 'wasm'] if name == 'bald' else []),
                                *emulation, '--no-entry', '--export=result', str(obj), str(native)]
                     # Ordinary LTO, advanced LTO, and explicit backend selection
                     # all use the same packaged reader/compiler pair.

@@ -21,7 +21,8 @@ fn link(dir: &Path, wide: bool, shared: bool, fresh: bool, extra: &[&str]) -> St
     command
         .current_dir(dir)
         .args([
-            "--wasm",
+            "-flavor",
+            "wasm",
             "--stats",
             "--incremental",
             "--no-entry",

@@ -99,14 +99,14 @@ for program in bald-wasm bald wasm-ld; do
   # The module's name section records the output's name: keep it the same.
   mkdir -p "$program"
   case $program in
-    bald) "$bin/bald" --wasm --no-entry --export=f f.o -o bald/f.wasm ;;
+    bald) "$bin/bald" --no-entry --export=f f.o -o bald/f.wasm ;;
     wasm-ld) wasm-ld/wasm-ld --no-entry --export=f f.o -o wasm-ld/f.wasm ;;
     *) "$bin/bald-wasm" --no-entry --export=f f.o -o bald-wasm/f.wasm ;;
   esac
   magic "$program/f.wasm" 4 0061736d "a Wasm module"
   cmp -s bald-wasm/f.wasm "$program/f.wasm" || fail "$program: Wasm output differs"
 done
-pass "bald-wasm, bald --wasm and wasm-ld: Wasm module"
+pass "bald-wasm, bald and wasm-ld: Wasm module"
 
 if [ "$lto" = --lto ]; then
   printf 'int f(int x) { return x * 6; }\n' >f.c

@@ -117,7 +117,7 @@ fn producers_metadata_keeps_input_order() {
         let output = Command::new(bald_executable())
             .current_dir(dir)
             .env("BALD_CACHE", "0")
-            .args(["--wasm", "--no-entry", "-o", "out.wasm"])
+            .args(["-flavor", "wasm", "--no-entry", "-o", "out.wasm"])
             .args(inputs)
             .output()
             .unwrap();

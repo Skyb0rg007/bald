@@ -8,7 +8,8 @@ fn wasm_archive_selection_uses_metadata_and_current_native_bodies() {
     compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
     compile(dir, "wasm32", "helper", "int helper(int x){return x+17;}", true);
     let args = [
-        "--wasm",
+        "-flavor",
+        "wasm",
         "--stats",
         "--incremental",
         "--no-entry",
@@ -111,7 +112,8 @@ fn wasm_direct_calls_ignore_tls_base_but_tls_addresses_stay_current() {
     for base in [131072, 262144, 393216] {
         let base = format!("--global-base={base}");
         let args = [
-            "--wasm",
+            "-flavor",
+            "wasm",
             "--stats",
             "--incremental",
             "--no-entry",
@@ -262,7 +264,8 @@ fn wasm_archive_body_edits_with_dwarf_retain_selection() {
     let dir = temp.path();
     compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
     let args = [
-        "--wasm",
+        "-flavor",
+        "wasm",
         "--stats",
         "--incremental",
         "--no-entry",
@@ -291,7 +294,8 @@ fn wasm_archive_closures_keep_independent_native_call_variants() {
     compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
     compile(dir, "wasm32", "helper", "int helper(int x){return x+17;}", true);
     let args = [
-        "--wasm",
+        "-flavor",
+        "wasm",
         "--stats",
         "--incremental",
         "--no-entry",
@@ -316,7 +320,8 @@ fn wasm_retained_closure_still_rejects_malformed_current_selected_bodies() {
     compile(dir, "wasm32", "entry", "int member(int); int fixed(int x){return member(x);}", true);
     compile(dir, "wasm32", "member", "int member(int x){return x+7;}", true);
     let args = [
-        "--wasm",
+        "-flavor",
+        "wasm",
         "--stats",
         "--incremental",
         "--no-entry",

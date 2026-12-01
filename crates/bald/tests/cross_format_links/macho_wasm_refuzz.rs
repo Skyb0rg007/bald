@@ -282,7 +282,7 @@ fn weak_data_reference_to_a_lazy_member_is_not_imported_dynamically() {
     let ran = Command::new("node").arg(&runner).arg(dir.join("ref.wasm")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "-9", "reference program output");
     let mut command = Command::new(bald_executable());
-    command.arg("--wasm");
+    command.args(["-flavor", "wasm"]);
     let bald = run_command(&mut command, &args, &dir.join("bald.wasm"));
     assert!(
         bald.status.success(),

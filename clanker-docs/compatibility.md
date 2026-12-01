@@ -753,8 +753,9 @@ little-endian sections list (IFUNC excepted on SH-4). Emulations:
 
 ## WebAssembly
 
-Bald links wasm32/wasm64 through `bald --wasm`, `bald -m wasm32`,
-`bald -m wasm64`, or the standalone `bald-wasm` binary. See [the WebAssembly
+Bald detects the WebAssembly object format automatically. Use `-m wasm64`
+for final wasm64 links, as with `wasm-ld`. The standalone `bald-wasm` command
+and `bald -m wasm32` also select WebAssembly explicitly. See [the WebAssembly
 backend documentation](../crates/bald-wasm/README.md).
 
 Bald follows wasm-ld 23; older releases are not a target. Notable behaviour:

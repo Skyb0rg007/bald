@@ -45,7 +45,7 @@ fn arguments(input: &Path, format: &str, output: &Path) -> Vec<String> {
         "elf" | "riscv" => vec!["-e", "entry", "--fork", "--quick-exit"],
         "macho" => vec!["-static", "-arch", "arm64", "-e", "_entry", "-platform_version", "macos", "13.0", "13.0"],
         "pe" => vec!["/entry:entry", "/subsystem:console", "/nodefaultlib"],
-        _ => vec!["--wasm", "--no-entry", "--export=entry"],
+        _ => vec!["--no-entry", "--export=entry"],
     };
     let mut args: Vec<String> = flags.into_iter().map(str::to_owned).collect();
     args.extend(["-o".to_owned(), output.display().to_string(), input.display().to_string()]);

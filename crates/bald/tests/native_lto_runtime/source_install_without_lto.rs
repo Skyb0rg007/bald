@@ -26,7 +26,7 @@ fn ordinary_objects_link_and_bitcode_is_rejected_for_every_format() {
     let clang = std::env::var_os("BALD_TEST_CLANG").unwrap_or_else(|| "clang".into());
     for (target, flags, magic) in [
         ("x86_64-unknown-linux-gnu", &["-shared"][..], &b"\x7fELF"[..]),
-        ("wasm32", &["--wasm", "--no-entry", "--export=answer"][..], &b"\0asm"[..]),
+        ("wasm32", &["-flavor", "wasm", "--no-entry", "--export=answer"][..], &b"\0asm"[..]),
         (
             "x86_64-pc-windows-msvc",
             &["/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"][..],

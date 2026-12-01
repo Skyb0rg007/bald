@@ -19,8 +19,15 @@ def flavor_of(argv0, args=()):
         return "lld-link"
     if "ld64" in name:
         return "ld64.lld"
-    if "wasm-ld" in name or "bald-wasm" in name or args[:1] == ["--wasm"]:
+    if "wasm-ld" in name or "bald-wasm" in name:
         return "wasm-ld"
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in ("-mwasm32", "-mwasm64") or (
+            arg == "-m" and args[index + 1:index + 2] in (["wasm32"], ["wasm64"])
+        ):
+            return "wasm-ld"
     return "ld.lld"
 
 

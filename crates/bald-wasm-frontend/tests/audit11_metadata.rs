@@ -15,7 +15,7 @@ fn link(dir: &Path, objects: &[PathBuf], args: &[&str]) -> PathBuf {
     let mut args: Vec<_> = args.iter().map(|value| (*value).to_owned()).collect();
     args.extend(objects.iter().map(|path| path.to_str().unwrap().to_owned()));
     args.extend(["-o".into(), output.to_str().unwrap().into()]);
-    bald_wasm_frontend::run_impl(&args.iter().map(String::as_str).collect::<Vec<_>>(), false).unwrap();
+    bald_wasm_frontend::run_impl(&args.iter().map(String::as_str).collect::<Vec<_>>(), false, None).unwrap();
     output
 }
 fn metadata(path: &Path) -> String {

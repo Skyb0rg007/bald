@@ -77,5 +77,5 @@ fn pe_null_links_follow_umask() {
 }
 #[test]
 fn wasm_null_links_follow_umask() {
-    modes("wasm32", &["--wasm", "--incremental", "--no-entry", "--export=entry"], false);
+    modes("wasm32", &["-flavor", "wasm", "--incremental", "--no-entry", "--export=entry"], false);
 }

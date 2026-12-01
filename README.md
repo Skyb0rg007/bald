@@ -99,9 +99,8 @@ The following section describes how to use Bald directly from the command line, 
 ## Using Bald from the command line
 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
-common options, `bald --help-all` for the native option reference, or
-`bald --wasm --help` for WebAssembly options. Pass `--stats` to print link
-timings.
+common options or `bald --help-all` for the full option reference. Bald detects
+the input format, including WebAssembly. Pass `--stats` to print link timings.
 
 Incremental linking is opt-out for debug-like builds (`--no-incremental`)
 and opt-in for release-like builds (`--incremental`). Bald uses debug information

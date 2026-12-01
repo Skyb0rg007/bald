@@ -32,8 +32,8 @@ fn incremental_pe_macho_and_wasm_thinlto_links_keep_a_cache() {
         ),
         (
             "--target=wasm32",
-            "out.wasm", // `--wasm` comes first, and a WebAssembly link does not fork.
-            &["--wasm", "--no-entry", "--export-all", "--lto-library"][..],
+            "out.wasm", // `-flavor wasm` comes first, and a WebAssembly link does not fork.
+            &["-flavor", "wasm", "--no-entry", "--export-all", "--lto-library"][..],
         ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -104,7 +104,7 @@ fn an_unchanged_wasm_lto_relink_reuses_the_output_and_an_edit_links_in_full() {
             .current_dir(tmp.path())
             .env_remove("BALD_CACHE")
             .env("BALD_LTO_ADAPTER", &helper)
-            .args(["--wasm", "--no-entry", "--export-all", "--incremental", "--stats", "--lto-library"])
+            .args(["-flavor", "wasm", "--no-entry", "--export-all", "--incremental", "--stats", "--lto-library"])
             .arg(&lib)
             .args(extra)
             .args([path("a.bc"), path("b.bc")])

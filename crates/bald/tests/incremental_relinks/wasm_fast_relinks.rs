@@ -83,7 +83,7 @@ impl Relink {
             command.env("BALD_CACHE", self.path(&format!("{output}.cache")));
         }
         command
-            .args(["--wasm", "--stats", "--no-entry", "-o"])
+            .args(["-flavor", "wasm", "--stats", "--no-entry", "-o"])
             .arg(self.path(output))
             .args(&self.flags)
             .args(extra)
@@ -465,7 +465,7 @@ fn only_incremental_links_keep_a_cache() {
                 let out = Command::new(bald_test_support_base::bald_executable())
                     .env_remove("BALD_CACHE")
                     .env_remove("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL")
-                    .args(["--wasm", "--stats", "--no-entry", "-o"])
+                    .args(["-flavor", "wasm", "--stats", "--no-entry", "-o"])
                     .arg(t.path(&format!("{stem}.wasm")))
                     .args(flags)
                     .args(&t.inputs)
@@ -575,7 +575,7 @@ fn cached_links_to_a_fifo_finish() {
         });
         let mut child = Command::new(bald_test_support_base::bald_executable())
             .env("BALD_CACHE", t.path("pipe.cache"))
-            .args(["--wasm", "--no-entry", "-o"])
+            .args(["-flavor", "wasm", "--no-entry", "-o"])
             .arg(&fifo)
             .args(&t.inputs)
             .spawn()
@@ -625,7 +625,7 @@ fn outputs_take_executable_mode_less_umask() {
                 .arg(format!("umask {umask} && exec \"$@\""))
                 .arg("sh")
                 .arg(bald_test_support_base::bald_executable())
-                .args(["--wasm", extra, "-o"])
+                .args(["-flavor", "wasm", extra, "-o"])
                 .arg(&out)
                 .args(&t.inputs)
                 .env("BALD_CACHE", if cache == "0" { "0".into() } else { t.path(cache) })
@@ -788,7 +788,7 @@ fn emitted_and_partial_relocations_follow_reframed_code_and_moved_fields() {
             assert_eq!(std::fs::read(&map).unwrap(), expected);
             if options.contains(&"-r") {
                 let out = Command::new(bald_test_support_base::bald_executable())
-                    .args(["--wasm", "--no-entry", "-o"])
+                    .args(["-flavor", "wasm", "--no-entry", "-o"])
                     .arg(t.path("linked.wasm"))
                     .arg(t.path("out.wasm"))
                     .env("BALD_CACHE", "0")

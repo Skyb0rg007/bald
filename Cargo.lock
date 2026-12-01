@@ -10718,13 +10718,17 @@ name = "bald-native-dispatch"
 version = "1.0.0"
 dependencies = [
  "bald-args-spelling",
+ "bald-bumpalloc",
  "bald-elf-frontend",
  "bald-error-core",
  "bald-input-format",
  "bald-macho-frontend",
+ "bald-memory-advice",
  "bald-native-runtime",
  "bald-native-types",
  "bald-pe-frontend",
+ "bald-wasm-args",
+ "bald-wasm-frontend",
 ]
 
 [[package]]
@@ -10732,7 +10736,6 @@ name = "bald-native-process"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-alloc-pages",
  "bald-args-spelling",
  "bald-bumpalloc",
  "bald-dynamic-library",

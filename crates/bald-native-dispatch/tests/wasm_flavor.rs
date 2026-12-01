@@ -4,7 +4,6 @@ use std::ffi::OsStr;
 #[test]
 fn flavor_flags_respect_the_positional_boundary() {
     for arguments in [
-        vec!["--wasm"],
         vec!["-mwasm32"],
         vec!["-mwasm64"],
         vec!["-m", "wasm32"],
@@ -17,6 +16,7 @@ fn flavor_flags_respect_the_positional_boundary() {
     for arguments in [
         vec![],
         vec!["input.o"],
+        vec!["--wasm"],
         vec!["-m", "elf_x86_64"],
         vec!["--", "--wasm"],
         vec!["-m", "--", "wasm32"],

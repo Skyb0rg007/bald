@@ -94,7 +94,8 @@ fn wasm_archive_geometry(selected: bool) {
     let temp = fixture();
     let dir = temp.path();
     let args = [
-        "--wasm",
+        "-flavor",
+        "wasm",
         "--stats",
         "--incremental",
         "--no-entry",
@@ -153,7 +154,8 @@ fn wasm_definitions_ignore_local_metadata_and_unique_signature_edits() {
         );
         let base = format!("--global-base={}", 131072 + step * 4096);
         let args = [
-            "--wasm",
+            "-flavor",
+            "wasm",
             "--stats",
             "--incremental",
             "--no-entry",
@@ -178,8 +180,16 @@ fn wasm_direct_calls_ignore_data_merge_options_but_follow_function_indices() {
     compile(dir, "wasm32", "before", "int other(int x){return x+19;}", true);
     for step in 0..3 {
         let merge = if step == 0 { "--merge-data-segments" } else { "--no-merge-data-segments" };
-        let mut args =
-            vec!["--wasm", "--stats", "--incremental", "--no-entry", "--print-gc-sections", "--export=fixed", merge];
+        let mut args = vec![
+            "-flavor",
+            "wasm",
+            "--stats",
+            "--incremental",
+            "--no-entry",
+            "--print-gc-sections",
+            "--export=fixed",
+            merge,
+        ];
         if step == 2 {
             args.extend(["--export=other", "before.o"]);
         }
@@ -240,7 +250,8 @@ fn wasm_duplicate_signatures_are_checked_against_current_types() {
         );
         let base = format!("--global-base={}", 131072 + step * 4096);
         let args = [
-            "--wasm",
+            "-flavor",
+            "wasm",
             "--stats",
             "--incremental",
             "--no-entry",

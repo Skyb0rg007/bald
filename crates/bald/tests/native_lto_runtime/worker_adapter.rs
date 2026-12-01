@@ -361,7 +361,7 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
         ["bin/llvm-config", "bin/clang++", "include/llvm/LTO/LTO.h"].iter().all(|file| llvm.root.join(file).is_file());
     let mut built = false;
     for (target, flags) in [
-        ("wasm32", &["--wasm", "--no-entry"][..]),
+        ("wasm32", &["-flavor", "wasm", "--no-entry"][..]),
         (
             "x86_64-pc-windows-msvc",
             &["--no-fork", "/machine:x64", "/entry:main", "/nodefaultlib", "/subsystem:console"][..],

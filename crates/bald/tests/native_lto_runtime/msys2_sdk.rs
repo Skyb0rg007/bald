@@ -49,7 +49,7 @@ fn msys2_sdk_embeds_a_helper_that_links_without_development_tools() {
     std::fs::write(&source, "int answer(void){return 42;}\n").unwrap();
     for (target, flags) in [
         ("x86_64-pc-windows-msvc", &["/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"][..]),
-        ("wasm32", &["--wasm", "--no-entry", "--export=answer"][..]),
+        ("wasm32", &["-flavor", "wasm", "--no-entry", "--export=answer"][..]),
     ] {
         for mode in ["-flto=full", "-flto=thin"] {
             let object = path("answer.o");

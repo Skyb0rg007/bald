@@ -1,0 +1,41 @@
+bald-wasm [options] objects... (or run as wasm-ld)
+wasm32/wasm64 linker taking wasm-ld's options
+  --shared  --pie  -Bsymbolic
+  --rpath=PATH  -Bstatic  -Bdynamic
+  -r, --relocatable
+  -m wasm32|wasm64
+  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all
+  --export-if-defined=NAME  --export-dynamic  -u NAME
+  --warn-unresolved-symbols  --error-unresolved-symbols
+  --fatal-warnings  --no-fatal-warnings  --no-warnings
+  --allow-undefined  --import-undefined  --allow-undefined-file=FILE
+  --unresolved-symbols=report-all|ignore-all|import-dynamic
+  --[no-]gc-sections  -L DIR  -l NAME
+  --whole-archive  --no-whole-archive  -z stack-size=BYTES
+  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES
+  --shared-memory  --cooperative-threading
+  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory
+  --import-memory[=MODULE,NAME]  --export-memory[=NAME]
+  --import-table  --export-table  --growable-table  --table-base=N
+  --threads=N
+  --thinlto-cache-dir=DIR  -mllvm OPTION
+  --strip-debug  --strip-all  --compress-relocations
+  --start-lib  --end-lib  --[no-]allow-multiple-definition
+  --soname=NAME  --[no-]demangle  --keep-section=NAME
+  --[no-]merge-data-segments  --page-size=1|65536
+  --build-id[=fast|sha1|uuid|0xHEX|none]
+  --features=LIST  --extra-features=LIST  --[no-]check-features
+  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify
+  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map
+  --time  --time-trace[=FILE]  --stats  --[no-]incremental
+  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections
+  --error-limit=N  --color-diagnostics=auto|always|never
+  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE
+  --rsp-quoting=posix|windows  --verbose
+  --lto-CGO0..3  --lto-partitions=N  --save-temps
+  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files
+  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]
+  --thinlto-prefix-replace=OLD;NEW[;NATIVE]
+  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager
+Shared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory.
+LTO runtime and helper discovery is automatic. Advanced overrides: crates/bald-wasm/LTO.md.

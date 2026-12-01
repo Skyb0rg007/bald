@@ -26,8 +26,7 @@ pub fn fuzz_input(bytes: &[u8]) {
 }
 
 /// Link once in a command-line process that will exit after this call.
-/// Completed LLVM graphs and caller-participating worker pools may be reclaimed
-/// by process exit.
+/// Process exit reclaims LLVM graphs and caller-participating worker pools.
 pub fn run_one_shot(args: &[&str]) -> Result<()> {
     use std::io::IsTerminal;
     let color = args.iter().take_while(|arg| **arg != "--").fold(false, |color, arg| match *arg {
@@ -39,30 +38,32 @@ pub fn run_one_shot(args: &[&str]) -> Result<()> {
         "-color-diagnostics=auto" => std::io::stderr().is_terminal(),
         _ => color,
     });
-    run_impl(args, true).map_err(
+    run_impl(args, true, None).map_err(
         |error| {
             if color { anyhow::anyhow!("\x1b[1;31merror:\x1b[0m {error:#}") } else { error }
         },
     )
 }
 
-pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
-    let Some((mut opts, diagnostics)) = bald_wasm_args::parse_link(args, process)
-        .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, e))?
-    else {
-        return Ok(());
+pub fn run_impl(
+    args: &[&str],
+    process: bool,
+    parsed: Option<(bald_wasm_options::Options, bald_args_diagnostics::Diagnostics)>,
+) -> Result<()> {
+    let parsed = match parsed {
+        Some(parsed) => Some(parsed),
+        None => bald_wasm_args::parse_link(args, process)
+            .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, e))?,
     };
+    let Some((mut opts, diagnostics)) = parsed else { return Ok(()) };
     if opts.lto_adapter.save_temps && !opts.lto_adapter.index_only {
         opts.saved_lto = Some(std::sync::Arc::new(bald_wasm_options::saved::Saved::new(&opts.output)?));
     }
     opts.record_patch = relink::records_patches(&opts);
     opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty()).then(|| std::sync::Arc::new(Default::default()));
-    // A link that records patch state returns to the build once the output
-    // is written; the state is recorded in a child, as native links do.
-    // Fork before any thread exists.
+    // Fork before creating threads so patch recording can finish after publication.
     let forks = process && opts.record_patch && opts.output.as_os_str() != "-";
-    // The child holds this lock until it has recorded: a relink of the same
-    // output waits for it rather than read a cache still being written.
+    // The child keeps the lock until the cache is complete.
     let _recording = forks.then(|| recording_lock(&opts.output)).flatten();
     let done = forks.then(|| bald_subprocess::fork_early_exit(&opts.output)).flatten();
     let result =

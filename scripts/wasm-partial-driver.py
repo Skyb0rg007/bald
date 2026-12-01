@@ -34,7 +34,7 @@ if args[:2] == ['-flavor', 'wasm']:
     # the Wasm backend explicitly.
     args = args[2:]
 if any(arg in ('--version', '-v', '--help', '-h', '-r', '--relocatable') for arg in args):
-    raise SystemExit(subprocess.call([real, '--wasm', *args]))
+    raise SystemExit(subprocess.call([real, '-flavor', 'wasm', *args]))
 partial, final = [], []
 # Options with a separate value must be consumed before identifying input files.
 value_options = {'-o', '--output', '-L', '-l', '-u', '--undefined', '-m', '-mllvm',
@@ -77,5 +77,5 @@ while i < len(args):
         final.extend(group)
 with tempfile.TemporaryDirectory(prefix='bald-partial-driver-') as tmp:
     combined = str(Path(tmp)/'combined.o')
-    subprocess.run([real, '--wasm', '-r', *partial, '-o', combined], check=True)
-    subprocess.run([real, '--wasm', *final, combined], check=True)
+    subprocess.run([real, '-flavor', 'wasm', '-r', *partial, '-o', combined], check=True)
+    subprocess.run([real, '-flavor', 'wasm', *final, combined], check=True)

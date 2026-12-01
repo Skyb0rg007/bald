@@ -157,8 +157,13 @@ fn lto_helper_discovery_skips_unloadable_helpers_and_failed_installs_keep_the_ol
         std::iter::once(matching.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
     )
     .unwrap();
-    let mut args =
-        vec!["--wasm".to_owned(), "--no-entry".to_owned(), "--export=result".to_owned(), "--lto-CGO2".to_owned()];
+    let mut args = vec![
+        "-flavor".to_owned(),
+        "wasm".to_owned(),
+        "--no-entry".to_owned(),
+        "--export=result".to_owned(),
+        "--lto-CGO2".to_owned(),
+    ];
     args.extend([p(&obj).to_owned(), "-o".to_owned(), p(&out).to_owned()]);
     let command = |args: &[String], extra: &[&str], path: &std::ffi::OsStr, xdg: Option<&Path>| {
         let mut command = Command::new(&executable);

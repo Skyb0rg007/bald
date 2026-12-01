@@ -100,7 +100,7 @@ impl Format for Wasm {
         } else {
             command.env("BALD_CACHE", "0");
         }
-        command.args(["--wasm", "--stats", "--no-entry"]);
+        command.args(["-flavor", "wasm", "--stats", "--no-entry"]);
         if self.shared {
             command.args(["--experimental-pic", "--shared"]);
         }

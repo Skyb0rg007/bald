@@ -106,7 +106,7 @@ class Case:
     def link(self, output, cache):
         # Rows without --incremental cover full links' relinks.
         env = {**os.environ, 'BALD_CACHE': str(cache), 'BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL': '0'}
-        command = [self.args.linker, '--wasm', '--stats', '--no-entry', *self.lflags, '-o', output, *self.inputs]
+        command = [self.args.linker, '-flavor', 'wasm', '--stats', '--no-entry', *self.lflags, '-o', output, *self.inputs]
         done = subprocess.run(command, capture_output=True, text=True, env=env)
         if done.returncode:
             sys.exit(f'link failed in {self.dir}: {" ".join(map(str, command))}\n{done.stderr}')
@@ -139,7 +139,7 @@ def run(node, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('linker', type=Path, help='bald (run as --wasm)')
+    parser.add_argument('linker', type=Path, help='bald (run as -flavor wasm)')
     parser.add_argument('--seeds', type=int, default=8)
     parser.add_argument('--first-seed', type=int, default=1)
     parser.add_argument('--cases', type=int, default=6, help='cases per seed')

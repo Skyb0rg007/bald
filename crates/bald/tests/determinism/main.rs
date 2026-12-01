@@ -250,7 +250,7 @@ fn wasm32() {
         name: "wasm".into(),
         dir: dir.to_owned(),
         args: [
-            strings(&["--wasm", "--no-entry", "--export=det_entry", "--gc-sections", "-o"]),
+            strings(&["-flavor", "wasm", "--no-entry", "--export=det_entry", "--gc-sections", "-o"]),
             vec![output.display().to_string()],
             strings(&objects),
         ]

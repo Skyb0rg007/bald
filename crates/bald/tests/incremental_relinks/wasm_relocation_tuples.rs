@@ -4,8 +4,7 @@ use bald_test_support_incremental::{compile_asm, fixture, fresh_equal, link};
 fn paired_wasm64_addend_edits_are_not_transplanted() {
     let temp = fixture();
     let dir = temp.path();
-    let args =
-        ["--wasm", "-mwasm64", "--no-entry", "--threads=1", "--stats", "--incremental", "--export=run", "edit.o"];
+    let args = ["-mwasm64", "--no-entry", "--threads=1", "--stats", "--incremental", "--export=run", "edit.o"];
     // These distinct pairs collided in the old multiply-xor fingerprint.
     for (a, b) in [(1i64, 2i64), (81985529216486895, -8579784930418972955), (1, 2)] {
         compile_asm(
@@ -30,7 +29,7 @@ fn successive_wasm_tuple_and_offset_edits_match_fresh_links() {
         let temp = fixture();
         let dir = temp.path();
         let mut args =
-            vec!["--wasm", "--no-entry", "--threads=1", "--stats", "--incremental", "--export=run", "edit.o"];
+            vec!["-flavor", "wasm", "--no-entry", "--threads=1", "--stats", "--incremental", "--export=run", "edit.o"];
         let mut pairs = vec![(1i64, 2i64), (2, 1), (3, 0), (1, 2)];
         if width == 64 {
             args.push("-mwasm64");

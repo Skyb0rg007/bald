@@ -120,7 +120,7 @@ pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
     }
     let mut previous = "";
     for arg in args.iter().copied().take_while(|arg| *arg != "--") {
-        if matches!(arg, "--wasm" | "-mwasm32" | "-mwasm64")
+        if matches!(arg, "-mwasm32" | "-mwasm64")
             || matches!((previous, arg), ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm"))
         {
             return true;

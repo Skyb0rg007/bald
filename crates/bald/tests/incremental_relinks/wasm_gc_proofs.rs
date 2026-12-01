@@ -16,7 +16,15 @@ fn compile(dir: &Path, wide: bool, name: &str, source: &str, c: bool) {
 }
 fn link(dir: &Path, wide: bool, fresh: bool, partial: bool) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-    command.current_dir(dir).args(["--wasm", "--threads=1", "--incremental", "--stats", "--no-entry", "--export=run"]);
+    command.current_dir(dir).args([
+        "-flavor",
+        "wasm",
+        "--threads=1",
+        "--incremental",
+        "--stats",
+        "--no-entry",
+        "--export=run",
+    ]);
     command.args(["-m", if wide { "wasm64" } else { "wasm32" }]);
     if partial {
         command.arg("-r");

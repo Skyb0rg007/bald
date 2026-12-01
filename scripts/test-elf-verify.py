@@ -269,7 +269,7 @@ def main():
         if got != want:
             failures.append(f"output_path({flavor}, {args}) = {got}, expected {want}")
     flavors = [("/usr/bin/ld.lld", [], "ld.lld"), ("bald", ["-flavor", "link"], "lld-link"),
-               ("ld64.lld", [], "ld64.lld"), ("bald", ["--wasm"], "wasm-ld"),
+               ("ld64.lld", [], "ld64.lld"), ("bald", ["-flavor", "wasm"], "wasm-ld"),
                ("lld-link.exe", [], "lld-link")]
     for argv0, args, want in flavors:
         if flavor_of(argv0, args) != want:

@@ -69,9 +69,9 @@ def check_dependencies():
         print(f"PASS: {library} has no command-line package dependencies", flush=True)
 
 
-def check_equivalence(directory, package, objects, flags, output, *, universal_flags=()):
+def check_equivalence(directory, package, objects, flags, output):
     arguments = [*flags, *objects, "-o", output]
-    run([binary(directory, "bald"), *universal_flags, *arguments])
+    run([binary(directory, "bald"), *arguments])
     expected = output.read_bytes()
     output.unlink()
     run([binary(directory, package), *arguments])
@@ -122,24 +122,21 @@ def main():
             run([clang, "--target=" + target, "-c", "-O1", "-fno-stack-protector", source, "-o", obj])
             objects[package] = obj
             output = root / package
-            check_equivalence(
-                directory, package, [obj], flags, output,
-                universal_flags=["--wasm"] if package == "bald-wasm" else [],
-            )
+            check_equivalence(directory, package, [obj], flags, output)
             if package != "bald-wasm":
                 dependency_file = root / f"{package}.d"
                 run([binary(directory, package), *flags, obj, "--dependency-file", dependency_file, "-o", output])
                 assert str(obj) in dependency_file.read_text(), f"{package}: missing dependency"
         for package in ["bald-elf", "bald-macho", "bald-pe"]:
             for other, obj in objects.items():
-                if other in [package, "bald-wasm"]:
+                if other == package:
                     continue
                 output = root / "preserve-existing-output"
                 output.write_bytes(b"previous output")
                 failure = run([binary(directory, package), "--no-fork", obj, "-o", output], success=False)
                 assert "this executable links" in failure.stderr, failure.stderr
                 assert output.read_bytes() == b"previous output", f"{package}: damaged previous output"
-            failure = run([binary(directory, package), "--wasm", "--no-entry"], success=False)
+            failure = run([binary(directory, package), "-mwasm32", "--no-entry"], success=False)
             assert "use bald-wasm" in failure.stderr, failure.stderr
             print(f"PASS: {package} rejects other formats and preserves outputs", flush=True)
         # A real Linux executable also exercises process startup and quick exit.

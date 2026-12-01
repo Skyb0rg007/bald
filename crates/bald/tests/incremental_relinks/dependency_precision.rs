@@ -151,7 +151,8 @@ fn wasm_direct_call_does_not_depend_on_table_base() {
     }
     for base in ["--table-base=1", "--table-base=2", "--table-base=3"] {
         let args = [
-            "--wasm",
+            "-flavor",
+            "wasm",
             "--stats",
             "--incremental",
             "--no-entry",

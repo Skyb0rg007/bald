@@ -39,20 +39,30 @@ pub fn parse_archive<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false, true>(context, archive_path, data, thin, true, (false, false), (None, 0))
+    parse_archive_impl::<false, true>(context, archive_path, data, thin, (true, None), (false, false), (None, 0))
         .map(|archive| archive.members)
 }
 
-/// Read exactly the same members for format detection, without registering
-/// ThinLTO identities in a throwaway storage context that cannot compile them.
-pub fn parse_archive_for_detection<'link>(
+/// Visit members until the detector recognizes one. This is serial so it
+/// can run before the linker forks, and skips LTO identity registration.
+pub fn probe_archive<'link>(
     context: &InputContext<'link>,
     archive_path: &'link str,
+    source_path: &Path,
     data: &'link [u8],
     thin: bool,
-) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false, false>(context, archive_path, data, thin, true, (false, false), (None, 0))
-        .map(|archive| archive.members)
+    probe: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<()> {
+    parse_archive_impl::<false, false>(
+        context,
+        archive_path,
+        data,
+        thin,
+        (false, Some(probe)),
+        (false, false),
+        (Some(source_path), 0),
+    )
+    .map(|_| ())
 }
 
 /// Expand an archive with its original filesystem path. The display name is
@@ -64,7 +74,7 @@ pub fn parse_archive_at_path<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false, true>(context, name, data, thin, true, (false, false), (Some(path), 0))
+    parse_archive_impl::<false, true>(context, name, data, thin, (true, None), (false, false), (Some(path), 0))
         .map(|archive| archive.members)
 }
 
@@ -79,7 +89,15 @@ pub fn parse_archive_at_path_with_stats<'link>(
     position: usize,
     gnu_index: bool,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false, true>(context, name, data, thin, true, (true, gnu_index), (Some(path), position))
+    parse_archive_impl::<false, true>(
+        context,
+        name,
+        data,
+        thin,
+        (true, None),
+        (true, gnu_index),
+        (Some(path), position),
+    )
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -90,7 +108,7 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true, true>(context, archive_path, data, thin, true, (false, false), (None, 0))
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, (true, None), (false, false), (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -102,7 +120,7 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true, true>(context, archive_path, data, thin, false, (false, false), (None, 0))
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, (false, None), (false, false), (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -116,16 +134,26 @@ pub fn parse_archive_with_unique_names_at_path<'link>(
     thin: bool,
     allow_parallel: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true, true>(context, archive_name, data, thin, allow_parallel, (false, false), (Some(path), 0))
-        .map(|archive| archive.members)
+    parse_archive_impl::<true, true>(
+        context,
+        archive_name,
+        data,
+        thin,
+        (allow_parallel, None),
+        (false, false),
+        (Some(path), 0),
+    )
+    .map(|archive| archive.members)
 }
+
+type MemberProbe<'a> = &'a mut dyn FnMut(&[u8]) -> bool;
 
 fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bool>(
     context: &InputContext<'link>,
     archive_name: &'link str,
     data: &'link [u8],
     thin: bool,
-    allow_parallel: bool,
+    (allow_parallel, probe): (bool, Option<MemberProbe<'_>>),
     (joined_thin_names, gnu_index): (bool, bool),
     (source_path, position): (Option<&Path>, usize),
 ) -> Result<ExpandedArchive<'link>> {
@@ -323,6 +351,16 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         }
         Ok(Member { name, data })
     };
+
+    if !LTO_IDENTIFIERS {
+        let probe = probe.expect("format detection provides a member probe");
+        for span in &spans {
+            if probe(one(span)?.data) {
+                break;
+            }
+        }
+        return Ok(ExpandedArchive { members: Vec::new(), member_bytes: 0, member_spans: Vec::new(), index: None });
+    }
 
     // Small archives are not worth a fan-out; a thin one is worth it sooner
     // because every member costs an open and an mmap.

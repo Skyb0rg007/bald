@@ -33,7 +33,7 @@ def convert(case, arms, sdk, node, checker):
         index = arguments.index('-flavor')
         if arguments[index+1] != 'wasm': raise ValueError('capture is not WebAssembly')
         del arguments[index:index+2]
-    arguments = [arg for arg in arguments if arg != '--wasm' and not arg.startswith('--threads=')]
+    arguments = [arg for arg in arguments if not arg.startswith('--threads=')]
     return {'name': 'app-'+case['case'],
             'arguments': {name: [*[arg for arg in arguments if arg not in arm.get('omit_arguments', [])], '--threads={threads}']
                           for name, arm in arms.items()},

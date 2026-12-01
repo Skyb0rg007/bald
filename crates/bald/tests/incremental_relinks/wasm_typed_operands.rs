@@ -26,7 +26,7 @@ fn scratch() -> Option<tempfile::TempDir> {
 
 fn run(flags: &[&str], objects: &[PathBuf], output: &Path, cache: &OsStr) -> Output {
     std::process::Command::new(bald_executable())
-        .arg("--wasm")
+        .args(["-flavor", "wasm"])
         .args(flags)
         .args(objects)
         .arg("-o")

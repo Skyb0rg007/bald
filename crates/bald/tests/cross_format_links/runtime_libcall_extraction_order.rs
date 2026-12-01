@@ -62,7 +62,7 @@ fn wasm_runtime_libcall_providers_follow_llvm_23_libcall_order() {
     let reference = run_command(&mut Command::new(reference_lld_path(Flavor::WasmLd)), &args, &dir.join("ref.wasm"));
     assert!(reference.status.success(), "wasm-ld: {}", String::from_utf8_lossy(&reference.stderr));
     let mut command = Command::new(bald_executable());
-    command.arg("--wasm");
+    command.args(["-flavor", "wasm"]);
     let bald = run_command(&mut command, &args, &dir.join("bald.wasm"));
     assert!(
         bald.status.success(),
@@ -174,7 +174,7 @@ fn wasm_thin_lto_runtime_member_definitions_bind_generated_libcalls() {
     let reference = run_command(&mut Command::new(reference_lld_path(Flavor::WasmLd)), &args, &dir.join("ref.wasm"));
     assert!(reference.status.success(), "wasm-ld: {}", String::from_utf8_lossy(&reference.stderr));
     let mut command = Command::new(bald_executable());
-    command.arg("--wasm");
+    command.args(["-flavor", "wasm"]);
     let bald = run_command(&mut command, &args, &dir.join("bald.wasm"));
     assert!(
         bald.status.success(),

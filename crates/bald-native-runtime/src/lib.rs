@@ -4,7 +4,8 @@ use bald_args_types::Args;
 use bald_elf_types::Arch as ElfArch;
 use bald_error_core::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
-use bald_input_format::{Detection, InputFormat, detect_with_remap};
+use bald_input_format::{Detection, InputFormat};
+mod route;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
@@ -41,8 +42,6 @@ pub fn link(
         .map_err(|failure| failure.with_color(color))
 }
 
-use bald_native_types::help_for;
-
 fn run(
     argv: &[&str],
     invocation: Invocation,
@@ -58,19 +57,30 @@ fn run(
     let mut parsed = match parsed {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
-            use std::io::Write as _;
-            let text = help_for(text, target);
-            if let Err(error) = std::io::stdout().lock().write_all(text.as_bytes()) {
-                return Err(CliFailure::categorized(
-                    ErrorKind::Environment,
-                    anyhow::Error::new(error).context("cannot write command output"),
-                    1,
-                ));
-            }
-            return Ok(Completion::default());
+            return bald_native_types::print_reply(text, target, backend.wasm_help(invocation));
+        }
+        Err(error) if target.is_none() => {
+            return backend.wasm(argv, invocation, true).unwrap_or_else(|| Err(error.into()));
         }
         Err(error) => return Err(error.into()),
     };
+    // Probe once before native output setup so an inferred Wasm link can own
+    // its output, allocator policy and eventual fork.
+    let input_remap = parsed.elf.optimization.input_remap();
+    let detected = route::detect(&parsed, &parsed.common.inputs, input_remap.as_deref());
+    if target.is_none() && matches!(detected.0, Detection::Recognized(InputFormat::Wasm)) {
+        return backend.wasm(argv, invocation, false).unwrap_or_else(|| {
+            Err(CliFailure::categorized(
+                ErrorKind::InvalidInvocation,
+                anyhow::anyhow!("use bald-wasm to link WebAssembly inputs"),
+                1,
+            ))
+        });
+    }
+    #[cfg(target_os = "linux")]
+    if one_shot {
+        bald_alloc_pages::system_heap::limit_native_arenas();
+    }
     // --verbose names each file the link opens, in the order it opens them,
     // as GNU ld does; parallel input loading would interleave the lines.
     if parsed.elf.linking.verbose {
@@ -141,8 +151,6 @@ fn run(
     // a -l resolved to, so the recording starts before any input is opened.
     // --reproduce needs the same list, for the same reason.
     let record_dependencies = parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
-    // Install --remap-inputs before the first open it rewrites.
-    let input_remap = parsed.elf.optimization.input_remap();
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
     // cache is off.
@@ -212,8 +220,8 @@ fn run(
     if done_fd.is_some() {
         bald_input_cache_io::output_digest::note_forked();
     }
-    // Reserve a plugin process while the CLI is still single-threaded. Format
-    // detection may itself start Rayon's lazy pool, so this must precede it.
+    // Reserve a plugin process while the CLI is still single-threaded.
+    // Format detection uses only serial or joined, scoped work.
     // Most GNU driver links name their plugin; raw .bc inputs also give a
     // cheap hint. IR discovered later in archives retains the safe exec path.
     #[cfg(target_os = "linux")]
@@ -237,23 +245,7 @@ fn run(
     // start Rayon's lazy global pool first.
     let defer_pool =
         bald_performance_policy::fast_relink::PRODUCTION.defer_pool_before_check(parsed.common.inputs.len());
-    // /MACHINE is an explicit PE target whose library inputs may need
-    // /LIBPATH lookup before any object is available to inspect.
-    let (detection, elf_arch, elf_dense) = if parsed.pe.machine.is_some()
-        || parsed.pe.lto_library.is_some()
-        || parsed.pe.lto_cache.is_some()
-        || parsed.pe.vfs_overlay.is_some()
-    {
-        (Detection::Recognized(InputFormat::Coff), None, false)
-    } else {
-        detect_with_remap(
-            parsed.common.chroot.as_deref(),
-            &parsed.common.inputs,
-            &parsed.pe.definitions,
-            input_remap.as_deref(),
-            parsed.elf.linking.ld_lld,
-        )
-    };
+    let (detection, elf_arch, elf_dense) = detected;
     // RISC-V relaxation alternates serial planning with short parallel
     // assignment bursts. Skip epoch pinning for empty queues between those bursts.
     let riscv64_input = elf_arch.is_some_and(ElfArch::is_riscv);
@@ -964,31 +956,4 @@ fn lto_process_hint(parsed: &Args<'_>, target: Option<InputFormat>) -> bool {
             };
             path.extension().is_some_and(|extension| extension == "bc")
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::help_for;
-    use bald_input_format::InputFormat;
-
-    #[test]
-    fn help_names_each_executable() {
-        let std::ops::ControlFlow::Break(help) = bald_args::parse(["--help"].into_iter()).unwrap() else {
-            panic!("--help did not return text");
-        };
-        for (target, title) in [
-            (None, "bald — a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n"),
-            (Some(InputFormat::Elf), "bald-elf — a fast ELF linker\n"),
-            (Some(InputFormat::Macho), "bald-macho — a fast Mach-O linker\n"),
-            (Some(InputFormat::Coff), "bald-pe — a fast PE/COFF linker\n"),
-        ] {
-            let text = help_for(help.clone(), target);
-            assert!(text.starts_with(title), "{text}");
-            let name = title.split(' ').next().unwrap();
-            assert!(text.contains(&format!("\nUSAGE: {name} [OPTIONS]")), "{text}");
-        }
-        // Other informational output is left alone.
-        let version = format!("{}\n", bald_args_values::VERSION);
-        assert_eq!(help_for(version.clone(), Some(InputFormat::Coff)), version);
-    }
 }

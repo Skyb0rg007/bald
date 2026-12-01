@@ -391,7 +391,7 @@ class Case:
             if scenario.debug:
                 flags += ["/debug:full", f"/pdb:{out}.pdb", "/pdbaltpath:audit.pdb"]
         else:
-            common = [self.args.linker, "--wasm", "--stats"]
+            common = [self.args.linker, "-flavor", "wasm", "--stats"]
             flags = ["--incremental", "--no-entry", "--export=entry", "-o", out]
             if target.arch == "wasm64":
                 flags += ["-mwasm64"]

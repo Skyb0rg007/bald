@@ -15,6 +15,7 @@ pub enum InputFormat {
     Elf,
     Macho,
     Coff,
+    Wasm,
 }
 
 /// Evidence gathered while choosing a linker backend.
@@ -70,6 +71,8 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
         HeaderEvidence::Recognized(InputFormat::Coff)
     } else if data.starts_with(&bald_elf_types::ELF_MAGIC) {
         HeaderEvidence::Recognized(InputFormat::Elf)
+    } else if data.starts_with(b"\0asm") {
+        HeaderEvidence::Recognized(InputFormat::Wasm)
     } else if bald_llvm_lto::is_bitcode(data) {
         // Raw LLVM bitcode is format-neutral. The command normally carries a
         // backend-specific plugin/LTO option, but the host OS is not evidence
@@ -77,6 +80,25 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
         HeaderEvidence::Bitcode
     } else {
         HeaderEvidence::Unknown
+    }
+}
+
+/// Detect a backend from positional paths parsed by the Wasm option grammar.
+pub fn detect_paths<'a>(paths: impl Iterator<Item = &'a Path>) -> Option<InputFormat> {
+    let mut archive = None;
+    for path in paths {
+        let (header, size) = read_header(None, path).ok()?;
+        let header = &header[..size];
+        if let HeaderEvidence::Recognized(format) = header_evidence(header) {
+            return Some(format);
+        }
+        if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC) {
+            archive.get_or_insert(path);
+        }
+    }
+    match archive_input_format(None, archive?, &mut None, &mut false, None, (false, 0)) {
+        Detection::Recognized(format) => Some(format),
+        Detection::Unknown { .. } | Detection::Unreadable(_) | Detection::AmbiguousBitcode { .. } => None,
     }
 }
 
@@ -148,18 +170,24 @@ fn archive_input_format<'input>(
     .with_chroot(root)
     .with_lld(lld);
     let mut saw_bitcode = false;
-    if let Ok(members) = archive::parse_archive_for_detection(&input_context, archive_path, data, thin) {
-        for member in members {
-            match header_evidence(member.data) {
-                HeaderEvidence::Recognized(format) => {
-                    *elf_arch = elf_header_arch(member.data);
-                    *elf_dense = elf_header_dense(member.data);
-                    return Detection::Recognized(format);
-                }
-                HeaderEvidence::Bitcode => saw_bitcode = true,
-                HeaderEvidence::Unknown => {}
-            }
+    let mut recognized = None;
+    let mut probe = |header: &[u8]| match header_evidence(header) {
+        HeaderEvidence::Recognized(format) => {
+            *elf_arch = elf_header_arch(header);
+            *elf_dense = elf_header_dense(header);
+            recognized = Some(format);
+            true
         }
+        HeaderEvidence::Bitcode => {
+            saw_bitcode = true;
+            false
+        }
+        HeaderEvidence::Unknown => false,
+    };
+    if archive::probe_archive(&input_context, archive_path, path, data, thin, &mut probe).is_ok()
+        && let Some(format) = recognized
+    {
+        return Detection::Recognized(format);
     }
 
     // A short-import member is unmistakably COFF but is not itself a COFF
@@ -549,6 +577,7 @@ mod input_format_tests {
         assert_eq!(header_evidence(&bald_elf_types::ELF_MAGIC), HeaderEvidence::Recognized(InputFormat::Elf));
         assert_eq!(header_evidence(&macho::MH_MAGIC_64.to_le_bytes()), HeaderEvidence::Recognized(InputFormat::Macho));
         assert_eq!(header_evidence(&coff_header), HeaderEvidence::Recognized(InputFormat::Coff));
+        assert_eq!(header_evidence(b"\0asm\x01\0\0\0"), HeaderEvidence::Recognized(InputFormat::Wasm));
         assert_eq!(header_evidence(b"not an object"), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(&[0; 64]), HeaderEvidence::Unknown);
         assert_eq!(header_evidence(b"BC\xc0\xde"), HeaderEvidence::Bitcode);
@@ -561,6 +590,7 @@ mod input_format_tests {
         assert_eq!(archived_format(&bald_elf_types::ELF_MAGIC), InputFormat::Elf);
         assert_eq!(archived_format(&macho::MH_MAGIC_64.to_le_bytes()), InputFormat::Macho);
         assert_eq!(archived_format(&coff_header), InputFormat::Coff);
+        assert_eq!(archived_format(b"\0asm\x01\0\0\0"), InputFormat::Wasm);
     }
 
     #[test]

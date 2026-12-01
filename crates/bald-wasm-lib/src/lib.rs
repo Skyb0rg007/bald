@@ -34,7 +34,7 @@ where
     bald_link_isolate::run(&argv, options, |argv| {
         let _scope = bald_execution::Scope::enter(options.max_threads())
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e))?;
-        bald_execution::install(|| bald_wasm_frontend::run_impl(argv, false))
+        bald_execution::install(|| bald_wasm_frontend::run_impl(argv, false, None))
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e))?
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::InvalidInput, e))
     })

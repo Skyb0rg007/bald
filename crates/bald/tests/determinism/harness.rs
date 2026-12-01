@@ -109,10 +109,10 @@ impl Link {
                 command.env_remove(key);
             }
         }
-        // After the case's arguments: a Wasm link must start with --wasm.
+        // After the case's arguments: the Wasm flavor must come first.
         command.args(&self.args);
         // Wasm links never fork, and take no --no-fork.
-        if run.no_fork && self.args.first().is_none_or(|first| first != "--wasm") {
+        if run.no_fork && self.args.first().is_none_or(|first| first != "-flavor") {
             command.arg("--no-fork");
         }
         if let Some(n) = run.threads {

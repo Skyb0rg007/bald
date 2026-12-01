@@ -13,7 +13,8 @@ fn link_order(dir: &Path, fresh: bool, padding_first: bool) -> String {
         Command::new(bald_test_support_base::bald_executable())
             .current_dir(dir)
             .args([
-                "--wasm",
+                "-flavor",
+                "wasm",
                 "--incremental",
                 "--stats",
                 "-r",

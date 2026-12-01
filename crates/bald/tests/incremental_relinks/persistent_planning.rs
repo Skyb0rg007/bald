@@ -443,7 +443,8 @@ fn wasm_archive_gc_and_metadata_reuse_while_compressed_code_changes() {
         cached_link(
             dir,
             &[
-                "--wasm",
+                "-flavor",
+                "wasm",
                 "--stats",
                 "--incremental",
                 "--no-entry",
@@ -485,7 +486,8 @@ fn wasm_reports_and_replaced_outputs_retain_independent_transforms() {
         let link = |scratch| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
             command.current_dir(dir).args([
-                "--wasm",
+                "-flavor",
+                "wasm",
                 "--stats",
                 "--incremental",
                 "--print-map",
@@ -619,7 +621,17 @@ fn wasm_bitcode_archive_relinks_match_scratch() {
     let link = |scratch| {
         cached_link(
             dir,
-            &["--wasm", "--stats", "--incremental", "--no-entry", "--export=edit", "fixed.o", "edit.o", "lib.a"],
+            &[
+                "-flavor",
+                "wasm",
+                "--stats",
+                "--incremental",
+                "--no-entry",
+                "--export=edit",
+                "fixed.o",
+                "edit.o",
+                "lib.a",
+            ],
             if scratch { "scratch/out.wasm" } else { "out.wasm" },
             scratch,
         )
@@ -765,7 +777,8 @@ fn wasm_pic_graph_edits_preserve_current_discovery_order() {
         cached_link(
             dir,
             &[
-                "--wasm",
+                "-flavor",
+                "wasm",
                 "--stats",
                 "--incremental",
                 "--experimental-pic",
@@ -848,7 +861,8 @@ fn large_wasm_graph_edits_reuse_dense_membership() {
         cached_link(
             dir,
             &[
-                "--wasm",
+                "-flavor",
+                "wasm",
                 "--stats",
                 "--incremental",
                 "--no-entry",

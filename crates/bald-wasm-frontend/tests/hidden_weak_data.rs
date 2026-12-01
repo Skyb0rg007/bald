@@ -24,7 +24,7 @@ fn hidden_weak_undefined_data_is_not_imported() {
             "-o",
             output.to_str().unwrap(),
         ];
-        bald_wasm_frontend::run_impl(&args, false).unwrap();
+        bald_wasm_frontend::run_impl(&args, false, None).unwrap();
         let bytes = std::fs::read(&output).unwrap();
         assert!(contains(&bytes, b"\x07GOT.mem\x04wdat"), "{mode}");
         assert!(!contains(&bytes, b"\x07GOT.mem\x04hdat"), "{mode}");

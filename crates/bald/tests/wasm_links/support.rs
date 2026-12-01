@@ -44,7 +44,7 @@ pub(crate) fn wasm_linker(reference: bool) -> Command {
         Command::new(reference_lld_path(Flavor::WasmLd))
     } else {
         let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
+        command.env("BALD_CACHE", "0").args(["-flavor", "wasm"]);
         command
     }
 }

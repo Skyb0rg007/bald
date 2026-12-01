@@ -17,7 +17,7 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) {
 }
 
 fn bald(dir: &Path, args: &[&str]) -> Output {
-    Command::new(bald_executable()).current_dir(dir).arg("--wasm").args(args).output().unwrap()
+    Command::new(bald_executable()).current_dir(dir).args(["-flavor", "wasm"]).args(args).output().unwrap()
 }
 
 fn linked(dir: &Path, args: &[&str]) -> String {
@@ -25,6 +25,42 @@ fn linked(dir: &Path, args: &[&str]) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "{args:?}: {stderr}");
     stderr
+}
+
+#[test]
+fn universal_linker_infers_wasm_from_objects_and_archives() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "from_wasm", "int f(void) { return 42; }", &[]);
+    let run = |args: &[&str]| {
+        Command::new(bald_executable()).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    };
+    let check = |args: &[&str]| {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(std::fs::read(dir.join("out.wasm")).unwrap().starts_with(b"\0asm"));
+    };
+    check(&["-r", "from_wasm.o", "-o", "out.wasm"]);
+    check(&["--no-entry", "--export=f", "from_wasm.o", "-o", "out.wasm"]);
+    let expected = std::fs::read(dir.join("out.wasm")).unwrap();
+    for mode in ["rcs", "rcsT"] {
+        let archive = format!("{mode}.a");
+        let status = Command::new("llvm-ar")
+            .current_dir(dir)
+            .args(["--format=gnu", mode, &archive, "from_wasm.o"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::write(dir.join("link.rsp"), format!("--no-entry --export=f {archive} -o out.wasm")).unwrap();
+        check(&["@link.rsp"]);
+        assert_eq!(std::fs::read(dir.join("out.wasm")).unwrap(), expected);
+    }
+    let detailed = run(&["--help-all"]);
+    assert!(detailed.status.success());
+    let help = String::from_utf8(detailed.stdout).unwrap();
+    assert!(help.contains("--import-memory") && help.contains("--export-table"));
+    assert!(!run(&["--wasm", "-r", "from_wasm.o", "-o", "out.wasm"]).status.success());
+    check(&["-m", "wasm32", "-r", "from_wasm.o", "-o", "out.wasm"]);
 }
 
 /// A weak undefined function taken only by address has no function index;
@@ -117,7 +153,7 @@ fn relocatable_patch_relinks_refresh_the_build_id() {
         let cold = Command::new(bald_executable())
             .current_dir(dir)
             .env("BALD_CACHE", "0")
-            .arg("--wasm")
+            .args(["-flavor", "wasm"])
             .args(args)
             .arg("cold/out.wasm")
             .output()

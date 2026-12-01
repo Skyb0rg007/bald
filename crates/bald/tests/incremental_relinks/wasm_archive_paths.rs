@@ -26,7 +26,8 @@ fn moved_thin_archives_use_the_current_directory() {
                 Command::new(bald_executable())
                     .current_dir(dir)
                     .args([
-                        "--wasm",
+                        "-flavor",
+                        "wasm",
                         "--stats",
                         "--no-entry",
                         "--export=entry",

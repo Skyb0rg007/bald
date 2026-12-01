@@ -34,7 +34,7 @@ fn newer_llvm_explicit_liblto_builds_once_and_reuses_the_helper_without_developm
     let bald = bald_test_support_base::bald_executable();
     let mut built = false;
     for (target, flags) in [
-        ("wasm32", &["--wasm", "--no-entry", "--export=main"][..]),
+        ("wasm32", &["-flavor", "wasm", "--no-entry", "--export=main"][..]),
         ("x86_64-pc-windows-msvc", &["/machine:x64", "/entry:main", "/nodefaultlib", "/subsystem:console"][..]),
         (
             "arm64-apple-macos11",

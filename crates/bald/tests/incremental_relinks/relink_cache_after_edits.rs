@@ -24,7 +24,7 @@ fn wasm_compile(dir: &Path, name: &str, source: &str) -> PathBuf {
 fn wasm_link(out: &Path, cache: &str, inputs: &[PathBuf]) -> String {
     let output = Command::new(bald_executable())
         .env("BALD_CACHE", cache)
-        .args(["--wasm", "--stats"])
+        .args(["-flavor", "wasm", "--stats"])
         .args(inputs)
         .arg("-o")
         .arg(out)

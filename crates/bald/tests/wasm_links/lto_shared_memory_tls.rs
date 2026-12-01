@@ -12,7 +12,11 @@ fn wasm_link(reference: Option<&Path>, args: &[&str], object: &Path, out: &Path)
         Command::new(reference)
     } else {
         let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm").arg("--lto-library").arg(clang_path("-print-file-name=libLTO.so"));
+        command
+            .env("BALD_CACHE", "0")
+            .args(["-flavor", "wasm"])
+            .arg("--lto-library")
+            .arg(clang_path("-print-file-name=libLTO.so"));
         command
     };
     command.args(args).arg(object).arg("-o").arg(out).output().unwrap()

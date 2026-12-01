@@ -189,6 +189,14 @@ pub struct LinkRequest<'arg, 'link, 'call> {
 /// A callable format frontend; the invocation runtime owns shared setup.
 pub trait NativeBackend: Sync {
     fn link<'arg: 'link, 'link>(&self, request: LinkRequest<'arg, 'link, '_>) -> bald_error_core::Result<()>;
+
+    fn wasm(&self, _argv: &[&str], _invocation: Invocation, _probe: bool) -> Option<Result<Completion, CliFailure>> {
+        None
+    }
+
+    fn wasm_help(&self, _invocation: Invocation) -> Option<&'static str> {
+        None
+    }
 }
 
 /// `--help` names the executable, says which formats it links and whose
@@ -202,7 +210,34 @@ pub fn help_for(text: String, target: Option<InputFormat>) -> String {
         Some(InputFormat::Elf) => ("bald-elf", "a fast ELF linker"),
         Some(InputFormat::Macho) => ("bald-macho", "a fast Mach-O linker"),
         Some(InputFormat::Coff) => ("bald-pe", "a fast PE/COFF linker"),
+        Some(InputFormat::Wasm) => ("bald-wasm", "a fast WebAssembly linker"),
     };
     let rest = rest.replace("/path/to/bald ", &format!("/path/to/{name} "));
     format!("{name} — {title}\n\nUSAGE: {name} {rest}")
+}
+
+pub fn print_reply(
+    text: String,
+    target: Option<InputFormat>,
+    wasm_help: Option<&str>,
+) -> Result<Completion, CliFailure> {
+    let detailed = text.starts_with("bald — a fast ELF linker\n\nUSAGE: bald [OPTIONS] <objects/archives>");
+    let text = help_for(text, target);
+    let mut stdout = std::io::stdout().lock();
+    use std::io::Write as _;
+    let mut write = || -> std::io::Result<()> {
+        stdout.write_all(text.as_bytes())?;
+        if detailed && let Some(help) = wasm_help {
+            writeln!(stdout, "\nWebAssembly options:\n{help}")?;
+        }
+        Ok(())
+    };
+    write().map_err(|error| {
+        CliFailure::categorized(
+            ErrorKind::Environment,
+            anyhow::Error::new(error).context("cannot write command output"),
+            1,
+        )
+    })?;
+    Ok(Completion::default())
 }

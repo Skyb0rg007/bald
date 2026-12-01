@@ -105,8 +105,14 @@ fn runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
         [OsStr::new("--no-entry"), OsStr::new("--export=run"), main.as_os_str(), libfast.as_os_str(), libc.as_os_str()];
     wasm_link_output(true, &args, &dir.join("ref.wasm"));
     let mut command = Command::new(bald_executable());
-    let output =
-        command.env("BALD_CACHE", "0").arg("--wasm").args(args).arg("-o").arg(dir.join("bald.wasm")).output().unwrap();
+    let output = command
+        .env("BALD_CACHE", "0")
+        .args(["-flavor", "wasm"])
+        .args(args)
+        .arg("-o")
+        .arg(dir.join("bald.wasm"))
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "wasm-ld links (string.o, extracted for memcpy, already defines memset); bald: {}",
@@ -118,7 +124,7 @@ fn bald_link(args: &[&OsStr], out: &Path) -> (bool, String) {
     let output = Command::new(bald_executable())
         .env("BALD_CACHE", "0")
         .env("RUST_BACKTRACE", "0")
-        .arg("--wasm")
+        .args(["-flavor", "wasm"])
         .args(args)
         .arg("-o")
         .arg(out)

@@ -90,7 +90,7 @@ def main():
 
         def link(name, inputs, flags, output='/work/result.wasm', ok=True):
             command = [*prefix, '/opt/bald/bin/'+name,
-                       *(['--wasm'] if name == 'bald' else []), *flags, *inputs, '-o', output]
+                       *(['-flavor', 'wasm'] if name == 'bald' else []), *flags, *inputs, '-o', output]
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
             if ok:
                 assert result.returncode == 0, f'{command}\n{result.stderr}'

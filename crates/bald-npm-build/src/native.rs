@@ -111,7 +111,7 @@ fn smoke(platform: &Platform, artifacts: &Path) -> Result<()> {
             let output = root.join(format!("{frontend}-{linker}.out"));
             let mut command = smoke_command(&binary);
             if frontend == "bald-wasm" && linker == "bald" {
-                command.arg("--wasm");
+                command.arg("-mwasm32");
             }
             command.args(flags).arg(&object);
             if frontend == "bald-pe" {

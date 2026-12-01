@@ -77,7 +77,7 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
         .unwrap();
         std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
         for (target, flags) in [
-            ("wasm32", &["--wasm", "--no-entry", "--export=answer"][..]),
+            ("wasm32", &["-flavor", "wasm", "--no-entry", "--export=answer"][..]),
             ("x86_64-pc-windows-msvc", &["/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"][..]),
             (
                 "arm64-apple-macos11",

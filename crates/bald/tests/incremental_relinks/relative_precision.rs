@@ -119,7 +119,8 @@ fn wasm_calls_ignore_unread_definition_flags() {
         };
         compile(dir, "wasm32", "target", &format!("{hidden} int target(int x){{return x+7;}}"), true);
         let args = [
-            "--wasm",
+            "-flavor",
+            "wasm",
             "--stats",
             "--incremental",
             "--no-entry",
@@ -264,7 +265,7 @@ fn wasm_calls_follow_bindings_after_physical_symbol_reordering() {
     for step in 0..4 {
         std::fs::write(dir.join("entry.o"), if step == 0 || step == 3 { &original } else { &reordered }).unwrap();
         let mut args =
-            vec!["--wasm", "--stats", "--incremental", "--no-entry", "--print-gc-sections", "--export=fixed"];
+            vec!["-flavor", "wasm", "--stats", "--incremental", "--no-entry", "--print-gc-sections", "--export=fixed"];
         if step == 2 {
             args.extend(["--export=before", "before.o"]);
         }

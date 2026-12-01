@@ -87,7 +87,7 @@ fn retained_comdats_and_unvisited_aliases_follow_finalized_indices() {
                     args.push("--no-gc-sections");
                 }
                 args.extend([object.to_str().unwrap(), "-o", output.to_str().unwrap()]);
-                bald_wasm_frontend::run_impl(&args, false).unwrap();
+                bald_wasm_frontend::run_impl(&args, false, None).unwrap();
                 let bytes = std::fs::read(&output).unwrap();
                 let index = comdat_function(&bytes, "_Z5twiceIiET_S0_");
                 assert_eq!(function_names(&bytes)[&index], "_Z5twiceIiET_S0_");

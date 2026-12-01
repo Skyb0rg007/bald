@@ -91,14 +91,13 @@ fn run(
         let wasm = wasm.ok_or_else(|| {
             CliFailure::categorized(
                 ErrorKind::InvalidInvocation,
-                anyhow::anyhow!("use bald-wasm or bald --wasm to link WebAssembly inputs"),
+                anyhow::anyhow!("use bald-wasm to link WebAssembly inputs"),
                 1,
             )
         })?;
         wasm(&argv).map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1))?;
         return Ok(Completion::default());
     }
-    bald_alloc_pages::system_heap::limit_native_arenas();
     // Unlink this process's working files if it is interrupted. Installed
     // before the link forks: its child inherits it.
     bald_output_stage::cleanup::remove_working_files_on_interrupt();

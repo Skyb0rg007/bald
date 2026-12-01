@@ -88,7 +88,7 @@ fn wasm_link(reference: bool, options: &[&str], inputs: &[&Path], out: &Path) ->
         Command::new(reference_lld_path(Flavor::WasmLd))
     } else {
         let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
+        command.env("BALD_CACHE", "0").args(["-flavor", "wasm"]);
         command
     };
     command.args(options.iter().map(OsStr::new)).args(inputs).arg("-o").arg(out).output().unwrap()

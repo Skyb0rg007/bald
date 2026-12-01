@@ -148,8 +148,12 @@ enum Named {
 /// could be read (see `bald_debug_probe::sample`).
 pub type DebugProbe = fn(&[&std::path::Path]) -> Option<bool>;
 
+pub const HELP: &str = include_str!("help.txt");
+pub type InputProbe = fn(&mut dyn Iterator<Item = &std::path::Path>) -> bool;
+type Parsed = Option<(Options, bald_args_diagnostics::Diagnostics)>;
+
 pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
-    parse_with(args, process_lifetime, None, true, None)
+    parse_with(args, process_lifetime, None, true, None, None)
 }
 
 /// A link's parse: [`parse`], with the incremental layout as
@@ -162,7 +166,22 @@ pub fn parse_link(
     process_lifetime: bool,
 ) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let probe: DebugProbe = |paths| bald_debug_probe::sample(paths.iter().copied());
-    parse_with(args, process_lifetime, bald_env::incremental(), bald_env::default_incremental(), Some(probe))
+    parse_with(args, process_lifetime, bald_env::incremental(), bald_env::default_incremental(), Some(probe), None)
+}
+
+/// Speculatively parse a Wasm command after the native grammar rejects it.
+pub fn parse_detected(args: &[&str], process_lifetime: bool, probe: InputProbe) -> Option<Result<Parsed>> {
+    let mut detected = false;
+    let debug = |paths: &[&std::path::Path]| bald_debug_probe::sample(paths.iter().copied());
+    let result = parse_with(
+        args,
+        process_lifetime,
+        bald_env::incremental(),
+        bald_env::default_incremental(),
+        Some(debug),
+        Some((probe, &mut detected)),
+    );
+    detected.then_some(result)
 }
 
 fn parse_with(
@@ -171,6 +190,7 @@ fn parse_with(
     requested_incremental: Option<bool>,
     default_incremental: bool,
     debug_info: Option<DebugProbe>,
+    probe: Option<(InputProbe, &mut bool)>,
 ) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let mut opts =
         Options { reproduce: bald_env::get(bald_env::Var::LldReproduce).map(PathBuf::from), ..Options::default() };
@@ -248,7 +268,6 @@ fn parse_with(
                     | "--no-incremental"
                     | "--print-gc-sections"
                     | "--no-print-gc-sections"
-                    | "--wasm"
                     | "-r"
                     | "--relocatable"
                     | "--shared"
@@ -382,7 +401,6 @@ fn parse_with(
             "--print-gc-sections" => opts.print_gc = true,
             "--no-print-gc-sections" => opts.print_gc = false,
             "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
-            "--wasm" => {}
             "-O" => {
                 opts.optimize = (bald_args_spelling::numbers::llvm_signed(value()?, 10)
                     .context("invalid optimization level")? as u32)
@@ -494,19 +512,23 @@ fn parse_with(
                 opts.global_base = (base != 0).then_some(base);
             }
             "--help" | "-h" => {
-                println!(
-                    "bald-wasm [options] objects... (or bald --wasm, or either run as wasm-ld)\nwasm32/wasm64 linker taking wasm-ld's options\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory  --cooperative-threading\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N\n  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --time  --time-trace[=FILE]  --stats  --[no-]incremental\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory.\nLTO runtime and helper discovery is automatic. Advanced overrides: crates/bald-wasm/LTO.md."
-                );
+                if probe.is_none() {
+                    print!("{HELP}");
+                }
                 return Ok(None);
             }
             "--version" => {
-                print!("{}", bald_args_gnu_defaults::version(true));
+                if probe.is_none() {
+                    print!("{}", bald_args_gnu_defaults::version(true));
+                }
                 return Ok(None);
             }
             // As in wasm-ld, -v prints the version and still links; only
             // a command line without input files stops there.
             "-v" => {
-                print!("{}", bald_args_gnu_defaults::version(true));
+                if probe.is_none() {
+                    print!("{}", bald_args_gnu_defaults::version(true));
+                }
                 print_version = true;
             }
             "-m" => {
@@ -682,6 +704,18 @@ fn parse_with(
                 opts.direct_inputs.push((arg.as_ptr() as usize, arg.len()));
                 inputs.push((Named::Path(arg.into()), whole));
             }
+        }
+    }
+    if let Some((probe, detected)) = probe {
+        *detected = probe(&mut inputs.iter().filter_map(|(input, _)| match input {
+            Named::Path(path) => Some(path.as_path()),
+            Named::Library(_) => None,
+        }));
+        if !*detected {
+            return Ok(None);
+        }
+        if print_version {
+            print!("{}", bald_args_gnu_defaults::version(true));
         }
     }
     if let Some(value) = invalid_thread_jobs.filter(|_| !explicit_lto_jobs) {
@@ -870,131 +904,4 @@ fn parse_with(
 }
 
 #[cfg(test)]
-mod tests {
-    fn parse(
-        args: &[&str],
-        lifetime: bool,
-    ) -> anyhow::Result<Option<(bald_wasm_options::Options, bald_args_diagnostics::Diagnostics)>> {
-        let args: Vec<_> = ["-o", "test.wasm"].into_iter().chain(args.iter().copied()).collect();
-        super::parse(&args, lifetime)
-    }
-    fn static_inputs(args: &[&str]) -> Vec<usize> {
-        let (opts, _) = parse(args, false).unwrap().unwrap();
-        let mut inputs: Vec<_> = opts.static_inputs.into_iter().collect();
-        inputs.sort_unstable();
-        inputs
-    }
-
-    #[test]
-    fn requested_layout_stands_for_the_options() {
-        let incremental = |flags: &[&str], requested: Option<bool>, allowed: bool| {
-            let args: Vec<_> = ["-o", "test.wasm"].into_iter().chain(flags.iter().copied()).chain(["a.o"]).collect();
-            super::parse_with(&args, false, requested, allowed, None).unwrap().unwrap().0.incremental
-        };
-        for allowed in [true, false] {
-            assert!(incremental(&["-O2"], Some(true), allowed));
-            assert!(!incremental(&[], Some(false), allowed));
-            assert!(!incremental(&["--no-incremental"], Some(true), allowed));
-            assert!(incremental(&["--incremental"], Some(false), allowed));
-        }
-    }
-    #[test]
-    fn objects_decide_when_nothing_else_does() {
-        let incremental = |flags: &[&str], probe: super::DebugProbe| {
-            let args: Vec<_> = ["-o", "test.wasm"].into_iter().chain(flags.iter().copied()).chain(["a.o"]).collect();
-            super::parse_with(&args, false, None, true, Some(probe)).unwrap().unwrap().0.incremental
-        };
-        let debug: super::DebugProbe = |_| Some(true);
-        let release: super::DebugProbe = |_| Some(false);
-        let unread: super::DebugProbe = |_| None;
-        assert!(incremental(&[], debug));
-        assert!(!incremental(&[], release));
-        assert!(incremental(&[], unread));
-        assert!(incremental(&["--incremental"], release));
-        assert!(!incremental(&["-O2"], debug));
-        let paths: super::DebugProbe = |paths| {
-            assert_eq!(paths, [std::path::Path::new("b.o"), std::path::Path::new("a.o")]);
-            Some(false)
-        };
-        assert!(!incremental(&["b.o"], paths));
-    }
-    #[test]
-    fn link_mode_applies_to_later_inputs() {
-        let shared = ["--shared", "-Bstatic", "a.o", "-Bdynamic", "b.o", "-dn", "--", "c.o"];
-        assert_eq!(static_inputs(&shared), [0, 2]);
-        assert!(static_inputs(&["--pie", "a.o", "-static"]).is_empty());
-        // Without --shared or --pie, inputs are static until -Bdynamic.
-        assert_eq!(static_inputs(&["a.o", "-Bdynamic", "b.o"]), [0]);
-        assert!(static_inputs(&["b.o", "--shared"]).is_empty());
-    }
-    #[test]
-    fn stack_size_takes_a_radix_prefix_like_wasm_ld() {
-        let stack = |value: &str| {
-            parse(&["-z", &format!("stack-size={value}"), "a.o"], false).map(|parsed| parsed.unwrap().0.stack_size).ok()
-        };
-        for (value, expected) in [
-            ("65536", Some(65536)),
-            ("0x10000", Some(65536)),
-            ("0X20", Some(32)),
-            ("010", Some(8)),
-            ("0b11", Some(3)),
-            ("0o17", Some(15)),
-            ("0", Some(0)),
-            ("0x", None),
-            ("09", None),
-            ("+5", None),
-        ] {
-            assert_eq!(stack(value), expected, "{value}");
-        }
-    }
-
-    /// wasm-ld 23 keeps the count in 32 bits: 4294967296 is 0 and refused,
-    /// -1 is 4294967295 (which bald caps rather than allocate for).
-    #[test]
-    fn lto_partitions_are_read_as_wasm_ld_reads_them() {
-        let partitions = |value: &str| {
-            parse(&[&format!("--lto-partitions={value}"), "a.o"], false)
-                .map(|parsed| parsed.unwrap().0.lto_adapter.partitions)
-                .ok()
-        };
-        for (value, expected) in [
-            ("08", Some(Some(8))),
-            ("4294967297", Some(Some(1))),
-            ("-1", Some(Some(1024))),
-            ("0", None),
-            ("4294967296", None),
-            ("0x10", None),
-        ] {
-            assert_eq!(partitions(value), expected, "{value}");
-        }
-    }
-    /// Like wasm-ld 23, -v and -V print the version and then link; only
-    /// --version, or -v without input files, stops before linking.
-    #[test]
-    fn short_version_flags_still_link() {
-        for flag in ["-v", "-V"] {
-            assert!(parse(&[flag, "a.o"], false).unwrap().is_some(), "{flag}");
-            assert!(parse(&[flag], false).unwrap().is_none(), "{flag}");
-            assert!(parse(&[flag, "-lc"], false).unwrap().is_none(), "{flag}");
-        }
-        assert!(parse(&["--version", "a.o"], false).unwrap().is_none());
-    }
-
-    /// The relink key covers the `--allow-undefined-file` contents this
-    /// parse read, not just the file's name.
-    #[test]
-    fn allow_undefined_file_contents_reach_the_relink_key() {
-        let path = std::env::temp_dir().join(format!("bald-undef-{}.txt", std::process::id()));
-        let path_text = path.to_str().unwrap();
-        let hash = |contents: &str| {
-            std::fs::write(&path, contents).unwrap();
-            let arg = format!("--allow-undefined-file={path_text}");
-            parse(&[&arg, "a.o"], false).unwrap().unwrap().0.aux_hash
-        };
-        let (first, again, edited) = (hash("imp\n"), hash("imp\n"), hash("imp\nfoo\n"));
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(first, again);
-        assert_ne!(first, edited);
-        assert_ne!(parse(&["a.o"], false).unwrap().unwrap().0.aux_hash, first);
-    }
-}
+mod tests;

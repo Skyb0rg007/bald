@@ -1,4 +1,4 @@
-// Match the allocator already used by `bald --wasm`.
+// Use the same allocator as the universal linker.
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 

@@ -21,6 +21,38 @@ impl NativeBackend for Universal {
             InputFormat::Elf => bald_elf_frontend::Backend.link(request),
             InputFormat::Macho => bald_macho_frontend::Backend.link(request),
             InputFormat::Coff => bald_pe_frontend::Backend.link(request),
+            InputFormat::Wasm => unreachable!("Wasm dispatch precedes native link setup"),
         }
+    }
+
+    fn wasm(&self, argv: &[&str], invocation: Invocation, probe: bool) -> Option<Result<Completion, CliFailure>> {
+        if bald_args_spelling::program::flavor(invocation.program()).is_some() {
+            return None;
+        }
+        let process = invocation.is_one_shot();
+        let parsed = if probe {
+            bald_wasm_args::parse_detected(argv, process, |paths| {
+                bald_input_format::detect_paths(paths) == Some(InputFormat::Wasm)
+            })?
+        } else {
+            bald_wasm_args::parse_link(argv, process)
+        };
+        if process {
+            bald_memory_advice::process_heap::advise();
+            bald_bumpalloc::prefer_huge_pages();
+        }
+        Some(
+            parsed
+                .and_then(|parsed| match parsed {
+                    Some(parsed) => bald_wasm_frontend::run_impl(argv, process, Some(parsed)),
+                    None => Ok(()),
+                })
+                .map(|()| Completion::default())
+                .map_err(|error| CliFailure::categorized(bald_error_core::ErrorKind::InvalidInvocation, error, 1)),
+        )
+    }
+
+    fn wasm_help(&self, invocation: Invocation) -> Option<&'static str> {
+        bald_args_spelling::program::flavor(invocation.program()).is_none().then_some(bald_wasm_args::HELP)
     }
 }

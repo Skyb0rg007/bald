@@ -45,7 +45,7 @@ int mallopt(int option, int value) {
         alias = root/'wasm-ld'
         alias.symlink_to(directory/'bald')
         cases = [(directory/'bald-wasm', [], False),
-                 (directory/'bald', ['--wasm'], False),
+                 (directory/'bald', ['-flavor', 'wasm'], False),
                  (directory/'bald', ['-mwasm32'], False),
                  (directory/'bald', ['-m', 'wasm64'], False),
                  (directory/'bald', ['-flavor', 'wasm'], False),

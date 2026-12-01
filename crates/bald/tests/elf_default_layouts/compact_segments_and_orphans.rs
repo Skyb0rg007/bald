@@ -262,7 +262,7 @@ fn emit_relocs_export_all_lists_no_unused_abi_symbols() {
             ("ref", Command::new(reference_lld_path(Flavor::WasmLd))),
             ("bald", {
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "0").arg("--wasm");
+                command.env("BALD_CACHE", "0").args(["-flavor", "wasm"]);
                 command
             }),
         ] {

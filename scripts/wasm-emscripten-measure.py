@@ -19,7 +19,7 @@ p.add_argument('--samples', type=int, required=True)
 p.add_argument('args', nargs=argparse.REMAINDER)
 a = p.parse_args()
 args = a.args[1:] if a.args[:1] == ['--'] else a.args
-bald_flags = ['--wasm'] if Path(a.bald).name in ('bald', 'bald.exe') else []
+bald_flags = ['-flavor', 'wasm'] if Path(a.bald).name in ('bald', 'bald.exe') else []
 expanded = []
 for arg in args:
     expanded.extend(shlex.split(Path(arg[1:]).read_text()) if arg.startswith('@') else [arg])
