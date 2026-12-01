@@ -142,7 +142,16 @@ fn typed_request_preserves_native_inputs_and_uses_the_request_target() {
     let root = directory.path();
     let Some(input) = object(root, "elf") else { return };
     let literal = root.join(std::ffi::OsStr::from_bytes(b"@object-\xff.o"));
-    std::fs::rename(input, &literal).unwrap();
+    let literal = match std::fs::rename(&input, &literal) {
+        Ok(()) => literal,
+        // APFS requires UTF-8. Still exercise the literal @ path and target selection.
+        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+            let literal = root.join("@object-é.o");
+            std::fs::rename(&input, &literal).unwrap();
+            literal
+        }
+        Err(error) => panic!("cannot create literal input: {error}"),
+    };
     let mut elf = ElfOptions::default();
     elf.entry = Some("entry".into());
     let output = root.join("typed-native");
