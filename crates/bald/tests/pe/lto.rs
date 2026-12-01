@@ -246,6 +246,8 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
         let log = link_log(
             Command::new(env!("CARGO_BIN_EXE_bald"))
                 .args([
+                    "-flavor",
+                    "link",
                     "--no-fork",
                     "/machine:x64",
                     "/entry:entry",
@@ -256,7 +258,7 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
                 ])
                 .arg(&library)
                 .arg(format!("/libpath:{}", t.dir.path().display()))
-                .arg(format!("/out:{}", t.path("runtime.exe").display()))
+                .arg(format!("/out:{}", t.path("runtime-app.exe").display()))
                 .arg(entry)
                 .arg(other),
         );

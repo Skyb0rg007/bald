@@ -1403,7 +1403,7 @@ fn a_default_library_can_supply_a_decorated_export() {
             t.cc_target("i686-pc-windows-msvc", "root.c", "#pragma comment(lib, \"late.lib\")\nint root_marker = 1;");
         let unused = t.cc_target("i686-pc-windows-msvc", "unused.c", "int unused(void){ return 0; }");
         let library = t.llvm_lib("initial.lib", &[&unused]);
-        let dll = t.path("late.dll");
+        let dll = t.path("decorated.dll");
         let reference = t.path("reference.dll");
         let mut bald = Command::new(bald_executable());
         bald.args(["--no-fork", "/DLL", "/NOENTRY", "/MACHINE:X86", "/EXPORT:chosen"])
