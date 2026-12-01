@@ -135,16 +135,22 @@ supported variants and limitations for each target.
 
 ## Using Bald as a library
 
-Rust applications can call `link` through `bald-lib` or the format-specific
-crates `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib`, and `bald-wasm-lib`.
+Rust applications can link ELF, Mach-O, PE/COFF, or WebAssembly with a typed
+request through `bald-lib`. The request selects the target, names the output,
+and lists the inputs in link order.
 
 ```rust
-use bald_elf_lib::{Error, LinkOptions};
+use bald_lib::{ElfOptions, Error, LinkInput, LinkOptions, LinkRequest, LinkTarget};
 
 fn link_program() -> Result<(), Error> {
-    bald_elf_lib::link(["input.o", "-o", "program"], &LinkOptions::default())
+    let mut request = LinkRequest::new("program", LinkTarget::Elf(ElfOptions::default()));
+    request.inputs.push(LinkInput::File("input.o".into()));
+    bald_lib::link(&request, &LinkOptions::default())
 }
 ```
+
+The `bald` executable accepts linker argument lists and flags outside the
+typed API.
 
 ## Development
 

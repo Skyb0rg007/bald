@@ -1,6 +1,8 @@
 use std::ffi::{OsStr, OsString};
 use std::num::NonZeroUsize;
 
+pub mod request;
+
 /// Host controls, separate from linker arguments. Defaults retain automatic
 /// worker sizing and the frontend's normal command-line conventions, and
 /// link in the calling process.
@@ -25,7 +27,7 @@ impl LinkOptions {
         self.isolated_linker.as_deref()
     }
 
-    /// Link as if the linker were run under this name, its `argv[0]`, which
+    /// For an argument-based link, use this name as the linker's `argv[0]`. It
     /// selects command-line conventions: `lld-link` takes `/`-style options,
     /// `ld.lld` LLD's GNU grammar, `wasm-ld` wasm-ld's. Only the file name
     /// counts, without any `.exe`, and as in LLD a dash-separated component
@@ -56,5 +58,10 @@ impl LinkOptions {
 
     pub fn max_threads(&self) -> Option<NonZeroUsize> {
         self.max_threads
+    }
+
+    #[doc(hidden)]
+    pub fn for_request(&self) -> Self {
+        Self { program: None, ..self.clone() }
     }
 }

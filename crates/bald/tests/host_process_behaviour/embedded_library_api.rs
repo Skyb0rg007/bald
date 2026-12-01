@@ -1,3 +1,7 @@
+use bald_lib::{
+    ElfOptions, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions, MachoOutput, MachoPlatform,
+    MachoPlatformVersion, PeOptions, PeSubsystem, WasmEntry, WasmOptions,
+};
 use bald_link_api::LinkOptions;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -53,6 +57,99 @@ fn run(link: Link, args: &[String], options: &LinkOptions) -> bald_error_core::R
 }
 
 #[test]
+fn typed_requests_link_all_formats_in_process_and_in_isolation() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let options = LinkOptions::default().with_max_threads(NonZeroUsize::new(2).unwrap());
+    let isolated = options.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+
+    let mut elf = ElfOptions::default();
+    elf.entry = Some("entry".into());
+    let mut macho = MachoOptions::new(
+        MachoArchitecture::Arm64,
+        MachoPlatformVersion { platform: MachoPlatform::Macos, minimum: (13, 0, 0), sdk: (13, 0, 0) },
+    );
+    macho.kind = MachoOutput::StaticExecutable;
+    macho.entry = Some("_entry".into());
+    let mut pe = PeOptions::default();
+    pe.entry = Some("entry".into());
+    pe.subsystem = Some(PeSubsystem::Console);
+    pe.no_default_libraries = true;
+    let mut wasm = WasmOptions::default();
+    wasm.entry = WasmEntry::None;
+    wasm.exports.push("entry".into());
+
+    for (format, target, magic) in [
+        ("elf", LinkTarget::Elf(elf), *b"\x7fELF"),
+        ("macho", LinkTarget::Macho(macho), *b"\xcf\xfa\xed\xfe"),
+        ("pe", LinkTarget::Pe(pe), *b"MZ\0\0"),
+        ("wasm", LinkTarget::Wasm(wasm), *b"\0asm"),
+    ] {
+        let Some(input) = object(root, format) else { continue };
+        let mut request = LinkRequest::new(root.join("typed"), target);
+        request.inputs.push(LinkInput::File(input.clone()));
+        for options in [&options, &isolated] {
+            bald_lib::link(&request, options).unwrap_or_else(|error| panic!("{format}: {error:#}"));
+            let output = std::fs::read(&request.output).unwrap();
+            let magic = if format == "pe" { &magic[..2] } else { &magic[..] };
+            assert!(output.starts_with(magic), "{format}");
+        }
+        if format == "macho" || format == "pe" {
+            let mut wrong_target = LinkRequest::new(root.join("wrong-target"), LinkTarget::Elf(ElfOptions::default()));
+            wrong_target.inputs.push(LinkInput::File(input));
+            for options in [&options, &isolated] {
+                let error = bald_lib::link(&wrong_target, options).unwrap_err();
+                assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInvocation, "{error:#}");
+                assert!(!wrong_target.output.exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn typed_whole_archive_applies_to_one_input() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "elf") else { return };
+    let whole = root.join("whole.a");
+    let Ok(status) = Command::new("ar").arg("cr").arg(&whole).arg(input).status() else { return };
+    assert!(status.success());
+    let lazy = root.join("liblazy.a");
+    std::fs::copy(&whole, &lazy).unwrap();
+    let mut elf = ElfOptions::default();
+    elf.entry = Some("entry".into());
+    let mut request = LinkRequest::new(root.join("scoped-archive"), LinkTarget::Elf(elf));
+    request.library_paths.push(root.into());
+    request.inputs.push(LinkInput::WholeArchive(whole));
+    request.inputs.push(LinkInput::Library("lazy".into()));
+    bald_lib::link(&request, &LinkOptions::default()).unwrap();
+    request.inputs[1] = LinkInput::WholeArchive(lazy);
+    let error = bald_lib::link(&request, &LinkOptions::default()).unwrap_err();
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::SymbolResolution, "{error:#}");
+}
+
+#[cfg(unix)]
+#[test]
+fn typed_request_preserves_native_inputs_and_uses_the_request_target() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "elf") else { return };
+    let literal = root.join(std::ffi::OsStr::from_bytes(b"@object-\xff.o"));
+    std::fs::rename(input, &literal).unwrap();
+    let mut elf = ElfOptions::default();
+    elf.entry = Some("entry".into());
+    let mut request = LinkRequest::new(root.join("typed-native"), LinkTarget::Elf(elf));
+    request.inputs.push(LinkInput::File(literal));
+    let options = LinkOptions::default().with_program("wasm-ld");
+    for options in [options.clone(), options.with_isolated_linker(env!("CARGO_BIN_EXE_bald"))] {
+        bald_lib::link(&request, &options).unwrap();
+        assert!(std::fs::read(&request.output).unwrap().starts_with(b"\x7fELF"));
+    }
+}
+
+#[test]
 fn all_frontends_support_repetition_concurrency_nested_pools_and_failure_recovery() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -94,7 +191,6 @@ fn all_frontends_support_repetition_concurrency_nested_pools_and_failure_recover
         let mut explicit = arguments(&input, format, &root.join(format!("{format}-explicit")));
         explicit.insert(0, "--threads=32".to_owned());
         run(link, &explicit, &options).unwrap();
-        run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap();
         std::fs::remove_file(output).unwrap();
     }
 }
@@ -110,12 +206,12 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     let options = LinkOptions::default()
         .with_max_threads(NonZeroUsize::new(2).unwrap())
         .with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
-    run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap();
+    run(bald_elf_lib::link::<Vec<String>, String>, &args, &options).unwrap();
     // The child's error comes back with its own kind and message.
     let isolated = |extra: &[&str], input: &Path| {
         let mut args = arguments(input, "elf", &root.join("isolated-failure"));
         args.extend(extra.iter().map(|arg| (*arg).to_owned()));
-        run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap_err()
+        run(bald_elf_lib::link::<Vec<String>, String>, &args, &options).unwrap_err()
     };
     let error = isolated(&["--no-such-option"], &input);
     assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInvocation);
@@ -150,7 +246,7 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &LinkOptions::default()).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     assert!(format!("{error:#}").contains("with_isolated_linker"));
-    let error = run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap_err();
+    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &options).unwrap_err();
     assert!(!format!("{error:#}").contains("isolated linker"), "{error:#}");
     // A failed plugin load must not poison the next ordinary in-process link.
     args.drain(..2);
@@ -320,7 +416,7 @@ int onload(struct transfer *vector) {
     let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &LinkOptions::default()).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     let isolated = LinkOptions::default().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
-    let error = run(bald_lib::link::<Vec<String>, String>, &args, &isolated).unwrap_err();
+    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &isolated).unwrap_err();
     // The plugin's message is on stderr, as for any link; the error says why it stopped.
     assert!(error.to_string().starts_with("the LTO plugin host exited"), "{error:#}");
     run(

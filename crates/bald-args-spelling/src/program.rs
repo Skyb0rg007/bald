@@ -9,6 +9,21 @@ pub enum Flavor {
     Wasm,
 }
 
+/// Driver names used to carry an explicit library target through subprocess argv.
+pub fn request_program(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Elf => "lld-gnu-bald-elf",
+        Flavor::Coff => "lld-link-bald-pe",
+        Flavor::Macho => "ld64.lld-bald-macho",
+        Flavor::Wasm => "wasm-ld-bald-wasm",
+    }
+}
+
+pub fn request_flavor(program: Option<&OsStr>) -> Option<Flavor> {
+    let name = program?.to_str()?;
+    [Flavor::Elf, Flavor::Coff, Flavor::Macho, Flavor::Wasm].into_iter().find(|&flavor| name == request_program(flavor))
+}
+
 pub fn name(program: Option<&OsStr>) -> Option<&str> {
     let name = Path::new(program?).file_name()?.to_str()?;
     Some(match name.len().checked_sub(4) {
@@ -97,6 +112,9 @@ pub fn bare_metal_emulation(name: &str) -> bool {
 
 /// Whether command-line conventions explicitly request the Wasm driver.
 pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
+    if let Some(flavor) = request_flavor(program) {
+        return flavor == Flavor::Wasm;
+    }
     if flavor(program) == Some(Flavor::Wasm) {
         return true;
     }

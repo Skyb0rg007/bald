@@ -589,6 +589,10 @@ impl Arguments {
 /// The program name of lld's personality for `-flavor NAME`, as lld's
 /// getFlavor() reads NAME (in any case).
 pub fn flavor_program(name: &str) -> Option<&'static str> {
+    use bald_args_spelling::program::{request_flavor, request_program};
+    if let Some(flavor) = request_flavor(Some(std::ffi::OsStr::new(name))) {
+        return Some(request_program(flavor));
+    }
     let is = |n: &str| name.eq_ignore_ascii_case(n);
     if is("gnu") || is("ld") || is("ld.lld") {
         Some("ld.lld")

@@ -8040,13 +8040,13 @@ name = "bald-lib"
 version = "1.0.0"
 dependencies = [
  "bald-args-spelling",
+ "bald-error",
  "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
  "bald-lto",
  "bald-native-dispatch",
  "bald-native-types",
- "bald-response",
  "bald-wasm-lib",
 ]
 

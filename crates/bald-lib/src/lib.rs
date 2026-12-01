@@ -1,18 +1,10 @@
 //! Embedded linking for ELF, Mach-O, PE/COFF and WebAssembly.
 //!
-//! [`link`] runs one link with a command line, as the `bald` executable
-//! would. The arguments exclude the program name and must have response files
-//! already expanded. They are OS strings, so paths need not be UTF-8.
-//! [`LinkOptions`] sets the program name, a thread limit, and whether the link
-//! runs in a separate process.
+//! [`link`] runs one link with typed inputs, output, and target settings.
+//! [`LinkOptions`] sets a thread limit and controls process isolation.
 //!
 //! Warnings and reports go to stderr, as on the command line. Calls may run at
 //! the same time if their outputs differ.
-//!
-//! The format is chosen as the `bald` executable chooses it. A `wasm-ld`
-//! program name, `--wasm`, `-m wasm32` or `-m wasm64` selects WebAssembly.
-//! Otherwise the program name, or a leading `-flavor NAME` as in LLD, selects
-//! the native format and its command-line conventions.
 //!
 //! # LTO
 //!
@@ -23,33 +15,41 @@
 //! [LTO requirements](https://github.com/kevinheavey/bald/blob/main/crates/bald-wasm/LTO.md#build-time-and-runtime-requirements).
 //! With `default-features = false`, no LLVM is needed, and a link that needs
 //! LTO fails.
-#![expect(clippy::pub_use, reason = "re-export the types `link` names so users need only this crate")]
+#![expect(clippy::pub_use, reason = "expose the public request and error types through the library crate")]
+mod request;
+
 #[doc(inline)]
 pub use bald_error_core::{Error, ErrorKind, Result};
 #[doc(inline)]
 pub use bald_link_api::LinkOptions;
+#[doc(inline)]
+pub use bald_link_api::request::{
+    ElfOptions, ElfOutput, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions, MachoOutput,
+    MachoPlatform, MachoPlatformVersion, PeOptions, PeSubsystem, WasmAddressWidth, WasmEntry, WasmOptions, WasmOutput,
+};
 
-pub fn link<I, S>(argv: I, options: &LinkOptions) -> Result<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<std::ffi::OsStr>,
-{
-    let argv: Vec<S> = argv.into_iter().collect();
-    let argv: Vec<&std::ffi::OsStr> = argv.iter().map(AsRef::as_ref).collect();
-    bald_link_isolate::run(&argv, options, |argv| {
-        if bald_args_spelling::program::is_wasm_invocation(argv, options.program()) {
-            return bald_wasm_lib::link(argv, options);
-        }
-        // lld's leading `-flavor NAME` picks the personality argv[0] would.
-        let (argv, program) = match argv {
-            ["-flavor", name, rest @ ..] => match bald_response::flavor_program(name) {
-                Some(program) => (rest, Some(std::ffi::OsStr::new(program))),
-                None => (argv, options.program()),
-            },
-            _ => (argv, options.program()),
-        };
-        let invocation =
-            bald_native_types::Invocation::embedded().with_program(program).with_max_threads(options.max_threads());
-        bald_native_dispatch::link(argv, invocation).map(|_| ()).map_err(|e| e.into_error())
+/// Link using a typed request. The request selects the format and driver
+/// conventions, and `options` supplies the thread limit and process isolation.
+/// Use the universal `bald` or a matching format-specific Bald executable
+/// for isolation.
+///
+/// Use UTF-8 paths for the output, library search directories, and archives
+/// named by [`LinkInput::WholeArchive`] in Mach-O and PE requests. On Unix,
+/// [`LinkInput::File`] accepts non-UTF-8 paths.
+pub fn link(request: &LinkRequest, options: &LinkOptions) -> Result<()> {
+    use bald_args_spelling::program::{Flavor, request_program};
+    let flavor = request::flavor(&request.target)?;
+    let program = request_program(flavor);
+    let options = options.for_request();
+    let argv = request::arguments(request, flavor, program)?;
+    if flavor == Flavor::Wasm && options.isolated_linker().is_none() {
+        return bald_wasm_lib::link(&argv[2..], &options);
+    }
+    let argv = argv.iter().map(std::ffi::OsString::as_os_str).collect::<Vec<_>>();
+    bald_link_isolate::run(&argv, &options, |argv| {
+        let invocation = bald_native_types::Invocation::embedded()
+            .with_program(Some(std::ffi::OsStr::new(program)))
+            .with_max_threads(options.max_threads());
+        bald_native_dispatch::link(&argv[2..], invocation).map(|_| ()).map_err(|e| e.into_error())
     })
 }
