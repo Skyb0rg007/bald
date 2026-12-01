@@ -83,9 +83,9 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
     }
 }
 
-/// Detect a backend from positional paths parsed by the Wasm option grammar.
+/// Detect a backend from paths found during a speculative parse or search.
 pub fn detect_paths<'a>(paths: impl Iterator<Item = &'a Path>) -> Option<InputFormat> {
-    let mut archive = None;
+    let mut archives = Vec::new();
     for path in paths {
         let (header, size) = read_header(None, path).ok()?;
         let header = &header[..size];
@@ -93,13 +93,49 @@ pub fn detect_paths<'a>(paths: impl Iterator<Item = &'a Path>) -> Option<InputFo
             return Some(format);
         }
         if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC) {
-            archive.get_or_insert(path);
+            archives.push(path);
         }
     }
-    match archive_input_format(None, archive?, &mut None, &mut false, None, (false, 0)) {
-        Detection::Recognized(format) => Some(format),
-        Detection::Unknown { .. } | Detection::Unreadable(_) | Detection::AmbiguousBitcode { .. } => None,
+    archives.into_iter().find_map(|archive| {
+        let storage = bald_input_storage::LinkStorage::new();
+        let context = bald_input_load::InputContext::new(&storage, Default::default(), false, false, None);
+        // Inspect large archives through the loader's mapping path so a
+        // library-only native link needn't read the full archive to rule out Wasm.
+        let data = bald_input_load::mmap_input(&context, archive).ok()?;
+        match inspect_archive(&context, archive, data, &mut None, &mut false) {
+            Detection::Recognized(format) => Some(format),
+            Detection::Unknown { .. } | Detection::Unreadable(_) | Detection::AmbiguousBitcode { .. } => None,
+        }
+    })
+}
+
+/// Probe explicit library search paths when no positional input settled the
+/// format. Honor native search order before giving a library-only link to Wasm.
+#[cold]
+pub fn wasm_library_inputs(inputs: &[Input<'_>], dirs: &[PathBuf]) -> bool {
+    if dirs.is_empty() || inputs.is_empty() {
+        return false;
     }
+    let mut paths = Vec::new();
+    for input in inputs {
+        let InputKind::Lib(name) = &input.kind else { return false };
+        if input.binary {
+            return false;
+        }
+        let names = if let Some(exact) = name.strip_prefix(':') {
+            vec![exact.to_owned()]
+        } else {
+            [".so", ".a"]
+                .into_iter()
+                .skip(usize::from(input.link_static))
+                .map(|suffix| format!("lib{name}{suffix}"))
+                .collect()
+        };
+        paths.extend(
+            dirs.iter().flat_map(|dir| names.iter().map(move |name| dir.join(name))).find(|path| path.is_file()),
+        );
+    }
+    detect_paths(paths.iter().map(PathBuf::as_path)) == Some(InputFormat::Wasm)
 }
 
 fn elf_header_arch(data: &[u8]) -> Option<ElfArch> {
@@ -156,9 +192,7 @@ fn archive_input_format<'input>(
             return Detection::Unreadable(UnreadableInput { path, source });
         }
     };
-    let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let storage = bald_input_storage::LinkStorage::new();
-    let archive_path = storage.retain(path.display().to_string());
     let data = storage.retain(data);
     let input_context = bald_input_load::InputContext::new(
         &storage,
@@ -169,6 +203,18 @@ fn archive_input_format<'input>(
     )
     .with_chroot(root)
     .with_lld(lld);
+    inspect_archive(&input_context, path, data, elf_arch, elf_dense)
+}
+
+fn inspect_archive<'input, 'data>(
+    input_context: &bald_input_load::InputContext<'data>,
+    path: &'input Path,
+    data: &'data [u8],
+    elf_arch: &mut Option<ElfArch>,
+    elf_dense: &mut bool,
+) -> Detection<'input> {
+    let thin = data.starts_with(bald_ar::THIN_MAGIC);
+    let archive_path = input_context.storage().retain(path.display().to_string());
     let mut saw_bitcode = false;
     let mut recognized = None;
     let mut probe = |header: &[u8]| match header_evidence(header) {
@@ -184,7 +230,7 @@ fn archive_input_format<'input>(
         }
         HeaderEvidence::Unknown => false,
     };
-    if archive::probe_archive(&input_context, archive_path, path, data, thin, &mut probe).is_ok()
+    if archive::probe_archive(input_context, archive_path, path, data, thin, &mut probe).is_ok()
         && let Some(format) = recognized
     {
         return Detection::Recognized(format);

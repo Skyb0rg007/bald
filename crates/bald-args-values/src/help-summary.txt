@@ -14,7 +14,7 @@ Common options:
     -l <name>       Search for and link a library by name
     -e <symbol>     Set the entry point
     -h <name>       Set the ELF shared library name (same as --soname)
-    -Map <file>     Write a link map (ELF)
+    -Map <file>     Write a link map (ELF, WebAssembly)
     --stats         Print link timings
     --version       Print the version
     --help-all      Show the detailed option reference

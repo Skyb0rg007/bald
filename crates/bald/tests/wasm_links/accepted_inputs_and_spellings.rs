@@ -60,8 +60,55 @@ fn universal_linker_infers_wasm_from_objects_and_archives() {
     let help = String::from_utf8(detailed.stdout).unwrap();
     assert!(help.contains("--import-memory") && help.contains("--export-table"));
     assert!(help.contains("--dependency-file=FILE") && !help.contains("-run <cmd>"));
+    assert!(help.contains("--cache=0|PATH"));
     assert!(!run(&["--wasm", "-r", "from_wasm.o", "-o", "out.wasm"]).status.success());
     check(&["-m", "wasm32", "-r", "from_wasm.o", "-o", "out.wasm"]);
+}
+
+#[test]
+fn universal_linker_infers_wasm_from_library_search() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "entry", "int f(void) { return 42; }", &[]);
+    std::fs::create_dir(dir.join("libs")).unwrap();
+    for (mode, archive) in [("rcs", "libregular.a"), ("rcsT", "libthin.a")] {
+        assert!(
+            Command::new("llvm-ar")
+                .current_dir(dir)
+                .args(["--format=gnu", mode, &format!("libs/{archive}"), "entry.o"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let run = |args: &[&str]| {
+        Command::new(bald_executable()).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    };
+    for name in ["-lregular", "-l:libthin.a"] {
+        for flags in [&["--no-entry", "--export=f"][..], &["-r", "--whole-archive"]] {
+            let args = [flags, &["-Llibs", name, "-o", "out.wasm"]].concat();
+            let output = run(&args);
+            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+            assert!(std::fs::read(dir.join("out.wasm")).unwrap().starts_with(b"\0asm"));
+        }
+    }
+    let output = run(&["--no-entry", "--bad-wasm-flag", "-Llibs", "-lregular", "-o", "out.wasm"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("unsupported WebAssembly option: --bad-wasm-flag"), "{stderr}");
+
+    let elf = Command::new("clang")
+        .current_dir(dir)
+        .args(["--target=x86_64-unknown-linux-gnu", "-fPIC", "-c", "entry.c", "-o", "elf.o"])
+        .output()
+        .unwrap();
+    assert!(elf.status.success(), "{}", String::from_utf8_lossy(&elf.stderr));
+    for args in
+        [&["-shared", "elf.o", "-o", "libs/libregular.so"][..], &["-e", "0", "-Llibs", "-lregular", "-o", "native.elf"]]
+    {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    assert!(std::fs::read(dir.join("native.elf")).unwrap().starts_with(b"\x7fELF"));
 }
 
 #[test]

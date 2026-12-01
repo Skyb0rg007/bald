@@ -67,7 +67,7 @@ fn run(
     // Probe once before native output setup so an inferred Wasm link can own
     // its output, allocator policy and eventual fork.
     let input_remap = parsed.elf.optimization.input_remap();
-    let detected = route::detect(&parsed, &parsed.common.inputs, input_remap.as_deref());
+    let detected = route::detect(&parsed, &parsed.common.inputs, input_remap.as_deref(), target.is_none());
     if target.is_none() && matches!(detected.0, Detection::Recognized(InputFormat::Wasm)) {
         return backend.wasm(argv, invocation, false).unwrap_or_else(|| {
             Err(CliFailure::categorized(

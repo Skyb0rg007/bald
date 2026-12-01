@@ -169,7 +169,7 @@ pub fn parse_link(
     parse_with(args, process_lifetime, bald_env::incremental(), bald_env::default_incremental(), Some(probe), None)
 }
 
-/// Speculatively parse a Wasm command after the native grammar rejects it.
+/// Speculatively parse a command whose inputs may establish a Wasm link.
 pub fn parse_detected(args: &[&str], process_lifetime: bool, probe: InputProbe) -> Option<Result<Parsed>> {
     let mut detected = false;
     let debug = |paths: &[&std::path::Path]| bald_debug_probe::sample(paths.iter().copied());
@@ -731,11 +731,29 @@ fn parse_with(
             }
         }
     }
+    input_modes.resize(inputs.len(), static_libraries);
     if let Some((probe, detected)) = probe {
-        *detected = probe(&mut inputs.iter().filter_map(|(input, _)| match input {
-            Named::Path(path) => Some(path.as_path()),
-            Named::Library(_) => None,
-        }));
+        let mut paths = inputs
+            .iter()
+            .filter_map(|(input, _)| match input {
+                Named::Path(path) => Some(path.as_path()),
+                Named::Library(_) => None,
+            })
+            .peekable();
+        *detected = if paths.peek().is_some() {
+            probe(&mut paths)
+        } else {
+            let mut misses = Vec::new();
+            let libraries: Vec<_> = inputs
+                .iter()
+                .zip(&input_modes)
+                .filter_map(|((input, _), is_static)| {
+                    let Named::Library(name) = input else { return None };
+                    library(name, &search, !is_static.unwrap_or(!(shared || pie)), &mut misses).ok()
+                })
+                .collect();
+            probe(&mut libraries.iter().map(PathBuf::as_path))
+        };
         if !*detected {
             return Ok(None);
         }
@@ -757,7 +775,6 @@ fn parse_with(
     if let Some(start) = start_lib {
         opts.lazy_inputs.extend(start..inputs.len());
     }
-    input_modes.resize(inputs.len(), static_libraries);
     opts.gc = explicit_gc.unwrap_or(!relocatable);
     // On unless the link looks like a release build: wasm-ld's own default
     // is -O1, and rustc passes -O2 and above for release profiles; an LTO

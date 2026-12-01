@@ -29,6 +29,7 @@ wasm32/wasm64 linker taking wasm-ld's options
   --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify
   --wrap=NAME  --emit-relocs  --Map=FILE  --print-map
   --time  --time-trace[=FILE]  --stats, --perf  --[no-]incremental
+  --cache=0|PATH  Disable or name the relink cache
   --fork  --no-fork
   --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections
   --error-limit=N  --color-diagnostics=auto|always|never
