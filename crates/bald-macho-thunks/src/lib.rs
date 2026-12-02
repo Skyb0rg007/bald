@@ -139,6 +139,11 @@ fn align_up(value: u64, alignment: u64) -> Result<u64> {
     value.checked_next_multiple_of(alignment).context("ARM64 branch thunks overflow their section")
 }
 
+fn island_shift(islands: &[(u64, u64)], offset: u64) -> u64 {
+    let before = islands.partition_point(|&(end, _)| end <= offset);
+    before.checked_sub(1).map_or(0, |index| islands[index].1)
+}
+
 /// Plan the thunks of an arm64 image whose sections are sized but not yet
 /// placed, inserting each island into its output section and moving the
 /// atoms after it. An image too small for any branch to fall short gets
@@ -186,7 +191,8 @@ pub fn plan(
             .max(4);
         // The latest thunk for each target, by final offset.
         let mut latest: FxHashMap<Target, u64> = FxHashMap::default();
-        // (original offset an island follows, bytes inserted there).
+        // (original end of a code atom, cumulative bytes inserted there and before it).
+        // The code atoms are disjoint and visited in offset order, so their ends are sorted.
         let mut islands: Vec<(u64, u64)> = Vec::new();
         let mut shift = 0u64;
         for (offset, atom, sites) in parts {
@@ -219,11 +225,10 @@ pub fn plan(
             let used = island - (end + shift) + slots.len() as u64 * THUNK_SIZE;
             let inserted = align_up(used, alignment)?;
             latest.extend(slots);
-            islands.push((end, inserted));
             shift = (shift.checked_add(inserted)).context("ARM64 branch thunks overflow")?;
+            islands.push((end, shift));
         }
-        let moved =
-            |offset: u64| -> u64 { (islands.iter()).take_while(|&&(at, _)| at <= offset).map(|&(_, size)| size).sum() };
+        let moved = |offset| island_shift(&islands, offset);
         // Folded atoms share their representative's placement, so every
         // placement in the section moves, not just its parts.
         for (object_index, object) in objects.iter().enumerate() {
@@ -279,6 +284,15 @@ pub fn route(
 mod tests {
     use super::*;
     use bald_binary_read::endian::{ByteOrder, Le};
+
+    #[test]
+    fn island_shifts_include_islands_at_the_placement_boundary() {
+        let islands = [(16, 12), (40, 24), (72, 48)];
+        assert_eq!(island_shift(&[], 100), 0);
+        for (offset, shift) in [(0, 0), (15, 0), (16, 12), (39, 12), (40, 24), (71, 24), (72, 48), (100, 48)] {
+            assert_eq!(island_shift(&islands, offset), shift, "offset {offset}");
+        }
+    }
 
     #[test]
     fn owned_thunks_and_shared_routes_have_distinct_replay_dependencies() {

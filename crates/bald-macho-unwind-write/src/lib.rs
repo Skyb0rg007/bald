@@ -69,6 +69,11 @@ fn dwarf_mode(arch: Arch) -> u32 {
     }
 }
 
+fn dwarf_offset_hint(offset: u32) -> u32 {
+    // With a zero hint, the unwinder searches from the start of __eh_frame.
+    if offset <= UNWIND_DWARF_OFFSET_MASK { offset } else { 0 }
+}
+
 pub struct UnwindInfoInputs<'a> {
     pub arch: Arch,
     pub unwind_sec: OutputSectionId,
@@ -226,9 +231,7 @@ fn add_dwarf_entries(
         if covered(func_off) {
             continue;
         }
-        // An offset the field cannot hold leaves the unwinder to search
-        // from the start of `__eh_frame`, as lld does.
-        let hint = if fde.offset & !UNWIND_DWARF_OFFSET_MASK == 0 { fde.offset } else { 0 };
+        let hint = dwarf_offset_hint(fde.offset);
         entries.push(UnwindEntry { func_off, encoding: dwarf_mode(arch) | hint, lsda_off: None });
         if let Some(end) = u32::try_from(fde.length).ok().and_then(|length| func_off.checked_add(length)) {
             *end_off = (*end_off).max(end);
@@ -370,10 +373,7 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                         function_address
                     );
                 };
-                if o & !UNWIND_DWARF_OFFSET_MASK != 0 {
-                    bail!("__eh_frame FDE offset {o:#x} does not fit compact unwind");
-                }
-                encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
+                encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | dwarf_offset_hint(o);
             }
             let func_off = u32::try_from(func_off)
                 .map_err(|error| int_context(error, "Mach-O compact-unwind function offset exceeds u32"))?;
@@ -389,8 +389,15 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
 
 #[cfg(test)]
 mod ordering_tests {
-    use super::{finish, is_empty, merge, sort_entries};
+    use super::{dwarf_offset_hint, finish, is_empty, merge, sort_entries};
     use bald_macho_unwind::UnwindEntry;
+
+    #[test]
+    fn dwarf_offsets_past_the_compact_unwind_limit_use_the_section_start() {
+        assert_eq!(dwarf_offset_hint(0x00ff_ffff), 0x00ff_ffff);
+        assert_eq!(dwarf_offset_hint(0x0100_0000), 0);
+        assert_eq!(dwarf_offset_hint(0x0212_7bc4), 0);
+    }
 
     #[test]
     fn repeated_addresses_preserve_stable_first_wins_and_nonempty_priority() {
