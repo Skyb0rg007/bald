@@ -428,6 +428,21 @@ pub fn live_unmerged_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bo
         .sum()
 }
 
+/// A lower bound of the image's section data after GC, before layout: the
+/// live unmerged bytes, less the sixteenth that ICF or compression may save
+/// and, with `omit_pubnames`, the GNU pubnames an in-place `--gdb-index`
+/// leaves out; plus the `merged` bytes that merging is known to keep.
+pub fn live_image_lower_bound(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    omit_pubnames: bool,
+    merged: u64,
+) -> usize {
+    let bytes = live_unmerged_section_bytes(files, discarded);
+    let pubnames = if omit_pubnames { live_gnu_pubnames_bytes(files, discarded) } else { 0 };
+    usize::try_from(bytes - bytes / 16 - pubnames.min(bytes - bytes / 16) + merged).unwrap_or(0)
+}
+
 /// Live copied bytes, less GNU pubnames when `--gdb-index` omits them.
 /// `dropped` is as in `live_file_section_bytes_known`.
 pub fn live_output_bytes(

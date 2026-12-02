@@ -144,6 +144,15 @@ impl Control {
         self.notify_progress();
     }
 
+    /// Let preparation reach `bytes`, where the image is known to extend,
+    /// growing a growable reservation there. Lowers neither: an earlier
+    /// layout of the link (one sizing RELR, say) may end sooner.
+    pub fn reach(&self, bytes: usize) {
+        self.limit.fetch_max(bytes, Ordering::AcqRel);
+        self.grow_to(|| bytes);
+        self.notify_progress();
+    }
+
     /// Pause a fresh output's preparation at `bytes` until it settles, but
     /// only if preparation reaches `bytes` at `bytes_per_second` or faster
     /// (counted from its start). Pages past the image are truncated again,

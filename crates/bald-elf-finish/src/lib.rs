@@ -415,7 +415,7 @@ pub fn finish_link_expanded<'link>(
         && resolution.has_common
         && requires_all_storage(args.elf.script.script_sections.as_deref(), &files, &resolution);
     let align_icf = args.elf.linking.ld_lld && post_resolution::icf_needs_alignment(&files, &icf_folds);
-    let opts = if common_storage || edit_stabs || align_icf {
+    let mut opts = if common_storage || edit_stabs || align_icf {
         drop(opts);
         let merge_aligned = post_resolution::align_icf_members(&mut files, &icf_folds, align_icf);
         let edited = edit_stabs && bald_elf_section_edits::stabs::discard(&mut files, &discarded, &resolution)?;
@@ -658,16 +658,9 @@ pub fn finish_link_expanded<'link>(
             let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());
             prepared.grow_to(|| bound.saturating_add(usize::try_from(merged).unwrap_or(0)));
         } else if image_lower_bound {
-            prepared.grow_to(|| {
-                let bytes = memory::live_unmerged_section_bytes(&files, &discarded);
-                let pubnames = if args.elf.diagnostics.gdb_index && omit_pubnames {
-                    memory::live_gnu_pubnames_bytes(&files, &discarded)
-                } else {
-                    0
-                };
-                let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());
-                usize::try_from(bytes - bytes / 16 - pubnames.min(bytes - bytes / 16) + merged).unwrap_or(0)
-            });
+            let pubnames = args.elf.diagnostics.gdb_index && omit_pubnames;
+            let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());
+            prepared.grow_to(|| memory::live_image_lower_bound(&files, &discarded, pubnames, merged));
         }
         let live =
             early_live_file_bytes.unwrap_or_else(|| memory::live_output_bytes(&files, &discarded, omit_pubnames, None));
@@ -696,6 +689,9 @@ pub fn finish_link_expanded<'link>(
         }
     }
     drop(early_sparse_prepopulate);
+    // Under the image bound's conditions nothing shrinks the image after layout sizes it.
+    let data_end = layout_prepopulate.as_ref().filter(|_| image_lower_bound).map(|p| p.data_end_hook());
+    opts.image.data_end = data_end.as_deref();
     let mut layout = bald_elf_header_symbols::compute(
         diagnostics,
         input_context.cache_recorder(),

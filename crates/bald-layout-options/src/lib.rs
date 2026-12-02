@@ -44,6 +44,9 @@ const _: () = assert!(std::mem::size_of::<TargetOptions>() == 64);
 
 /// Whole-image and program-header policy.
 pub struct ImageOptions<'a> {
+    /// Told where the file's section data ends as soon as a layout knows,
+    /// so that preparing a fresh output can reach the end of the image.
+    pub data_end: Option<&'a (dyn Fn(u64) + Sync)>,
     pub noinhibit_exec: bool,
     pub entry: &'a [u8],
     /// `--thumb-entry`: set the entry address's Thumb bit.

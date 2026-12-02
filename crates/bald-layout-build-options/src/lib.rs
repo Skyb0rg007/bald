@@ -158,6 +158,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         dynamic_list: opts.symbols.dynamic_list,
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
+            data_end: opts.image.data_end,
             noinhibit_exec: opts.image.noinhibit_exec,
             gc_sections: opts.sections.gc_sections,
             arm_merge_exidx: opts.target.arm.merge_exidx,

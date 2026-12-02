@@ -504,7 +504,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         stack.header |= first_missing;
         gnu_stack = Some(stack);
     }
+    let build_id = args.elf.layout.build_id.as_ref();
     let image = ImageOptions {
+        data_end: None,
         noinhibit_exec: args.elf.linking.noinhibit_exec,
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
@@ -518,12 +520,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         execstack: gnu_stack.map(|stack| stack.exec).or(args.elf.layout.execstack),
         missing_stack_note: gnu_stack.and_then(|stack| stack.missing),
         just_symbols: &args.elf.linking.just_symbols,
-        build_id: args
-            .elf
-            .layout
-            .build_id
-            .as_ref()
-            .filter(|_| args.elf.linking.ld_lld || args.elf.optimization.oformat.is_none()),
+        build_id: build_id.filter(|_| args.elf.linking.ld_lld || args.elf.optimization.oformat.is_none()),
         package_metadata: args.elf.layout.package_metadata.as_deref(),
         no_section_headers: args.elf.layout.no_section_headers,
         magic: args.elf.layout.magic,

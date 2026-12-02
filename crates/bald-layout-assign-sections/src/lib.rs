@@ -32,6 +32,8 @@ use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
+    /// See `bald_layout_options::ImageOptions::data_end`.
+    pub data_end: Option<&'a (dyn Fn(u64) + Sync)>,
     pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
@@ -789,6 +791,9 @@ pub fn prepare<'link>(
     validate_elf_program_header_count(phnum)?;
     let slack = opts.incremental.0 && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, reserve, &mut outsecs, &order, file_data_end);
+    if let Some(told) = opts.data_end {
+        told(file_data_end);
+    }
     bald_layout_script_phdr::refresh_nonallocated(arch, opts.script, &outsecs, &order, script.script_phdrs.as_mut())?;
     let base = headers_addr.unwrap_or(base);
     if !opts.lld && opts.script.is_none() && requested_image_base != base {
