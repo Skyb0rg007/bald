@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -28,16 +28,16 @@ fn prel_g3_selects_the_opcode_and_complements_negative_immediates() {
                          .section .note.GNU-stack,\"\",@progbits\n"
                     ),
                 );
-                for mode in ["--personality=gnu", "--personality=lld"] {
+                for mode in ["ld.bfd", "ld.lld"] {
                     for partial in [false, true] {
                         let input = if partial {
-                            let out = t.link("partial.o", &[&object], &[mode, "-r"]);
+                            let out = t.link("partial.o", &[&object], &["-flavor", mode, "-r"]);
                             assert!(out.status.success(), "{out:?}");
                             t.path("partial.o")
                         } else {
                             object.clone()
                         };
-                        let out = t.link("g3", &[&input], &[mode, "-static"]);
+                        let out = t.link("g3", &[&input], &["-flavor", mode, "-static"]);
                         assert!(out.status.success(), "{out:?}");
                         assert_eq!(t.word("g3"), if backward { 0x92e00000 } else { 0xd2e00000 });
                         if available(qemu) {
@@ -80,7 +80,7 @@ impl Fixture {
     }
 
     fn link(&self, name: &str, inputs: &[&Path], flags: &[&str]) -> Output {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(flags)
             .args(["--no-fork", "--threads=1"])
             .env("BALD_CACHE", "0")

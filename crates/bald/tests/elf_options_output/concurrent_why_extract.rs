@@ -3,7 +3,7 @@ use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 fn compile(dir: &Path, name: &str, source: &str) {
@@ -65,7 +65,7 @@ fn lld_why_extract_names_the_member_whose_recursive_extraction_pulled_a_shared_d
     let bald_dir = dir.join("bald");
     std::fs::create_dir(&bald_dir).expect("mkdir");
     let bald_lld = bald_dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).expect("symlink bald as ld.lld");
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).expect("symlink bald as ld.lld");
 
     let expected = why_extract(dir, &reference);
     assert!(
@@ -83,7 +83,7 @@ fn report_linkers(dir: &Path) -> Option<(PathBuf, PathBuf)> {
         return None;
     }
     let bald = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald).unwrap();
     Some((reference, bald))
 }
 

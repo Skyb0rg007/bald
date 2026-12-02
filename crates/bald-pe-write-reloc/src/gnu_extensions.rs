@@ -1,4 +1,4 @@
-//! BFD's narrow COFF fields, which the Microsoft personalities reject.
+//! BFD's narrow COFF fields, which the Microsoft drivers reject.
 use crate::RelocInput;
 use anyhow::{Context, Result, bail};
 

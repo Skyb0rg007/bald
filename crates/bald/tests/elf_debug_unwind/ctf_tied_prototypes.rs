@@ -56,7 +56,7 @@ fn tied_function_prototypes_prefer_the_type_seen_first_in_any_input() {
     }
     let bin = d.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), bin.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_test_support_base::bald_bfd_executable(), bin.join("ld")).unwrap();
     let out = Command::new(bin.join("ld"))
         .current_dir(d)
         .env("BALD_CACHE", "0")

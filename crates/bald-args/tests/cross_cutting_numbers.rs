@@ -10,19 +10,19 @@ fn gnu_strtoul_options_share_radix_sign_and_end_rules() {
         for flags in [vec!["--spare-dynamic-tags", value, "a.o"], vec![]] {
             let joined = format!("--spare-dynamic-tags={value}");
             let flags = if flags.is_empty() { vec![joined.as_str(), "a.o"] } else { flags };
-            assert_eq!(parsed("ld", &flags).unwrap().elf.linking.spare_dynamic_tags, Some(expected));
+            assert_eq!(parsed("ld.bfd", &flags).unwrap().elf.linking.spare_dynamic_tags, Some(expected));
         }
     }
     for value in ["0220", "+0x90", " 0x90"] {
         let flag = format!("call-nop=prefix-{value}");
-        assert_eq!(parsed("ld", &["-z", &flag, "a.o"]).unwrap().elf.linking.z_flags.call_nop.byte, 0x90);
+        assert_eq!(parsed("ld.bfd", &["-z", &flag, "a.o"]).unwrap().elf.linking.z_flags.call_nop.byte, 0x90);
     }
-    assert!(parsed("ld", &["-z", "call-nop=prefix-144junk", "a.o"]).is_err());
+    assert!(parsed("ld.bfd", &["-z", "call-nop=prefix-144junk", "a.o"]).is_err());
     for value in ["+0x2000", " 0x2000"] {
         let flag = format!("max-page-size={value}");
-        assert_eq!(parsed("ld", &["-z", &flag, "a.o"]).unwrap().elf.layout.max_page_size, Some(8192));
+        assert_eq!(parsed("ld.bfd", &["-z", &flag, "a.o"]).unwrap().elf.layout.max_page_size, Some(8192));
     }
-    assert!(parsed("ld", &["-z", "stack-size=0x8000000000000000", "a.o"]).is_err());
+    assert!(parsed("ld.bfd", &["-z", "stack-size=0x8000000000000000", "a.o"]).is_err());
     assert!(parsed("ld.lld", &["-z", "stack-size=0x8000000000000000", "a.o"]).is_ok());
 }
 
@@ -43,8 +43,8 @@ fn llvm_unsigned_and_signed_domains_remain_distinct() {
     assert!(parsed("ld.lld", &["--threads=0x2", "a.o"]).is_err());
     assert!(parsed("ld.lld", &["--threads=0x2", "--thinlto-jobs=1", "a.o"]).is_ok());
     assert!(parsed("ld.lld", &["-O", "+2", "a.o"]).is_err());
-    assert!(parsed("ld", &["-Ofoo", "a.o"]).is_ok());
-    assert!(parsed("ld", &["-O", "0x1", "a.o"]).is_ok());
+    assert!(parsed("ld.bfd", &["-Ofoo", "a.o"]).is_ok());
+    assert!(parsed("ld.bfd", &["-O", "0x1", "a.o"]).is_ok());
 }
 
 #[test]
@@ -90,16 +90,16 @@ fn pe_numbers_share_parse_numbers_and_resource_id_grammar() {
 
 #[test]
 fn frontend_value_domains_are_checked_before_linking() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         assert!(parsed(program, &["--demangle=gnu", "a.o"]).is_err());
         assert!(parsed(program, &["--demangle=gnu-v3", "a.o"]).is_ok());
     }
     for flag in ["--oformat=ihex", "--oformat=srec", "--orphan-handling=discard", "--compress-debug-sections=zlib-gabi"]
     {
         assert!(parsed("ld.lld", &[flag, "a.o"]).is_err(), "{flag}");
-        assert!(parsed("ld", &[flag, "a.o"]).is_ok(), "{flag}");
+        assert!(parsed("ld.bfd", &[flag, "a.o"]).is_ok(), "{flag}");
     }
     assert!(parsed("ld.lld", &["-b", "elf64-x86-64", "a.o"]).is_err());
     assert!(parsed("ld.lld", &["-b", "elf", "a.o"]).is_ok());
-    assert!(parsed("ld", &["--defsym=x=$10", "a.o"]).is_ok());
+    assert!(parsed("ld.bfd", &["--defsym=x=$10", "a.o"]).is_ok());
 }

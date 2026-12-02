@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! LLD writes a local-exec `add xN, xN, #:tprel_hi12:v` whose high part is
 //! zero as a `nop` (unless --no-relax, or when the registers differ).
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;
@@ -26,9 +26,9 @@ fn a_zero_high_tprel_add_becomes_a_nop() {
     for (extra, nops) in [(None, 1), (Some("--no-relax"), 0)] {
         let out = t.path("out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
-                .args(["--personality=lld", "-static"])
+                .args(["-flavor", "ld.lld", "-static"])
                 .args(extra)
                 .arg(t.path("t.o"))
                 .arg("-o")

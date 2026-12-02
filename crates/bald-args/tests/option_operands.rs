@@ -17,16 +17,11 @@ fn parse<'a>(program: &str, flags: &[&'a str]) -> bald_args_types::Args<'a> {
 }
 
 #[test]
-fn personality_operands_are_neither_applied_nor_removed() {
-    for program in ["bald", "ld", "ld.lld"] {
-        for value in ["--personality=gnu", "--personality=lld", "--personality=invalid"] {
-            let args = parse(program, &["--personality=lld", "-o", value]);
-            assert_eq!(args.common.output, Path::new(value));
-            assert!(args.elf.linking.ld_lld, "{program}: {value} changed personality");
-        }
-        let args = parse(program, &["--personality=lld", "-o", "--personality=lld", "--personality=gnu"]);
-        assert_eq!(args.common.output, Path::new("--personality=lld"));
-        assert!(!args.elf.linking.ld_lld);
+fn driver_arguments_remain_literal_operands() {
+    for program in ["bald", "ld", "ld.bfd", "ld.lld"] {
+        let args = parse(program, &["-o", "-flavor"]);
+        assert_eq!(args.common.output, Path::new("-flavor"));
+        assert_eq!(args.elf.linking.ld_lld, program != "ld.bfd");
     }
 }
 
@@ -54,7 +49,7 @@ fn output_and_entry_operands_cannot_rebase_the_links_paths() {
 fn output_operands_do_not_select_an_emulation() {
     for program in ["bald", "ld", "ld.lld"] {
         for output in ["-mi386pep", "-m", "-arch"] {
-            let args = parse(program, &["--personality=gnu", "-o", output]);
+            let args = parse(program, &["-o", output]);
             assert_eq!(args.common.output, Path::new(output));
             assert!(!args.macho.ld64_syntax);
             assert!(!args.pe.lld_mingw);

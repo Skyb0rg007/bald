@@ -23,7 +23,7 @@ fn a_stripped_section_after_a_removed_one_keeps_its_address() {
          \x20 . = ALIGN(16);\n  .mydata : { *(.mydata) }\n  .junk : { *(.data) *(.bss) *(.rela*) *(.got*) *(.iplt) *(.igot*) }\n}\n",
     )
     .unwrap();
-    let exe = t.link_ok(&["--personality=gnu", "-static", "-T", script.to_str().unwrap()]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-static", "-T", script.to_str().unwrap()]);
     let sections = readelf_stdout(&["-SW"], &exe);
     let line = sections.lines().find(|line| line.contains(" .mydata ")).unwrap_or_else(|| panic!("{sections}"));
     assert!(line.contains("0000000000400100"), "{sections}");

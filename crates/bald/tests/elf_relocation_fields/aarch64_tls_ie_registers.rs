@@ -34,18 +34,18 @@ fn initial_exec_loads_preserve_register_data_flow() {
                         ),
                         &["-target", target],
                     );
-                    for mode in ["--personality=gnu", "--personality=lld"] {
+                    for mode in ["ld.bfd", "ld.lld"] {
                         for partial in [false, true] {
                             let combined = t.path("combined.o");
                             let input = if partial {
-                                let out = link(&object, &combined, &[mode, "-r"]);
+                                let out = link(&object, &combined, &["-flavor", mode, "-r"]);
                                 assert!(out.status.success(), "{out:?}");
                                 &combined
                             } else {
                                 &object
                             };
                             let image = t.path("image");
-                            let out = link(input, &image, &[mode, "-static"]);
+                            let out = link(input, &image, &["-flavor", mode, "-static"]);
                             assert!(out.status.success(), "{out:?}");
                             let out = Command::new(qemu).arg(image).output().unwrap();
                             assert_eq!(

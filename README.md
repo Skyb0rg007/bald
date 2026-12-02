@@ -75,8 +75,9 @@ For a single-format build, replace the Cargo package name `bald` with
 | Clang targeting MSVC | Use `-fuse-ld=lld -B<dir>`, with `lld-link` in that directory pointing to `bald-pe` or `bald`. |
 | GCC targeting ELF | Use `-B<dir>`, with `ld` in that directory pointing to `bald-elf` or `bald`. |
 
-For ELF, Bald follows LLD's behavior by default. Pass
-`-Wl,--personality=gnu` through the compiler driver to select GNU ld behavior.
+For ELF, Bald follows LLD's behavior by default. The name `ld.bfd` selects
+GNU ld behavior. GCC finds that alias in the `-B` directory with
+`-fuse-ld=bfd`. Clang takes the alias path through `--ld-path`.
 
 ### Cargo
 
@@ -105,12 +106,12 @@ The following section describes how to use Bald directly from the command line, 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
 common options or `bald --help-all` for detailed help. Pass `--stats` to print link timings.
 
-To make Bald act as a particular linker, start with `-flavor gnu` (GNU ld,
-for ELF or MinGW), `-flavor darwin` (Apple's ld), `-flavor link` (MSVC's
-link.exe) or `-flavor wasm` (wasm-ld). For example,
-`bald -flavor link --help` lists the Windows options. For ELF,
-`--personality=gnu` or `--personality=lld` picks whether to behave like
-GNU ld or LLD.
+Bald detects the target automatically. A leading `-flavor` selects a
+specific linker driver. The supported names are `ld.bfd` (GNU ld),
+`ld.lld` (LLVM ELF or MinGW), `ld64.lld` (Darwin), `lld-link` (MSVC), and
+`wasm-ld` (WebAssembly). For example, `bald -flavor lld-link --help` lists the
+Windows options. Toolchain spellings such as `-flavor gnu` (LLVM ELF or MinGW)
+also work.
 
 Links with debug information are incremental by default, except optimized
 ones, such as those using `-O1` or LTO. To choose, pass `--incremental` or
@@ -125,7 +126,6 @@ Below is a table of env vars and command line options read by Bald:
 |---|---|---|
 | `BALD_CACHE` | `--cache=0\|PATH` | Where the link cache goes; `0` turns it off. |
 | `BALD_INCREMENTAL` | `--incremental` (`1`), `--no-incremental` (`0`) | Incremental layout on or off. |
-| `BALD_PERSONALITY` | `--personality=gnu\|lld` | Which linker's behaviour to follow; see [Using it from a compiler](#using-bald-from-a-compiler). |
 | `BALD_THREADS` | `--threads=N` | Worker limit, max 4096. |
 | `BALD_LTO_ADAPTER` | `--lto-adapter=PATH` | The LLVM LTO helper; see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides). |
 | `BALD_LARGE_PAGES` | none | `0` turns off large pages on Windows. |

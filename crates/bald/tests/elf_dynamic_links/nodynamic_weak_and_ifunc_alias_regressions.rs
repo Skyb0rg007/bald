@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -222,7 +222,7 @@ fn a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_addre
         return;
     }
     let case = Case::with_links(&["ld"]);
-    std::os::unix::fs::symlink(bald_executable(), case.path("ld.lld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), case.path("ld.lld")).unwrap();
     std::fs::write(case.path("prog.c"), IFUNC_ALIAS_PROGRAM).unwrap();
     std::fs::write(case.path("alias.t"), "ds = g_ifunc;\n").unwrap();
     let mut failures = Vec::new();

@@ -15,7 +15,7 @@ fn setup() -> Option<(AsmLinks, [(PathBuf, PathBuf); 2])> {
         return None;
     }
     let t = AsmLinks::new();
-    let pairs = [(gnu_ld(), t.bald("bald")), (reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))];
+    let pairs = [(gnu_ld(), t.bald("ld.bfd")), (reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))];
     Some((t, pairs))
 }
 

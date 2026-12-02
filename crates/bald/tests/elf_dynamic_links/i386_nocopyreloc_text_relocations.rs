@@ -28,7 +28,7 @@ fn i386_nocopyreloc_text_references_become_text_relocations() {
         &[],
         ".text\n.globl _start\n_start: movl datum,%eax\nret\n.long datum-.\n.long fun\n",
     );
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         let args = ["-m", "elf_i386", &object, "./lib.so", "-z", "nocopyreloc"];
         t.link_ok(&linker, &args);
         let relocations = t.readelf("-rW");

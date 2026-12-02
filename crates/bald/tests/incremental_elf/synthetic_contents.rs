@@ -2,7 +2,7 @@ use bald_test_support_incremental::{cache, checked, compile_asm, fixture};
 use std::{path::Path, process::Command};
 
 fn link(dir: &Path, args: &[&str], fresh: bool, range: Option<u64>) -> String {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
     command
         .current_dir(dir)
         .args(["--no-fork", "--threads=1", "--stats"])

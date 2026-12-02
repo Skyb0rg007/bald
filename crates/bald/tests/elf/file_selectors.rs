@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_elf::elf_harness::{assert_success, x86_64_host};
 use bald_test_support_elf::elf_script::system_ld;
@@ -56,7 +56,7 @@ impl Fixture {
             "objects" => {
                 c.args(&self.objects);
             }
-            "start-lib" if tool == bald_executable() => {
+            "start-lib" if tool == bald_bfd_executable() => {
                 c.arg("--start-lib").args(&self.objects).arg("--end-lib");
             }
             "start-lib" => {
@@ -216,7 +216,7 @@ fn file_exclusions_use_source_identity_for_sections_commons_and_generated_notes(
                     let script = t.path("selector.ld");
                     std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pick 0x9000 : {{ BYTE(0x5a); *(EXCLUDE_FILE (\"{selector}\") .payload .note.gnu.build-id COMMON) }} .rest : {{ BYTE(0x6b); *(.payload .note.gnu.build-id COMMON) }} /DISCARD/ : {{ *(.data .bss) }} }}")).unwrap();
                     let mut images = Vec::new();
-                    for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                    for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                         let output = t.path(&format!("result-{label}"));
                         let mut c = f.command(tool, mode, elf32);
                         c.arg("-T").arg(&script).arg("-o").arg(&output);
@@ -270,7 +270,7 @@ fn archive_qualified_selectors_apply_to_keep_discard_noload_and_constraints() {
                 let script = t.path("qualified.ld");
                 std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} {prefix} .pick 0x9000 {kind} : {constraint} {{ BYTE(0x5a); {body} }} .rest : {{ BYTE(0x6b); *(.payload COMMON) }} /DISCARD/ : {{ *(.data .bss) }} }}")).unwrap();
                 let mut images = Vec::new();
-                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                     let output = t.path(&format!("result-{label}"));
                     let mut c = f.command(tool, mode, elf32);
                     c.arg("-T").arg(&script).arg("-o").arg(&output);
@@ -313,7 +313,7 @@ fn exclude_libs_matches_real_archive_basenames_without_search_aliases() {
         ] {
             for shared in [false, true] {
                 let mut exports = Vec::new();
-                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                     let output = t.path(&format!("result-{label}"));
                     let mut c = f.command(tool, mode, elf32);
                     c.arg("-o").arg(&output).arg(format!("--exclude-libs={exclusion}"));
@@ -383,7 +383,7 @@ fn common_gc_marks_input_blocks_from_live_references_and_named_roots() {
                         let assignment = if script_root { "read_common = common_script;" } else { "" };
                         std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text*) }} .bss 0x9000 : {{ {common} }} {assignment} }}")).unwrap();
                         let mut symbols = Vec::new();
-                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                             let output = t.path(&format!("gc-result-{label}"));
                             let mut c = Command::new(tool);
                             if elf32 {
@@ -451,7 +451,7 @@ fn partial_script_header_order_preserves_section_symbol_relocations_when_relinke
         std::fs::write(&script, "SECTIONS { .pick 0x9000 : { *(.first) } .rest 0x8000 : { *(.second) } }").unwrap();
         let mut final_images = Vec::new();
         let mut partial_headers = Vec::new();
-        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
             let partial = t.path(&format!("header-order-{label}.o"));
             let mut c = Command::new(tool);
             if elf32 {
@@ -507,7 +507,7 @@ fn unquoted_archive_qualifications_parse_in_file_sort_and_exclusion_positions() 
                 let script = t.path("unquoted.ld");
                 std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pick 0x9000 : {{ BYTE(0x5a); {body} }} .rest : {{ BYTE(0x6b); *(.payload COMMON) }} }}")).unwrap();
                 let mut images = Vec::new();
-                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                     let output = t.path(&format!("unquoted-{label}"));
                     assert_success(
                         &f.command(tool, mode, elf32).arg("-T").arg(&script).arg("-o").arg(&output).output().unwrap(),
@@ -571,7 +571,7 @@ fn excluded_archive_visibility_survives_strong_weak_and_common_merges() {
                     for archive_first in [false, true] {
                         for gc in [false, true] {
                             let mut snapshots = Vec::new();
-                            for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                            for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                                 let output = t.path(&format!("merged-{label}"));
                                 let mut c = Command::new(tool);
                                 if elf32 {
@@ -646,7 +646,7 @@ fn literal_file_selectors_load_missing_inputs_and_reuse_existing_input_modes() {
                     for final_whole in [false, true] {
                         for deferred in [false, true] {
                             let mut results = Vec::new();
-                            for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                            for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                                 let output = t.path(&format!("literal-{label}"));
                                 let mut c = Command::new(tool);
                                 c.current_dir(t.path("."));
@@ -747,7 +747,7 @@ fn file_literals_and_archive_delimiters_follow_gnu_spelling() {
                     std::fs::write(&script, format!("ENTRY(root_right) SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pick 0x9000 : {{ {pattern}(.payload COMMON) }} .rest 0xa000 : {{ *(.payload COMMON) }} }}")).unwrap();
                     for supplied in [false, true] {
                         let mut results = Vec::new();
-                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_bfd_executable(), "bald")] {
                             let output = t.path(&format!("spelling-{label}"));
                             let mut c = Command::new(tool);
                             c.current_dir(t.path("."));
@@ -805,7 +805,7 @@ fn thin_archive_members_of_nested_archives_are_their_members() {
         Command::new("ar").arg("rcsT").arg(&nest).arg(t.path("liba.a")).arg(t.path("libb.a")).status().unwrap();
     assert!(status.success());
     let exe = t.path("out");
-    let out = Command::new(bald_executable()).arg("-o").arg(&exe).arg(&start).arg(&nest).output().unwrap();
+    let out = Command::new(bald_bfd_executable()).arg("-o").arg(&exe).arg(&start).arg(&nest).output().unwrap();
     assert_success(&out);
     let ran = Command::new(&exe).status().unwrap();
     assert_eq!(ran.code(), Some(7));

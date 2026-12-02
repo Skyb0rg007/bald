@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -61,7 +61,7 @@ fn gnu_insert_of_an_empty_aligned_label_section_does_not_move_bss() {
         ]),
         "gcc -c",
     );
-    std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("ld")).unwrap();
     let link = ["-static", "-T", "h.ld", "f.o", "-o"];
     run(Command::new(dir.join("ld")).current_dir(dir).args(link).arg("bald.out"), "bald ld");
     let hooks = symbol(dir, "bald.out", "hooks_start");

@@ -30,7 +30,7 @@ fn linker(t: &AsmLinks, lld: bool, reference: bool) -> PathBuf {
         (true, true) => reference_lld_path(Flavor::LdLld),
         (true, false) => gnu_ld(),
         (false, true) => t.bald("ld.lld"),
-        (false, false) => t.bald("bald"),
+        (false, false) => t.bald("ld.bfd"),
     }
 }
 

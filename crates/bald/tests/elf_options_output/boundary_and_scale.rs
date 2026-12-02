@@ -360,7 +360,7 @@ fn a34_scale_06_gnu_shared_output_with_xindex_dynamic_symbols() {
     let dir = scratch("dynxindex");
     std::fs::write(dir.join("many.s"), many_sections_source(33_000)).unwrap();
     ok(&run(&dir, "as", &["many.s", "-o", "many.o"]), "as");
-    let out = Command::new(bald_as(&dir, "ld"))
+    let out = Command::new(bald_as(&dir, "ld.bfd"))
         .current_dir(&dir)
         .env("BALD_CACHE", "0")
         .args(["-shared", "--unique=*", "many.o", "-o", "many.so"])

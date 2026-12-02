@@ -79,7 +79,7 @@ fn contracts(cases: &[Case]) {
     );
     for (number, case) in cases.iter().enumerate() {
         let reference = if case.lld { reference_lld_path(Flavor::LdLld) } else { gnu_ld() };
-        let bald = t.bald(if case.lld { "ld.lld" } else { "bald" });
+        let bald = t.bald(if case.lld { "ld.lld" } else { "ld.bfd" });
         let cache = t.path(&format!("cache-{number}"));
         let why = format!(
             "{} {} lld={} inside={} defsym={}",

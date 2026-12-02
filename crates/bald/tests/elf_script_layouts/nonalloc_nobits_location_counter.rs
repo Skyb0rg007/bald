@@ -13,7 +13,7 @@ fn nonalloc_nobits_section_preserves_the_counter() {
         return;
     }
     let t = AsmLinks::new();
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     let object = t.obj(
         "nobits",
         ".globl _start\n.text\n_start: .byte 0xa1\n.section .nl,\"aw\",@nobits\n.zero 32\n.data\n.long 0x7e675849\n",
@@ -47,7 +47,7 @@ fn mixed_inputs_still_advance_the_counter() {
         return;
     }
     let t = AsmLinks::new();
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     let object = t.obj(
         "mixed",
         ".globl _start\n.text\n_start:ret\n.section .nl,\"aw\",@nobits\n.zero 32\n.data\n.long 42\n\

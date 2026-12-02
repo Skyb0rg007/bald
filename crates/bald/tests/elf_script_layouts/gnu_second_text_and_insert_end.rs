@@ -16,8 +16,8 @@ fn gas(dir: &Path, name: &str, source: &str) -> PathBuf {
 fn link(dir: &Path, script: &str, args: &[&str], object: &Path) -> PathBuf {
     std::fs::write(dir.join("t.ld"), script).unwrap();
     let image = dir.join("t");
-    let out = Command::new(bald_as(dir, "ld"))
-        .env("BALD_PERSONALITY", "gnu")
+    let out = Command::new(bald_as(dir, "ld.bfd"))
+        .args(["-flavor", "ld.bfd"])
         .env("BALD_CACHE", "0")
         .args(args)
         .arg(object)

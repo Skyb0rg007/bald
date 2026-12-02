@@ -533,7 +533,10 @@ void _start(void) {
 
     // The same layout without the index, for gdb-add-index to index.
     let plain = t.path("plain");
-    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).arg("-o").arg(&plain).args(&t.objects), "bald");
+    output_ok(
+        Command::new(bald_test_support_base::bald_bfd_executable()).arg("-o").arg(&plain).args(&t.objects),
+        "bald",
+    );
     let added = Command::new("gdb-add-index").arg(&plain).output();
     match added {
         Ok(out) if out.status.success() => {}
@@ -770,8 +773,14 @@ fn macro_imports_name_the_kept_copy_of_their_group() {
     let exe = t.link_ok(&[]);
     let partial = t.path("partial.o");
     let relinked = t.path("relinked");
-    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).args(["-r", "-o"]).arg(&partial).args(&t.objects), "bald -r");
-    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).arg("-o").arg(&relinked).arg(&partial), "bald");
+    output_ok(
+        Command::new(bald_test_support_base::bald_bfd_executable()).args(["-r", "-o"]).arg(&partial).args(&t.objects),
+        "bald -r",
+    );
+    output_ok(
+        Command::new(bald_test_support_base::bald_bfd_executable()).arg("-o").arg(&relinked).arg(&partial),
+        "bald",
+    );
     for file in [&exe, &relinked] {
         let dump = output_ok(Command::new("llvm-dwarfdump").arg("--debug-macro").arg(file), "llvm-dwarfdump");
         let dump = String::from_utf8_lossy(&dump.stdout);
@@ -1101,7 +1110,7 @@ fn reproduce_tar_relinks_byte_identically() {
     assert!(response.contains("rp.ld"), "{response}");
 
     // Relink to a new file rather than over the original's absolute path.
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .current_dir(&root)
         .arg("@response.txt")
         .arg("-o")
@@ -1154,7 +1163,7 @@ fn binary_input_embeds_a_data_file() {
 
     let obj = t.path("blob.o");
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .current_dir(t.dir.path())
             .args(["--no-fork", "-r", "-b", "binary", "-o"])
             .arg(&obj)
@@ -1382,9 +1391,10 @@ fn clang_dwarf5_indexes_follow_big_endian_indexed_addresses_and_range_lists() {
         }
         let executable = t.path("indexed");
         let reference = t.path("reference");
-        for (mut linker, output) in
-            [(Command::new(env!("CARGO_BIN_EXE_bald")), &executable), (reference_lld(Flavor::LdLld), &reference)]
-        {
+        for (mut linker, output) in [
+            (Command::new(bald_test_support_base::bald_bfd_executable()), &executable),
+            (reference_lld(Flavor::LdLld), &reference),
+        ] {
             linker.args(["--gdb-index", "--compress-debug-sections=zlib", "-e", "one"]);
             if target.starts_with("armeb") {
                 linker.arg("--be8");
@@ -1467,7 +1477,7 @@ fn compiler_debug_names_merge_units_names_and_parent_references() {
         for split in [false, true] {
             let program = t.path("names");
             let symbols = t.path("names.debug");
-            let mut bald = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut bald = Command::new(bald_test_support_base::bald_bfd_executable());
             bald.args(["--debug-names", "--emit-relocs", "--build-id", compression])
                 .args(&objects)
                 .arg("-o")
@@ -1517,7 +1527,11 @@ fn compiler_debug_names_merge_units_names_and_parent_references() {
     for flags in [["--debug-names", "--no-debug-names"], ["--no-debug-names", "--debug-names"]] {
         let output = t.path("last-option");
         output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald")).args(flags).args(&objects).arg("-o").arg(&output),
+            Command::new(bald_test_support_base::bald_bfd_executable())
+                .args(flags)
+                .args(&objects)
+                .arg("-o")
+                .arg(&output),
             "name index switch order",
         );
         let dump = output_ok(Command::new("llvm-dwarfdump").arg("--debug-names").arg(output), "name index switch dump");
@@ -1555,7 +1569,7 @@ fn merged_debug_names_widen_cu_indexes_and_support_big_endian_targets() {
         }
         let output = t.path("merged");
         output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald"))
+            Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(["--debug-names", "--compress-debug-sections=zstd", "-e", "0"])
                 .args(&objects)
                 .arg("-o")
@@ -1590,7 +1604,7 @@ fn merged_debug_names_widen_cu_indexes_and_support_big_endian_targets() {
                 "{target}: {found:?}"
             );
         }
-        let partial = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let partial = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-r", "--debug-names"])
             .arg(&object)
             .arg("-o")
@@ -1621,7 +1635,7 @@ fn debug_names_keep_dwarf_lookup_when_gdb_index_would_be_partial() {
         for split in [false, true] {
             let output = t.path(if split { "combined-split" } else { "combined" });
             let symbols = t.path("combined.debug");
-            let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut link = Command::new(bald_test_support_base::bald_bfd_executable());
             link.args([
                 "--incremental",
                 "--debug-names",

@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,7 @@ fn cref_demangles_versioned_aliases() {
     let main = write(&dir, "m.cpp", "int foo(int);\nint main() { return foo(1); }\n");
     let obj = dir.join("m.o");
     ok(Command::new("g++").arg("-c").arg(&main).arg("-o").arg(&obj));
-    let out = run(Command::new(bald_executable())
+    let out = run(Command::new(bald_bfd_executable())
         .arg("-o")
         .arg(dir.join("a.out"))
         .arg(&obj)
@@ -84,7 +84,7 @@ fn pe_gnu_undefined_references_are_demangled() {
         let cpp = write(&dir, "m.cpp", source);
         let obj = dir.join("m.o");
         ok(compile.arg("-c").arg(&cpp).arg("-o").arg(&obj));
-        let out = run(Command::new(bald_executable())
+        let out = run(Command::new(bald_bfd_executable())
             .args(["-m", emulation, "-e", entry, "-o"])
             .arg(dir.join("a.exe"))
             .arg(&obj));

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -13,7 +13,7 @@ fn command(t: &TestDir, lld: bool, reference: bool) -> Option<Command> {
         (false, true) => Command::new(system_ld()?),
         (true, true) => reference_lld(Flavor::LdLld),
         (false, false) => {
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command.env("BALD_CACHE", "0").arg("--no-fork");
             if !reference_default_execstack(t) {
                 command.args(["-z", "execstack-if-needed"]);

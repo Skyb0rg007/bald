@@ -34,7 +34,7 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
     let ir = t.path("input.bc");
     std::fs::write(&ir, b"BC\xc0\xde").unwrap();
     let exe = t.path("out");
-    let child = Command::new(bald_executable())
+    let child = Command::new(bald_bfd_executable())
         .args(["--no-fork", "--entry=_start", "--plugin"])
         .arg(&plugin)
         .arg(&ir)
@@ -69,7 +69,7 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
         let second_ir = compile_with(&t, "clang", &["-O1", "-flto"], "second-ir.c", "int unused(void) { return 0; }");
         for fail_second in [false, false, true] {
             std::fs::copy(&native, &generated).unwrap();
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command
                 .args(["--no-fork", "--threads=4", "--entry=_start", "--plugin"])
                 .arg(&plugin)
@@ -107,7 +107,7 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
     std::fs::copy(&native, &generated).unwrap();
     let second = t.path("second.so");
     std::fs::copy(&plugin, &second).unwrap();
-    let output = Command::new(bald_executable())
+    let output = Command::new(bald_bfd_executable())
         .args(["--no-fork", "--threads=4", "--entry=_start", "--plugin"])
         .arg(&plugin)
         .args(["--plugin-opt=decline", "--plugin"])
@@ -129,7 +129,7 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
     assert_eq!(run(&exe).status.code(), Some(42));
     for failure in ["BALD_TEST_PLUGIN_FAIL_CLAIM", "BALD_TEST_PLUGIN_FAIL_FINISH"] {
         std::fs::copy(&native, &generated).unwrap();
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .args(["--no-fork", "--entry=_start", "--plugin"])
             .arg(&plugin)
             .arg(&ir)

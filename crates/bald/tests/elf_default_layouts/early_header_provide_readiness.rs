@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::sym_addr;
 use std::path::Path;
@@ -23,7 +23,7 @@ fn gnu_early_headers_preserve_ordered_provide_readiness() {
     let native_reference = t.obj("reference.s", ".section .refs,\"a\",@progbits\n.quad s2\n", &[]);
     let reference = std::env::var_os("BALD_REFERENCE_GNU_LD").unwrap_or_else(|| "/usr/bin/ld".into());
     let have_reference = Command::new(&reference).arg("--version").output().is_ok_and(|o| o.status.success());
-    let candidate = bald_executable();
+    let candidate = bald_bfd_executable();
     let variants = [
         ("nested", SCRIPT.to_owned(), false, "address expression"),
         (
@@ -58,7 +58,7 @@ fn gnu_early_headers_preserve_ordered_provide_readiness() {
             let image = t.path(&format!("{name}-{}", if linker == Path::new(&reference) { "gnu" } else { "bald" }));
             let mut command = Command::new(linker);
             if linker != Path::new(&reference) {
-                command.args(["--no-fork", "--personality=gnu"]);
+                command.args(["-flavor", "ld.bfd", "--no-fork"]);
             }
             if name.starts_with("forced_") {
                 command.args(["-u", if name == "forced_head" { "s2" } else { "s1" }]);

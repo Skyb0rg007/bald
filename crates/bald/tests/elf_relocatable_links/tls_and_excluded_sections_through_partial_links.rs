@@ -173,7 +173,7 @@ fn excluded_debug_sections_follow_strip_options_through_partial_links() {
     let probed = [".debug_info.dwo", ".gnu.debuglto_.debug_info", ".excluded"];
     for strip in [&[][..], &["-S"], &["-s"]] {
         let args = [&["-r"][..], strip, &[obj.as_str()]].concat();
-        let kept = [gnu_ld(), t.bald("bald")].map(|linker| {
+        let kept = [gnu_ld(), t.bald("ld.bfd")].map(|linker| {
             t.link_ok(&linker, &args);
             let image = Image::read(&t.path("out"));
             image

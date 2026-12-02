@@ -386,7 +386,7 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
     let ext = t.cc("ext.s", " .data\n .globl ext\next: .long 0\n .globl abs1\n abs1 = 0x5000\n");
     for (name, src, mode, error) in cases {
         let object = t.cc(name, &format!(" .text\n .globl f\n{src}"));
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", mode, "-o"])
             .arg(t.path(&format!("{name}.out")))
             .args([&object, &ext])
@@ -429,7 +429,7 @@ fn text_relocations_follow_explicit_z_text_policy() {
         t.cc("lit.s", " .text\n .globl f\nf: ldr x0, lit\n ret\nlit: .xword var\n .data\n .globl var\nvar: .long 0\n");
     let link = |mode: &str, extra: &[&str]| {
         let out_path = t.path(&format!("lit{mode}{}", extra.len()));
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", mode, "-e", "f", "-o"])
             .arg(&out_path)
             .args(extra)
@@ -545,7 +545,7 @@ fn literal_loads_reach_their_target_within_a_megabyte() {
                  .data\n .p2align 3\n{data} .globl d\nd: .quad 1\n"
             ),
         );
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-e", "_start", "-o"])
             .arg(t.path(name))
             .arg(&object)

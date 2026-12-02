@@ -122,7 +122,7 @@ fn i386_program_properties_use_the_elf32_layout() {
     }
     let exe = t.path("start");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-m", "elf_i386", "-z", "ibt", "-z", "x86-64-v2", "-o"])
             .arg(&exe)
             .arg(&object),

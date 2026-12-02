@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -40,7 +40,7 @@ fn lld_gcs_report_checks_objects_without_z_gcs_always() {
         let out = link(&reference, &[], "ref");
         assert!(!out.status.success(), "LLD 23 is expected to refuse the link");
     }
-    let out = link(&bald_executable(), &["-flavor", "gnu"], "bald");
+    let out = link(&bald_bfd_executable(), &["-flavor", "gnu"], "bald");
     assert!(
         !out.status.success(),
         "bald ld.lld accepted `-z gcs-report=error` with an object lacking the GCS property (LLD 23 refuses):\n{}",

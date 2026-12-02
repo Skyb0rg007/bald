@@ -3,7 +3,7 @@
 // helpers here go unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object};
 use std::path::Path;
@@ -27,7 +27,7 @@ pub(crate) fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 pub(crate) fn bald_as(dir: &Path, name: &str) -> Command {
-    let link = bald_test_support_base::bald_as(dir, name);
+    let link = bald_test_support_base::bald_as(dir, if name == "ld" || name == "bald" { "ld.bfd" } else { name });
     let mut command = Command::new(link);
     command.env("BALD_CACHE", "0").current_dir(dir);
     command
@@ -77,7 +77,7 @@ pub(crate) fn x86_64(t: &TestDir, name: &str, source: &str) -> PathBuf {
 }
 
 pub(crate) fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
-    let program = if lld { bald_test_support_base::bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
+    let program = if lld { bald_test_support_base::bald_as(t.dir.path(), "ld.lld") } else { bald_bfd_executable() };
     Command::new(program)
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-o"])

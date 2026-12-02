@@ -19,14 +19,14 @@ fn trace_lines_follow_lld() {
     );
     let library = t.path("libu.so");
     let library = library.to_str().unwrap();
-    t.link_ok(&["--personality=lld", "-shared", lib.to_str().unwrap(), "-o", library]);
+    t.link_ok(&["-flavor", "ld.lld", "-shared", lib.to_str().unwrap(), "-o", library]);
     let main = t.obj(
         "t.s",
         ".comm cmn,4,4\n.globl _start\n_start: call libf@PLT\nret\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let output = std::process::Command::new(bald_test_support_base::bald_executable())
-        .args(["--personality=lld", "-o", t.path("out").to_str().unwrap(), main.to_str().unwrap(), library])
+    let output = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
+        .args(["-flavor", "ld.lld", "-o", t.path("out").to_str().unwrap(), main.to_str().unwrap(), library])
         .args(["--allow-shlib-undefined", "-y", "cmn", "-y", "libf", "-y", "nowhere"])
         .output()
         .unwrap();

@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
@@ -18,7 +18,7 @@ fn provider(t: &TestDir, name: &str, source: &str) -> PathBuf {
 fn check(t: &TestDir, source: &Path, library: &Path, model: &[&str], names: &[&str]) {
     let driver = t.path("driver");
     std::fs::create_dir(&driver).unwrap();
-    make_file_link(bald_executable(), driver.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), driver.join("ld")).unwrap();
     for pie in ["-pie", "-no-pie"] {
         for dynamic in [false, true] {
             for retained in [false, true] {
@@ -159,7 +159,7 @@ fn locally_bound_versioned_weak_references_need_no_dropped_provider() {
     .unwrap();
     let driver = t.path("driver");
     std::fs::create_dir(&driver).unwrap();
-    make_file_link(bald_executable(), driver.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), driver.join("ld")).unwrap();
     for reference in [true, false] {
         for retained in [false, true] {
             for dynamic in [false, true] {
@@ -208,7 +208,7 @@ fn undefined_weak_size_is_link_time_zero_without_pie() {
     let driver = t.path("driver");
     std::fs::create_dir(&driver).unwrap();
     for name in ["ld.bfd", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_executable(), driver.join(name)).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), driver.join(name)).unwrap();
     }
     let main = t.obj(
         "main.c",

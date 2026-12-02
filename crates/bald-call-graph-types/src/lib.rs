@@ -48,7 +48,7 @@ pub enum CallGraphProfileSort {
     /// Call-Chain Clustering (C³), named `hfsort`; GNU-mode optional default.
     #[default]
     Hfsort,
-    /// Cache-Directed Sort, the ld.lld personality's default.
+    /// Cache-Directed Sort, the ld.lld driver's default.
     Cdsort,
 }
 

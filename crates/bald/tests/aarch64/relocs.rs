@@ -59,7 +59,7 @@ fn undefined_weak_thread_local_is_at_the_thread_pointer() {
     let Some(mut t) = aarch64_glibc() else {
         return;
     };
-    t.env.push(("BALD_PERSONALITY", "gnu".into()));
+
     t.write(
         "wt.c",
         r#"

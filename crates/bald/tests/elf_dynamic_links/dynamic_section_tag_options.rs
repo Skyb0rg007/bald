@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::have;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -16,7 +16,7 @@ fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     std::fs::create_dir_all(dir.join("sub")).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bin/ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bin/ld")).unwrap();
     dir
 }
 

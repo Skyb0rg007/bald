@@ -200,9 +200,11 @@ pub fn help_for(text: String, target: Option<InputFormat>) -> String {
     let rest = if target.is_none() {
         rest.replacen(
             "<input>...\n",
-            "<input>...\n\nThe input format is detected automatically. Use ld64-style options for\nMach-O, lld-link-style options for PE/COFF, and wasm-ld-style options for\nWebAssembly. Select a driver explicitly with -flavor gnu|darwin|link|wasm.\n",
+            "<input>...\n\nThe input format is detected automatically. Use ld64-style options for\nMach-O, lld-link-style options for PE/COFF, and wasm-ld-style options for\nWebAssembly.\n",
             1,
         )
+    } else if target == Some(InputFormat::Elf) {
+        rest.replace("(ld.bfd, ld.lld, ld64.lld, lld-link, wasm-ld)", "(ld.bfd, ld.lld)")
     } else {
         rest
     };

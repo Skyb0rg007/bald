@@ -301,35 +301,6 @@ pub fn chroot_args<'a, 'arg>(program: Option<&OsStr>, args: &'a [&'arg str]) -> 
         .flat_map(|(arg, values)| std::iter::once(arg).chain(values.iter().copied()))
 }
 
-/// Consume only real personality switches, preserving option operands verbatim.
-pub fn take_personality(program: Option<&OsStr>, args: &mut Vec<&str>) -> Result<Option<bool>, String> {
-    let Some(last) = args.iter().rposition(|arg| arg.starts_with("--personality=")) else {
-        return bald_args_spelling::requested_personality(program, &[]);
-    };
-    let mut selected = None;
-    // Nothing after the final candidate can change the personality. In
-    // particular, ordinary inputs need no operand classification here.
-    let mut end = last + 1;
-    let (mut at, mut choice) = (0, None);
-    while at < end {
-        let arg = args[at];
-        if arg == "--" {
-            break;
-        }
-        if arg.starts_with("--personality=") {
-            choice = bald_args_spelling::requested_personality(program, &[arg])?;
-            args.remove(at);
-            end -= 1;
-        } else if arg.starts_with('-') {
-            let selected = *selected.get_or_insert_with(|| driver(program, args));
-            at += 1 + operands(selected, arg, args.get(at + 1).copied());
-        } else {
-            at += 1;
-        }
-    }
-    choice.map(Some).map(Ok).unwrap_or_else(|| bald_args_spelling::requested_personality(program, &[]))
-}
-
 #[inline]
 pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
     use bald_args_spelling::program::{Flavor, flavor, request_flavor};
@@ -339,7 +310,7 @@ pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
     if let Some(flavor) = flavor(program) {
         return flavor == Flavor::Wasm;
     }
-    wasm_options(args, program)
+    !program.is_some_and(bald_args_spelling::names_ld_bfd) && wasm_options(args, program)
 }
 
 fn wasm_options(args: &[&str], program: Option<&OsStr>) -> bool {

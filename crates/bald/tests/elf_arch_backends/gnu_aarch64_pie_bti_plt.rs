@@ -33,8 +33,8 @@ fn pie_plt_entries_take_no_landing_pads() {
         assert!(status.success());
     }
     let bald = |args: &[&str], inputs: &[&str], out: &str| {
-        let output = Command::new(bald_test_support_base::bald_executable())
-            .args(["--personality=gnu", "-m", "aarch64linux"])
+        let output = Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", "ld.bfd", "-m", "aarch64linux"])
             .args(args)
             .args(inputs.iter().map(|name| path(name)))
             .arg("-o")

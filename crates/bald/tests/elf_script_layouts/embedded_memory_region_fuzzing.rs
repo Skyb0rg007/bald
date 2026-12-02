@@ -76,7 +76,7 @@ fn gnu_section_fill_overwrites_veneers_after_empty_last_input() {
          }\n",
     );
     let out = t.path("fw.elf");
-    let ld = bald_as(t.dir.path(), "aarch64-linux-gnu-ld");
+    let ld = bald_as(t.dir.path(), "aarch64-linux-gnu-ld.bfd");
     link(&ld, &[Path::new("-T"), &script, &objects[0], &objects[1], Path::new("-o"), &out], "bald (GNU personality)");
     let run = Command::new("qemu-aarch64-static").arg(&out).output().expect("run qemu-aarch64-static");
     assert_eq!(

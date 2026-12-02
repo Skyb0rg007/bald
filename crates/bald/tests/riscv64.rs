@@ -72,7 +72,7 @@ impl R {
     }
     fn bald(&self, out: &str, args: &[&str], objs: &[&Path]) -> (PathBuf, Output) {
         let exe = self.path(out);
-        let o = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let o = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(&exe)
             .args(args)
@@ -115,7 +115,8 @@ impl R {
     fn bald_dir(&self, name: &str) -> PathBuf {
         let dir = self.path(name);
         std::fs::create_dir_all(&dir).unwrap();
-        make_file_link(env!("CARGO_BIN_EXE_bald"), dir.join("ld")).unwrap();
+        bald_test_support_base::stage_bfd_linker(bald_test_support_base::bald_bfd_executable(), dir.join("ld"))
+            .unwrap();
         dir
     }
 }
@@ -875,7 +876,7 @@ fn relr_resizes_when_its_growth_changes_the_encoding() {
     let flags = ["-pie", "-z", "norelro", "-z", "noseparate-code"];
     // GNU ld 2.44 ignores RELR on RISC-V. This exercises LLD's resize policy.
     let lld = t.path("ld.lld");
-    make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    make_file_link(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     let exe = t.path("shift");
     output_ok(
         Command::new(lld)
@@ -1982,9 +1983,9 @@ fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
 
     let object = far("word.s", " .data\n .globl word\nword: .word farv");
     let lld = t.path("ld.lld");
-    make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    make_file_link(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     for (name, mut linker) in [
-        ("gnu", Command::new(env!("CARGO_BIN_EXE_bald"))),
+        ("gnu", Command::new(bald_test_support_base::bald_bfd_executable())),
         ("lld", Command::new(&lld)),
         ("reference", reference_lld(Flavor::LdLld)),
     ] {
@@ -2073,7 +2074,7 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
     );
     t.bald_ok("preempt-gnu.so", &["-shared"], &[&object]);
     let lld = t.path("ld.lld");
-    make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    make_file_link(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     let output =
         Command::new(&lld).arg("-shared").arg(&object).arg("-o").arg(t.path("preempt-lld.so")).output().unwrap();
     assert!(!output.status.success());
@@ -2358,7 +2359,7 @@ fn quoted_defsym_names_are_literal_beside_real_symver_definitions() {
         let script = t.path("versions.map");
         std::fs::write(&script, "V1 { global: foo; input_abs; };\n").unwrap();
         let bald = t.path(if cfg!(windows) { "ld.lld.exe" } else { "ld.lld" });
-        make_file_link(env!("CARGO_BIN_EXE_bald"), &bald).unwrap();
+        make_file_link(bald_test_support_base::bald_bfd_executable(), &bald).unwrap();
         for (label, mut command) in [("reference", reference_lld(Flavor::LdLld)), ("bald", Command::new(&bald))] {
             let image = t.path(label);
             output_ok(

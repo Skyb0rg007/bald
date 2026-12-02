@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr_opt};
 use std::process::Command;
@@ -116,12 +116,11 @@ bss_value: .zero 3
             if before { "BEFORE" } else { "AFTER" }
         );
         std::fs::write(t.path("insert.ld"), &script).unwrap();
-        for (program, output) in [(std::path::PathBuf::from("ld"), "reference"), (bald_executable(), "candidate")] {
+        for (program, output) in [(std::path::PathBuf::from("ld"), "reference"), (bald_bfd_executable(), "candidate")] {
             let image = t.path(output);
             let mut command = Command::new(program);
             command
                 .env("BALD_CACHE", "0")
-                .env("BALD_PERSONALITY", "gnu")
                 .args(["--no-dynamic-linker", "-e", "_start", "-T"])
                 .arg(t.path("insert.ld"))
                 .arg(&object)

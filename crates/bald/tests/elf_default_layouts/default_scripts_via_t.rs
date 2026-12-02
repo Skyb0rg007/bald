@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,8 +34,12 @@ impl Case {
     }
 
     fn link(&self, args: &[&str]) {
-        let out =
-            Command::new(bald_executable()).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap();
+        let out = Command::new(bald_bfd_executable())
+            .args(args)
+            .current_dir(&self.dir)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
         assert!(out.status.success(), "bald {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 

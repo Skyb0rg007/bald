@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::hex;
 use crate::support::x86_64_tools;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -10,7 +10,7 @@ fn bald_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bin");
     if !dir.exists() {
         std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
+        bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("ld")).expect("symlink bald");
     }
     dir
 }

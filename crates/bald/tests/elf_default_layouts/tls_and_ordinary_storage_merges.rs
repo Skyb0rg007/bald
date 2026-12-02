@@ -20,7 +20,7 @@ fn setup() -> Option<AsmLinks> {
 /// A warm and a fresh bald link of `objects` with `flags`, both meeting
 /// `success`; the warm link's stderr.
 fn compare(t: &AsmLinks, objects: &[&str], flags: &[&str], success: bool) -> String {
-    t.incremental_pair(&t.bald("bald"), &[&["--threads=1"][..], flags, objects].concat(), success)
+    t.incremental_pair(&t.bald("ld.bfd"), &[&["--threads=1"][..], flags, objects].concat(), success)
 }
 
 fn rejected(t: &AsmLinks, objects: &[&str], flags: &[&str]) {
@@ -36,7 +36,7 @@ fn a_warm_output_survives_an_edit_that_changes_the_tls_model() {
     for tls in [false, true, false] {
         let flags = if tls { "awT" } else { "aw" };
         let edited = t.obj("edited", &format!(".section .mixed,\"{flags}\",@nobits\n.zero 8\n{STACK}"));
-        compare(&t, &[&plain, &edited], &["--personality=gnu"], !tls);
+        compare(&t, &[&plain, &edited], &["-flavor", "ld.bfd"], !tls);
     }
 }
 
@@ -54,11 +54,11 @@ fn mixed_flags_are_rejected_in_both_orders_and_partial_links() {
              .text\n.globl _start\n_start:ret\n{STACK}"
         ),
     );
-    for mode in ["--personality=gnu", "--personality=lld"] {
+    for mode in ["ld.bfd", "ld.lld"] {
         for objects in [[&tls, &plain], [&plain, &tls]] {
             let extras: [&[&str]; 3] = [&[], &["-r"], &["--gc-sections", "-u", "tv", "-u", "ordinary"]];
             for extra in extras {
-                rejected(&t, &objects.map(String::as_str), &[&[mode][..], extra].concat());
+                rejected(&t, &objects.map(String::as_str), &[&["-flavor", mode][..], extra].concat());
             }
         }
     }
@@ -76,8 +76,8 @@ fn scripts_validate_the_actual_output_merge() {
         &format!(".section .plain_input,\"aw\",@nobits\n.globl ordinary\nordinary:.zero 8\n.text\n.globl _start\n_start:ret\n{STACK}"),
     );
     let objects = [tls.as_str(), &plain];
-    for mode in ["--personality=gnu", "--personality=lld"] {
-        let flags = [mode, "-T", "layout.ld"];
+    for mode in ["ld.bfd", "ld.lld"] {
+        let flags = ["-flavor", mode, "-T", "layout.ld"];
         for inputs in ["*(.tls_input) *(.plain_input)", "*(.plain_input) *(.tls_input)"] {
             t.write(
                 "layout.ld",
@@ -106,7 +106,7 @@ fn parallel_binning_checks_chunks_and_cross_file_merges() {
     let tls = t.obj("tls", &format!(".section .mixed,\"awT\",@nobits\n.zero 8\n{STACK}"));
     let plain = t.obj("plain", &format!(".section .mixed,\"aw\",@nobits\n.zero 8\n{STACK}"));
     for objects in [[&entry, &tls, &plain], [&entry, &plain, &tls]] {
-        rejected(&t, &objects.map(String::as_str), &["--personality=gnu"]);
+        rejected(&t, &objects.map(String::as_str), &["-flavor", "ld.bfd"]);
     }
     let combined = t.obj(
         "combined",
@@ -116,5 +116,5 @@ fn parallel_binning_checks_chunks_and_cross_file_merges() {
         "chunk.ld",
         "SECTIONS { . = 0x400000; .text : { *(.text) } .mixed : { *(.first .second) } .data : { *(.data*) } }",
     );
-    rejected(&t, &[&entry, &combined], &["--personality=gnu", "-T", "chunk.ld"]);
+    rejected(&t, &[&entry, &combined], &["-flavor", "ld.bfd", "-T", "chunk.ld"]);
 }

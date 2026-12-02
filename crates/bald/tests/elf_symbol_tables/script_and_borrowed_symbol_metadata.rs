@@ -48,7 +48,7 @@ fn agree(t: &AsmLinks, linkers: &[PathBuf], args: &[&str], names: &[&str], addre
 }
 
 fn gnu_and_bald(t: &AsmLinks) -> [PathBuf; 2] {
-    [gnu_ld(), t.bald("bald")]
+    [gnu_ld(), t.bald("ld.bfd")]
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn a_long_reassigned_alias_chain_keeps_its_metadata() {
         agree(&t, &gnu_and_bald(&t), &["-shared", "-T", "script.ld", &object], &names, false);
     }
     chain((1..=2000).rev().collect());
-    t.link_ok(&t.bald("bald"), &["-shared", "-T", "script.ld", &object]);
+    t.link_ok(&t.bald("ld.bfd"), &["-shared", "-T", "script.ld", &object]);
     let (symbols, exports) = metadata(&t, &["a0", "a1000", "a2000"], false);
     let private = (None, 0, "FUNC".to_owned(), "PRIVATE".to_owned());
     assert_eq!(symbols, Rows::from(["a0", "a1000", "a2000"].map(|name| (name.to_owned(), private.clone()))));

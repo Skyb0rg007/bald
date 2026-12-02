@@ -87,7 +87,7 @@ fn observe(t: &AsmLinks) -> Observation {
 fn archive_demand_follows_as_needed_activation_in_every_order_and_personality() {
     let Some(t) = setup() else { return };
     let lld = reference_lld_path(Flavor::LdLld);
-    let pairs: [(PathBuf, PathBuf); 2] = [(gnu_ld(), t.bald("bald")), (lld.clone(), t.bald("ld.lld"))];
+    let pairs: [(PathBuf, PathBuf); 2] = [(gnu_ld(), t.bald("ld.bfd")), (lld.clone(), t.bald("ld.lld"))];
     for source in ["direct", "archive", "dso-needed", "dso-free", "dso-dropped", "dso-retained"] {
         let call = match source {
             "direct" => "foo",
@@ -171,7 +171,7 @@ fn a_needed_cycle_and_an_archive_activated_provider_match_gnu() {
     std::fs::remove_file(t.path("libmember.a")).unwrap();
     t.archive("libmember", &["member.o"]);
     assemble(&t, "main", &format!(".text\n.globl _start\n_start: call user@PLT\n{EXIT}"));
-    let linkers = [gnu_ld(), t.bald("bald")];
+    let linkers = [gnu_ld(), t.bald("ld.bfd")];
     for grouped in [false, true] {
         for order in [["libprovider.so", "libactivation.so"], ["libactivation.so", "libprovider.so"]] {
             let mut tail = [&["--as-needed"][..], &order, &["libmember.a"]].concat();
@@ -201,7 +201,7 @@ fn another_kept_shadowing_library_still_suppresses_extraction() {
     assemble(&t, "main", &format!(".text\n.globl _start\n_start: call user@PLT\n{EXIT}"));
     for libraries in [["libprovider.so", "libsecond.so"], ["libsecond.so", "libprovider.so"]] {
         let mut expected = None;
-        for linker in [gnu_ld(), t.bald("bald")] {
+        for linker in [gnu_ld(), t.bald("ld.bfd")] {
             let own: &[&str] = if linker == gnu_ld() { &[] } else { &["--threads=4"] };
             let args = [own, &[LOADER, "main.o", "libuser.so", "--as-needed"], &libraries, &["libmember.a"]].concat();
             t.link_ok(&linker, &args);

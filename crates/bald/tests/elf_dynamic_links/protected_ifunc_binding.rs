@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -47,21 +47,19 @@ fn gnu_ppc_loader_bound_ifunc_word_does_not_allocate_a_local_resolver_slot() {
                 for lld in [false, true] {
                     let reference = if lld { Some(reference_lld_path(Flavor::LdLld)) } else { gnu.clone() };
                     for (is_reference, linker) in
-                        reference.iter().map(|path| (true, path)).chain([(false, &bald_executable())])
+                        reference.iter().map(|path| (true, path)).chain([(false, &bald_bfd_executable())])
                     {
                         let image = dir.path().join("library.so");
                         let mut command = Command::new(linker);
+                        if !is_reference {
+                            command.args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }]).env("BALD_CACHE", "0");
+                        }
                         command
                             .args(["-m", emulation, "-shared", "-o"])
                             .arg(&image)
                             .arg(&definition)
                             .arg(&pointers)
                             .args(policy);
-                        if !is_reference {
-                            command
-                                .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
-                                .env("BALD_CACHE", "0");
-                        }
                         checked(&mut command);
                         let relocs = checked(Command::new("readelf").arg("-rW").arg(&image));
                         if visibility == "protected" {
@@ -118,13 +116,13 @@ fn ppc64_mixed_ifunc_calls_got_loads_and_words_keep_their_function_addresses() {
     std::fs::write(&main, "extern int prot(void),call_prot(void); extern void *word,*address(void); int main(void){return word==(void*)prot && address()==(void*)prot && call_prot()==7 ? 0:1;}").unwrap();
     for lld in [false, true] {
         let reference = if lld { reference_lld_path(Flavor::LdLld) } else { PathBuf::from("powerpc64le-linux-gnu-ld") };
-        for linker in [reference, bald_executable()] {
+        for linker in [reference, bald_bfd_executable()] {
             for policy in [None, Some("-Bsymbolic"), Some("-Bsymbolic-functions")] {
                 let library = dir.path().join("libcheck.so");
                 let mut command = Command::new(&linker);
                 command.args(["-shared", "-o"]).arg(&library).arg(&definition).arg(&uses).args(policy);
-                if linker == bald_executable() {
-                    command.arg(if lld { "--personality=lld" } else { "--personality=gnu" }).env("BALD_CACHE", "0");
+                if linker == bald_bfd_executable() {
+                    command.args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }]).env("BALD_CACHE", "0");
                 }
                 checked(&mut command);
                 let executable = dir.path().join("program");

@@ -3,7 +3,7 @@
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::{GLIBC_DIR, bald_as_ld, glibc_static_available, link_via_gcc};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use bald_test_support_dynamic::driver::{
     assert_success, compile_with, dynsym_defines, readelf_ok, run_with_library_path, with_bald,
 };

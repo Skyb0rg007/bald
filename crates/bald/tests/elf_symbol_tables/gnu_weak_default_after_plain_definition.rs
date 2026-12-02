@@ -2,7 +2,7 @@
 //! GNU ld keeps a weak default version (`bar@@V1`) read after an earlier
 //! file's plain `bar` as its own definition, and hides the plain one when
 //! the version script names `bar` in V1.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
@@ -23,9 +23,9 @@ fn a_later_weak_default_keeps_its_own_body() {
     std::fs::write(&map, "V1 { global: bar; };\n").unwrap();
     let library = t.path("libbar.so");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .args(["--personality=gnu", "-shared"])
+            .args(["-flavor", "ld.bfd", "-shared"])
             .arg(format!("--version-script={}", map.display()))
             .args([&plain, &versioned])
             .arg("-o")

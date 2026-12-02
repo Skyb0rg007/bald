@@ -26,7 +26,9 @@ impl NativeBackend for Universal {
     }
 
     fn wasm(&self, argv: &[&str], invocation: Invocation, probe: bool) -> Option<Result<Completion, CliFailure>> {
-        if bald_args_spelling::program::flavor(invocation.program()).is_some() {
+        if bald_args_spelling::program::flavor(invocation.program()).is_some()
+            || invocation.program().is_some_and(bald_args_spelling::names_ld_bfd)
+        {
             return None;
         }
         let process = invocation.is_one_shot();

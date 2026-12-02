@@ -157,7 +157,7 @@ pub fn bald(entry: &str, out: &Path) -> Command {
     command
 }
 
-/// A freestanding MSVC invocation with an explicit lld-link personality.
+/// A freestanding MSVC invocation with an explicit lld-link driver.
 pub fn bald_msvc(entry: &str, out: &Path) -> Command {
     let mut command = Command::new(crate::bald_executable());
     command

@@ -148,7 +148,7 @@ fn failed_links_clean_up_destinations_as_references_do() {
 fn map_files_stream_to_fifos_and_a_failed_report_keeps_or_removes_the_output() {
     let Some(t) = AsmLinks::ready(&["clang", "mkfifo"], false) else { return };
     let obj = entry(&t);
-    for (personality, preserved) in [("bald", false), ("ld.lld", true)] {
+    for (personality, preserved) in [("ld.bfd", false), ("ld.lld", true)] {
         let linker = t.bald(personality);
         let pipe = t.path("map.pipe");
         assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());

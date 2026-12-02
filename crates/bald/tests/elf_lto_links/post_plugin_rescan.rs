@@ -561,7 +561,6 @@ fn gnu_conditional_library_callbacks_follow_the_original_ir_read_order() {
             let out = command
                 .arg("-Wl,--no-as-needed")
                 .env("BALD_CACHE", "0")
-                .env("BALD_PERSONALITY", "gnu")
                 .current_dir(&case.dir)
                 .output()
                 .unwrap();

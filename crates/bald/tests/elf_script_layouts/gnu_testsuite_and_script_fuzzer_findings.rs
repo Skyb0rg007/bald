@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -24,7 +24,7 @@ fn link(t: &TestDir, linker: &Path, flags: &[&str], objects: &[&Path]) -> PathBu
 }
 
 fn linkers() -> [PathBuf; 2] {
-    [PathBuf::from("ld"), bald_executable()]
+    [PathBuf::from("ld"), bald_bfd_executable()]
 }
 
 fn section(image: &Path, name: &str) -> Option<(String, u64, usize, usize, String)> {
@@ -118,7 +118,7 @@ fn absent_backend_tables_keep_explicit_dot_markers() {
     let object = assemble(&t, "tables", ".text\n.globl _start\n_start:nop\n");
     let script = t.path("tables.t");
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     for name in [".hash", ".data.rel.ro", ".tbss", ".dynbss"] {
         for marker in [". = .;", "marker = .;"] {
             std::fs::write(
@@ -169,7 +169,7 @@ fn lld_script_orphans_follow_rank_and_synthetic_input_order() {
     );
     let script = t.path("orphan.t");
     let bald = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald).unwrap();
     for source in [
         "SECTIONS { . = 0x1000; .text : { *(.text) } .data : { *(.data) } }",
         "SECTIONS { . = 0x1000; .dynstr : {} .text : { *(.text) } .data : { *(.data) } }",
@@ -246,10 +246,10 @@ fn header_size_cycles_converge_without_losing_runtime_metadata() {
       .data ALIGN(128) : { *(.data .data.*) } }\n",
     )
     .unwrap();
-    for (label, linker) in [("gnu", PathBuf::from("/usr/bin/ld")), ("bald", bald_executable())] {
+    for (label, linker) in [("gnu", PathBuf::from("/usr/bin/ld")), ("bald", bald_bfd_executable())] {
         let driver = t.path(label);
         std::fs::create_dir(&driver).unwrap();
-        std::os::unix::fs::symlink(linker, driver.join("ld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(linker, driver.join("ld")).unwrap();
         for padding in [0, 32, 64, 96, 128, 160, 192] {
             let image = t.path("cycle");
             let rpath = format!("{}:{}", t.dir.path().display(), "x".repeat(padding));

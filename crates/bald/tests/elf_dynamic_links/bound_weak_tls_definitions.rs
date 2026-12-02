@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout};
 use bald_test_support_elf_rewrite::retype_relocations;
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -51,8 +51,8 @@ impl Fixture {
     }
 
     fn link(&self, name: &str, objects: &[&Path], flags: &[&str]) -> Output {
-        Command::new(bald_executable())
-            .env("BALD_PERSONALITY", "gnu")
+        Command::new(bald_bfd_executable())
+            .args(["-flavor", "ld.bfd"])
             .args(["--no-fork", "--threads=1"])
             .env("BALD_CACHE", "0")
             .args(flags)
@@ -64,7 +64,7 @@ impl Fixture {
     }
 
     fn link_lld(&self, name: &str, objects: &[&Path], flags: &[&str]) -> Output {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-flavor", "gnu", "--no-fork", "--threads=1"])
             .env("BALD_CACHE", "0")
             .args(flags)
@@ -393,7 +393,7 @@ fn actually_undefined_weak_tls_fields_follow_the_frontend() {
         assert_eq!(read_at_va(&t.path("exe"), address, 4), expected);
         if target == "powerpc" {
             let lld = t.path("ld.lld");
-            bald_test_support_base::fs::make_file_link(bald_executable(), &lld).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
             for (name, mut linker) in [("lld", Command::new(&lld)), ("reference", reference_lld(Flavor::LdLld))] {
                 let output = linker.arg(&object).arg("-o").arg(t.path(name)).output().unwrap();
                 assert!(output.status.success(), "{output:?}");

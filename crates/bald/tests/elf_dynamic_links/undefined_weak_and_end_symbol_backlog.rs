@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -37,7 +37,7 @@ impl Dir {
     /// Run bald (GNU personality) with `args` and `-o <out>`.
     fn bald(&self, out: &str, args: &[&str], inputs: &[&Path]) -> (PathBuf, Output) {
         let path = self.path(out);
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(args)
             .args(inputs)

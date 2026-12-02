@@ -378,7 +378,7 @@ fn subsystem_selection() {
     assert!(header_field(&con, "Subsystem").contains("CUI"), "default should be console");
 
     let gui = t.path("gui.exe");
-    run(bald("entry", &gui).args(["--subsystem", "windows"]).arg(&o));
+    run(bald("entry", &gui).args(["--subsystem", "windows"]).args(["-m", "i386pep"]).arg(&o));
     assert!(header_field(&gui, "Subsystem").contains("GUI"), "--subsystem windows should be GUI");
 
     // GNU ld's names and numbers (C syntax), with the version parts given;
@@ -398,7 +398,7 @@ fn subsystem_selection() {
         ("console:.5", "IMAGE_SUBSYSTEM_WINDOWS_CUI (0x3)", ("0", "5")),
     ] {
         let exe = t.path("sub.exe");
-        run(bald("entry", &exe).args(["--subsystem", value]).arg(&o));
+        run(bald("entry", &exe).args(["--subsystem", value]).args(["-m", "i386pep"]).arg(&o));
         assert_eq!(header_field(&exe, "Subsystem"), subsystem, "{value}");
         let actual = (header_field(&exe, "MajorSubsystemVersion"), header_field(&exe, "MinorSubsystemVersion"));
         assert_eq!((actual.0.as_str(), actual.1.as_str()), version, "{value}");
@@ -406,7 +406,7 @@ fn subsystem_selection() {
     // A version with more after it is GNU ld's warning, not an error.
     for (value, version) in [("windows:6.1.2", ("6", "1")), ("console:6.x", ("6", "0"))] {
         let exe = t.path("warn.exe");
-        let output = output_ok(bald("entry", &exe).args(["--subsystem", value]).arg(&o), "bald");
+        let output = output_ok(bald("entry", &exe).args(["--subsystem", value]).args(["-m", "i386pep"]).arg(&o), "bald");
         assert!(
             stderr(&output).contains("warning: bad version number in -subsystem option"),
             "{value}: {}",
@@ -417,7 +417,7 @@ fn subsystem_selection() {
     }
     // lld-link's names are not GNU ld's.
     for value in ["bogus", "70000", "gui", "efi_application", "Console"] {
-        let error = run_err(bald("entry", &t.path("bad.exe")).args(["--subsystem", value]).arg(&o));
+        let error = run_err(bald("entry", &t.path("bad.exe")).args(["--subsystem", value]).args(["-m", "i386pep"]).arg(&o));
         assert!(error.contains(&format!("invalid subsystem type {value}")), "{error}");
     }
     // Without -e, `native` and `posix` take GNU ld's startup names. As in
@@ -471,7 +471,7 @@ fn optional_header_controls_reach_pe_image() {
             "--major-image-version=3",
             "--minor-image-version=4",
         ])
-        .arg(&o));
+        .args(["-m", "i386pep"]).arg(&o));
     for (field, expected) in [
         ("SectionAlignment", "8192"),
         ("FileAlignment", "1024"),
@@ -593,22 +593,20 @@ fn pe_large_address_aware_can_be_disabled() {
     let t = P::new();
     let object = t.cc("laa.c", "int entry(void){return 0;}\n");
     let normal = t.path("normal.exe");
-    run(bald("entry", &normal).env("BALD_PERSONALITY", "gnu").arg(&object));
+    run(bald("entry", &normal).arg(&object));
     let laa = |path: &Path| readobj(&["--file-headers"], path).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE");
     assert!(laa(&normal));
     // GNU's x86-64 emulation has no large-address-aware toggle.
     for option in ["--large-address-aware", "--disable-large-address-aware"] {
-        let error =
-            run_err(bald("entry", &t.path("rejected.exe")).env("BALD_PERSONALITY", "gnu").arg(option).arg(&object));
+        let error = run_err(bald("entry", &t.path("rejected.exe")).args(["-m", "i386pep"]).arg(option).arg(&object));
         assert!(error.contains("unrecognized option"), "{error}");
     }
     let i386 = t.cc_target("i686-pc-windows-msvc", "laa32.c", "int entry(void){return 0;}\n");
     for enabled in [true, false] {
         let image = t.path("i386.exe");
         run(bald("_entry", &image)
-            .env("BALD_PERSONALITY", "gnu")
             .arg(if enabled { "--large-address-aware" } else { "--disable-large-address-aware" })
-            .arg(&i386));
+            .args(["-m", "i386pe"]).arg(&i386));
         assert_eq!(laa(&image), enabled);
         // MSVC exposes the 64-bit toggle as /LARGEADDRESSAWARE[:NO].
         let option = if enabled { "/largeaddressaware" } else { "/largeaddressaware:no" };

@@ -8,9 +8,9 @@ output. Behaviour compatibility and determinism are.
 1. **Behaviour is unchanged.** Which archive members load, which definition each
    symbol binds to (weak, common, COMDAT, `--wrap`, versions, shared libraries),
    visibility, relocation results and diagnostics follow the documented LLD and
-   GNU ld rules ([compatibility](compatibility.md)), in both personalities.
+   GNU ld rules ([compatibility](compatibility.md)), in both ELF drivers.
 
-   One exception: in the `ld.lld` personality, where the winner depends only on
+   One exception: in the `ld.lld` driver, where the winner depends only on
    archive member load order (the first of several weak definitions, the first
    copy of a COMDAT group), Bald may use any deterministic order instead of
    LLD's depth-first one. This differs only for conflicting weak definitions

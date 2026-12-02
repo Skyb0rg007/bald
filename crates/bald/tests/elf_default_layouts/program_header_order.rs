@@ -7,7 +7,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::tool_dir;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_script::system_ld;
@@ -62,7 +62,7 @@ fn program_headers_follow_the_reference_order() {
         (tool_dir(&t, "gnu", &gnu), "-fuse-ld=bfd"),
         (tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld)), "-fuse-ld=lld"),
     ];
-    let ours = tool_dir(&t, "bald", &bald_executable());
+    let ours = tool_dir(&t, "bald", &bald_bfd_executable());
     let configs: [&[&str]; 5] = [
         &["-static", "-no-pie", program],
         &["-no-pie", program],
@@ -154,7 +154,7 @@ fn program_header_and_note_headers_match_the_reference() {
     let built = Command::new("gcc").arg(&loader).arg("-o").arg(&dl).status();
     assert!(built.unwrap().success());
     let (program, library) = (program.to_str().unwrap(), library.to_str().unwrap());
-    let ours = tool_dir(&t, "bald", &bald_executable());
+    let ours = tool_dir(&t, "bald", &bald_bfd_executable());
     let lld = tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld));
     // Input notes aligned to 4 and 8, for GNU ld to sort around its own.
     let extra = t.path("notes.c");

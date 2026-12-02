@@ -10,7 +10,7 @@ and armeb. See README.md.
   grid.py list   [--arch A,B] [--filter REGEX] [--options P]
   grid.py warm   [--arch A,B] [--jobs N] [--budget S] [--sample N] [--edits E,F] [--modes M]
   grid.py warm-report [--arch A,B] [-v]
-  grid.py warm-one CELL_ID [--edits E,F] [--modes M] [--personalities P]
+  grid.py warm-one CELL_ID [--edits E,F] [--modes M] [--drivers P]
 
 --options takes none (the plain grid, the default), all, or a comma list of
 option profiles (options.py); option cells run on x86_64 and aarch64 and are
@@ -38,9 +38,7 @@ RESULTS = os.path.join(config.WORK, "results")
 # Per-process, so that concurrent runs (say, one per architecture) do not
 # share the bald snapshot.
 BIN = os.path.join(config.WORK, f"bin.{os.getpid()}")
-# bald as `ld` follows LLD unless asked (`ld.lld` follows it regardless); the
-# `bald_ld` column is compared with GNU ld.
-BASE_ENV = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu", BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL="0", LC_ALL="C")
+BASE_ENV = dict(os.environ, BALD_CACHE="0", BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL="0", LC_ALL="C")
 
 
 def cells_module(arch):
@@ -70,7 +68,7 @@ class Ctx:
         self.linkers = {
             "gnu": ([gnu, *m], self.arch.gnu_env()),
             "lld": ([config.LLD, "-flavor", "gnu", *m], {}),
-            "bald_ld": ([os.path.join(BIN, "ld"), *m], {}),
+            "bald_ld": ([os.path.join(BIN, "ld.bfd"), *m], {}),
             "bald_lld": ([os.path.join(BIN, "ld.lld"), *m], {}),
         }
         # The fetched 2.44 assembler needs its libraries, as its ld does.
@@ -345,7 +343,7 @@ def snapshot_bald():
         os.link(config.BALD, snap)
     except OSError:
         snap = config.BALD
-    for name in ("ld", "ld.lld"):
+    for name in ("ld.bfd", "ld.lld"):
         link = os.path.join(BIN, name)
         if os.path.lexists(link):
             os.unlink(link)
@@ -357,7 +355,7 @@ def snapshot_bald():
 
 
 def release_snapshot():
-    for name in ("bald", "ld", "ld.lld"):
+    for name in ("bald", "ld.bfd", "ld.lld"):
         path = os.path.join(BIN, name)
         if os.path.lexists(path):
             os.unlink(path)

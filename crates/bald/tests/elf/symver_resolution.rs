@@ -2,12 +2,12 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn link(t: &TestDir, objects: &[&Path], flags: &[&str]) -> (PathBuf, Output) {
-    link_with(t, &bald_executable(), objects, flags)
+    link_with(t, &bald_bfd_executable(), objects, flags)
 }
 
 fn link_with(t: &TestDir, linker: &Path, objects: &[&Path], flags: &[&str]) -> (PathBuf, Output) {

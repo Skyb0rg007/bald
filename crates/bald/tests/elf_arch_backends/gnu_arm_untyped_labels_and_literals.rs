@@ -19,7 +19,7 @@ fn setup() -> Option<AsmLinks> {
 
 /// Link `args` with GNU-personality bald and read `out`.
 fn link(t: &AsmLinks, args: &[&str]) -> Image {
-    t.link_ok(&t.bald("arm-linux-gnueabihf-ld"), args);
+    t.link_ok(&t.bald("arm-linux-gnueabihf-ld.bfd"), args);
     Image::read(&t.path("out"))
 }
 

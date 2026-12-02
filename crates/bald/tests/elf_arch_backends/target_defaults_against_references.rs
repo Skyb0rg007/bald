@@ -67,7 +67,7 @@ fn i386_image_bases_follow_each_personality() {
         t.link_ok(&linker, &[&obj, "--image-base=0x500000"]);
         assert_eq!(first_load(&t), 0x500000, "{}", linker.display());
     }
-    t.link_ok(&t.bald("bald"), &[&obj]);
+    t.link_ok(&t.bald("ld.bfd"), &[&obj]);
     assert_eq!(first_load(&t), 0x8048000);
 }
 
@@ -93,7 +93,7 @@ fn lld_checks_arm_float_abi_flags_only_against_a_vfp_tag() {
         assert_eq!(t.link(&linker, &["-e", "tag_hard", "tag_hard.o", "tag_soft.o"]).status.code(), Some(1));
     }
     let gnu = ["arm-linux-gnueabihf-ld", "arm-linux-gnueabi-ld"].into_iter().find(|ld| works(ld, &["--version"]));
-    for linker in gnu.map(PathBuf::from).into_iter().chain([t.bald("bald")]) {
+    for linker in gnu.map(PathBuf::from).into_iter().chain([t.bald("ld.bfd")]) {
         t.link_ok(&linker, &["-e", "hard", "hard.o", "soft.o"]);
     }
 }
@@ -114,7 +114,7 @@ fn aarch64_code_padding_is_zero() {
     let Some(t) = AsmLinks::ready(&["clang", "llvm-objcopy"], false) else { return };
     let obj = padding_obj(&t, "aarch64-linux-gnu");
     let gnu = works("aarch64-linux-gnu-ld", &["--version"]).then(|| PathBuf::from("aarch64-linux-gnu-ld"));
-    for linker in gnu.into_iter().chain([t.bald("bald")]) {
+    for linker in gnu.into_iter().chain([t.bald("ld.bfd")]) {
         t.link_ok(&linker, &[&obj, "-T", "s.ld"]);
         assert_eq!(t.dump(".text")[4..32], [0; 28], "{}", linker.display());
     }
@@ -128,7 +128,7 @@ fn lld_pads_x86_64_code_with_traps() {
         t.link_ok(&linker, &[&obj, "-T", "s.ld"]);
         assert_eq!(t.dump(".text")[1..32], [0xcc; 31], "{}", linker.display());
     }
-    t.link_ok(&t.bald("bald"), &[&obj, "-T", "s.ld"]);
+    t.link_ok(&t.bald("ld.bfd"), &[&obj, "-T", "s.ld"]);
     assert_ne!(t.dump(".text")[1..32], [0xcc; 31]);
     let lld = t.bald("ld.lld");
     let mut grow = String::new();

@@ -5,12 +5,12 @@ The PE/COFF counterpart of `scripts/reloc-grid` (the ELF grid). Every cell
 placement) is assembled once and linked by six linkers in two driver
 families:
 
-| family | references | bald personality (argv[0]) |
+| family | references | bald driver (argv[0]) |
 |---|---|---|
-| `link` | LLD 23.1.5 `rust-lld -flavor link` | `lld-link` (personality `link`) |
-| `mingw` | GNU ld (`x86_64-w64-mingw32-ld` / `i686-w64-mingw32-ld`, Ubuntu's 2.41.90 = 2.42 snapshot), LLD 23.1.5 `rust-lld -flavor gnu -m i386pep` (MinGW driver) | `ld -m i386pep\|i386pe` (personality `ld`), `ld.lld -m ...` (personality `lld`) |
+| `link` | LLD 23.1.5 `rust-lld -flavor link` | `lld-link` (driver `link`) |
+| `mingw` | GNU ld (`x86_64-w64-mingw32-ld` / `i686-w64-mingw32-ld`, Ubuntu's 2.41.90 = 2.42 snapshot), LLD 23.1.5 `rust-lld -flavor gnu -m i386pep` (MinGW driver) | `ld -m i386pep\|i386pe` (driver `ld`), `ld.lld -m ...` (driver `lld`) |
 
-bald picks the PE personality from `-m i386pep`/`i386pe`/`arm64pe`
+bald picks the PE driver from `-m i386pep`/`i386pe`/`arm64pe`
 (`bald-args-pe-gnu::emulation`) and GNU-style versus LLD-style from the
 program name (`ld` versus `ld.lld`). Each linked EXE runs under Wine 9 (a
 DLL output is loaded by a small EXE that LLD links once); outputs are also
@@ -139,7 +139,7 @@ DLL prefers the loader's base, so it is moved). Addends 0 and ±8; for
   `add :secrel_hi12:`. A cell writes a signature, an ADDR64 word naming
   the target and the field; `arm64eval.py` finds them in the linked image
   and decodes the field against that word (0 when right). No GNU ld
-  targets ARM64 here, so both MinGW personalities follow LLD's MinGW
+  targets ARM64 here, so both MinGW drivers follow LLD's MinGW
   driver.
 
 PC- and image-relative fields naming `wu` or `abs_sym` (outside the image)
@@ -169,12 +169,12 @@ kind `harness` (a cell that did not assemble) and the rule keys `driver`
 and `link`/`link_msg` (the lld-link reference). Regression tests live in,
 for example, `crates/bald/tests/pe/mingw_gnu.rs` and
 `crates/bald-pe-gnu-reach`. LLD's silent REL32 truncation is classed as an
-LLD bug (`REF-LLD-rel32-wrapped`); bald refuses it in every personality.
+LLD bug (`REF-LLD-rel32-wrapped`); bald refuses it in every driver.
 
 ## Warm mode
 
     python3 scripts/coff-grid/grid.py warm --arch amd64 --jobs 4              # --budget 900 (s) by default
-    python3 scripts/coff-grid/grid.py warm --personalities all --modes incr,plain --budget 300
+    python3 scripts/coff-grid/grid.py warm --drivers all --modes incr,plain --budget 300
     python3 scripts/coff-grid/grid.py warm-report [-v]
     python3 scripts/coff-grid/grid.py warm-one amd64-field-REL32-data-go_d-p8-text-exe --edits grow
 
@@ -189,8 +189,8 @@ copies per relink, the rest stays in `common/`.
   default) and `plain`. PE keeps no cache without `/incremental` (a named
   `BALD_CACHE` does not enable one either), so `plain` only checks that
   nothing is reused. `rename` and `opt` always link in full.
-- Personalities: `bald_link` and `bald_ld` by default, `bald_lld` with
-  `--personalities all`.
+- Drivers: `bald_link` and `bald_ld` by default, `bald_lld` with
+  `--drivers all`.
 - Edits: the ELF set without `move_dso` (`libdef.dll` and its import
   library stay fixed). COFF has no visibility, so `vis` makes an external
   definition static (or a static one external); `weak` toggles `.globl` and

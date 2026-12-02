@@ -114,7 +114,7 @@ fn i386_ibt_plt_calls_keep_regparm_registers() {
     );
     let directory = t.path("").display().to_string();
     let loader = loader.display().to_string();
-    let linkers = [(gnu_ld(), "ibt"), (t.bald("ld"), "ibt"), (t.bald("ld.lld"), "force-ibt")];
+    let linkers = [(gnu_ld(), "ibt"), (t.bald("ld.bfd"), "ibt"), (t.bald("ld.lld"), "force-ibt")];
     for (index, (linker, ibt)) in linkers.into_iter().enumerate() {
         let output = format!("regparm-{index}");
         let args = [

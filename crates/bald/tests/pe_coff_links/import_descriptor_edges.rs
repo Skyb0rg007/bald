@@ -155,7 +155,7 @@ fn gnu_link(f: &Fixture, gnu: Option<&Path>, emulation: &str, entry: &str, input
         Some(gnu) => Command::new(gnu),
         None => {
             let mut command = Command::new(bald_test_support_base::bald_executable());
-            command.args(["--no-fork", "--personality=gnu"]).env("BALD_CACHE", "0");
+            command.args(["-flavor", "ld.bfd", "--no-fork"]).env("BALD_CACHE", "0");
             command
         }
     };

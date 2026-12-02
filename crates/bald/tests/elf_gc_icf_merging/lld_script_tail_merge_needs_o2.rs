@@ -3,7 +3,7 @@
 //! always does for script-placed strings. bald run as ld.lld under a `-T`
 //! script follows lld.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -19,10 +19,19 @@ fn lld_script_tail_merge_needs_o2() {
     std::fs::write(dir.join("t.ld"), "SECTIONS { .text : { *(.text) } .rodata : { *(.rodata*) } }\n").unwrap();
     assert!(Command::new("as").current_dir(&dir).args(["t.s", "-o", "t.o"]).status().unwrap().success());
     let size = |personality: &str, level: &str| {
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .args([&format!("--personality={personality}"), level, "-T", "t.ld", "t.o", "-o", "out"])
+            .args([
+                "-flavor",
+                bald_test_support_drivers::elf_flavor(personality),
+                level,
+                "-T",
+                "t.ld",
+                "t.o",
+                "-o",
+                "out",
+            ])
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

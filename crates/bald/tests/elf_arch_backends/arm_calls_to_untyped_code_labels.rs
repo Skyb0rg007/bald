@@ -3,7 +3,7 @@
 //! the state its instruction names, as lld does ("interworking not
 //! performed"): such a label carries no Thumb bit, so its value cannot say.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::clang_object;
@@ -39,7 +39,7 @@ fn thumb_calls_to_labels_keep_their_encoded_state() {
     let callees = clang_object(&t.path("callees.s"), CALLEES, &flags);
     let image = t.path("calls");
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
     output_ok(Command::new(lld).arg("-o").arg(&image).args([&caller, &callees]), "LLVM link");
     let calls = start_calls(&image);
     if calls.is_empty() {
@@ -58,7 +58,7 @@ fn gnu_absolute_notype_targets_use_arm_state() {
     let object = clang_object(&t.path("rom.s"), source, &["--target=armv7a-linux-gnueabihf"]);
     let image = t.path("rom");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["--no-fork", "--section-start=.text=0x10000", "-o"])
             .arg(&image)
             .arg(object),

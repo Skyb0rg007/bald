@@ -49,7 +49,7 @@ fn canonical_plt_addresses_follow_address_uses_and_the_personality() {
                 let mode = if pie { "-pie" } else { "-no-pie" };
                 for lld in [false, true] {
                     let why = format!("{arch} address={address} {mode} lld={lld}");
-                    let linker = t.bald(if lld { "ld.lld" } else { "bald" });
+                    let linker = t.bald(if lld { "ld.lld" } else { "ld.bfd" });
                     t.link_to_ok(&linker, "image", &[mode, "-z", "text", &consumer, "provider.so"], false);
                     let value = import_value(&t, "image");
                     assert_eq!(value != 0, address || (!lld && !pie), "{why}");

@@ -18,7 +18,7 @@ fn setup() -> Option<(AsmLinks, [PathBuf; 2])> {
         return None;
     }
     let t = AsmLinks::new();
-    let linkers = [gnu_ld(), t.bald("bald")];
+    let linkers = [gnu_ld(), t.bald("ld.bfd")];
     Some((t, linkers))
 }
 
@@ -52,7 +52,7 @@ fn memory_bounds_resolve_symbols_defsyms_and_other_regions() {
             "s.ld",
             &format!("MEMORY {{ first : ORIGIN = {expression}, LENGTH = 16\nlater : ORIGIN = 0, LENGTH = 16 }}"),
         );
-        let output = t.link(&t.bald("bald"), &["entry.o", "-T", "s.ld"]);
+        let output = t.link(&t.bald("ld.bfd"), &["entry.o", "-T", "s.ld"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success() && !stderr.contains("panicked"), "{expression}: {stderr}");
     }

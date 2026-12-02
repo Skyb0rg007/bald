@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_debug::relr_places;
@@ -45,16 +45,16 @@ fn weak_large_model_calls_use_the_plt_without_acquiring_a_canonical_address() {
                     continue;
                 }
                 for threads in ["--threads=1", "--threads=4"] {
-                    for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
+                    for linker in [Path::new("ld").to_path_buf(), bald_bfd_executable()] {
                         // GNU's unprovided weak PLTOFF is a fixed zero;
                         // Bald supports loader-bound weak calls, as for PLT32.
-                        if !linked_provider && linker != bald_executable() {
+                        if !linked_provider && linker != bald_bfd_executable() {
                             continue;
                         }
                         let image = t.path("consumer");
                         let mut command = Command::new(&linker);
                         command.env("BALD_CACHE", "0").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
-                        if linker == bald_executable() {
+                        if linker == bald_bfd_executable() {
                             command.args(["--no-fork", threads]);
                         }
                         command.arg(&object);
@@ -137,19 +137,24 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
     // Reference linkers can leave dynamic coordinates unrelaxed, so use the
     // final pointer and target symbols as the coordinate oracle. Exercise both
     // personalities: GNU RISC-V ignores RELR while LLD can encode even sites.
-    let linker = bald_executable();
+    let linker = bald_bfd_executable();
     // GNU's RISC-V backend ignores packing; exercise its classic RELA
     // coordinates as well as LLD's RELR coordinates under the same relaxation.
     for lld in [false, true] {
-        let personality = if lld { "--personality=lld" } else { "--personality=gnu" };
+        let personality = if lld { "ld.lld" } else { "ld.bfd" };
         for mode in ["-pie", "-shared"] {
             for packed in [false, true] {
                 for relaxed in [false, true] {
                     for threads in ["--threads=1", "--threads=4"] {
                         let image = t.path("image");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "0").arg(personality).args([mode, "-Bsymbolic", "-z", "notext"]);
-                        if linker == bald_executable() {
+                        command.env("BALD_CACHE", "0").args(["-flavor", personality]).args([
+                            mode,
+                            "-Bsymbolic",
+                            "-z",
+                            "notext",
+                        ]);
+                        if linker == bald_bfd_executable() {
                             command.args(["--no-fork", threads]);
                         }
                         if packed {
@@ -199,13 +204,13 @@ fn symbolic_relocations_in_relaxed_code_follow_their_sites() {
     let reference = reference_lld_path(Flavor::LdLld);
     let library = t.path("provider.so");
     output_ok(Command::new(&reference).arg("-shared").arg(&provider).arg("-o").arg(&library), "link symbolic provider");
-    let linker = bald_executable();
+    let linker = bald_bfd_executable();
     for mode in ["-no-pie", "-pie", "-shared"] {
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("consumer");
             let mut command = Command::new(&linker);
             command.env("BALD_CACHE", "0").args([mode, "-z", "notext"]);
-            if linker == bald_executable() {
+            if linker == bald_bfd_executable() {
                 command.args(["--no-fork", threads]);
             }
             output_ok(command.arg(&object).arg(&library).arg("-o").arg(&image), "link relaxed symbolic site");

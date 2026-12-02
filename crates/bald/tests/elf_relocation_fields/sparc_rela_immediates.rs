@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -44,7 +44,7 @@ impl Fixture {
     }
 
     fn link(&self, name: &str, inputs: &[&Path], flags: &[&str]) {
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .args(["--no-fork", "--threads=1"])
             .env("BALD_CACHE", "0")
             .args(flags)
@@ -246,7 +246,7 @@ fn hi22_and_gotdata_out_of_range_are_refused() {
             let input = t
                 .assembly("input", &format!(".text\n.globl _start\n_start:\n.reloc .,{reloc},value\n.word {opcode}\n"));
             let provider = t.assembly("provider", &format!(".globl value\n.set value,{value}\n"));
-            let out = Command::new(bald_executable())
+            let out = Command::new(bald_bfd_executable())
                 .args(["--no-fork", "--threads=1", "-static"])
                 .env("BALD_CACHE", "0")
                 .arg(&input)

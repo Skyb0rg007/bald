@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
@@ -48,7 +48,7 @@ fn weak_archive_winners_survive_materialization_and_member_edits() {
         eprintln!("skipping: assembler, archiver or GNU ld is unavailable");
         return;
     }
-    let bald = bald_executable();
+    let bald = bald_bfd_executable();
     for (padding_bytes, copies, dense) in [
         (0, 0, false),
         (0, 256, false),
@@ -114,7 +114,7 @@ fn one_global_object_keeps_self_relocations_and_metadata() {
     );
     let keep = t.path("keep.txt");
     std::fs::write(&keep, "_start\nnode\n").unwrap();
-    let bald = bald_executable();
+    let bald = bald_bfd_executable();
     for file_local in [false, true] {
         let prefix = if file_local { ".file \"provider.c\"\n" } else { "" };
         assemble(

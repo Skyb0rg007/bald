@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{bald_ok, read_at_va, readelf_stdout, sym_addr};
 use std::os::unix::fs::PermissionsExt as _;
@@ -12,7 +12,7 @@ fn cc_link(t: &TestDir, inputs: &[&Path], flags: &[&str]) -> PathBuf {
     let script = directory.join("ld");
     std::fs::write(
         &script,
-        format!("#!/bin/bash\nexec -a ld \"{}\" --no-fork --threads=1 \"$@\"\n", bald_executable().display()),
+        format!("#!/bin/bash\nexec -a ld \"{}\" --no-fork --threads=1 \"$@\"\n", bald_bfd_executable().display()),
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -236,7 +236,7 @@ fn explicit_stack_warnings_and_default_script_rwx_policy() {
     std::fs::write(&script, "SECTIONS { . = 0x401000; .text : { *(.text) } .data : { *(.data) } }").unwrap();
     let result = bald_ok(&image, &["-T", script.to_str().unwrap()], &[&obj]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("RWX"));
-    let result = bald_ok(&image, &["-T", script.to_str().unwrap(), "--personality=lld"], &[&obj]);
+    let result = bald_ok(&image, &["-flavor", "ld.lld", "-T", script.to_str().unwrap()], &[&obj]);
     assert!(result.stderr.is_empty(), "{}", String::from_utf8_lossy(&result.stderr));
     let result = bald_ok(&image, &["-T", script.to_str().unwrap(), "--warn-rwx-segments"], &[&obj]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("RWX"));
@@ -379,8 +379,8 @@ fn losing_comdat_weak_names_survive_only_with_live_references() {
     );
     let image = t.path("out");
     for lld in [false, true] {
-        let mode = if lld { "--personality=lld" } else { "--personality=gnu" };
-        bald_ok(&image, &[mode], &[&main, &winner, &loser, &reference]);
+        let mode = if lld { "ld.lld" } else { "ld.bfd" };
+        bald_ok(&image, &["-flavor", mode], &[&main, &winner, &loser, &reference]);
         if lld {
             assert_eq!(symbol(&image, "losing_only")[6], "UND");
         } else {
@@ -389,12 +389,12 @@ fn losing_comdat_weak_names_survive_only_with_live_references() {
         // Either symtab policy must resolve the surviving weak reference to zero.
         assert_eq!(read_at_va(&image, sym_addr(&image, "pointer"), 8), [0; 8]);
         assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
-        bald_ok(&image, &[mode, "--gc-sections"], &[&main, &winner, &loser, &reference]);
+        bald_ok(&image, &["-flavor", mode, "--gc-sections"], &[&main, &winner, &loser, &reference]);
         assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
         assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
         bald_ok(
             &image,
-            &[mode, "--gc-sections", "-u", "losing_only", "--unresolved-symbols=ignore-all"],
+            &["-flavor", mode, "--gc-sections", "-u", "losing_only", "--unresolved-symbols=ignore-all"],
             &[&main, &winner, &loser, &reference],
         );
         assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));

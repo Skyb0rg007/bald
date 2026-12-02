@@ -110,7 +110,9 @@ fn personality_link(
     let image = t.path(if cold { "fresh" } else { "out" });
     let mut command = driver(t, "cc");
     command.args(LINK).args(extra).arg("-o").arg(&image).args(inputs);
-    command.env("BALD_PERSONALITY", personality).env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
+    command
+        .arg(if personality == "lld" { "-fuse-ld=lld" } else { "-fuse-ld=bfd" })
+        .env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
     let out = command.output().unwrap();
     assert_success(&out);
     (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
@@ -136,7 +138,7 @@ fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
     std::fs::write(t.path("sysroot/etc/ld.so.conf"), "include ld.so.conf.d/*.conf\n").unwrap();
     // Use the host's runtime files with a private configuration directory.
     for name in ["lib", "lib64", "usr"] {
-        std::os::unix::fs::symlink(format!("/{name}"), t.path(&format!("sysroot/{name}"))).unwrap();
+        bald_test_support_lld::stage_elf_linker(format!("/{name}"), t.path(&format!("sysroot/{name}"))).unwrap();
     }
     // An unused --as-needed library whose dependency only the configuration
     // finds: a library on the line is found at its own path instead.
@@ -146,8 +148,8 @@ fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
         let object = t.obj(&format!("{name}.c"), source, &["-fPIC"]);
         let library = t.path(&format!("sysroot/private/lib{name}.so"));
         output_ok(
-            Command::new(bald_test_support_base::bald_executable())
-                .args(["--personality=gnu", "-shared", "-soname", &format!("lib{name}.so"), "-o"])
+            Command::new(bald_test_support_base::bald_bfd_executable())
+                .args(["-flavor", "ld.bfd", "-shared", "-soname", &format!("lib{name}.so"), "-o"])
                 .arg(&library)
                 .arg(object)
                 .args(needed),
@@ -264,7 +266,7 @@ fn an_edit_of_a_jump_other_code_was_sent_through_links_in_full() {
         let mut command = driver(t, "cc");
         command.args(["-pie", "-Wl,-O2", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
         let cache = if image == "out" { t.path("cache") } else { "0".into() };
-        command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).env("BALD_PERSONALITY", "lld");
+        command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).arg("-fuse-ld=lld");
         let out = command.output().unwrap();
         assert_success(&out);
         String::from_utf8_lossy(&out.stderr).into_owned()
@@ -481,7 +483,7 @@ fn packed_relocations(behaviour: &str) {
     let link = |t: &TestDir, image: &str| {
         let mut command = driver(t, "cc");
         command.args(LINK).arg("-Wl,-z,pack-relative-relocs").arg("-o").arg(t.path(image)).args(&inputs);
-        command.env("BALD_PERSONALITY", behaviour);
+        command.arg(if behaviour == "lld" { "-fuse-ld=lld" } else { "-fuse-ld=bfd" });
         let out =
             command.env("BALD_CACHE", if image == "out" { t.path("cache") } else { "0".into() }).output().unwrap();
         assert_success(&out);
@@ -4868,7 +4870,7 @@ fn a_name_another_object_hides_does_not_stop_an_edit() {
         let relink = |t: &TestDir, cold: bool| {
             let mut command = driver(t, "cc");
             command.args(LINK).arg("-o").arg(t.path(if cold { "fresh" } else { "out" })).args(&inputs);
-            command.env("BALD_PERSONALITY", personality);
+            command.arg(if personality == "lld" { "-fuse-ld=lld" } else { "-fuse-ld=bfd" });
             let cache = if cold { "0".into() } else { t.path(&format!("cache-{personality}")) };
             let out = command.env("BALD_CACHE", cache).output().unwrap();
             assert_success(&out);
@@ -5608,7 +5610,7 @@ fn a_renamed_rlib_member_after_a_patch_still_serves_the_binary() {
         command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
         command.args(inputs).arg(rlib);
         let cache = if image == "out" { t.path("cache") } else { "0".into() };
-        let out = command.env("BALD_CACHE", cache).env_remove("BALD_PERSONALITY").output().unwrap();
+        let out = command.env("BALD_CACHE", cache).output().unwrap();
         assert_success(&out);
         let run = Command::new(t.path(image)).output().unwrap();
         (String::from_utf8_lossy(&run.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())

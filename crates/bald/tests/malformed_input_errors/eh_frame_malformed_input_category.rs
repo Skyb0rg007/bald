@@ -15,7 +15,7 @@ fn omitted_pc_begin_is_not_an_internal_error() {
          .long 0\n.long 1\n.uleb128 0\n.balign 4\nfde_end:\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let (_, output) = t.link(&["--personality=gnu"]);
+    let (_, output) = t.link(&["-flavor", "ld.bfd"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("internal-invariant"), "{stderr}");
     if !output.status.success() {

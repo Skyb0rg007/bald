@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::{linker_dir, run_ok};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 
 struct Target {
@@ -72,7 +72,7 @@ fn link_both(
         }
     }
     let ref_dir = linker_dir(dir, "ref", reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     [("ref", &ref_dir), ("bald", &bald_dir)].map(|(side, ld_dir)| {
         let exe = dir.join(format!("{side}.out"));
         let link = Command::new(target.gcc)
@@ -201,9 +201,9 @@ fn gnu_clang_lto_hidden_common_does_not_keep_an_as_needed_library() {
     run_ok(Command::new("gcc").current_dir(dir).args(["-O2", "-c", "m.c"]), "m.o");
     run_ok(Command::new("clang").current_dir(dir).args(["-O2", "-flto", "-c", "h.c", "-o", "h_ir.o"]), "h_ir.o");
     let mut outputs = Vec::new();
-    for (side, target) in [("ref", reference), ("bald", bald_executable())] {
+    for (side, target) in [("ref", reference), ("bald", bald_bfd_executable())] {
         let ld_dir = linker_dir(dir, side, &target);
-        std::os::unix::fs::symlink(&target, ld_dir.join("ld.bfd")).expect("symlink ld.bfd");
+        bald_test_support_lld::stage_elf_linker(&target, ld_dir.join("ld.bfd")).expect("symlink ld.bfd");
         let exe = dir.join(format!("{side}.out"));
         let link = Command::new("clang")
             .current_dir(dir)
@@ -262,7 +262,7 @@ fn gnu_lto_hidden_weak_definition_after_a_common_and_a_library_definition_wins()
         gcc(&["-O1", "-fPIE", "-c", "m.c", "c.c"]);
         gcc(&["-O1", "-fPIE", "-flto", "-c", "w.c", "-o", "w_ir.o"]);
         let mut outputs = Vec::new();
-        for (side, ld) in [("ref", reference.clone()), ("bald", bald_executable())] {
+        for (side, ld) in [("ref", reference.clone()), ("bald", bald_bfd_executable())] {
             let ld_dir = linker_dir(dir, side, &ld);
             let exe = dir.join(format!("{side}.out"));
             let link = Command::new(target.gcc)

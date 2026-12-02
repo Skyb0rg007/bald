@@ -232,7 +232,7 @@ impl T {
         ]
     }
     fn bald(&self, args: &[&str], objs: &[PathBuf], out: &str) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .arg("--no-fork")
             .args(args)
             .args(objs)
@@ -247,7 +247,7 @@ impl T {
     fn bald_lld_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
         let program = self.path("ld.lld");
         if !program.exists() {
-            bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), &program).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &program).unwrap();
         }
         let o = Command::new(program)
             .args(["--no-fork", "-m", "elf32lriscv"])

@@ -13,7 +13,7 @@ fn script_input_kinds_keep_native_byte_identity() {
     std::fs::create_dir_all(&dir).unwrap();
     let top = dir.join("main.ld");
     let include = dir.join(OsStr::from_bytes(b"include\xff.ld"));
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for name in [b"ascii.o".as_slice(), b"unicode\xc3\xa9.o", b"native\xff.o", b"native\xc3.o"] {
             let body = [b"INPUT(\"".as_slice(), name, b"\") SECTIONS { .text : { *(.text) } }"].concat();
             std::fs::write(&include, body).unwrap();
@@ -63,7 +63,7 @@ fn exact_native_section_selector_loads_and_retargets_the_native_file() {
     std::fs::write(&decoy, []).unwrap();
     let script = dir.join("selector.ld");
     std::fs::write(&script, b"SECTIONS { .data : { \"native\xff.o\"(.data) } }").unwrap();
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         let options = ["-L", dir.to_str().unwrap(), "-T", script.to_str().unwrap(), "entry.o"];
         let ControlFlow::Continue(args) =
             parse_with_diagnostics_and_program(&Diagnostics::default(), options.into_iter(), Some(OsStr::new(program)))
@@ -86,7 +86,7 @@ fn exact_native_section_selector_loads_and_retargets_the_native_file() {
             })
             .collect();
         // GNU loads exact selector names; LLD only selects already-loaded files.
-        if program == "ld" {
+        if program == "ld.bfd" {
             assert_eq!(natives, [&raw]);
         } else {
             assert!(natives.is_empty());

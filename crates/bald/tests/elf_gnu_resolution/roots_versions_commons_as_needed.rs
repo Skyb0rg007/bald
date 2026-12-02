@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,12 +28,12 @@ impl Case {
             }
             PathBuf::from(REFERENCE)
         } else {
-            bald_executable()
+            bald_bfd_executable()
         };
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         std::fs::create_dir(dir.join("bin")).unwrap();
-        std::os::unix::fs::symlink(linker, dir.join("bin/ld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(linker, dir.join("bin/ld")).unwrap();
         Some(Self { _tmp: tmp, dir })
     }
 

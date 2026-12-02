@@ -27,7 +27,7 @@ fn setup() -> Option<AsmLinks> {
 /// Each bald personality with its reference: GNU ld for `bald`, LLD for
 /// `ld.lld`.
 fn flavors(t: &AsmLinks) -> [(&'static str, PathBuf, PathBuf); 2] {
-    [("bald", t.bald("bald"), gnu_ld()), ("ld.lld", t.bald("ld.lld"), reference_lld_path(Flavor::LdLld))]
+    [("bald", t.bald("ld.bfd"), gnu_ld()), ("ld.lld", t.bald("ld.lld"), reference_lld_path(Flavor::LdLld))]
 }
 
 fn rodata(image: &Image) -> Vec<u8> {

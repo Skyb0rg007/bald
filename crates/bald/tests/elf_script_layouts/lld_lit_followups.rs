@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -330,7 +330,7 @@ fn gnu_data_orphans_skip_rebuilt_unwind_sections() {
             if header {
                 flags.push("--eh-frame-hdr");
             }
-            let positions = [bald_executable(), PathBuf::from("ld")].map(|linker| {
+            let positions = [bald_bfd_executable(), PathBuf::from("ld")].map(|linker| {
                 let image = t.path("gnu.out");
                 link(&linker, &image, &[&object], &flags);
                 let data = section(&image, ".data");

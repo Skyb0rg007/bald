@@ -6,7 +6,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::path::Path;
 use std::process::Command;
 
@@ -83,7 +83,7 @@ fn markers_only_a_shared_library_names_are_defined_and_exported() {
     );
     let shared = t.path("libspan.so");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(["-shared", "-soname", "libspan.so", "-o"])
             .arg(&shared)
@@ -238,7 +238,7 @@ fn icf_on_arm_drops_the_unwind_entries_of_folded_functions() {
     let size = |icf: &str| {
         let output = t.path(&format!("out{icf}"));
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["-static", icf, "-o"])
                 .arg(&output)
@@ -336,7 +336,7 @@ fn link_order_metadata_of_a_losing_comdat_copy_goes_with_it() {
         // inl's record once, f1's and f2's: as GNU ld keeps them.
         assert_eq!(meta_records(&t, "ld", &["-z", "notext"], &objects), Some(3));
         let partial = t.path("partial.o");
-        let result = Command::new(bald_as(t.dir.path(), "ld"))
+        let result = Command::new(bald_as(t.dir.path(), "ld.bfd"))
             .env("BALD_CACHE", "0")
             .args(["-r", "-o"])
             .arg(&partial)

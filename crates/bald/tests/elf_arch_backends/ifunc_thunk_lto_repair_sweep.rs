@@ -11,7 +11,8 @@ fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
     for name in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), bin.join(name)).expect("symlink bald");
+        bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), bin.join(name))
+            .expect("symlink bald");
     }
     bin
 }

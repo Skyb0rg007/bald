@@ -23,7 +23,7 @@ fn run(t: &AsmLinks, linker: &Path, args: &[&str], seconds: u64) -> Output {
 #[test]
 fn image_base_past_the_address_space_is_an_error() {
     let Some(t) = links() else { return };
-    for name in ["bald", "ld.lld"] {
+    for name in ["ld.bfd", "ld.lld"] {
         for option in ["--image-base=0xfffffffffffffff0", "-Ttext-segment=0xfffffffffffffff0"] {
             let output = run(&t, &t.bald(name), &["entry.o", "-o", "out", option], 30);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -42,7 +42,7 @@ fn image_base_past_the_address_space_is_an_error() {
 fn huge_thread_counts_are_rejected() {
     let Some(t) = links() else { return };
     for count in [1_000_000, u64::MAX] {
-        for name in ["bald", "ld.lld"] {
+        for name in ["ld.bfd", "ld.lld"] {
             let output = run(&t, &t.bald(name), &[&format!("--threads={count}"), "entry.o", "-o", "out"], 10);
             assert!(!output.status.success(), "{name} {count}");
             assert!(String::from_utf8_lossy(&output.stderr).contains("--threads"), "{name} {count}");
@@ -63,11 +63,11 @@ fn em_none(t: &AsmLinks, name: &str, source: &str) -> String {
 fn em_none_object_relocations_are_rejected_but_plain_data_is_kept() {
     let Some(t) = links() else { return };
     let none = em_none(&t, "none", ".data\n.quad datum\n");
-    for linker in [reference_lld_path(Flavor::LdLld), t.bald("bald"), t.bald("ld.lld")] {
+    for linker in [reference_lld_path(Flavor::LdLld), t.bald("ld.bfd"), t.bald("ld.lld")] {
         let output = run(&t, &linker, &["--emit-relocs", "entry.o", &none, "-o", "out"], 30);
         assert!(!output.status.success(), "{}", linker.display());
     }
     let none = em_none(&t, "none", ".data\n.quad 123\n");
-    let output = run(&t, &t.bald("bald"), &["--emit-relocs", "entry.o", &none, "-o", "out"], 30);
+    let output = run(&t, &t.bald("ld.bfd"), &["--emit-relocs", "entry.o", &none, "-o", "out"], 30);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }

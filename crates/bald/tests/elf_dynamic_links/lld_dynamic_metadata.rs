@@ -6,7 +6,7 @@
 //! executable's `.got` is writable and covered by PT_GNU_RELRO, as in both
 //! GNU ld and lld.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -31,10 +31,10 @@ impl Dir {
     }
 
     fn link(&self, personality: &str, args: &[&str]) {
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .current_dir(&self.0)
             .env("BALD_CACHE", "0")
-            .arg(format!("--personality={personality}"))
+            .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
             .args(args)
             .output()
             .unwrap();

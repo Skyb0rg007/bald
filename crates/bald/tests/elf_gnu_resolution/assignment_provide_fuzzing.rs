@@ -4,7 +4,7 @@ use crate::support::{default_script_with, reference_gnu_ld};
 
 fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> Option<[String; 2]> {
     let reference = [&["-no-pie", "main.o"], args].concat();
-    let bald = [&["-no-pie", "main.o", "-Wl,--personality=gnu"], args].concat();
+    let bald = [&["-no-pie", "main.o", "-fuse-ld=bfd"], args].concat();
     crate::support::gnu_and_bald(files, prepare, [&reference, &bald])
 }
 

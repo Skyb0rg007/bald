@@ -4,7 +4,7 @@
 //! marks. The marks are untyped and unsized, and a non-PIC one is named
 //! `00000000.plt_call32.<callee>`.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -26,11 +26,11 @@ fn gnu_ppc32_stub_symbols_follow_emit_stub_syms() {
             &["-triple=powerpc-linux-gnu", "-filetype=obj", &format!("{name}.s"), "-o", &format!("{name}.o")],
         );
     }
-    let bald = bald_executable();
+    let bald = bald_bfd_executable();
     let bald = bald.to_str().unwrap();
-    run(bald, &["--personality=gnu", "-shared", "l.o", "-o", "libl.so"]);
+    run(bald, &["-flavor", "ld.bfd", "-shared", "l.o", "-o", "libl.so"]);
     let marks = |args: &[&str], out: &str| {
-        let mut command = vec!["--personality=gnu"];
+        let mut command = vec!["-flavor", "ld.bfd"];
         command.extend_from_slice(args);
         command.extend_from_slice(&["-o", out]);
         run(bald, &command);

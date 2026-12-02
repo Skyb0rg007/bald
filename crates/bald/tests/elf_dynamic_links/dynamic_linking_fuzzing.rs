@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::reference_lld_dir;
 use std::path::Path;
@@ -17,7 +17,7 @@ fn ld_dir(t: &TestDir, name: &str, target: &Path) -> String {
     std::fs::create_dir_all(&dir).unwrap();
     let link = dir.join("ld");
     if !link.exists() {
-        std::os::unix::fs::symlink(target, &link).unwrap();
+        bald_test_support_lld::stage_elf_linker(target, &link).unwrap();
     }
     format!("-B{}/", dir.display())
 }
@@ -77,7 +77,7 @@ fn reference_and_bald(t: &TestDir, main_flags: &[&str]) -> (Option<Run>, Run) {
         eprintln!("note: {GNU_LD} missing; checking bald alone");
         None
     };
-    let bdir = ld_dir(t, "bald", &bald_executable());
+    let bdir = ld_dir(t, "bald", &bald_bfd_executable());
     (reference, build_and_run(t, "bald", &bdir, main_flags))
 }
 
@@ -222,7 +222,7 @@ fn lld_shared_library_strong_reference_does_not_strengthen_earlier_shared_weak_r
     assert_eq!(reference, "3 3", "LLD 23 reference");
     let dir = t.path("bald-lld");
     std::fs::create_dir_all(&dir).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), dir.join("ld.lld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("ld.lld")).unwrap();
     let bald = weak_shared_reference_case(&t, "bald", &format!("-B{}/", dir.display()));
     assert_eq!(bald, "3 3", "a shared library's strong reference must not extract the member for an earlier weak one");
 }

@@ -98,7 +98,7 @@ fn start_stop_visibility_decides_whether_a_library_exports_its_markers() {
     for lld in [false, true] {
         for export_dynamic in [false, true] {
             for visibility in [None, Some("default"), Some("internal"), Some("hidden"), Some("protected")] {
-                let mut flags = vec![if lld { "--personality=lld" } else { "--personality=gnu" }, "-shared"];
+                let mut flags = vec!["-flavor", if lld { "ld.lld" } else { "ld.bfd" }, "-shared"];
                 if export_dynamic {
                     flags.push("--export-dynamic");
                 }
@@ -191,7 +191,7 @@ fn execstack_if_needed_follows_the_inputs_quietly() {
         let t = TestDir::new();
         let exe = t.path("out");
         let result = output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald"))
+            Command::new(bald_test_support_base::bald_bfd_executable())
                 .arg("-o")
                 .arg(&exe)
                 .args(["-e", "_start"])
@@ -261,7 +261,10 @@ fn print_dependencies_matches_mold() {
         &flags,
     );
     let so = t.path("libs.so");
-    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).args(["-shared", "-o"]).arg(&so).arg(&s), "bald -shared");
+    output_ok(
+        Command::new(bald_test_support_base::bald_bfd_executable()).args(["-shared", "-o"]).arg(&so).arg(&s),
+        "bald -shared",
+    );
     t.objects.push(so);
 
     let (_, result) = t.link(&["-e", "entry", "--print-dependencies"]);

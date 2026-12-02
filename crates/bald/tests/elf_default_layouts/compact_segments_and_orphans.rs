@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::bald;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -261,7 +261,7 @@ fn emit_relocs_export_all_lists_no_unused_abi_symbols() {
         for (label, mut command) in [
             ("ref", Command::new(reference_lld_path(Flavor::WasmLd))),
             ("bald", {
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command.env("BALD_CACHE", "0").args(["-flavor", "wasm"]);
                 command
             }),
@@ -293,7 +293,7 @@ fn help(ld: &Path) -> String {
 fn gnu_help_lists_no_demangle_for_gcc_configure() {
     let t = TestDir::new();
     let ld = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     if Path::new(GNU_LD).exists() {
         assert!(help(Path::new(GNU_LD)).contains("no-demangle"));
     }

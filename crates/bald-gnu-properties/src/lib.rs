@@ -340,7 +340,7 @@ pub fn merge(
     Ok(props)
 }
 
-/// The property spaces that apply and the personality whose reports and
+/// The property spaces that apply and the driver whose reports and
 /// contributor population the merge follows.
 #[derive(Clone, Copy)]
 pub struct Target {

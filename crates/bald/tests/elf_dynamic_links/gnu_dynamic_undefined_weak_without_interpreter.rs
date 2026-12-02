@@ -22,7 +22,7 @@ fn the_option_is_reported_as_ignored() {
         (&["-pie"][..], false),
         (&["-shared", "--no-dynamic-linker"][..], false),
     ] {
-        let mut all = vec!["--personality=gnu", "-z", "dynamic-undefined-weak"];
+        let mut all = vec!["-flavor", "ld.bfd", "-z", "dynamic-undefined-weak"];
         all.extend_from_slice(args);
         let (_, output) = t.link(&all);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -30,6 +30,6 @@ fn the_option_is_reported_as_ignored() {
         assert_eq!(stderr.contains(warning), warns, "{args:?}: {stderr}");
     }
     let fatal = ["-pie", "--no-dynamic-linker", "-z", "dynamic-undefined-weak", "--fatal-warnings"];
-    let (_, output) = t.link(&[&["--personality=gnu"][..], &fatal].concat());
+    let (_, output) = t.link(&[&["-flavor", "ld.bfd"][..], &fatal].concat());
     assert!(!output.status.success());
 }

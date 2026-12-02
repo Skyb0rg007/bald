@@ -10,7 +10,7 @@ driver, for AMD64 and i386 (ARM64: structural only). See README.md.
   grid.py list   [--arch A,B] [--filter REGEX]
   grid.py warm   [--arch A,B] [--jobs N] [--budget S] [--sample N] [--edits E,F] [--modes M]
   grid.py warm-report [--arch A,B] [-v]
-  grid.py warm-one CELL_ID [--edits E,F] [--modes M] [--personalities P]
+  grid.py warm-one CELL_ID [--edits E,F] [--modes M] [--drivers P]
 """
 
 import argparse

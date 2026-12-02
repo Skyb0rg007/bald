@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::support::{default_script_with, linker_dir, reference_gnu_ld, run_ok};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> Option<[String; 2]> {
     crate::support::gnu_and_bald(files, prepare, [args, args])
@@ -126,7 +126,7 @@ fn gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_libra
     gcc(&["-O1", "-fPIC", "-c", "m.c"]);
     gcc(&["-O1", "-fPIC", "-flto", "-c", "u.c", "-o", "u_ir.o"]);
     let mut outputs = Vec::new();
-    for (side, ld) in [("ref", reference), ("bald", bald_executable())] {
+    for (side, ld) in [("ref", reference), ("bald", bald_bfd_executable())] {
         let ld_dir = linker_dir(dir, side, &ld);
         let out = dir.join(format!("{side}.so"));
         run_ok(

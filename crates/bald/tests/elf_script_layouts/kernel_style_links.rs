@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -95,7 +95,7 @@ fn lld_keep_of_a_link_order_section_does_not_root_the_function_it_describes() {
     assert_eq!(expected, (vec!["live_fn".to_owned()], 2), "reference changed");
 
     let linker = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let image = dir.join("bald.out");
     ok(Command::new(&linker).env("BALD_CACHE", "0").args(args).arg(&image).current_dir(dir), "bald ld.lld");
     assert_eq!(

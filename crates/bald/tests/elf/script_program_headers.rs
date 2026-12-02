@@ -72,7 +72,7 @@ enum Linker {
 
 fn link(t: &TestDir, linker: Linker, args: &[&str], inputs: &[&Path], name: &str) -> Output {
     let program: PathBuf = match linker {
-        Linker::Bald => bald_test_support_base::bald_executable(),
+        Linker::Bald => bald_test_support_base::bald_bfd_executable(),
         Linker::BaldLld => bald_as(t.dir.path(), "ld.lld"),
         Linker::GnuLd => system_ld().expect("GNU ld").into(),
         Linker::Lld => reference_lld_path(Flavor::LdLld),

@@ -78,14 +78,16 @@ class Case:
         self.output.mkdir(parents=True, exist_ok=True)
         self.log = self.output / "commands.log"
         self.observations, self.adaptations, self.inputs = [], [], {}
-        self.linker = linker_shim(self.output / "linker", linker, self.output / "links.jsonl")
+        trace = self.output / "links.jsonl"
+        self.linker = linker_shim(self.output / "linker", linker, trace, "ld.bfd" if side == "bald" else "ld")
+        self.llvm_linker = linker_shim(self.output / "llvm-linker", linker, trace, "ld.lld") if side == "bald" else self.linker
         self.links = [json.loads(line)["args"] for line in (work / (side + "-links.jsonl")).read_text().splitlines()]
         self.counter = 0
 
     def command(self, args, *, cwd=None, expected=0):
         self.counter += 1
         log = self.output / f"command-{self.counter}.log"
-        status = run(args, cwd or self.suite, log, env=dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu"), timeout=30)
+        status = run(args, cwd or self.suite, log, env=dict(os.environ, BALD_CACHE="0"), timeout=30)
         text = log.read_text(errors="replace")
         with self.log.open("a") as stream:
             stream.write(json.dumps({"args": list(map(str, args)), "exit": status}) + "\n" + text + "\n")
@@ -94,9 +96,10 @@ class Case:
                 f"command exited {status}, expected {expected}: {text[-1800:]}")
         return text
 
-    def ld(self, args, *, expected=0):
+    def ld(self, args, *, expected=0, elf_mode="gnu"):
         args = (["--no-fork", "--threads=1"] if self.side == "bald" else []) + list(args)
-        return self.command([self.linker, *args], expected=expected)
+        linker = self.llvm_linker if elf_mode == "lld" else self.linker
+        return self.command([linker, *args], expected=expected)
 
     def recipe(self, target):
         def output(args):
@@ -108,7 +111,7 @@ class Case:
                 self.inputs[arg] = identity(path)
         return args
 
-    def replay(self, target, *, replace=None, extra=(), expected=0, filename=None):
+    def replay(self, target, *, replace=None, extra=(), expected=0, filename=None, elf_mode="gnu"):
         args = self.recipe(target)
         out = self.output / (filename or Path(target).name)
         args = [str((replace or {}).get(a, a)) for a in args]
@@ -116,7 +119,7 @@ class Case:
             if arg == "-o": args[i+1] = str(out)
             if arg in ("-Map", "--Map"): args[i+1] = str(self.output / "image.map")
             if arg.startswith(("-Map=", "--Map=")): args[i] = "-Map=" + str(self.output / "image.map")
-        text = self.ld([*args, *extra], expected=expected)
+        text = self.ld([*args, *extra], expected=expected, elf_mode=elf_mode)
         if expected is None:
             require(not out.exists(), "failed link left a runnable output")
             return text

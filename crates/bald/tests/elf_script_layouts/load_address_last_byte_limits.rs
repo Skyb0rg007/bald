@@ -105,7 +105,7 @@ fn last_byte_load_addresses_link_and_one_past_is_rejected() {
         eprintln!("skipping: the reference LLD is not available");
         return;
     }
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     for bits in [32, 64] {
         for declared in [false, true] {
             for nobits in [false, true] {
@@ -158,7 +158,7 @@ fn last_byte_load_addresses_link_and_one_past_is_rejected() {
 #[test]
 fn relro_repacking_keeps_a_last_byte_at_the_target_limit() {
     let Some(t) = setup() else { return };
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     for bits in [32, 64] {
         for alignment in [8, 4096, 8192, 8] {
             assemble(

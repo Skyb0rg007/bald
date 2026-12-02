@@ -26,7 +26,7 @@ fn dtpoff64_in_relaxed_code_is_thread_pointer_relative() {
         Command::new("cc")
             .env("BALD_CACHE", "0")
             .arg(format!("-B{}", dir.display()))
-            .args(["-Wl,--personality=gnu", "-o"])
+            .args(["-fuse-ld=bfd", "-o"])
             .arg(&exe)
             .args([t.path("m.c"), t.path("a.s")]),
         "cc",

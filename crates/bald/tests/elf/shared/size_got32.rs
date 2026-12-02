@@ -118,7 +118,7 @@ fn size_and_got32_relocations_run_against_a_library() {
     let lib_object = t.obj("lib.s", LIB, &[]);
     let lib = t.path("libsz.so");
     output_ok(
-        Command::new(bald_executable()).args(["-shared", "-soname", "libsz.so", "-o"]).arg(&lib).arg(&lib_object),
+        Command::new(bald_bfd_executable()).args(["-shared", "-soname", "libsz.so", "-o"]).arg(&lib).arg(&lib_object),
         "bald -shared",
     );
     let main = t.obj("main.s", MAIN, &["-Wa,--defsym,DSO=1"]);
@@ -187,7 +187,7 @@ fn unknown_sizes_become_dynamic_size_relocations() {
     let mut t = TestDir::new();
     let lib_object = t.obj("lib.s", LIB, &[]);
     let lib = t.path("libsz.so");
-    output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&lib).arg(&lib_object), "bald -shared");
+    output_ok(Command::new(bald_bfd_executable()).args(["-shared", "-o"]).arg(&lib).arg(&lib_object), "bald -shared");
     // The library's own references to its preemptible export.
     let records = readelf_ok(&["-rW"], &lib);
     let lines = |records: &str, kind: &str| -> Vec<String> {
@@ -208,7 +208,7 @@ fn unknown_sizes_become_dynamic_size_relocations() {
     for mode in ["-no-pie", "-pie", "-shared"] {
         let out = t.path("out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .args([mode, "-e", "got_exe", "-o"])
                 .arg(&out)
                 .arg(&main)
@@ -261,7 +261,7 @@ fn size32_bounds_follow_the_driver_personality() {
         &[],
     );
     let lld = bald_as(t.dir.path(), "ld.lld");
-    for (linker, signed) in [(bald_executable(), false), (lld, true)] {
+    for (linker, signed) in [(bald_bfd_executable(), false), (lld, true)] {
         for (object, accepted) in [(&fits, signed), (&big, !signed)] {
             let out = Command::new(&linker).arg("-o").arg(t.path("out")).arg(object).output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);

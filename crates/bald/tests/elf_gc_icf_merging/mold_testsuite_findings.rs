@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::os::unix::fs::PermissionsExt as _;
@@ -15,8 +15,8 @@ fn driver(t: &TestDir, lld: bool) -> PathBuf {
         &script,
         format!(
             "#!/bin/bash\nexec -a {} \"{}\" --no-fork --threads=1 \"$@\"\n",
-            if lld { "ld.lld" } else { "ld" },
-            bald_executable().display()
+            if lld { "ld.lld" } else { "ld.bfd" },
+            bald_bfd_executable().display()
         ),
     )
     .unwrap();

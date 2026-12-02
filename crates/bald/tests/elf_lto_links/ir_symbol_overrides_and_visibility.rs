@@ -27,7 +27,7 @@ fn links() -> Option<AsmLinks> {
 }
 
 fn linker(t: &AsmLinks, lld: bool) -> PathBuf {
-    t.bald(if lld { "ld.lld" } else { "bald" })
+    t.bald(if lld { "ld.lld" } else { "ld.bfd" })
 }
 
 /// `entry.s.o`, whose `_start` exits with the result of `callee`.
@@ -131,7 +131,7 @@ fn a_weak_ir_reference_stays_weak_after_codegen() {
         &flags,
         "__attribute__((weak)) int missing(void); int maybe(void){return missing ? missing() : 0;}\n",
     );
-    t.link_ok(&t.bald("bald"), &["-shared", &weak, &strong]);
+    t.link_ok(&t.bald("ld.bfd"), &["-shared", &weak, &strong]);
     let missing = rows(&t, "missing");
     assert!(!missing.is_empty());
     for row in &missing {

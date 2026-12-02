@@ -309,7 +309,7 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
     for (flags, opcode) in [(&["-static"][..], 0xc7), (&["-pie"][..], 0x8b), (&["-shared"][..], 0x8b)] {
         let image = t.path("out");
         output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald"))
+            Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(["--no-fork", "-e", "_start"])
                 .args(flags)
                 .arg("-o")
@@ -388,7 +388,7 @@ far: .quad 7
         assert_eq!(opcodes(exe), expected, "lld={lld} far={far} relax={relax} reference={reference}");
     };
     for lld in [false, true] {
-        let personality = if lld { "--personality=lld" } else { "--personality=gnu" };
+        let personality = if lld { "ld.lld" } else { "ld.bfd" };
         let reference = if lld {
             Some(bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld))
         } else {
@@ -408,7 +408,7 @@ far: .quad 7
                 flags.push("--no-relax");
             }
             let mut bald_flags = flags.clone();
-            bald_flags.extend(["--no-fork", "--threads=1", personality]);
+            bald_flags.extend(["-flavor", personality, "--no-fork", "--threads=1"]);
             let exe = t.link_ok(&bald_flags);
             check(&exe, lld, far, relax, false);
             if let Some(reference) = &reference {
@@ -990,7 +990,7 @@ fn sysroot_applies_to_absolute_inputs_in_nested_library_scripts() {
             {
                 std::fs::write(&outside, format!("GROUP ( {target} )")).unwrap();
                 output_ok(
-                    Command::new(env!("CARGO_BIN_EXE_bald"))
+                    Command::new(bald_test_support_base::bald_bfd_executable())
                         .current_dir(t.dir.path())
                         .args(["--no-fork", "--sysroot", &sysroot, "-L=/usr/lib"])
                         .arg(&main)
@@ -1067,7 +1067,7 @@ fn narrow_absolute_fields_take_signed_or_unsigned_values() {
             ),
         );
         let image = t.path("out");
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-static", "-e", "_start", "-o"])
             .arg(&image)
             .args([&user, &def])

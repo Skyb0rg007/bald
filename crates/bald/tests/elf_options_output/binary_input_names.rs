@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::os::unix::ffi::OsStrExt as _;
@@ -42,7 +42,7 @@ fn replays(t: &AsmLinks, archive: &str, dir: &str, output: &str) {
     std::fs::create_dir_all(t.path(dir)).unwrap();
     t.tool("tar", &["-xf", archive, "-C", dir]);
     let replay = t.path(dir).join(archive.trim_end_matches(".tar"));
-    let result = Command::new(bald_executable())
+    let result = Command::new(bald_bfd_executable())
         .current_dir(&replay)
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "@response.txt"])
@@ -60,7 +60,7 @@ fn replays(t: &AsmLinks, archive: &str, dir: &str, output: &str) {
 fn binary_input_names_values_and_payloads_survive_every_route() {
     let Some(t) = AsmLinks::ready(&["clang", "readelf", "ar"], true) else { return };
     let lld = reference_lld_path(Flavor::LdLld);
-    let drivers = [t.bald("bald"), t.bald("ld.lld"), bald_test_support_host_tools::gnu_ld(), lld.clone()];
+    let drivers = [t.bald("ld.bfd"), t.bald("ld.lld"), bald_test_support_host_tools::gnu_ld(), lld.clone()];
     let absolute = t.path("absolute.bin");
     for spelling in ["blob", "./blob", "a-b.bin", "é😀", absolute.to_str().unwrap()] {
         for payload in [&b""[..], &[23, 41, 59], b"\xcf\xfa\xed\xfe"] {
@@ -114,7 +114,7 @@ fn binary_input_names_values_and_payloads_survive_every_route() {
 #[test]
 fn binary_input_renames_rebind_and_stem_collisions_are_refused() {
     let Some(t) = AsmLinks::ready(&[], true) else { return };
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     let mut previous: Option<&str> = None;
     for (name, payload) in [("rename-a", "abc"), ("rename-b", "def"), ("rename_b", "ghi"), ("rename_b", "longer")] {
         if let Some(previous) = previous.filter(|previous| *previous != name) {
@@ -144,7 +144,7 @@ fn binary_input_renames_rebind_and_stem_collisions_are_refused() {
 #[test]
 fn reproduced_binary_inputs_replay_to_the_same_object() {
     let Some(t) = AsmLinks::ready(&["tar"], false) else { return };
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     std::fs::create_dir(t.path("sub")).unwrap();
     let absolute = t.path("é.bin");
     for spelling in
@@ -181,7 +181,7 @@ fn non_utf8_binary_input_names_link() {
     let Some(t) = AsmLinks::ready(&[], false) else { return };
     let name = std::ffi::OsStr::from_bytes(b"\xff");
     std::fs::write(t.path("").join(name), "raw filename payload").unwrap();
-    let output = Command::new(t.bald("bald"))
+    let output = Command::new(t.bald("ld.bfd"))
         .current_dir(t.path(""))
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-m", "elf_x86_64", "-r", "-b", "binary"])

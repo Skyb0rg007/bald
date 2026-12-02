@@ -22,7 +22,7 @@ fn twenty_thousand_data_only_descriptions_link_quickly() {
     let path = t.path("many.ld");
     std::fs::write(&path, script).unwrap();
     let start = Instant::now();
-    let image = t.link_ok(&["--personality=lld", "-T", path.to_str().unwrap()]);
+    let image = t.link_ok(&["-flavor", "ld.lld", "-T", path.to_str().unwrap()]);
     // Debug builds now take about half a second; the quadratic walk took 40.
     assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
     let sections = bald_test_support_base::elf_tools::readelf_stdout(&["-SW"], &image);

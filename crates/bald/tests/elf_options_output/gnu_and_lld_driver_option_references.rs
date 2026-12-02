@@ -33,7 +33,7 @@ fn obj(t: &AsmLinks, name: &str, source: &str) -> String {
 
 /// The reference linker and bald, as GNU ld or as LLD.
 fn pair(t: &AsmLinks, lld: bool) -> [PathBuf; 2] {
-    if lld { [reference_lld_path(Flavor::LdLld), t.bald("ld.lld")] } else { [gnu_ld(), t.bald("bald")] }
+    if lld { [reference_lld_path(Flavor::LdLld), t.bald("ld.lld")] } else { [gnu_ld(), t.bald("ld.bfd")] }
 }
 
 fn fails(t: &AsmLinks, linker: &Path, args: &[&str]) -> bool {
@@ -194,7 +194,7 @@ fn gnu_bti_report_fails_only_when_bti_is_forced() {
     let object = t.obj_for("arm", "aarch64-linux-gnu", &[], &format!(".text\n.globl _start\n_start: ret\n{STACK}"));
     for force in [false, true] {
         let forced: &[&str] = if force { &["-z", "force-bti"] } else { &[] };
-        let output = t.link(&t.bald("bald"), &[&[&object[..], "-z", "bti-report=error"], forced].concat());
+        let output = t.link(&t.bald("ld.bfd"), &[&[&object[..], "-z", "bti-report=error"], forced].concat());
         assert_eq!(output.status.success(), !force, "force={force}: {}", String::from_utf8_lossy(&output.stderr));
     }
     assert!(fails(&t, &t.bald("ld.lld"), &[&object, "-z", "bti-report=error"]));

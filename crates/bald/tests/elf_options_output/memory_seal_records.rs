@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;
 
@@ -26,7 +26,7 @@ fn memory_seal_without_input_properties_covers_elf_classes_and_endianness() {
         assert!(out.status.success(), "{triple}: {}", String::from_utf8_lossy(&out.stderr));
         for seal in [true, false] {
             let image = t.path("image.so");
-            let mut link = Command::new(bald_executable());
+            let mut link = Command::new(bald_bfd_executable());
             link.args(["--no-fork", "-shared", "-z", "memory-seal"]);
             if !seal {
                 link.args(["-z", "nomemory-seal"]);
@@ -74,7 +74,7 @@ fn lld_warns_and_ignores_memory_sealing_like_the_pinned_reference() {
         let mut linker = if reference {
             bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
         } else {
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command.args(["-flavor", "gnu"]);
             command
         };

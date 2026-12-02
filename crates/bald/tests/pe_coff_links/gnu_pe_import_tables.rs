@@ -49,7 +49,7 @@ fn assemble(t: &P, name: &str, source: &str) {
 
 fn gnu_ld(t: &P, args: &[&str]) {
     let bald = bald_test_support_base::bald_executable();
-    let mut all = vec!["--no-fork", "--personality=gnu", "-m", "i386pep"];
+    let mut all = vec!["-flavor", "ld.bfd", "--no-fork", "-m", "i386pep"];
     all.extend_from_slice(args);
     let output = Command::new(bald).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(&all).output().unwrap();
     assert!(output.status.success(), "bald: {}", String::from_utf8_lossy(&output.stderr));

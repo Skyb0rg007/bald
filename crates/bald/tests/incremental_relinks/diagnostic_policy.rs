@@ -8,7 +8,7 @@ fn exercise(color: bool) {
     let temp = fixture();
     let dir = temp.path();
     let mut args =
-        vec!["--no-fork", "--threads=1", "--stats", "--incremental", "--warn-execstack", "-e", "_start", "edit.o"];
+        vec!["-flavor", "ld.bfd", "--no-fork", "--threads=1", "--stats", "--incremental", "--warn-execstack", "-e", "_start", "edit.o"];
     if color {
         args.push("--color-diagnostics=always");
     }
@@ -57,7 +57,7 @@ fn replay_respects_diagnostic_color_policy() {
         ".text\n.globl foo\nfoo:ret\n.section .gnu.warning.foo\n.asciz \"use another function\"\n",
     );
     let args = &[
-        "--no-fork",
+        "-flavor", "ld.bfd", "--no-fork",
         "--threads=1",
         "--stats",
         "--incremental",

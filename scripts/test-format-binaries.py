@@ -88,6 +88,22 @@ def check_equivalence(directory, package, objects, flags, output):
     print(f"PASS: {package} direct and response-file output", flush=True)
 
 
+def check_bfd_response(directory, name, obj, root):
+    if os.name == "nt":
+        return
+    # In a GNU response file a single-quoted backslash stays literal.
+    quoted = root / r"literal\object.o"
+    shutil.copyfile(obj, quoted)
+    output, response = root / "bfd-response.out", root / "bfd-response.rsp"
+    command = [binary(directory, name), "-flavor", "ld.bfd"]
+    run([*command, "-e", "entry", quoted, "-o", output])
+    expected = output.read_bytes()
+    output.unlink()
+    response.write_text(f"-e entry '{quoted.name}' -o '{output.name}'\n")
+    run([*command, "@" + str(response)], cwd=root)
+    assert output.read_bytes() == expected, f"{name}: -flavor ld.bfd changed GNU response quoting"
+
+
 def check_time_trace(directory, name, objects, flags, output):
     default = Path(str(output) + ".time-trace.json")
     first, chosen = output.with_name("first-trace.json"), output.with_name("chosen-trace.json")
@@ -114,8 +130,8 @@ def check_time_trace(directory, name, objects, flags, output):
 
 def check_map_precedence(directory, name, obj, root):
     output, map_file = root / "map-output", root / "retained.map"
-    for personality in ["gnu", "lld"]:
-        command = [binary(directory, name), f"--personality={personality}", "--no-fork",
+    for flavor in ["ld.bfd", "ld.lld"]:
+        command = [binary(directory, name), "-flavor", flavor, "--no-fork",
                    "--no-incremental", obj, "-e", "entry", "-o", output]
         expected = run([*command, "--print-map"]).stdout
         assert expected
@@ -125,8 +141,8 @@ def check_map_precedence(directory, name, obj, root):
                 options = ["--print-map", *file] if file_last else [*file, "--print-map"]
                 map_file.write_text("previous map")
                 result = run([*command, *options])
-                file_wins = personality == "gnu" and file_last
-                assert result.stdout == ("" if file_wins else expected), (name, personality, options)
+                file_wins = flavor == "ld.bfd" and file_last
+                assert result.stdout == ("" if file_wins else expected), (name, flavor, options)
                 assert map_file.read_text() == (expected if file_wins else "previous map"), options
         for options in [["--Map=-", "--print-map"], ["--print-map", "--Map=-"],
                         [f"--Map={root / 'missing' / 'map'}", "--print-map"],
@@ -134,11 +150,11 @@ def check_map_precedence(directory, name, obj, root):
             assert run([*command, *options]).stdout == expected, options
         # A map destination still behaves the same when the output is cached.
         map_file.write_text("previous map")
-        cache = root / f"{name}-{personality}-map.cache"
+        cache = root / f"{name}-{flavor}-map.cache"
         for _ in range(2):
             result = run([*command, f"--cache={cache}", "--print-map", f"--Map={map_file}"])
-            assert result.stdout == ("" if personality == "gnu" else expected)
-            assert map_file.read_text() == (expected if personality == "gnu" else "previous map")
+            assert result.stdout == ("" if flavor == "ld.bfd" else expected)
+            assert map_file.read_text() == (expected if flavor == "ld.bfd" else "previous map")
     print(f"PASS: {name} map destinations follow GNU and LLVM precedence without duplicate writes", flush=True)
 
 
@@ -186,7 +202,7 @@ def check_diagnostic_contracts(directory, objects, root):
 def check_native_compatibility_operands(directory, obj, root):
     for name in ["bald", "bald-elf"]:
         output = root / "literal-native-output"
-        base = [binary(directory, name), "--personality=gnu", "--no-fork", "--no-incremental",
+        base = [binary(directory, name), "--no-fork", "--no-incremental",
                 obj, "-e", "entry", "-o", output]
         run(base)
         expected = output.read_bytes()
@@ -196,11 +212,9 @@ def check_native_compatibility_operands(directory, obj, root):
                 assert output.read_bytes() == expected, (name, option, value)
                 if option == "--time-trace-file":
                     assert json.loads((root / value).read_text())["traceEvents"]
-        run([*base, "--personality=lld"])
-        expected = output.read_bytes()
         for options in [["--threads=0x2", "--thread-count=2"],
                         ["--threads=0x2", "--thread-count", "2"]]:
-            run([*base, "--personality=lld", *options])
+            run([*base, *options])
             assert output.read_bytes() == expected, (name, options)
     print("PASS: native compatibility operands preserve the driver and worker overrides", flush=True)
 
@@ -215,7 +229,7 @@ def check_gnu_pe_operands(directory, obj, root):
             shutil.copy2(binary(directory, name), alias)
         output = root / "literal-pe-output"
         mode = ["-m", "i386pep"] if program == "ld" else []
-        base = [alias, "--personality=gnu", "--no-fork", "--no-incremental", *mode, obj, "-e", "entry", "-o", output]
+        base = [alias, "--no-fork", "--no-incremental", *mode, obj, "-e", "entry", "-o", output]
         run(base)
         expected = output.read_bytes()
         for value in ["-mwasm32", "-mi386pep", "--personality=invalid", "--chroot=missing"]:
@@ -255,7 +269,7 @@ def main():
             assert option in summary and option in detailed, f"{name}: missing {option} in help"
             assert "elf64-x86-64" not in detailed, f"{name}: ELF targets leaked into help"
             assert version.startswith(f"{name} "), version
-            verbose = run([binary(directory, name), "--personality=gnu", "--verbose"], success=False)
+            verbose = run([binary(directory, name), "--verbose"], success=False)
             assert "OUTPUT_FORMAT" not in verbose.stdout, verbose.stdout
             assert "no input files" in verbose.stderr, verbose.stderr
         if name == "bald-macho":
@@ -269,7 +283,7 @@ def main():
                     assert result.stdout == prefix + output_format + "\n", result.stdout
         for variable, value in [
             ("BALD_INCREMENTAL", "bad"), ("BALD_THREADS", "bad"),
-            ("BALD_CACHE", ""), ("BALD_LTO_ADAPTER", ""), ("BALD_PERSONALITY", "bad"),
+            ("BALD_CACHE", ""), ("BALD_LTO_ADAPTER", ""),
         ]:
             failure = run([binary(directory, name), "--help"], success=False,
                           env={**ENVIRONMENT, variable: value})
@@ -294,15 +308,24 @@ def main():
         ]:
             failure = run([binary(directory, name), *flags, "--obviously-invalid"], success=False)
             assert ("\x1b[" in failure.stderr) == colored, failure.stderr
-        allowed = {"bald-elf": {"gnu"}, "bald-macho": {"darwin"},
-                   "bald-pe": {"link", "gnu"}, "bald-wasm": {"wasm"}}
+        allowed = {
+            "bald-elf": {"gnu", "ld.bfd", "ld.lld"},
+            "bald-macho": {"darwin", "ld64.lld"},
+            "bald-pe": {"link", "lld-link", "gnu", "ld.bfd", "ld.lld"},
+            "bald-wasm": {"wasm", "wasm-ld"},
+        }
         if name in allowed:
-            for flavor in ["gnu", "darwin", "link", "wasm"]:
+            for flavor in ["ld.bfd", "ld.lld", "ld64.lld", "lld-link", "wasm-ld", "gnu", "darwin", "link", "wasm"]:
                 if flavor in allowed[name]:
                     run([binary(directory, name), "-flavor", flavor, "--help"])
                 else:
                     failure = run([binary(directory, name), "-flavor", flavor, "--help"], success=False)
                     assert "cannot use -flavor" in failure.stderr, failure.stderr
+    for flavor in ["ld.bfd", "ld.lld", "ld64.lld", "lld-link", "wasm-ld"]:
+        failure = run([binary(directory, "bald"), "-flavor", flavor, "-flavor", "ld.bfd"], success=False)
+        assert "-flavor" in failure.stderr, failure.stderr
+        failure = run([binary(directory, "bald"), "-flavor", flavor, "--personality=gnu"], success=False)
+        assert "--personality=gnu" in failure.stderr or "--personality was removed" in failure.stderr, failure.stderr
     for flavor in ["darwin", "link", "wasm"]:
         version = run([binary(directory, "bald"), "-flavor", flavor, "--version"]).stdout
         assert "LLD" in version, f"{flavor}: missing compatibility version: {version}"
@@ -369,26 +392,25 @@ def main():
                         (root / literal).unlink()
             if package in ["bald-macho", "bald-pe"]:
                 for name in ["bald", package]:
-                    for personality in ["gnu", "lld"]:
-                        cache = root / f"{name}-{package}-{personality}.cache"
-                        command = [binary(directory, name), f"--personality={personality}",
-                                   *flags, obj, "-o", output, "--incremental", f"--cache={cache}"]
-                        run(command)
-                        run(command)
-                        previous, cached = output.read_bytes(), cache.read_bytes()
-                        for selector in [["--oformat=binary"], ["--oformat=elf64-x86-64"], ["-m", "elf_x86_64"]]:
-                            failure = run([command[0], *selector, *command[1:]], success=False)
-                            option = "--oformat" if selector[0].startswith("--oformat") else "ELF -m"
-                            assert option in failure.stderr and "requires ELF inputs" in failure.stderr, failure.stderr
-                            assert output.read_bytes() == previous, f"{name}: invalid target changed the output"
-                            assert cache.read_bytes() == cached, f"{name}: invalid target changed the cache"
-                        run(command)
-                        assert output.read_bytes() == previous, f"{name}: valid relink changed the output"
+                    cache = root / f"{name}-{package}.cache"
+                    command = [binary(directory, name), *flags, obj, "-o", output,
+                               "--incremental", f"--cache={cache}"]
+                    run(command)
+                    run(command)
+                    previous, cached = output.read_bytes(), cache.read_bytes()
+                    for selector in [["--oformat=binary"], ["--oformat=elf64-x86-64"], ["-m", "elf_x86_64"]]:
+                        failure = run([command[0], *selector, *command[1:]], success=False)
+                        option = "--oformat" if selector[0].startswith("--oformat") else "ELF -m"
+                        assert option in failure.stderr and "requires ELF inputs" in failure.stderr, failure.stderr
+                        assert output.read_bytes() == previous, f"{name}: invalid target changed the output"
+                        assert cache.read_bytes() == cached, f"{name}: invalid target changed the cache"
+                    run(command)
+                    assert output.read_bytes() == previous, f"{name}: valid relink changed the output"
                 print(f"PASS: {package} rejects ELF selectors and preserves cached outputs", flush=True)
         check_diagnostic_contracts(directory, objects, root)
         check_native_compatibility_operands(directory, objects["bald-elf"], root)
         check_gnu_pe_operands(directory, objects["bald-pe"], root)
-        for flavor in ["gnu", "link", "darwin"]:
+        for flavor in ["ld.bfd", "gnu", "link", "darwin"]:
             for selector in [["-mwasm32"], ["-m", "wasm32"]]:
                 output = root / "preserved-explicit-driver"
                 output.write_bytes(b"previous output")
@@ -400,11 +422,12 @@ def main():
             check_time_trace(directory, name, [objects["bald-pe"]],
                              ["-flavor", "gnu", "-m", "i386pep", "-e", "entry"], root / "mingw.exe")
         for name in ["bald", "bald-elf"]:
+            check_bfd_response(directory, name, objects["bald-elf"], root)
             check_map_precedence(directory, name, objects["bald-elf"], root)
-            for personality, formats in [("lld", ["binary"]), ("gnu", ["binary", "ihex", "srec"])]:
+            for flavor, formats in [("ld.lld", ["binary"]), ("ld.bfd", ["binary", "ihex", "srec"])]:
                 for output_format in formats:
-                    output = root / f"{name}-{personality}-{output_format}"
-                    run([binary(directory, name), f"--personality={personality}", "--no-fork",
+                    output = root / f"{name}-{flavor}-{output_format}"
+                    run([binary(directory, name), "-flavor", flavor, "--no-fork",
                          "-e", "entry", objects["bald-elf"], f"--oformat={output_format}", "-o", output])
                     data = output.read_bytes()
                     assert data and not data.startswith(b"\x7fELF"), f"{name}: ignored --oformat={output_format}"
@@ -416,7 +439,7 @@ def main():
                 ([], "--no-warnings", True, "warning:"),
                 (["--no-warnings"], "quiet-output", True, None),
             ]:
-                result = run([binary(directory, name), "--personality=lld", "--no-fork",
+                result = run([binary(directory, name), "--no-fork",
                               "--warn-section-align", *extra, objects["bald-elf"], "-e", "entry",
                               "-o", output_name], cwd=root, success=success)
                 if label is None:
@@ -462,7 +485,7 @@ def main():
              "-e", "entry", objects["bald-pe"], "-o", root / "standalone-mingw-output"])
         ambiguous = root / "ambiguous.bc"
         run([clang, "--target=x86_64-pc-windows-msvc", "-emit-llvm", "-c", source, "-o", ambiguous])
-        failure = run([binary(directory, "bald"), "--personality=gnu", "--lto-library=unused-runtime", ambiguous,
+        failure = run([binary(directory, "bald"), "--lto-library=unused-runtime", ambiguous,
                        "-o", root / "ambiguous-output"], success=False)
         assert "cannot infer the target object format" in failure.stderr, failure.stderr
         assert "-flavor" in failure.stderr, failure.stderr

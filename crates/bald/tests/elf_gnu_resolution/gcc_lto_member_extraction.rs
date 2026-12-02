@@ -2,7 +2,7 @@
 
 use crate::support::archive;
 use crate::support::have_gcc_lto;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::compiler_archiver;
 use bald_test_support_host_tools::{have, ok};
 use std::path::{Path, PathBuf};
@@ -12,9 +12,9 @@ fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bald-audit14-gnuresolve-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("bin")).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bin/ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bin/ld")).unwrap();
     // clang -fuse-ld=bfd looks for ld.bfd.
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bin/ld.bfd")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bin/ld.bfd")).unwrap();
     dir
 }
 

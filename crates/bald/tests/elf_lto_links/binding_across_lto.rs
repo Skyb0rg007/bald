@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::have_gcc_lto;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -22,14 +22,15 @@ impl Case {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         for name in ["ld", "ld.bfd", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join(name)).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bald").join(name)).unwrap();
         }
         if gnu_ld().is_file() {
             for name in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join(name)).unwrap();
+                bald_test_support_lld::stage_elf_linker(gnu_ld(), dir.join("ref").join(name)).unwrap();
             }
         }
-        std::os::unix::fs::symlink(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld"))
+            .unwrap();
         Self { _tmp: tmp, dir }
     }
 

@@ -9,7 +9,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_script::system_ld;
@@ -65,7 +65,7 @@ fn link(t: &TestDir, linker: Linker, args: &[&str], out: &str) -> PathBuf {
         }
         Linker::Lld => reference_lld(Flavor::LdLld),
         Linker::BaldGnu => {
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command.env("BALD_CACHE", "0").arg("--no-fork");
             command
         }

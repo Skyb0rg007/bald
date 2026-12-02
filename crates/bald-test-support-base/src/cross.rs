@@ -21,7 +21,7 @@ pub fn link_glibc(gcc: &str, obj: &Path, exe: &Path, interp: Option<&str>) {
     let libgcc = Command::new(gcc).arg("-print-libgcc-file-name").output().unwrap();
     let libgcc = PathBuf::from(String::from_utf8_lossy(&libgcc.stdout).trim());
     let libc = gcc_file(gcc, "libc.a");
-    let mut link = Command::new(crate::bald_executable());
+    let mut link = Command::new(crate::bald_bfd_executable());
     link.arg("--no-fork");
     let sysroot = Command::new(gcc).arg("--print-sysroot").output().unwrap();
     let sysroot = String::from_utf8_lossy(&sysroot.stdout);
@@ -123,7 +123,7 @@ impl Cross {
         let dir = tempfile::tempdir().expect("tempdir");
         let bdir = dir.path().join("bdir");
         std::fs::create_dir_all(&bdir).unwrap();
-        make_file_link(crate::bald_executable(), bdir.join("ld")).unwrap();
+        make_file_link(crate::bald_executable(), bdir.join("ld.bfd")).unwrap();
         Cross { dir, prefix, sysroot, qemu, env: Vec::new(), trailing_args: &[] }
     }
 
@@ -154,7 +154,7 @@ impl Cross {
         let mut cmd = Command::new(format!("{}{driver}", self.prefix));
         match ld {
             Ld::Bald => {
-                cmd.arg(format!("-B{}", self.path("bdir").display()));
+                cmd.arg(format!("-B{}", self.path("bdir").display())).arg("-fuse-ld=bfd");
             }
             Ld::Mold => {
                 cmd.arg(format!("-B{}", self.mold_dir().unwrap().display()));
@@ -197,7 +197,7 @@ impl Cross {
     }
 
     pub fn bald(&self, args: &[&str]) -> Output {
-        Command::new(crate::bald_executable()).current_dir(self.dir.path()).args(args).output().expect("run bald")
+        Command::new(crate::bald_bfd_executable()).current_dir(self.dir.path()).args(args).output().expect("run bald")
     }
 
     pub fn bald_ok(&self, args: &[&str]) {

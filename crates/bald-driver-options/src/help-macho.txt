@@ -1,4 +1,5 @@
 Common options:
+    -flavor ld64.lld                     Select the Darwin driver as the first option
     -o <file>                            Write the output to <file>
     -arch <arch>                         Select arm64 or x86_64
     -platform_version <os> <min> <sdk>   Set the platform and deployment versions

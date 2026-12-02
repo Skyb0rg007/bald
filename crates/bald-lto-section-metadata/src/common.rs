@@ -41,7 +41,7 @@ fn fill(symbols: &mut [PluginSym], table: &[u8], strings: &[u8]) -> Result<bool>
 }
 
 impl Policy {
-    /// Called only after a claim reports a zero-sized COMMON in LLD personality.
+    /// Called only after a claim reports a zero-sized COMMON in LLD driver.
     pub fn complete_common_sizes(&mut self, data: &[u8], symbols: &mut [PluginSym]) -> Result<()> {
         // Partial ThinLTO links need the same largest-COMMON owner as final
         // links. LLVMgold reports zero for every module through the plugin ABI.

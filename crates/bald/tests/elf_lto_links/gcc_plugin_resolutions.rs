@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -38,8 +38,8 @@ impl Case {
         let dir = tmp.path().to_path_buf();
         // BALD_A34_GCCLTORES_LD names another linker (e.g. GNU ld 2.44) to
         // check the expected outputs against the reference.
-        let linker = std::env::var_os("BALD_A34_GCCLTORES_LD").map_or_else(bald_executable, PathBuf::from);
-        std::os::unix::fs::symlink(linker, dir.join("ld")).unwrap();
+        let linker = std::env::var_os("BALD_A34_GCCLTORES_LD").map_or_else(bald_bfd_executable, PathBuf::from);
+        bald_test_support_lld::stage_elf_linker(linker, dir.join("ld")).unwrap();
         Some(Self { _tmp: tmp, dir })
     }
 

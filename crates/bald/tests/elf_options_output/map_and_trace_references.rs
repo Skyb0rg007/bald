@@ -17,7 +17,7 @@ fn map_destination_precedence_matches_each_driver() {
     let input = std::fs::read(t.path("entry.o")).unwrap();
     for (index, pair) in t.pairs().into_iter().enumerate() {
         let lld = index == 1;
-        t.set_env("BALD_PERSONALITY", if lld { "lld" } else { "gnu" });
+
         for linker in pair {
             let base = ["entry.o", "-o", "out"];
             let expected = t.run_ok(&linker, &[&base[..], &["--print-map"]].concat()).stdout;
@@ -68,13 +68,13 @@ fn a_map_directory_holds_a_map_named_after_the_output() {
         std::fs::remove_file(path).unwrap();
     };
     for directory in ["maps", "maps/"] {
-        for linker in [gnu_ld(), t.bald("bald")] {
+        for linker in [gnu_ld(), t.bald("ld.bfd")] {
             t.run_ok(&linker, &["-o", "bin/result", "entry.o", &format!("-Map={directory}")]);
             map("result", &linker);
         }
     }
     t.write("map-script", "OUTPUT(bin/from_script)\nSECTIONS { . = 0x400000; .text : { *(.text) } }\n");
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.run_ok(&linker, &["entry.o", "-T", "map-script", "-Map=maps/"]);
         map("from_script", &linker);
     }
@@ -84,7 +84,7 @@ fn a_map_directory_holds_a_map_named_after_the_output() {
     let gnu = t.link(&gnu_ld(), &["entry.o", "-Map=missing/"]);
     assert!(String::from_utf8_lossy(&gnu.stderr).contains("cannot open map file"));
     assert!(!t.path("missing").exists());
-    assert_eq!(t.link(&t.bald("bald"), &["entry.o", "-Map=missing/"]).status.code(), Some(1));
+    assert_eq!(t.link(&t.bald("ld.bfd"), &["entry.o", "-Map=missing/"]).status.code(), Some(1));
     assert!(!t.path("missing").exists());
 }
 
@@ -112,7 +112,7 @@ fn traces_and_why_extract_name_the_extracted_member_and_its_reason() {
         }
     }
     let gnu = stdout_lines(&t.run_ok(&gnu_ld(), &[&["-o", "out"], &inputs[..]].concat()));
-    assert_eq!(stdout_lines(&t.run_ok(&t.bald("bald"), &[&["-o", "out"], &inputs[..]].concat())), gnu);
+    assert_eq!(stdout_lines(&t.run_ok(&t.bald("ld.bfd"), &[&["-o", "out"], &inputs[..]].concat())), gnu);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn y_traces_a_shared_library_definition() {
         ".text\n.globl libfn\n.type libfn,@function\nlibfn: ret\n.section .note.GNU-stack,\"\",@progbits\n",
     );
     let user = t.obj("use", ".text\n.globl _start\n_start: call libfn\nret\n.section .note.GNU-stack,\"\",@progbits\n");
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         let output = t.run_ok(&linker, &["-o", "out", &user, &library, "-y", "libfn"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("use.o: reference to libfn"), "{}: {stderr}", linker.display());

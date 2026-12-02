@@ -88,7 +88,7 @@ fn an_absent_local_version_pattern_fails_only_lld() {
         t.link_fails(&linker, &args, "missing");
         t.link_ok(&linker, &[&args[..], &["--undefined-version"]].concat());
     }
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_ok(&linker, &[&args[..], &["--no-undefined-version"]].concat());
     }
 }

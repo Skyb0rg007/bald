@@ -765,9 +765,6 @@ dependencies = [
 [[package]]
 name = "bald-args-spelling"
 version = "1.0.0"
-dependencies = [
- "bald-env",
-]
 
 [[package]]
 name = "bald-args-startup"
@@ -17962,6 +17959,7 @@ dependencies = [
 name = "bald-test-support-base"
 version = "1.0.0"
 dependencies = [
+ "bald-test-support-lld",
  "tempfile",
 ]
 

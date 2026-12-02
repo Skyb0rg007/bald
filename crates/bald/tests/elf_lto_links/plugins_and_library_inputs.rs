@@ -61,7 +61,7 @@ fn multiple_plugins_keep_their_own_options_in_either_order() {
             if reverse {
                 plugins.reverse();
             }
-            t.link_ok(&t.bald("bald"), &[&[entry.as_str(), &a, &b], &plugins.concat()[..]].concat());
+            t.link_ok(&t.bald("ld.bfd"), &[&[entry.as_str(), &a, &b], &plugins.concat()[..]].concat());
             assert_eq!(t.exit_code("out"), Some(17), "{flag} reverse={reverse}");
         }
     }
@@ -80,7 +80,7 @@ fn a_weak_definition_in_one_plugin_yields_to_the_other_plugins_strong_one() {
         "__attribute__((weak,noinline)) int llvm_func(void){return 1;} int gcc_func(void){return llvm_func()+10;}\n",
     );
     let b = t.compile("clang", "llvm.c", &["-flto", "-O2"], "int llvm_func(void){return 7;}\n");
-    t.link_ok(&t.bald("bald"), &[&entry, &a, &b, "-plugin", &gcc, "-plugin", &llvm]);
+    t.link_ok(&t.bald("ld.bfd"), &[&entry, &a, &b, "-plugin", &gcc, "-plugin", &llvm]);
     assert_eq!(t.exit_code("out"), Some(17));
 }
 
@@ -111,7 +111,7 @@ fn codegen_library_calls_rescan_archives_after_ir_extraction() {
     let later = t.compile("clang", "later.c", &["-fno-builtin"], &format!("int foo(void){{return 7;}} {memset}"));
     let first = t.archive("first", &[&first]);
     let later = t.archive("later", &[&later]);
-    t.link_ok(&t.bald("bald"), &[&entry, &ir, &first, &later]);
+    t.link_ok(&t.bald("ld.bfd"), &[&entry, &ir, &first, &later]);
     assert_eq!(t.exit_code("out"), Some(7));
 }
 
@@ -131,7 +131,7 @@ fn gnu_keeps_an_as_needed_library_needed_before_optimization_and_lld_does_not() 
         let ir = t.compile(cc, "ir.c", &[flag, "-O0", "-fPIC"], source);
         for lld in [false, true] {
             t.link_ok(
-                &t.bald(if lld { "ld.lld" } else { "bald" }),
+                &t.bald(if lld { "ld.lld" } else { "ld.bfd" }),
                 &["-shared", &ir, &native, "--as-needed", "libvalue.so"],
             );
             assert_eq!(t.needs("libvalue.so"), !lld, "{cc} {flag} lld={lld}");
@@ -219,7 +219,7 @@ fn plugin_added_libraries_and_paths_link_like_gnu() {
             flags.extend((!extra).then(|| "-Llibs".to_owned()));
             let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
             let args = [&flags[..], &[&main, &ir, "-o", "out"]].concat();
-            let linked: Vec<bool> = [gnu_ld(), t.bald("bald")]
+            let linked: Vec<bool> = [gnu_ld(), t.bald("ld.bfd")]
                 .iter()
                 .map(|linker| {
                     let linked = t.run(linker, &args).status.success();
@@ -234,7 +234,7 @@ fn plugin_added_libraries_and_paths_link_like_gnu() {
     }
     let generated = format!("-plugin-opt={generated}");
     // Missing callback libraries have bounded diagnostics.
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         let output =
             t.run(&linker, &[plugin[0], plugin[1], &generated, "-plugin-opt=lib=absent", &main, &ir, "-o", "missing"]);
         assert!(!output.status.success(), "{}", linker.display());

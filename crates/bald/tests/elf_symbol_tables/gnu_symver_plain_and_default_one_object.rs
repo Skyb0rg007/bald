@@ -2,7 +2,7 @@
 //! GNU ld splits a plain `foo` from a later `foo@@VA` by symbol order, and
 //! `as` writes `foo@@VA` after an object's plain names, so one object may
 //! define both: `foo@@VA` is the `.symver` body and plain `foo` is its own.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
@@ -25,9 +25,9 @@ fn a_plain_definition_and_a_default_version_share_one_object() {
         let map = t.path("v.map");
         std::fs::write(&map, script).unwrap();
         let library = t.path("x.so");
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .args(["--personality=gnu", "-shared"])
+            .args(["-flavor", "ld.bfd", "-shared"])
             .arg(format!("--version-script={}", map.display()))
             .arg(&object)
             .arg("-o")

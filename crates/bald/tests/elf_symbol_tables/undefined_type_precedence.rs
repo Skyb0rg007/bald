@@ -2,7 +2,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -48,7 +48,7 @@ fn undefined_type_precedence_matches_each_native_frontend() {
     let mut mismatches = Vec::new();
     for lld in [false, true] {
         let reference = if lld { reference_lld_path(Flavor::LdLld) } else { PathBuf::from("ld") };
-        let candidate = if lld { lld_driver.clone() } else { bald_executable() };
+        let candidate = if lld { lld_driver.clone() } else { bald_bfd_executable() };
         // Native producers distinguish first-typed (GNU) from first-seen (LLD)
         // metadata, independently of later changes to reference strength.
         for (case, order) in [[0, 1, 4], [0, 1, 2], [3, 1, 2], [1, 1, 0], [5, 4, 0]]
@@ -101,7 +101,7 @@ fn repeated_untyped_references_still_merge_hidden_and_protected_visibility() {
         let later = t.obj("later.s", &format!(".data\n.globl external\n.{visibility} external\n.quad external\n"), &[]);
         for lld in [false, true] {
             let reference = if lld { reference_lld_path(Flavor::LdLld) } else { PathBuf::from("ld") };
-            let candidate = if lld { driver.clone() } else { bald_executable() };
+            let candidate = if lld { driver.clone() } else { bald_bfd_executable() };
             for (program, workers) in [(&reference, None), (&candidate, Some(1)), (&candidate, Some(4))] {
                 let mut command = Command::new(program);
                 if let Some(workers) = workers {

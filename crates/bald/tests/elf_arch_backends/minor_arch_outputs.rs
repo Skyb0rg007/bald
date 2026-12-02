@@ -24,7 +24,7 @@ fn clang(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&str]) -> 
 }
 
 fn bald(args: &[&str], inputs: &[&Path], out: &Path) -> Output {
-    Command::new(bald_test_support_base::bald_executable())
+    Command::new(bald_test_support_base::bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(args)
         .args(inputs)
@@ -134,7 +134,8 @@ fn ppc64_conditional_branch_to_misaligned_target_is_refused() {
     }
     let dir = tempfile::tempdir().expect("temp dir");
     let lld = dir.path().join("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).expect("symlink ld.lld");
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld)
+        .expect("symlink ld.lld");
     for target in ["0x10010102", "0x10020102"] {
         for (triple, insn) in [
             ("powerpc64le-linux-gnu", "beq 0, T"),

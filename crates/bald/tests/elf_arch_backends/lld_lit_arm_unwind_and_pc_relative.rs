@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -30,7 +30,7 @@ fn empty_code_unwind_entries_never_shadow_live_arm_functions() {
             let object = clang_object(&t.path("unwind.s"), &source, &[&format!("--target={target}")]);
             for merge in ["--merge-exidx-entries", "--no-merge-exidx-entries"] {
                 for mode in ["-shared", "-pie", "-static"] {
-                    for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+                    for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
                         let image = t.path("image");
                         let mut command = Command::new(&linker);
                         command.env("BALD_CACHE", "0").args([mode, merge, "--threads=4", "-e", "f0"]);
@@ -176,11 +176,11 @@ far: .word 3
         let mut outputs = Vec::new();
         for (name, linker, input) in [
             ("lld", reference_lld_path(Flavor::LdLld), &object),
-            ("bald", bald_executable(), &object),
-            ("bald -r", bald_executable(), &relocatable),
+            ("bald", bald_bfd_executable(), &object),
+            ("bald -r", bald_bfd_executable(), &relocatable),
         ] {
             if input == &relocatable {
-                let out = Command::new(bald_executable())
+                let out = Command::new(bald_bfd_executable())
                     .env("BALD_CACHE", "0")
                     .args(["-r", "-o"])
                     .arg(&relocatable)

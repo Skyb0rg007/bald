@@ -14,9 +14,6 @@ cd "$(dirname "$0")/.." || exit 1
 # Tests inspect local fixtures; inherited debug servers can stall objdump.
 export DEBUGINFOD_URLS=
 
-# Direct Python suites need the GNU personality just as Cargo tests do.
-# LLD-named drivers and explicit personality tests override this themselves.
-export BALD_PERSONALITY=gnu
 # As in .cargo/config.toml: tests compare links, not their times.
 export BALD_INTERNAL_REPLACE_SPACING=0
 # As in .cargo/config.toml: layouts compared with other linkers' have no slack.

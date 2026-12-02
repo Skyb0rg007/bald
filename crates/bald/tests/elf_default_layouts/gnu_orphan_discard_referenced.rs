@@ -19,10 +19,10 @@ fn references_into_discarded_orphans_fail() {
     let script = t.path("s.ld");
     std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text*) } .data : { *(.data*) } }").unwrap();
     let script = script.to_str().unwrap();
-    let (_, output) = t.link(&["--personality=gnu", "-T", script, "--orphan-handling=discard"]);
+    let (_, output) = t.link(&["-flavor", "ld.bfd", "-T", script, "--orphan-handling=discard"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(stderr.contains("`mydata' referenced in section `.text'"), "{stderr}");
     assert!(stderr.contains("defined in discarded section `.mydata'"), "{stderr}");
-    t.link_ok(&["--personality=gnu", "-T", script]);
+    t.link_ok(&["-flavor", "ld.bfd", "-T", script]);
 }

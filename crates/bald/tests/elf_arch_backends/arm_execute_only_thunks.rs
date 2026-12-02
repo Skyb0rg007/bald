@@ -216,7 +216,7 @@ fn aarch64_bti_pad_and_its_veneer_are_named_like_the_references() {
         "ENTRY(_start)\nSECTIONS { .text 0x400000 : { *(.text*) } .far 0x10000000 : { *(.far) } .note.gnu.property : { *(.note.gnu.property) } }\n",
     );
     let mut problems = Vec::new();
-    for (personality, pad_name) in [("aarch64-linux-gnu-ld", "_bti_veneer"), ("ld.lld", "__AArch64BTIThunk_")] {
+    for (personality, pad_name) in [("aarch64-linux-gnu-ld.bfd", "_bti_veneer"), ("ld.lld", "__AArch64BTIThunk_")] {
         let out = dir.join(format!("{personality}.out"));
         link(
             &bald_as(dir, personality),

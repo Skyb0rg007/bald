@@ -114,7 +114,7 @@ fn gnu_weak_alias_of_a_protected_library_object_preserves_shared_storage() {
     case.asm("powerpc64le-linux-gnu", "ppc-lib", library);
     case.link("ld", &["-shared", "ppc-lib.o", "-o", "libppc.so"]);
     case.asm("powerpc64le-linux-gnu", "ppc", " .text\n.globl _start\n_start: lis 3, wv@ha\n lwz 3, wv@l(3)\n");
-    let out = case.run("ld", &["--personality=gnu", "-no-pie", "ppc.o", "libppc.so", "-o", "ppc"]);
+    let out = case.run("ld", &["-flavor", "ld.bfd", "-no-pie", "ppc.o", "libppc.so", "-o", "ppc"]);
     assert!(
         out.status.success(),
         "GNU ld 2.44 keeps R_PPC64_ADDR16_HA/LO against wv: {}",
@@ -130,7 +130,7 @@ fn gnu_weak_alias_of_a_protected_library_object_preserves_shared_storage() {
         "arm",
         " .text\n.globl _start\n_start: movw r0, #:lower16:wv\n movt r0, #:upper16:wv\n",
     );
-    let out = case.run("ld", &["--personality=gnu", "arm.o", "libarm.so", "-o", "arm"]);
+    let out = case.run("ld", &["-flavor", "ld.bfd", "arm.o", "libarm.so", "-o", "arm"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "a weak alias must not bypass protected COPY rejection");
     assert!(stderr.contains("protected"), "{stderr}");

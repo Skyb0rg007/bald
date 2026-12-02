@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
@@ -165,7 +165,7 @@ fn script_note_output_led_by_build_id_stays_a_note() {
     )
     .unwrap();
     output_ok(
-        Command::new(bald_executable()).current_dir(t.path("")).env("BALD_CACHE", "0").args([
+        Command::new(bald_bfd_executable()).current_dir(t.path("")).env("BALD_CACHE", "0").args([
             "--build-id",
             "-T",
             "n.ld",
@@ -251,7 +251,7 @@ fn script_less_link_without_data_keeps_bss_start_at_bss() {
     let mut bad = Vec::new();
     for flags in [&["-static"][..], &["-Ttext=0x100000"]] {
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .current_dir(t.path(""))
                 .env("BALD_CACHE", "0")
                 .args(flags)
@@ -286,7 +286,7 @@ fn script_less_link_without_data_keeps_bss_start_at_bss() {
             "compile r.c",
         );
         output_ok(
-            Command::new(bald_executable()).current_dir(t.path("")).env("BALD_CACHE", "0").args(["r.o", "-o", "r"]),
+            Command::new(bald_bfd_executable()).current_dir(t.path("")).env("BALD_CACHE", "0").args(["r.o", "-o", "r"]),
             "bald riscv64 link",
         );
         let image = t.path("r");

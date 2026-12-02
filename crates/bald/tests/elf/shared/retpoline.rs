@@ -60,7 +60,7 @@ fn retpoline_plts_match_lld() {
             ("-no-pie", true),
         ] {
             let mut images = Vec::new();
-            for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+            for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
                 let image = t.path(&format!("out{bits}{kind}{now}{}", images.len()));
                 let mut command = Command::new(linker);
                 command.args(["-m", emulation, kind, "-z", "retpolineplt", "-e", "call_all"]);

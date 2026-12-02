@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::lld_script_relro::{link, link_both};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use std::path::Path;
@@ -194,7 +194,7 @@ fn lld_sizeof_headers_counts_load_after_nobits() {
     let status = Command::new(&lld).status().unwrap();
     assert_eq!(status.code(), Some(7), "the LLD-linked program reads its large data");
     let ld_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld_lld).unwrap();
     let output = Command::new(&ld_lld)
         .env("BALD_CACHE", "0")
         .arg("--no-fork")

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::{run, symbol};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
@@ -37,7 +37,7 @@ fn compile(dir: &Path, source: &str) {
         ]),
         "gcc -c",
     );
-    std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("ld")).unwrap();
 }
 
 /// The same happens in a hosted `-pie` link (`.init_array` .. `.bss` move from

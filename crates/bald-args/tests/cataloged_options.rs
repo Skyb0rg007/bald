@@ -40,7 +40,7 @@ fn x8_4_pe_optional_values_belong_to_the_last_option() {
 
 #[test]
 fn x8_6_section_addresses_use_the_last_spelling() {
-    for program in ["bald", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         let args = parse(
             program,
             &[
@@ -94,7 +94,7 @@ fn x8_11_lld_r_is_always_an_rpath_even_for_existing_files() {
         let args = parse("ld.lld", &options);
         assert_eq!(args.common.rpath, [path]);
         assert!(args.elf.linking.just_symbols.is_empty());
-        let args = parse("bald", &options);
+        let args = parse("ld.bfd", &options);
         assert_eq!(args.elf.linking.just_symbols, [path]);
         assert!(args.common.rpath.is_empty());
     }
@@ -103,7 +103,7 @@ fn x8_11_lld_r_is_always_an_rpath_even_for_existing_files() {
 #[test]
 fn x8_12_lld_requires_versioned_symbols_unless_overridden() {
     assert!(parse("ld.lld", &[]).elf.dynamic.no_undefined_version);
-    assert!(!parse("bald", &[]).elf.dynamic.no_undefined_version);
+    assert!(!parse("ld.bfd", &[]).elf.dynamic.no_undefined_version);
     for program in ["bald", "ld.lld"] {
         assert!(!parse(program, &["--no-undefined-version", "--undefined-version"]).elf.dynamic.no_undefined_version);
         assert!(parse(program, &["--undefined-version", "--no-undefined-version"]).elf.dynamic.no_undefined_version);
@@ -112,7 +112,7 @@ fn x8_12_lld_requires_versioned_symbols_unless_overridden() {
 
 #[test]
 fn x8_16_joined_auxiliary_is_a_loader_name() {
-    let args = parse("bald", &["-ffirst.so", "--auxiliary=second.so", "-f", "third.so"]);
+    let args = parse("ld.bfd", &["-ffirst.so", "--auxiliary=second.so", "-f", "third.so"]);
     assert_eq!(args.elf.dynamic.auxiliary, ["first.so", "second.so", "third.so"]);
 }
 
@@ -131,7 +131,7 @@ fn x19_2_lld_warning_defaults_allow_explicit_overrides() {
         )
         .is_err()
     );
-    let args = parse("bald", &[]);
+    let args = parse("ld.bfd", &[]);
     assert!(args.elf.diagnostics.warn_execstack);
     assert!(args.elf.diagnostics.warn_rwx_segments);
 }
@@ -159,13 +159,13 @@ fn y4_2_branch_to_branch_follows_the_o_level_only_as_ld_lld() {
     assert!(!b2b("ld.lld", &["-O", "2", "-O0"]));
     assert!(b2b("ld.lld", &["-O0", "-O", "2"]));
     assert!(!b2b("ld.lld", &["-O", "3", "-O10", "-O1"]));
-    assert!(!b2b("bald", &["-O2"]));
+    assert!(!b2b("ld.bfd", &["-O2"]));
 }
 
 #[test]
 fn f131_gnu_no_pie_exits_relocatable_mode_but_does_not_erase_conflicts() {
-    assert_eq!(parse("ld", &["-r", "-no-pie"]).elf.output_kind, OutputKind::Executable);
-    assert_eq!(parse("ld", &["-r", "-no-pie", "-shared"]).elf.output_kind, OutputKind::Shared);
+    assert_eq!(parse("ld.bfd", &["-r", "-no-pie"]).elf.output_kind, OutputKind::Executable);
+    assert_eq!(parse("ld.bfd", &["-r", "-no-pie", "-shared"]).elf.output_kind, OutputKind::Shared);
     assert_eq!(parse("ld.lld", &["-r", "-no-pie"]).elf.output_kind, OutputKind::Relocatable);
     for options in [
         ["-shared", "-r", "-no-pie"],
@@ -177,7 +177,7 @@ fn f131_gnu_no_pie_exits_relocatable_mode_but_does_not_erase_conflicts() {
             parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 options.into_iter().chain(["input.o"]),
-                Some(OsStr::new("ld")),
+                Some(OsStr::new("ld.bfd")),
             )
             .is_err()
         );

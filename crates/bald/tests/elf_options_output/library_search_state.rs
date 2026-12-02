@@ -46,7 +46,7 @@ pub(crate) fn reference(t: &AsmLinks, mode: &str, args: &[&str], success: bool) 
 
 /// bald as `mode` links `args` warm into `out` and fresh, requiring `success`.
 pub(crate) fn compare(t: &AsmLinks, mode: &str, args: &[&str], success: bool) {
-    t.incremental_pair(&t.bald(mode), args, success);
+    t.incremental_pair(&t.bald(if mode == "bald" { "ld.bfd" } else { mode }), args, success);
 }
 
 /// Whether the reference GNU ld's default directories are sysroot-relative.
@@ -64,7 +64,7 @@ fn gnu_searches_the_sysroot() -> bool {
 fn native_pair(t: &AsmLinks, args: &[OsString]) -> Vec<u8> {
     std::fs::create_dir_all(t.path("fresh")).unwrap();
     let [warm, fresh] = [("out", true), ("fresh/out", false)].map(|(output, warm)| {
-        let mut command = Command::new(t.bald("bald"));
+        let mut command = Command::new(t.bald("ld.bfd"));
         command.current_dir(t.path("")).args(["--no-fork", "--incremental", "-o", output]).args(args);
         if warm {
             command.arg("--stats").env("BALD_CACHE", t.path("cache"));

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::bald_dir;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -50,7 +50,7 @@ fn gnu_short_import_descriptors_in_one_archive_follow_member_names() {
     }
     assert!(zeta_first, "could not build an umbrella library with zeta.dll members first");
     let linker = t.path("x86_64-w64-mingw32-ld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     for (name, calls) in [("one", "callq alpha_v\ncallq zeta_v"), ("two", "callq zeta_v\ncallq alpha_v")] {
         let object = t.assemble(name, "x86_64-w64-mingw32", &format!(".text\n.globl start\nstart:\n{calls}\nretq\n"));
         let image = t.path(&format!("{name}.exe"));

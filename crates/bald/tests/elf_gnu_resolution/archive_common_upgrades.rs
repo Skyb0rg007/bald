@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr_opt};
 use std::process::Command;
@@ -21,7 +21,7 @@ fn only_data_archive_definitions_upgrade_a_common_symbol() {
         let archive = t.path("libprovider.a");
         output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&object), "ar");
         let image = t.path("image");
-        let result = Command::new(bald_executable())
+        let result = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg(&main)
@@ -52,7 +52,7 @@ fn lld_forced_roots_are_read_before_libraries_and_late_entry_roots() {
     let shared = t.path("libforced.so");
     output_ok(Command::new("ld").arg("-shared").arg(&provider).arg("-o").arg(&shared), "ld");
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
     for explicit in [false, true] {
         let image = t.path("forced.out");
         let mut cmd = Command::new(&lld);
@@ -81,7 +81,7 @@ fn lld_fortran_common_only_consults_archives_read_after_the_common() {
     let archive = t.path("liborder.a");
     output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&provider), "ar");
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
     for grouped in [false, true] {
         for early in [false, true] {
             let image = t.path("common-order.out");
@@ -118,7 +118,7 @@ fn an_unneeded_dso_does_not_shadow_an_archive_definition() {
     output_ok(Command::new("ld").arg("-shared").arg(&provider).arg("-o").arg(&shared), "ld");
     for forced in [false, true] {
         let image = t.path("needed.out");
-        let mut cmd = Command::new(bald_executable());
+        let mut cmd = Command::new(bald_bfd_executable());
         cmd.env("BALD_CACHE", "0").args(["--no-fork", "--as-needed"]);
         if forced {
             cmd.args(["-u", "value"]);
@@ -164,7 +164,7 @@ fn common_group_upgrades_require_new_undefined_names_and_a_fresh_map_walk() {
             output_ok(Command::new("ar").arg("rcs").arg(&second).arg(&common).arg(&z), "ar second");
             let image = t.path("group.out");
             output_ok(
-                Command::new(bald_executable())
+                Command::new(bald_bfd_executable())
                     .env("BALD_CACHE", "0")
                     .arg("--no-fork")
                     .arg(&main)
@@ -220,7 +220,7 @@ fn gnu_common_binding_matches_provider_kind_and_input_order() {
                     let mut cmd = if reference {
                         Command::new("ld")
                     } else {
-                        let mut candidate = Command::new(bald_executable());
+                        let mut candidate = Command::new(bald_bfd_executable());
                         candidate.arg("--no-fork");
                         candidate
                     };
@@ -265,7 +265,7 @@ fn permitted_unresolved_references_do_not_extract_backward_in_gnu_mode() {
     ] {
         let image = t.path("backward.out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .args(&flags)
@@ -307,7 +307,7 @@ fn permitted_shlib_references_do_not_extract_backward_in_gnu_mode() {
         let main = t.obj("main.s", &format!(".text\n.globl _start\n_start: call g@PLT\n{call}"), &[]);
         let image = t.path("backward.out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .arg(flag)
@@ -382,7 +382,7 @@ fn as_needed_archive_shadow(dense: bool) {
     {
         let image = t.path("shadow.out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .arg(main)
@@ -423,7 +423,7 @@ fn a_dropped_as_needed_library_extracts_nothing_backward() {
     let main = t.obj("main.s", ".text\n.globl _start\n_start: call f4\n", &[]);
     let image = t.path("dropped.out");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg(&main)
@@ -460,7 +460,7 @@ fn copying_needed_entries_requires_a_kept_parent() {
             &format!(".text\n.globl _start\n_start: call bfun; {} ret\n", if keep { "call afun;" } else { "" }),
             &[],
         );
-        let result = Command::new(bald_executable())
+        let result = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg(&main)
@@ -506,7 +506,7 @@ fn large_dso_seed_probes_preserve_order_as_needed_and_hidden_references() {
     let hidden = t.obj("hidden.s", &format!("{entry}.hidden foo\n"), &[]);
     for flavor in ["ld", "ld.lld"] {
         let linker = t.path(flavor);
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
         for threads in [1, 4, 16, 32] {
             // (DSO first, as-needed, hidden reference, archive selected).
             for (first, needed, local, selected) in [
@@ -570,10 +570,10 @@ fn wrapped_references_grow_the_undefined_list_during_group_replay() {
         if dense {
             output_ok(Command::new("ar").arg("rcs").arg(&archives[0]).arg(&padding), "ar padding");
         }
-        for binary in [bald_executable(), "ld".into()] {
+        for binary in [bald_bfd_executable(), "ld".into()] {
             let output = t.path("wrap-group");
             let mut command = Command::new(&binary);
-            if binary == bald_executable() {
+            if binary == bald_bfd_executable() {
                 command.args(["--no-fork"]);
             }
             output_ok(

@@ -18,8 +18,8 @@ fn merged_strings_are_not_padded_to_a_constants_alignment() {
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    for personality in ["--personality=gnu", "--personality=lld"] {
-        let exe = t.link_ok(&[personality]);
+    for personality in ["ld.bfd", "ld.lld"] {
+        let exe = t.link_ok(&["-flavor", personality]);
         let sections = readelf_stdout(&["-SW"], &exe);
         let line = sections.lines().find(|line| line.contains(" .rodata ")).unwrap_or_else(|| panic!("{sections}"));
         let size = line.split_whitespace().skip_while(|f| *f != ".rodata").nth(4).unwrap();

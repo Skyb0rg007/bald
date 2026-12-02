@@ -42,7 +42,7 @@ fn lld_bss_rel_ro_stays_nobits_inside_relro() {
         t.link_ok(&linker, &["-shared", &shared]);
         assert_relro_bss(&t, &format!("{linker:?} -shared"));
     }
-    t.link_ok(&t.bald("bald"), &[&object]);
+    t.link_ok(&t.bald("ld.bfd"), &[&object]);
     assert!(!Image::read(&t.path("out")).sections.iter().any(|s| s.name.contains(".bss.rel.ro")));
     let pieces: String = (0..8192).map(|i| format!(".section .bss.rel.ro.p{i},\"aw\",@nobits\n.zero 8\n")).collect();
     let many = t.obj("many", &format!(".text\n.globl _start\n_start: ret\n{pieces}"));

@@ -13,7 +13,7 @@ fn response_quoting_accepts_all_lld_forms_but_not_gnu() {
         vec!["--rsp-quoting", "posix"],
     ] {
         assert!(accepted("ld.lld", &flags), "{flags:?}");
-        assert!(!accepted("ld", &flags), "{flags:?}");
+        assert!(!accepted("ld.bfd", &flags), "{flags:?}");
     }
     for flags in [
         vec!["-rsp-quoting=windows"],
@@ -29,7 +29,7 @@ fn response_quoting_accepts_all_lld_forms_but_not_gnu() {
 #[test]
 fn direct_remap_rules_follow_the_selected_dialect() {
     for flags in [vec!["--remap-inputs=a.o=b=c.o"], vec!["--remap-inputs", "a.o=b=c.o"]] {
-        assert!(accepted("ld", &flags));
+        assert!(accepted("ld.bfd", &flags));
         assert!(!accepted("ld.lld", &flags));
     }
 }

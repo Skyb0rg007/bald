@@ -65,6 +65,15 @@ fn run(
     });
     let input_remap = parsed.elf.optimization.input_remap();
     let detected = route::detect(&parsed, &parsed.common.inputs, input_remap.as_deref(), target.is_none());
+    let llvm_elf_driver = invocation.program().is_some_and(bald_args_spelling::names_ld_lld);
+    // The automatic frontend's ELF defaults apply only to ELF. MinGW gets
+    // LLVM's PE rules when the caller selected the ld.lld driver.
+    if !llvm_elf_driver
+        && (matches!(target, Some(InputFormat::Coff | InputFormat::Macho))
+            || matches!(detected.0, Detection::Recognized(InputFormat::Coff | InputFormat::Macho)))
+    {
+        parsed.elf.linking.ld_lld = false;
+    }
     if target.is_none() && matches!(detected.0, Detection::Recognized(InputFormat::Wasm)) {
         return backend.wasm(argv, invocation, false).unwrap_or_else(|| {
             Err(CliFailure::categorized(
@@ -89,9 +98,7 @@ fn run(
     if parsed.elf.linking.verbose {
         parsed.common.threads = Some(1);
     }
-    if (parsed.macho.ld64_syntax
-        || parsed.elf.linking.ld_lld
-        || invocation.program().is_some_and(bald_args_spelling::names_ld_lld))
+    if (parsed.macho.ld64_syntax || parsed.elf.linking.ld_lld || llvm_elf_driver)
         && let Some(error) = parsed.elf.linking.lld_bracket_error.as_ref()
     {
         return Err(CliFailure::categorized(ErrorKind::InvalidInvocation, anyhow::anyhow!("{error}"), 1));
@@ -287,14 +294,14 @@ fn run(
                 // An ELF emulation, or ld.lld's name: ld.lld takes bitcode's
                 // target from the bitcode itself.
                 || parsed.elf.optimization.emulation.is_some()
-                || parsed.elf.linking.ld_lld
+                || llvm_elf_driver
             {
                 InputFormat::Elf
             } else {
                 return Err(CliFailure::categorized(
                     ErrorKind::InvalidInvocation,
                     anyhow::anyhow!(
-                        "cannot infer the target object format of raw LLVM bitcode {}; select a format-specific binary, pass -flavor gnu|darwin|link|wasm, or specify the target backend's plugin or architecture option",
+                        "cannot infer the target object format of raw LLVM bitcode {}; select a format-specific binary, pass -flavor ld.lld|ld64.lld|lld-link|wasm-ld, or specify the target backend's plugin or architecture option",
                         path.display()
                     ),
                     1,

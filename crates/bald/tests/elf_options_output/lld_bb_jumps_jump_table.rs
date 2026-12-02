@@ -4,7 +4,7 @@
 //! (`.long .LBB - .LJTI`) is a PC32 against the block's section symbol whose
 //! addend is the entry's place in the table, not an offset into the block;
 //! bald remapped it and sent `case 3` into case 2's block.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::fs::make_file_link;
@@ -19,7 +19,7 @@ fn jump_tables_survive_bb_jump_optimization() {
     let t = TestDir::new();
     let driver = t.path("driver");
     std::fs::create_dir(&driver).unwrap();
-    make_file_link(bald_executable(), driver.join("ld.lld")).unwrap();
+    make_file_link(bald_bfd_executable(), driver.join("ld.lld")).unwrap();
     std::fs::write(
         t.path("s.c"),
         "int sw(int x) { switch (x) { case 0: return 1; case 1: return 2; case 2: return 4; case 4: return -1; default: return 0; } }\n",

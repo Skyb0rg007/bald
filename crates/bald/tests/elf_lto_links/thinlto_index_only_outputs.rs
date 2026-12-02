@@ -64,7 +64,7 @@ fn emitted_index_and_import_files_do_not_stop_the_link() {
 
 /// The reference LLD, then bald as `bald -flavor gnu`.
 fn drivers(t: &AsmLinks) -> [(PathBuf, &'static [&'static str]); 2] {
-    [(reference_lld_path(Flavor::LdLld), &[]), (t.bald("bald"), &["-flavor", "gnu", "--no-fork"])]
+    [(reference_lld_path(Flavor::LdLld), &[]), (t.bald("ld.bfd"), &["-flavor", "gnu", "--no-fork"])]
 }
 
 fn run(t: &AsmLinks, program: &Path, args: &[&str]) -> String {
@@ -225,7 +225,7 @@ fn opaque_thin_modules_schedule_only_selected_members() {
     }
     run(&t, Path::new("llvm-ar"), &["rcs", "old/libthin.a", "old/used.bc", "old/unused.bc"]);
     let bald: &[&str] = &["--no-fork", "--threads=1", "-m", "elf_x86_64"];
-    let linkers = [(reference_lld_path(Flavor::LdLld), &[][..]), (t.bald("bald"), bald), (t.bald("ld.lld"), bald)];
+    let linkers = [(reference_lld_path(Flavor::LdLld), &[][..]), (t.bald("ld.bfd"), bald), (t.bald("ld.lld"), bald)];
     let mut schedules = Vec::new();
     for (linker, leading) in linkers {
         let mut observed = Vec::new();

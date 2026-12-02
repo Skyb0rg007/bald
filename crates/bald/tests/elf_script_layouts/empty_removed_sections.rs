@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,7 +28,7 @@ const TARGETS: [Target; 3] = [
 fn linker_dir(root: &Path, name: &str, program: &Path) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    std::os::unix::fs::symlink(program, dir.join("ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(program, dir.join("ld")).unwrap();
     dir
 }
 
@@ -77,7 +77,7 @@ fn each_target(
         for (name, text) in files {
             std::fs::write(dir.join(name), text).unwrap();
         }
-        let bald = linker_dir(dir, "bald", &bald_executable());
+        let bald = linker_dir(dir, "bald", &bald_bfd_executable());
         let reference = Path::new(target.gnu_ld)
             .exists()
             .then(|| link_and_run(dir, target, &linker_dir(dir, "gnu", Path::new(target.gnu_ld)), args, "gnu.out"));

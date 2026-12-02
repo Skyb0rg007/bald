@@ -13,8 +13,8 @@ fn every_missing_version_script_name_is_reported() {
     let map = t.path("v.map");
     std::fs::write(&map, "V1 { global: foo; n1; n2; };\n").unwrap();
     let script = format!("--version-script={}", map.display());
-    for personality in ["--personality=gnu", "--personality=lld"] {
-        let (_, output) = t.link(&[personality, "-shared", &script, "--no-undefined-version"]);
+    for personality in ["ld.bfd", "ld.lld"] {
+        let (_, output) = t.link(&["-flavor", personality, "-shared", &script, "--no-undefined-version"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success());
         // Each in its reference linker's words.
@@ -23,7 +23,7 @@ fn every_missing_version_script_name_is_reported() {
                 || stderr.contains(&format!("version script assignment of 'V1' to symbol '{name}' failed"))
         };
         assert!(reported("n1") && reported("n2"), "{personality}: {stderr}");
-        let gnu = personality.ends_with("gnu");
+        let gnu = personality == "ld.bfd";
         assert_eq!(stderr.contains("undefined version: V1"), gnu, "{personality}: {stderr}");
     }
 }

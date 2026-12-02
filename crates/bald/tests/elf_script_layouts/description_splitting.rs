@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::{
-    bald_executable,
+    bald_bfd_executable,
     elf_core::{TestDir, output_ok},
 };
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -51,7 +51,7 @@ fn synthetic_inputs_do_not_split_a_description_but_script_commands_and_descripti
     }
     std::fs::write(t.path("order"), "tc\ntb\n").unwrap();
     let ld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     let scripts = [
         ("SECTIONS { . = 0x10000; .text : { *(.text.*) } }", ["tc", "tb", "ta"]),
         ("SECTIONS { . = 0x10000; .text : { *(SORT_BY_NAME(.text.*)) } }", ["tc", "tb", "ta"]),

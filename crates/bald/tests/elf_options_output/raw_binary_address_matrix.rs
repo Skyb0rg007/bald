@@ -18,7 +18,7 @@ fn raw_binary_address_and_zero_fill_matrix() {
         return;
     }
     let t = AsmLinks::new();
-    let (gnu, bald) = (gnu_ld(), t.bald("bald"));
+    let (gnu, bald) = (gnu_ld(), t.bald("ld.bfd"));
     let obj = t.obj(
         "raw",
         ".text\n.globl _start\n_start:.byte 0xa1\n.data\n.long 0x7e675849\n.bss\n.space 7\n\

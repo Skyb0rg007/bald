@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::{run, symbol};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;
 
@@ -47,7 +47,7 @@ fn aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot() {
     }
     let qemu = ["qemu-aarch64", "qemu-aarch64-static"].into_iter().find(|tool| available(tool));
     for personality in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_executable(), dir.join(personality)).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join(personality)).unwrap();
         for (placement, arguments) in
             [("script", vec!["-T", "far.ld"]), ("section-start", vec!["--section-start=.hi=0x200000000"])]
         {
@@ -87,7 +87,7 @@ fn gnu_section_start_of_empty_orphan_keeps_its_symbol_address() {
     let dir = scratch.path();
     std::fs::write(dir.join("a.s"), ".text\n.globl _start\n_start: ret\n.data\n.quad far\n").unwrap();
     run(Command::new("as").current_dir(dir).args(["a.s", "-o", "a.o"]), "as");
-    std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("ld")).unwrap();
     for (stem, flags, align, address, expected, bytes) in [
         ("alloc", "a", 1, 0x2000_0000u64, 0x2000_0000u64, "00000020 00000000"),
         ("nonalloc", "", 1, 0x2000_0000, 0x2000_0000, "00000020 00000000"),

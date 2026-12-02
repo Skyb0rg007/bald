@@ -668,6 +668,12 @@ def check_oracle_mutations(work, oracle, cc):
     print(f"PASS oracle detects {len(mutations)} semantic mutations", flush=True)
 
 
+def candidate_driver(args):
+    if args.bald == args.reference:
+        return [args.bald]
+    return [args.bald, "-flavor", "ld.bfd"]
+
+
 def malformed_cases(args, work, native_env):
     raw = work / "valid-for-mutation.ctf"
     run([args.objcopy, "--dump-section", f".ctf={raw}", work / "all.o"])
@@ -688,7 +694,7 @@ def malformed_cases(args, work, native_env):
         obj, output = work / f"malformed-{name}.o", work / f"malformed-{name}.out.o"
         run([args.objcopy, "--update-section", f".ctf={raw}", work / "all.o", obj])
         try:
-            result = run([args.bald, "-r", obj, "-o", output], env=native_env, check=False, timeout=5)
+            result = run([*candidate_driver(args), "-r", obj, "-o", output], env=native_env, check=False, timeout=5)
             assert result.returncode > 0, f"malformed CTF must reject without signal: exit {result.returncode}"
             assert "panicked at" not in result.stderr, result.stderr
             assert "attempted to dlopen" not in result.stderr, result.stderr
@@ -746,7 +752,7 @@ def suite(args, work, oracle):
     assert not any(category != "variables" and name == "ctf_only_variable" for category, name, _ in variable_facts["bindings"])
     shim = denial_shim(work, args.cc)
     # GNU links merge CTF; ELF links default to LLD's behaviour, which keeps it as is.
-    native_env = {**os.environ, "BALD_CACHE": "0", "BALD_PERSONALITY": "gnu", "LD_PRELOAD": str(shim)}
+    native_env = {**os.environ, "BALD_CACHE": "0", "LD_PRELOAD": str(shim)}
     guard_probe = run([sys.executable, "-c", "import ctypes; ctypes.CDLL('libctf.so.0')"], env=native_env, check=False)
     assert guard_probe.returncode == 98, "test libctf loading guard did not intercept dlopen"
     # Denying dlopen alone would miss an ELF DT_NEEDED dependency.
@@ -775,7 +781,7 @@ def suite(args, work, oracle):
             command = [reference_linker or args.reference, "--ctf-variables", "-r", *selected_inputs, "-o", source_proof]
             commands.append(command)
             run(command)
-        command = [args.bald, *(native_arguments or arguments), "-o", candidate]
+        command = [*candidate_driver(args), *(native_arguments or arguments), "-o", candidate]
         commands.append(command)
         try:
             run(command, env=native_env)

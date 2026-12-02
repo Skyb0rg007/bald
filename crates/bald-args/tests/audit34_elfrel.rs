@@ -19,5 +19,5 @@ fn a34_elfrel_02_lld_refuses_relocatable_export_dynamic() {
     }
     // A later `--no-export-dynamic` cancels the request, and GNU ld accepts it.
     assert!(checked("ld.lld", &["-r", "-E", "--no-export-dynamic", "a.o"]).is_ok());
-    assert!(checked("ld", &["-r", "-E", "a.o"]).is_ok());
+    assert!(checked("ld.bfd", &["-r", "-E", "a.o"]).is_ok());
 }

@@ -24,7 +24,7 @@ fn magic_outputs_reserve_no_dropped_header_slots() {
     )
     .unwrap();
     for (magic, expected) in [("-N", 0xb0u64), ("-n", 0xe8), ("-z", 0x158)] {
-        let mut args = vec!["--personality=lld", "-T", script.to_str().unwrap()];
+        let mut args = vec!["-flavor", "ld.lld", "-T", script.to_str().unwrap()];
         if magic == "-z" {
             args.extend(["-z", "max-page-size=4096"]);
         } else {

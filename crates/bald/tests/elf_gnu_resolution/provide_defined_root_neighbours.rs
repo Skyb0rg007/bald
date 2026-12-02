@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
 
 /// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for `gcc -B`.
@@ -23,9 +23,9 @@ impl Case {
         }
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        for (sub, target) in [("bald", bald_executable()), ("ref", gnu_ld())] {
+        for (sub, target) in [("bald", bald_bfd_executable()), ("ref", gnu_ld())] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::os::unix::fs::symlink(&target, dir.join(sub).join("ld")).unwrap();
+            bald_test_support_lld::stage_elf_linker(&target, dir.join(sub).join("ld")).unwrap();
         }
         Some(Self { _tmp: tmp, dir })
     }

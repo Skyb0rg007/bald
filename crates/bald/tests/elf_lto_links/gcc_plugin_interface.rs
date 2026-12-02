@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::{gnu_ld, ok};
 use std::path::Path;
 use std::process::Command;
@@ -22,7 +22,7 @@ fn link_and_run(dir: &Path, linker: &Path, tag: &str, flags: &[&str], sources: &
     std::fs::create_dir_all(&bin).unwrap();
     let ld = bin.join("ld");
     if !ld.exists() {
-        std::os::unix::fs::symlink(linker, &ld).unwrap();
+        bald_test_support_lld::stage_elf_linker(linker, &ld).unwrap();
     }
     let exe = dir.join(format!("{tag}.out"));
     ok(
@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
         assert_eq!(link_and_run(dir, &gnu_ld(), "ref", &flags, &sources), expected, "GNU ld");
     }
     assert_eq!(
-        link_and_run(dir, &bald_executable(), "bald", &flags, &sources),
+        link_and_run(dir, &bald_bfd_executable(), "bald", &flags, &sources),
         expected,
         "the larger IR common must prevail so the second object's writes stay inside `table`"
     );
@@ -131,7 +131,7 @@ int main(void) { printf("%d\n", com_data); return 0; }
         let reference = link_dynsyms(dir, &gnu_ld(), "ref", &flags, &sources);
         assert!(reference.iter().any(|name| name == "com_data"), "GNU ld: {reference:?}");
     }
-    let bald = link_dynsyms(dir, &bald_executable(), "bald", &flags, &sources);
+    let bald = link_dynsyms(dir, &bald_bfd_executable(), "bald", &flags, &sources);
     assert!(
         bald.iter().any(|name| name == "com_data"),
         "--dynamic-list-data must export the IR common `com_data`: {bald:?}"

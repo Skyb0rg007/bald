@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::mc;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -19,7 +19,7 @@ fn link(t: &TestDir, linker: Option<&Path>, out: &str, args: &[&std::ffi::OsStr]
     let mut cmd = match linker {
         Some(path) => Command::new(path),
         None => {
-            let mut c = Command::new(bald_executable());
+            let mut c = Command::new(bald_bfd_executable());
             c.env("BALD_CACHE", "0").args(["-flavor", "gnu"]);
             c
         }

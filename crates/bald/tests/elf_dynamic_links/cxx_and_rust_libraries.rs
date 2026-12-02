@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::mc;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::process::Command;
 
 fn bald(t: &TestDir, out: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
     let image = t.path(out);
-    let o = Command::new(bald_executable())
+    let o = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(args)
         .args(inputs)

@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ impl Case {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("bin/ld.lld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bin/ld.lld")).unwrap();
         Self { _tmp: tmp, dir }
     }
 
@@ -126,9 +126,9 @@ impl Gnu {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        for (side, ld) in [("ref", PathBuf::from(GNU_LD)), ("bald", bald_executable())] {
+        for (side, ld) in [("ref", PathBuf::from(GNU_LD)), ("bald", bald_bfd_executable())] {
             std::fs::create_dir_all(dir.join(side)).unwrap();
-            std::os::unix::fs::symlink(ld, dir.join(side).join("ld")).unwrap();
+            bald_test_support_lld::stage_elf_linker(ld, dir.join(side).join("ld")).unwrap();
         }
         Self { _tmp: tmp, dir }
     }

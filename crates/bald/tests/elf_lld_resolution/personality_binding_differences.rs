@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::process::Command;
 
 #[test]
@@ -47,10 +47,10 @@ fn copied_weak_definition_has_consistent_binding() {
     let mut t = TestDir::new();
     let libobj = t.obj("lib.s", ".data\n.weak w\n.type w,@object\n.size w,8\nw: .quad 7\n", &[]);
     let lib = t.path("lib.so");
-    output_ok(Command::new(bald_executable()).arg("-shared").arg(&libobj).arg("-o").arg(&lib), "shared definition");
+    output_ok(Command::new(bald_bfd_executable()).arg("-shared").arg(&libobj).arg("-o").arg(&lib), "shared definition");
     let object = t.obj("copy.s", ".globl _start\n_start: mov w(%rip),%eax; ret\n", &[]);
     let image = t.path("copy");
-    output_ok(Command::new(bald_executable()).arg(&object).arg(&lib).arg("-o").arg(&image), "copy binding");
+    output_ok(Command::new(bald_bfd_executable()).arg(&object).arg(&lib).arg("-o").arg(&image), "copy binding");
     let symbols = readelf_stdout(&["-Ws"], &image);
     let entries: Vec<_> = symbols.lines().filter(|line| line.ends_with(" w")).collect();
     assert_eq!(entries.len(), 2, "{symbols}");
@@ -65,7 +65,7 @@ fn unmatched_script_name_still_interposes_versioned_library() {
     std::fs::write(&script, "V2 { global: *; };").unwrap();
     let lib = t.path("version.so");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .arg("-shared")
             .arg(&libobj)
             .arg("--version-script")
@@ -79,7 +79,7 @@ fn unmatched_script_name_still_interposes_versioned_library() {
         std::fs::write(&script, text).unwrap();
         let image = t.path("interpose");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .arg(&object)
                 .arg(&lib)
                 .arg("--version-script")
@@ -164,8 +164,8 @@ fn security_metadata_alone_does_not_create_live_import_thunk() {
     for gc in [false, true] {
         let image = t.path("security.exe");
         output_ok(
-            Command::new(bald_executable())
-                .args(["/entry:mainCRTStartup", "/subsystem:console", "/guard:cf"])
+            Command::new(bald_bfd_executable())
+                .args(["-flavor", "lld-link", "/entry:mainCRTStartup", "/subsystem:console", "/guard:cf"])
                 .arg(if gc { "/opt:ref" } else { "/opt:noref" })
                 .arg(&object)
                 .arg(&library)

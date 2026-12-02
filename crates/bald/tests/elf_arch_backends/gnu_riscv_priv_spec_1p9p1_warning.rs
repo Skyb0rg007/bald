@@ -32,8 +32,8 @@ fn abandoned_priv_spec_mixtures_warn() {
     let old = object(dir.path(), "p", (1, 9, 1));
     let warning = "privileged spec version 1.9.1 can not be linked with other spec versions";
     for (inputs, warns) in [([&new, &old], true), ([&old, &newer], true), ([&new, &newer], false)] {
-        let output = Command::new(bald_test_support_base::bald_executable())
-            .args(["--personality=gnu", "-r", "-o"])
+        let output = Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", "ld.bfd", "-r", "-o"])
             .arg(dir.path().join("out.o"))
             .args(inputs)
             .output()

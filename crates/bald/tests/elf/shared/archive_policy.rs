@@ -62,7 +62,7 @@ fn audit_archive_policy(dso_provider: bool, visibility: &str) {
                 } else if output.exists() {
                     std::fs::remove_file(&output).unwrap();
                 }
-                let mut command = Command::new(if lld { bald_lld.clone() } else { bald_executable() });
+                let mut command = Command::new(if lld { bald_lld.clone() } else { bald_bfd_executable() });
                 command.env("BALD_CACHE", "0").args(args).arg(&output).args(&inputs);
                 if no_fork {
                     command.arg("--no-fork");

@@ -257,8 +257,8 @@ fn final_link_past_65k_sections_uses_extended_symbol_indices() {
     assert!(assembled.status.success());
     for lld in [false, true] {
         for (out, args) in [("exe", &["-static"][..]), ("lib.so", &["-shared", "-Bsymbolic"][..])] {
-            let linked = Command::new(bald_test_support_base::bald_executable())
-                .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
+            let linked = Command::new(bald_test_support_base::bald_bfd_executable())
+                .args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }])
                 .args(args)
                 .arg("-o")
                 .arg(t.path(out))
@@ -869,7 +869,7 @@ fn relocatable_output_over_an_old_file_is_deterministic() {
     let object =
         t.compile("a.c", "char text[3] = \"ab\";\nint f(int x) { return x + 1; }\nlong g = 5;\n", &["-O1", "-g"]);
     let link = |out: &str| {
-        let status = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let status = Command::new(bald_test_support_base::bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(["--no-fork", "-r", "-o"])
             .arg(t.path(out))
@@ -903,7 +903,7 @@ fn relocatable_output_compresses_every_debug_section() {
     let relocatable = |name: &str, extra: &[&str]| {
         let output = t.path(name);
         output_ok(
-            Command::new(bald_test_support_base::bald_executable())
+            Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(["-r", "-o"])
                 .arg(&output)
                 .arg(&object)
@@ -956,7 +956,7 @@ fn relocatable_links_decompress_compressed_debug_inputs() {
     let relocatable = |input: &Path, name: &str| {
         let output = t.path(name);
         output_ok(
-            Command::new(bald_test_support_base::bald_executable()).args(["-r", "-o"]).arg(&output).arg(input),
+            Command::new(bald_test_support_base::bald_bfd_executable()).args(["-r", "-o"]).arg(&output).arg(input),
             "bald -r",
         );
         output

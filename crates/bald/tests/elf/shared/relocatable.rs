@@ -2,7 +2,10 @@ use super::*;
 
 /// `bald -r -o <output> <inputs>`, asserting success.
 fn bald_relocatable(output: &Path, inputs: &[PathBuf]) {
-    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).arg("-r").arg("-o").arg(output).args(inputs), "bald -r");
+    output_ok(
+        Command::new(bald_test_support_base::bald_bfd_executable()).arg("-r").arg("-o").arg(output).args(inputs),
+        "bald -r",
+    );
 }
 
 #[test]
@@ -82,7 +85,10 @@ void _start(void) { exit(two() + 20); }
     bald_relocatable(&merged, &t.objects);
 
     let exe = t.path("out");
-    output_ok(Command::new(env!("CARGO_BIN_EXE_bald")).arg("-o").arg(&exe).arg(&merged), "final bald link");
+    output_ok(
+        Command::new(bald_test_support_base::bald_bfd_executable()).arg("-o").arg(&exe).arg(&merged),
+        "final bald link",
+    );
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 

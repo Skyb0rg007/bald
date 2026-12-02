@@ -42,7 +42,7 @@ fn dll_flags(t: &AsmLinks, flavor: &str, base: u64, symbol: &str) -> Vec<String>
 fn personality(flavor: &str, base: u64) -> Vec<String> {
     match flavor {
         "lld-link" => vec![format!("/base:{base:#x}")],
-        "bald" => vec![format!("--image-base={base:#x}"), "--personality=gnu".to_owned()],
+        "bald" => vec![format!("--image-base={base:#x}"), "ld.bfd".to_owned()],
         _ => vec![format!("--image-base={base:#x}")],
     }
 }

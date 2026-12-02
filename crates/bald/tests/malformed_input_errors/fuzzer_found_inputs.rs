@@ -147,7 +147,7 @@ fn elf_relocation_sums_wrap_instead_of_overflowing() {
         return;
     };
     assert!(assembled.success());
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .arg("--no-fork")
         .arg(&object)
         .arg("-o")

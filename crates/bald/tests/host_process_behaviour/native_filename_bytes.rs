@@ -43,7 +43,7 @@ fn run(command: &mut Command) -> Output {
 }
 
 fn bald(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
     command.current_dir(dir).env("BALD_CACHE", "0");
     command
 }

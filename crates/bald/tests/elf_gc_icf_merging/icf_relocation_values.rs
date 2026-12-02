@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, sym_addr};
 use bald_test_support_macho::image::{read_at_vmaddr, segments};
@@ -215,7 +215,7 @@ fn sparc_size_relocations_compare_sizes_instead_of_alias_addresses() {
                 for folded in [false, true] {
                     let image = t.path().join("sizes");
                     output_ok(
-                        Command::new(bald_executable())
+                        Command::new(bald_bfd_executable())
                             .args(["--no-fork", "--threads=2"])
                             .arg(if folded { "--icf=all" } else { "--icf=none" })
                             .arg(&object)

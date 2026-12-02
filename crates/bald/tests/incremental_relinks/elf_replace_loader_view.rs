@@ -83,7 +83,7 @@ fn gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol() {
         eprintln!("skipping: g++ not available");
         return;
     }
-    let temp = scratch(&["ld", "ld.lld"]);
+    let temp = scratch(&["ld.bfd", "ld.lld"]);
     let dir = temp.path();
     std::fs::write(
         dir.join("main.cpp"),
@@ -97,7 +97,7 @@ fn gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol() {
                   int f(int x) { volatile int s = 0; for (int i = 0; i < x; i++) s += i * 3; return s + ++counter(); }\n";
     let dash_b = format!("-B{}", dir.display());
     let stats =
-        edit_and_relink(dir, "g++", &compile, ("f.cpp", edited), &["main.o", "f.o"], &[dash_b.as_str(), "-rdynamic"]);
+        edit_and_relink(dir, "g++", &compile, ("f.cpp", edited), &["main.o", "f.o"], &[dash_b.as_str(), "-fuse-ld=bfd", "-rdynamic"]);
     let osabi = |image: &str| std::fs::read(dir.join(image)).unwrap()[7];
     assert_eq!(osabi("fresh"), 3, "a full link marks the GNU ABI");
     let unique = |image: &str| {

@@ -10,7 +10,7 @@ use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::tools_available;
 use bald_test_support_base::fs::make_file_link;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -36,7 +36,7 @@ pub(crate) fn bald_bin(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
     for name in ["ld", "ld.lld"] {
-        bald_test_support_base::fs::make_file_link(bald_executable(), bin.join(name)).expect("symlink bald");
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), bin.join(name)).expect("symlink bald");
     }
     bin
 }
@@ -121,7 +121,7 @@ impl Case {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         for name in names {
-            bald_test_support_base::fs::make_file_link(bald_executable(), dir.join(name)).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join(name)).unwrap();
         }
         Self { _tmp: tmp, dir, pinned: false }
     }
@@ -193,9 +193,12 @@ impl Case {
     /// bald run as `flavor` (`ld` or `ld.lld`).
     pub(crate) fn run(&self, flavor: &str, args: &[&str]) -> Output {
         let mut command = Command::new(self.path(flavor));
+        let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
+        if command.get_args().len() == 0 && matches!(flavor, "bald" | "ld") {
+            command.args(["-flavor", "ld.bfd"]);
+        }
         if self.pinned {
             command.args(["--no-fork", "--threads=1"]);
-            command.arg(if flavor == "ld.lld" { "--personality=lld" } else { "--personality=gnu" });
         }
         command.args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
@@ -273,14 +276,19 @@ impl ClangDir {
 
     /// bald in its default GNU ld personality.
     pub(crate) fn gnu(&self, args: &[&str]) -> Output {
-        Command::new(bald_executable()).env("BALD_CACHE", "0").current_dir(self.dir.path()).args(args).output().unwrap()
+        Command::new(bald_bfd_executable())
+            .env("BALD_CACHE", "0")
+            .current_dir(self.dir.path())
+            .args(args)
+            .output()
+            .unwrap()
     }
 
     /// bald invoked as `ld.lld`.
     pub(crate) fn lld(&self, args: &[&str]) -> Output {
         let driver = self.path("ld.lld");
         if !driver.exists() {
-            make_file_link(bald_executable(), &driver).unwrap();
+            make_file_link(bald_bfd_executable(), &driver).unwrap();
         }
         Command::new(driver).env("BALD_CACHE", "0").current_dir(self.dir.path()).args(args).output().unwrap()
     }

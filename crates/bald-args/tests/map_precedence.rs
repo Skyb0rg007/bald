@@ -6,7 +6,7 @@ use std::path::Path;
 
 #[test]
 fn map_destinations_follow_the_driver_precedence_in_every_spelling() {
-    for (program, personality) in [("bald", "gnu"), ("bald", "lld"), ("ld", "gnu"), ("ld.lld", "lld")] {
+    for (program, lld) in [("ld.bfd", false), ("bald", true), ("ld", true), ("ld.lld", true)] {
         for file in [
             vec!["-Map", "selected.map"],
             vec!["--Map", "selected.map"],
@@ -17,16 +17,15 @@ fn map_destinations_follow_the_driver_precedence_in_every_spelling() {
                 for file_last in [false, true] {
                     let options =
                         if file_last { [&[print][..], &file[..]].concat() } else { [&file[..], &[print][..]].concat() };
-                    let setting = format!("--personality={personality}");
                     let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
                         &Diagnostics::default(),
-                        [setting.as_str()].into_iter().chain(options.iter().copied()).chain(["input.o"]),
+                        options.iter().copied().chain(["input.o"]),
                         Some(OsStr::new(program)),
                     )
                     .unwrap() else {
                         panic!("unexpected print request")
                     };
-                    let file_wins = personality == "gnu" && file_last;
+                    let file_wins = !lld && file_last;
                     assert_eq!(
                         args.common.map_file.as_deref(),
                         file_wins.then_some(Path::new("selected.map")),
@@ -41,17 +40,16 @@ fn map_destinations_follow_the_driver_precedence_in_every_spelling() {
 
 #[test]
 fn an_empty_map_destination_can_cancel_gnu_stdout_but_not_llvm_stdout() {
-    for personality in ["gnu", "lld"] {
-        let setting = format!("--personality={personality}");
+    for (driver, lld) in [("ld.bfd", false), ("ld.lld", true)] {
         let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
-            [setting.as_str(), "--print-map", "--Map=", "input.o"].into_iter(),
-            Some(OsStr::new("bald")),
+            ["--print-map", "--Map=", "input.o"].into_iter(),
+            Some(OsStr::new(driver)),
         )
         .unwrap() else {
             panic!("unexpected print request")
         };
         assert!(args.common.map_file.is_none());
-        assert_eq!(args.elf.diagnostics.print_map, personality == "lld");
+        assert_eq!(args.elf.diagnostics.print_map, lld);
     }
 }

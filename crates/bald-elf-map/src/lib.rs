@@ -143,7 +143,7 @@ fn extra_symbols<'a>(
         .collect()
 }
 
-/// Map names follow the same personality-specific spelling as diagnostics.
+/// Map names follow the same driver-specific spelling as diagnostics.
 fn symbol_name<'n>(name: &'n [u8], demangle: bool, lld: bool) -> std::borrow::Cow<'n, [u8]> {
     if demangle {
         let demangled = if lld { bald_demangle::llvm(name) } else { bald_demangle::gnu(name) };

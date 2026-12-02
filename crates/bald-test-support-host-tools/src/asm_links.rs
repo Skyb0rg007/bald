@@ -50,12 +50,12 @@ impl AsmLinks {
         crate::have(tools).then(Self::new)
     }
 
-    /// GNU ld 2.44 and bald, then LLD and bald as `ld.lld`.
+    /// GNU ld 2.44 and Bald as `ld.bfd`, then LLD and Bald as `ld.lld`.
     pub fn pairs(&self) -> [[PathBuf; 2]; 2] {
-        [[crate::gnu_ld(), self.bald("bald")], [reference_lld_path(Flavor::LdLld), self.bald("ld.lld")]]
+        [[crate::gnu_ld(), self.bald("ld.bfd")], [reference_lld_path(Flavor::LdLld), self.bald("ld.lld")]]
     }
 
-    /// LLD as `flavor` and bald under that personality.
+    /// LLD as `flavor` and bald under that driver.
     pub fn lld_pair(&self, flavor: Flavor) -> [PathBuf; 2] {
         [reference_lld_path(flavor), self.bald(flavor.name())]
     }
@@ -69,7 +69,7 @@ impl AsmLinks {
         self.dir.path().join(name)
     }
 
-    /// bald under the personality `name` selects (`bald`, `ld.lld`).
+    /// bald under the driver `name` selects (`bald`, `ld.lld`).
     pub fn bald(&self, name: &str) -> PathBuf {
         bald_as(self.dir.path(), name)
     }
@@ -202,6 +202,13 @@ impl AsmLinks {
     /// `wasm-ld`.
     pub fn link_to(&self, linker: &Path, output: &str, args: &[&str], warm: bool) -> Output {
         let mut command = Command::new(linker);
+        let explicit;
+        let args = if self.is_bald(linker) {
+            explicit = bald_test_support_lld::take_elf_flavor(&mut command, args);
+            explicit.as_slice()
+        } else {
+            args
+        };
         if self.is_bald(linker) && linker.file_stem() != Some(OsStr::new("wasm-ld")) {
             command.arg("--no-fork");
         }
@@ -223,9 +230,9 @@ impl AsmLinks {
         std::fs::read(self.path(output)).unwrap()
     }
 
-    /// GNU ld 2.44, LLD, and bald under each of their personalities.
+    /// GNU ld 2.44, LLD, and bald under each of their drivers.
     pub fn gnu_lld_and_bald(&self) -> [PathBuf; 4] {
-        [crate::gnu_ld(), reference_lld_path(Flavor::LdLld), self.bald("bald"), self.bald("ld.lld")]
+        [crate::gnu_ld(), reference_lld_path(Flavor::LdLld), self.bald("ld.bfd"), self.bald("ld.lld")]
     }
 
     fn is_bald(&self, linker: &Path) -> bool {
@@ -274,7 +281,7 @@ impl AsmLinks {
     /// each succeeds exactly when the reference does, and on success
     /// `decode` of `out` and `ref` agree. On failure `out` is left as it
     /// was; GNU may remove an output after failure, depending on how early
-    /// the error is found, so a GNU personality may also remove it.
+    /// the error is found, so a GNU driver may also remove it.
     /// Whether the reference linked.
     pub fn frontend_pair<T: PartialEq + Debug>(
         &self,
@@ -302,7 +309,7 @@ impl AsmLinks {
             let after = std::fs::read(self.path("out")).ok();
             if linked {
                 assert_eq!(decode(&self.path("out")), decode(&self.path("ref")), "{why}");
-            } else if after.is_some() || !matches!(&*name, "ld" | "bald" | "x86_64-w64-mingw32-ld") {
+            } else if after.is_some() || !matches!(&*name, "ld" | "ld.bfd" | "bald" | "x86_64-w64-mingw32-ld") {
                 assert!(after == previous, "{why}: a failed link changed out");
             }
         }

@@ -3,7 +3,7 @@
 //! a missing member nothing extracts is no error, and one that is extracted
 //! fails as "error opening thin archive member", not as a malformed object.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -22,10 +22,10 @@ fn gnu_thin_archive_missing_member() {
     assert!(run("ar", &["rcT", "thin.a", "gone.o", "kept.o"]).status.success());
     std::fs::remove_file(dir.join("gone.o")).unwrap();
     let link = |object: &str| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .args(["--personality=gnu", object, "thin.a", "-o", "out"])
+            .args(["-flavor", "ld.bfd", object, "thin.a", "-o", "out"])
             .output()
             .unwrap()
     };

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -9,10 +9,10 @@ fn check(source: &str, script: &str, flags: &[&str]) -> Vec<u8> {
     let object = t.obj("input.s", source, &[]);
     std::fs::write(t.path("script.ld"), script).unwrap();
     let exe = if flags.is_empty() {
-        bald_executable()
+        bald_bfd_executable()
     } else {
         let exe = t.path("ld.lld");
-        std::os::unix::fs::symlink(bald_executable(), &exe).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &exe).unwrap();
         exe
     };
     let output = Command::new(exe)
@@ -138,7 +138,7 @@ fn generated_relocations_follow_script_prefix() {
         let mut t = TestDir::new();
         let obj = t.obj("rela.s", ".globl _start\n_start: ret\n.data\n.quad _start,_start\n", &[]);
         for lld in [false, true] {
-            let exe = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
+            let exe = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_bfd_executable() };
             std::fs::write(t.path("rela.ld"),format!("SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} .data : {{ *(.data) }} .rela.dyn {address} : {{ {prefix} *(.rela.*) }} .dynsym ALIGN(16) : {{ . = ALIGN(16); *(.dynsym) }} }}")).unwrap();
             let out = Command::new(exe)
                 .args(["--no-fork", "-pie", "-T"])

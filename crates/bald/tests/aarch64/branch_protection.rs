@@ -189,7 +189,7 @@ fn pac_plt_authenticates_entries() {
     // GNU ld changes only the PLT; ld.lld also marks the output PAC.
     assert_eq!(features(&exe), 0);
     let lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     let lld_exe = t.path("pac_lld");
     let output = Command::new(&lld)
         .args(["--no-fork", "-z", "pac-plt", "-o"])
@@ -242,7 +242,7 @@ fn force_bti_and_reports_name_unmarked_inputs() {
     let output = bald_ok(&exe, &["-no-pie", "-z", "force-bti", "-z", "bti-report=none"], &[&plain, &so]);
     assert!(!String::from_utf8_lossy(&output.stderr).contains("force-bti"));
     let marked = object(&t, "helper.s", Some(BTI), ".text\nhelper:\n    bti c\n    ret\n");
-    let failed = Command::new(bald_test_support_base::bald_executable())
+    let failed = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-no-pie", "-z", "force-bti", "-z", "bti-report=error", "-o"])
         .arg(t.path("refused"))
         .args([&plain, &marked, &so])
@@ -285,7 +285,7 @@ fn gcs_options_set_clear_and_report_the_bit() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!stderr.contains("gcs-report"), "{gcs}: {stderr}");
     }
-    let failed = Command::new(bald_test_support_base::bald_executable())
+    let failed = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-no-pie", "-z", "gcs=always", "-z", "gcs-report=error", "-o"])
         .arg(t.path("refused"))
         .args([&plain, &so])
@@ -294,7 +294,7 @@ fn gcs_options_set_clear_and_report_the_bit() {
     let stderr = String::from_utf8_lossy(&failed.stderr);
     assert!(!failed.status.success(), "{stderr}");
     assert!(stderr.contains("-z gcs-report: missing GNU_PROPERTY_AARCH64_FEATURE_1_GCS"), "{stderr}");
-    let bad = Command::new(bald_test_support_base::bald_executable())
+    let bad = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-z", "bti-report=loud", "-o"])
         .arg(t.path("bad"))
         .arg(&plain)
@@ -337,7 +337,7 @@ fn gcs_report_dynamic_names_unmarked_libraries() {
         &[&main, &marked, &unmarked],
     );
 
-    let failed = Command::new(bald_test_support_base::bald_executable())
+    let failed = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-no-pie", "-z", "gcs-report-dynamic=error", "-o"])
         .arg(t.path("refused"))
         .args([&main, &marked, &unmarked])
@@ -577,7 +577,7 @@ fn link_far(t: &A, out: &str, object: &Path) -> PathBuf {
 
 fn link_far_with(t: &A, out: &str, object: &Path, args: &[&str]) -> PathBuf {
     let exe = t.path(out);
-    let output = Command::new(bald_test_support_base::bald_executable())
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-static", "-e", "_start", "-o"])
         .arg(&exe)
         .arg(object)

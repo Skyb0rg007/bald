@@ -2,7 +2,7 @@
 //! ld.lld 23's AArch64 synthetic sections: `.got` has no header word (GNU
 //! ld's keeps `_DYNAMIC` there), `.plt` is SHF_AARCH64_PURECODE, and a
 //! range thunk for a section-symbol target takes that symbol's empty name.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;
@@ -10,7 +10,7 @@ use std::process::Command;
 const SHF_AARCH64_PURECODE: u64 = 0x2000_0000;
 
 fn link(t: &TestDir, args: &[&str]) {
-    output_ok(Command::new(bald_executable()).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args), "bald");
+    output_ok(Command::new(bald_bfd_executable()).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args), "bald");
 }
 
 /// Each section's (name, address, size, flags), from the raw headers.
@@ -50,9 +50,12 @@ fn lld_aarch64_got_has_no_header_and_plt_is_purecode() {
             "as",
         );
     }
-    link(&t, &["--personality=lld", "-shared", "lib.o", "-o", "libg.so"]);
+    link(&t, &["-flavor", "ld.lld", "-shared", "lib.o", "-o", "libg.so"]);
     for (personality, got_size, purecode) in [("lld", 8, true), ("gnu", 16, false)] {
-        link(&t, &[&format!("--personality={personality}"), "-pie", "m.o", "libg.so", "-o", "out"]);
+        link(
+            &t,
+            &["-flavor", bald_test_support_drivers::elf_flavor(personality), "-pie", "m.o", "libg.so", "-o", "out"],
+        );
         let sections = sections(&t, "out");
         let find = |wanted: &str| sections.iter().find(|(name, ..)| name == wanted).cloned().unwrap();
         assert_eq!(find(".got").2, got_size, "{personality}: .got size");
@@ -76,7 +79,7 @@ fn lld_aarch64_thunk_for_a_section_symbol_has_an_empty_name() {
     output_ok(Command::new("aarch64-linux-gnu-as").current_dir(t.dir.path()).args(["a.s", "-o", "a.o"]), "as");
     link(
         &t,
-        &["--personality=lld", "--section-start=.text=0x400000", "--section-start=.far=0x20000000", "a.o", "-o", "out"],
+        &["-flavor", "ld.lld", "--section-start=.text=0x400000", "--section-start=.far=0x20000000", "a.o", "-o", "out"],
     );
     let symbols = Command::new("readelf").current_dir(t.dir.path()).args(["-sW", "out"]).output().unwrap();
     let text = String::from_utf8(symbols.stdout).unwrap();

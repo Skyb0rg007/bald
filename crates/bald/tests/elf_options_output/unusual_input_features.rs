@@ -4,7 +4,7 @@ use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 fn reference_gnu_ld() -> Option<PathBuf> {
     let path = std::env::var_os("BALD_REFERENCE_GNU_LD")
@@ -15,7 +15,7 @@ fn reference_gnu_ld() -> Option<PathBuf> {
 fn link_dir(dir: &Path, name: &str, target: &Path) -> PathBuf {
     let sub = dir.join(name);
     std::fs::create_dir_all(&sub).expect("linker dir");
-    std::os::unix::fs::symlink(target, sub.join("ld")).expect("symlink ld");
+    bald_test_support_lld::stage_elf_linker(target, sub.join("ld")).expect("symlink ld");
     sub
 }
 
@@ -55,7 +55,7 @@ fn gnu_gc_sections_keeps_unreferenced_binary_format_inputs() {
     .expect("write main.c");
     output_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-c", "main.c"]), "gcc main.c");
     let ref_dir = link_dir(dir, "ref", &reference);
-    let bald_dir = link_dir(dir, "bald", &bald_executable());
+    let bald_dir = link_dir(dir, "bald", &bald_bfd_executable());
 
     let build = |ld_dir: &Path, out: &str, partial: bool| -> (String, String) {
         output_ok(

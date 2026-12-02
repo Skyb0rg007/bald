@@ -21,7 +21,7 @@ fn ordered_defsyms_see_the_address_options() {
     ] {
         let defsym = format!("--defsym=sym1={expression}");
         for extra in [&[][..], &["--defsym=sym2=1"]] {
-            let mut args = vec!["--personality=gnu", option, defsym.as_str()];
+            let mut args = vec!["-flavor", "ld.bfd", option, defsym.as_str()];
             args.extend_from_slice(extra);
             let exe = t.link_ok(&args);
             let symbols = readelf_stdout(&["-sW"], &exe);

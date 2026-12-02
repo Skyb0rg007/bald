@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ impl Case {
         let dir = tmp.path().to_path_buf();
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), bin.join("ld.lld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), bin.join("ld.lld")).unwrap();
         Self { _tmp: tmp, dir }
     }
 
@@ -165,9 +165,9 @@ fn gnu_self_defaulting_assignment_keeps_the_lto_override() {
         return;
     }
     let case = Case::new();
-    for (dir, target) in [("gnu-ref", PathBuf::from(GNU_LD)), ("gnu-bald", bald_executable())] {
+    for (dir, target) in [("gnu-ref", PathBuf::from(GNU_LD)), ("gnu-bald", bald_bfd_executable())] {
         std::fs::create_dir_all(case.dir.join(dir)).unwrap();
-        std::os::unix::fs::symlink(target, case.dir.join(dir).join("ld.bfd")).unwrap();
+        bald_test_support_lld::stage_elf_linker(target, case.dir.join(dir).join("ld.bfd")).unwrap();
     }
     case.cc(
         "main",

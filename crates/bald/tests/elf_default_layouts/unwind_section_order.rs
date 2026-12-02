@@ -8,7 +8,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::tool_dir;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_script::system_ld;
@@ -102,7 +102,7 @@ fn unwind_tables_follow_the_reference_order_and_still_unwind() {
     )
     .unwrap();
     let (program, library, user) = (program.to_str().unwrap(), library.to_str().unwrap(), user.to_str().unwrap());
-    let ours = tool_dir(&t, "bald", &bald_executable());
+    let ours = tool_dir(&t, "bald", &bald_bfd_executable());
     let mut references = vec![(tool_dir(&t, "lld", &reference_lld_path(Flavor::LdLld)), "-fuse-ld=lld")];
     if script_is_2_44(gnu) {
         references.push((tool_dir(&t, "gnu", Path::new(gnu)), "-fuse-ld=bfd"));

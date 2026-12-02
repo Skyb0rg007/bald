@@ -34,7 +34,7 @@ pub(crate) fn assemble_with(t: &TestDir, tool: &[&str], name: &str, source: &str
 }
 
 pub(crate) fn bald(t: &TestDir, args: &[&str]) -> Output {
-    Command::new(bald_as(t.dir.path(), "ld"))
+    Command::new(bald_as(t.dir.path(), "ld.bfd"))
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())
         .args(args)

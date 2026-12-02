@@ -4,7 +4,7 @@
 //! NAME / >>> referenced by LIB (disallowed by --no-allow-shlib-undefined)",
 //! GNU ld's "LIB: undefined reference to `NAME'".
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -23,16 +23,16 @@ fn shlib_undefined_is_worded_per_personality() {
         assert!(status.success());
     }
     let link = |personality: &str, args: &[&str]| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .arg(personality)
+            .args(["-flavor", personality])
             .args(args)
             .output()
             .unwrap()
     };
-    assert!(link("--personality=lld", &["-shared", "l.o", "-o", "libl.so"]).status.success());
-    let out = link("--personality=lld", &["m.o", "./libl.so", "-o", "out"]);
+    assert!(link("ld.lld", &["-shared", "l.o", "-o", "libl.so"]).status.success());
+    let out = link("ld.lld", &["m.o", "./libl.so", "-o", "out"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(
@@ -41,6 +41,6 @@ fn shlib_undefined_is_worded_per_personality() {
         ),
         "{stderr}"
     );
-    let out = link("--personality=gnu", &["m.o", "./libl.so", "-o", "out"]);
+    let out = link("ld.bfd", &["m.o", "./libl.so", "-o", "out"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("./libl.so: undefined reference to `missing1'"));
 }

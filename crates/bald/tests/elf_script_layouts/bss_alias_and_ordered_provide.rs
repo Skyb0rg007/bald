@@ -110,7 +110,7 @@ fn aarch64_empty_bss_end_alias_is_not_rounded_past_the_data_end() {
          1: cmp x0, x1\n b.hs 2f\n str wzr, [x0], #4\n b 1b\n2: bl get\n mov x8, #93\n svc #0\n",
     );
     run_ok(Command::new("aarch64-linux-gnu-as").current_dir(t.path("")).args(["s.s", "-o", "s.o"]), "as");
-    let ld = bald_link(&t, "aarch64-linux-gnu-ld");
+    let ld = bald_link(&t, "aarch64-linux-gnu-ld.bfd");
     link_ok(&t, &ld, &["s.o", "c.o", "-o", "image"]);
     let symbols = nm(&t.path("image"));
     let value = |name: &str| symbols.iter().find(|s| s.0 == name).map(|s| s.1);
@@ -205,7 +205,7 @@ fn s390x_insert_with_empty_bss_keeps_bss_start_after_edata() {
     );
     run_ok(Command::new("s390x-linux-gnu-as").current_dir(t.path("")).args(["v.s", "-o", "v.o"]), "as");
     write(&t, "v.ld", "SECTIONS { .banner : { KEEP(*(.banner)) } } INSERT BEFORE .bss;\n");
-    let ld = bald_link(&t, "s390x-linux-gnu-ld");
+    let ld = bald_link(&t, "s390x-linux-gnu-ld.bfd");
     link_ok(&t, &ld, &["v.o", "-T", "v.ld", "-o", "image"]);
     let symbols = nm(&t.path("image"));
     let value = |name: &str| symbols.iter().find(|s| s.0 == name).map(|s| s.1).unwrap_or_else(|| panic!("{name}"));

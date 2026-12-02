@@ -17,7 +17,7 @@ fn a_forced_weak_reference_to_a_dropped_library_is_undefined() {
     t.dso(&gnu_ld(), "libqux", ".text\n.globl qux\n.type qux,@function\nqux: ret\n");
     let weak = t.obj("weak", ".weak qux\n.text\n.globl g\ng: call qux@PLT\nret\n");
     let none = t.obj("none", ".text\n.globl h\nh: ret\n");
-    for linker in [gnu_ld(), t.bald("ld")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         let link = |object: &str| {
             t.link(&linker, &["-shared", "-z", "defs", object, "-u", "qux", "--as-needed", "./libqux.so"])
         };

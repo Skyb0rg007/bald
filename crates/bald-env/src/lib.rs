@@ -30,8 +30,6 @@ vars! {
     // Bald's user-facing settings (listed in the README).
     /// Relink cache: unset (or on), off, or a path; see [`cache`].
     Cache = "BALD_CACHE",
-    /// ELF behaviour, `gnu` or `lld`, below `--personality=` and the program name.
-    Personality = "BALD_PERSONALITY",
     /// The LLVM LTO helper, like `--lto-adapter=PATH`.
     LtoAdapter = "BALD_LTO_ADAPTER",
     /// Windows: off disables large pages; see [`large_pages_disabled`].
@@ -209,7 +207,6 @@ type Parsed<T> = Result<T, EnvError>;
 /// its processes are left to the code that writes them.
 pub fn check() -> Result<(), EnvError> {
     cache_mode_value(Var::Cache, get(Var::Cache))?;
-    personality()?;
     worker_config_value(get(Var::Threads))?;
     switch(Var::Incremental)?;
     lto_adapter_value(get(Var::LtoAdapter))?;
@@ -395,19 +392,6 @@ pub fn default_cache_path(output: &Path) -> Option<PathBuf> {
     path.push(".bald-cache");
     let path = PathBuf::from(path);
     holds_cache(&path).then_some(path)
-}
-
-/// ELF linking behaviour.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Personality {
-    Gnu,
-    Lld,
-}
-
-/// `BALD_PERSONALITY`: `gnu` or `lld`. Read while parsing arguments, so it
-/// answers for itself rather than through [`check`].
-pub fn personality() -> Result<Option<Personality>, EnvError> {
-    words(Var::Personality, &[("gnu", Personality::Gnu), ("lld", Personality::Lld)], "gnu or lld")
 }
 
 /// `BALD_LTO_ADAPTER`: the LLVM LTO helper's path.
@@ -656,12 +640,6 @@ mod tests {
 
     #[test]
     fn words_must_be_spelled_exactly() {
-        let personality = |text| words_value(Var::Personality, os(text), &[("gnu", 1), ("lld", 2)], "gnu or lld");
-        assert_eq!(personality("gnu"), Ok(Some(1)));
-        assert_eq!(personality("lld"), Ok(Some(2)));
-        for refused in ["", "GNU", "Lld", " gnu", "gnu ", "bfd"] {
-            assert!(personality(refused).is_err(), "{refused:?}");
-        }
         let large_pages = |text| words_value(Var::LargePages, os(text), &[("0", false), ("1", true)], "0 or 1");
         assert_eq!(large_pages("0"), Ok(Some(false)));
         assert_eq!(large_pages("1"), Ok(Some(true)));
@@ -744,8 +722,6 @@ mod tests {
 
     #[test]
     fn check_passes_with_no_bald_variables_set() {
-        // Test runs set only toolchain conventions and BALD_PERSONALITY=gnu
-        // (.cargo/config.toml), which is valid.
         assert_eq!(check(), Ok(()));
     }
 

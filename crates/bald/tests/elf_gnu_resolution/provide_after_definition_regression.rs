@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,7 +14,7 @@ fn reference_gnu_ld() -> Option<PathBuf> {
 fn linker_dir(root: &Path, name: &str, target: &Path) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    std::os::unix::fs::symlink(target, dir.join("ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(target, dir.join("ld")).unwrap();
     dir
 }
 
@@ -83,7 +83,7 @@ fn a34_fixregress15_01_provide_after_a_definition_of_the_same_name_stays_inactiv
         &["main.o", "define.ld", "provide.ld"],
         &["main.o", "-Wl,-T,full.ld"],
     ];
-    let bald = linker_dir(dir, "bald-bin", &bald_executable());
+    let bald = linker_dir(dir, "bald-bin", &bald_bfd_executable());
     let gnu = reference_gnu_ld().map(|path| linker_dir(dir, "gnu-bin", &path));
     for (index, inputs) in cases.iter().enumerate() {
         if let Some(gnu) = &gnu {

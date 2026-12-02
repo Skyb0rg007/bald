@@ -1,4 +1,4 @@
-//! Byte commands use sequential DEFINED visibility and personality-specific values.
+//! Byte commands use sequential DEFINED visibility and driver-specific values.
 use bald_layout_script_state::LayoutEnv;
 use bald_script_early::{Defined, FactKind};
 use bald_script_env::Env;

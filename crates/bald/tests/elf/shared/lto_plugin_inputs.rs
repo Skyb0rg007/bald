@@ -163,7 +163,7 @@ fn equal_weak_ir_definitions_go_to_the_first_extracted_member() {
     output_ok(
         Command::new("clang")
             .arg("-flto")
-            .arg(format!("--ld-path={}", bald_executable().display()))
+            .arg(format!("--ld-path={}", bald_bfd_executable().display()))
             .arg("-o")
             .arg(&exe)
             .args([&main, &lib]),

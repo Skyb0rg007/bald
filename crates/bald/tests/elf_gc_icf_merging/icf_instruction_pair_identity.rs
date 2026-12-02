@@ -95,7 +95,7 @@ fn relocated_instruction_pairs_keep_identity_outside_the_immediate() {
         return;
     }
     let t = AsmLinks::new();
-    let linkers = [reference_lld_path(Flavor::LdLld), t.bald("bald")];
+    let linkers = [reference_lld_path(Flavor::LdLld), t.bald("ld.bfd")];
     for (index, (target, preamble, first, second, ret)) in CASES.into_iter().enumerate() {
         let width = if ["64", "s390x", "sparcv9"].iter().any(|arch| target.contains(arch)) { 8 } else { 4 };
         for neighbor in [0, 0x7f] {

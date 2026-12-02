@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::{bald_executable, elf_core::TestDir};
+use bald_test_support_base::{bald_bfd_executable, elf_core::TestDir};
 use std::process::Command;
 
 #[test]
@@ -23,7 +23,7 @@ fn gnu_backend_orphans_follow_target_and_output_kind() {
         assert!(out.status.success(), "{out:?}");
         for mode in ["", "-pie", "-shared"] {
             let mut reports = Vec::new();
-            for linker in [std::path::PathBuf::from(reference), bald_executable()] {
+            for linker in [std::path::PathBuf::from(reference), bald_bfd_executable()] {
                 let mut command = Command::new(linker);
                 command
                     .env("BALD_CACHE", "0")
@@ -63,7 +63,7 @@ fn kernel_pie_script_places_backend_tables_without_iplt_patterns() {
     assert!(Command::new("as").arg(&source).arg("-o").arg(&object).status().unwrap().success());
     let script = t.path("kernel.ld");
     std::fs::write(&script, "SECTIONS { .text : { *(.text) } .got.plt : { *(.got.plt) } .got : { *(.got) } .plt : { *(.plt) *(.plt.*) } .rela.dyn : { *(.rela.*) } .data : { *(.data) } .bss : { *(.bss) } /DISCARD/ : { *(.dynamic) *(.dynsym) *(.dynstr) *(.dynbss) *(.hash) *(.gnu.hash) *(.gnu.version*) *(.note.*) *(.eh_frame) *(.sframe) *(.data.rel.ro) *(.interp) *(.comment) } }").unwrap();
-    for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+    for linker in [std::path::PathBuf::from("ld"), bald_bfd_executable()] {
         for mode in ["-pie", "-shared"] {
             let out = Command::new(&linker)
                 .env("BALD_CACHE", "0")

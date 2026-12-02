@@ -82,7 +82,7 @@ fn relocatable_body_edits_patch_and_keep_build_ids_and_file_mode() {
                 assert_verdict(&out, Verdict::Patch);
                 let final_image = t.path("final");
                 output_ok(
-                    Command::new(bald_test_support_base::bald_executable())
+                    Command::new(bald_test_support_base::bald_bfd_executable())
                         .args(["--no-fork", "-o"])
                         .arg(&final_image)
                         .arg(&cached)
@@ -146,7 +146,7 @@ fn patch_links_honour_the_umask() {
             let exe = t.path(&format!("masked-{umask}"));
             let out = std::process::Command::new("sh")
                 .args(["-c", &format!("umask {umask} && exec \"$0\" \"$@\"")])
-                .arg(bald_test_support_base::bald_executable())
+                .arg(bald_test_support_base::bald_bfd_executable())
                 .args(["--no-fork", "--stats", "-o"])
                 .arg(&exe)
                 .args(&t.objects)
@@ -739,7 +739,7 @@ fn output_edits_before_a_forked_teardown_relink() {
 /// (`BALD_INTERNAL_TEST_COMMIT_CRASH`), every other cache field written.
 fn crashed_relink(t: &TestDir) {
     use std::os::unix::process::ExitStatusExt as _;
-    let out = Command::new(bald_test_support_base::bald_executable())
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .env("BALD_INTERNAL_TEST_COMMIT_CRASH", "1")
         .args(["--no-fork", "--stats", "-o"])
         .arg(t.path("out"))

@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
@@ -22,7 +22,7 @@ fn whole_section_aliases_respect_string_eligibility() {
             &[],
         );
         let image = t.path("image");
-        let mut link = Command::new(bald_executable());
+        let mut link = Command::new(bald_bfd_executable());
         link.env("BALD_CACHE", "0").args(["--no-fork", "--threads=4"]).arg(&main);
         for _ in 0..2_048 {
             link.arg(&merge);

@@ -22,10 +22,7 @@ from dataclasses import dataclass
 
 import difftest as native
 
-# bald run as `ld` follows LLD unless asked (`ld.lld` follows it regardless);
-# these links are compared with GNU ld, so they ask for its behaviour.
-os.environ["BALD_PERSONALITY"] = "gnu"
-# Nor do they leave slack for relinks.
+# Compare links without incremental layout slack.
 os.environ["BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL"] = "0"
 
 
@@ -128,7 +125,7 @@ def target_available(t):
 
 
 def linkers(t, stage):
-    bald_flags = [f"-B{stage}"]
+    bald_flags = [f"-B{stage}", "-fuse-ld=bfd"]
     return (("bald", bald_flags), ("ref", ["-fuse-ld=bfd"]))
 
 
@@ -780,7 +777,7 @@ def run_target(t, bald):
     with tempfile.TemporaryDirectory(prefix=f"difftest-{t.name}-") as root:
         stage = os.path.join(root, "bald-ld")
         os.makedirs(stage)
-        os.symlink(os.path.abspath(bald), os.path.join(stage, "ld"))
+        os.symlink(os.path.abspath(bald), os.path.join(stage, "ld.bfd"))
         for i, (name, case) in enumerate(CASES, 1):
             d = os.path.join(root, name)
             os.makedirs(d)

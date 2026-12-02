@@ -3,7 +3,7 @@
 //! `elf_backend_want_plt_sym`, defining `_PROCEDURE_LINKAGE_TABLE_` at the
 //! start of `.plt` in a dynamic link.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -24,10 +24,10 @@ fn gnu_riscv_defines_procedure_linkage_table_at_the_plt() {
             &["-triple=riscv64-linux-gnu", "-filetype=obj", &format!("{name}.s"), "-o", &format!("{name}.o")],
         );
     }
-    let bald = bald_executable();
+    let bald = bald_bfd_executable();
     let bald = bald.to_str().unwrap();
-    run(bald, &["--personality=gnu", "-shared", "l.o", "-o", "l.so"]);
-    run(bald, &["--personality=gnu", "m.o", "./l.so", "-o", "out"]);
+    run(bald, &["-flavor", "ld.bfd", "-shared", "l.o", "-o", "l.so"]);
+    run(bald, &["-flavor", "ld.bfd", "m.o", "./l.so", "-o", "out"]);
     let symbols = run("readelf", &["-sW", "out"]);
     let value = symbols
         .lines()

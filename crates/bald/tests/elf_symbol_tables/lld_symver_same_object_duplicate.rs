@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Two bodies for `bar@@V3` and `bar@V3` are a duplicate definition in
 //! LLD, as in GNU ld, whether one object or two holds them.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -20,9 +20,9 @@ fn a_default_and_a_hidden_version_with_two_bodies_are_duplicates() {
     let map = t.path("v.map");
     std::fs::write(&map, "V3 { };\n").unwrap();
     for personality in ["lld", "gnu"] {
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .args([&format!("--personality={personality}"), "-shared"])
+            .args(["-flavor", bald_test_support_drivers::elf_flavor(personality), "-shared"])
             .arg(format!("--version-script={}", map.display()))
             .arg(&object)
             .arg("-o")

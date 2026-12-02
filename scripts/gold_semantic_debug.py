@@ -35,8 +35,7 @@ def split_stack(c):
         partial = target == "split_x86_64_r"
         # Gold rejects malformed prologues and its partial link of mixed inputs.
         reject = not partial if bald else target in ("split_x86_64_3", "split_x86_64_r")
-        extra = ["--personality=lld"] if bald else []
-        result = c.replay(target, extra=extra, expected=None if reject else 0)
+        result = c.replay(target, elf_mode="lld", expected=None if reject else 0)
         if bald and partial:
             require(any(s["name"] == ".note.GNU-split-stack" for s in c.elf(result).sections),
                     "partial link lost its split-stack marker")
@@ -53,9 +52,8 @@ def split_stack(c):
                        'for(int i=0;i<131072;i++)x[i]=i; return x[126]+x[1];}\n',
                        name="nonsplit.c", flags=["-O0"])
     image = c.output / "split-runtime"
-    flags = ["-Wl,--personality=lld"] if c.side == "bald" else []
-    output = c.command(["gcc", "-fsplit-stack", "-B"+str(c.linker.parent)+"/",
-                        *flags, caller, callee, "-o", image], expected=None if c.side == "bald" else 0)
+    output = c.command(["gcc", "-fsplit-stack", "-B"+str(c.llvm_linker.parent)+"/",
+                        caller, callee, "-o", image], expected=None if c.side == "bald" else 0)
     if c.side == "bald":
         require("does not support split-stack objects" in output, "unsupported mixed stack link not diagnosed")
         require(not image.exists(), "unsupported split-stack link published an executable")

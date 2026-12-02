@@ -232,7 +232,7 @@ fn lld_style_lto_options_drive_the_llvm_plugin_bald_finds_itself() {
         Command::new("clang")
             .arg("-flto=thin")
             .arg("-fuse-ld=lld")
-            .arg(format!("--ld-path={}", bald_executable().display()))
+            .arg(format!("--ld-path={}", bald_bfd_executable().display()))
             .arg(format!("-Wl,--thinlto-jobs=2,--thinlto-cache-dir={},--lto-O2", cache.display()))
             .arg("-o")
             .arg(&exe)
@@ -428,7 +428,7 @@ fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
     // Windows' name, which lld reads without its `.exe`, in any case.
     let lld_exe = bald_as(t.dir.path(), "ld.lld.EXE");
     for (name, program, extra) in [
-        ("emulation", bald_executable(), &["-m", "elf_x86_64"][..]),
+        ("emulation", bald_bfd_executable(), &["-m", "elf_x86_64"][..]),
         ("ld-lld", lld.clone(), &[][..]),
         ("ld-lld-exe", lld_exe.clone(), &[][..]),
     ] {
@@ -458,7 +458,7 @@ fn foreign_target_bitcode_is_refused_before_codegen() {
     std::fs::create_dir(&temporaries).unwrap();
     for target in ["aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let foreign = clang_object(&t, target, "int f(void){return 1;}", &["-flto", &format!("--target={target}")]);
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("TMPDIR", &temporaries)
             .arg(&main)
             .arg(&foreign)
@@ -492,7 +492,7 @@ fn gcc_ir_offered_to_llvmgold_names_the_plugin_it_needs() {
     let t = TestDir::new();
     let gcc_ir = compile_with(&t, "gcc", &["-flto"], "gcc-ir.c", "int main(void){return 0;}\n");
     let output = Command::new("clang")
-        .arg(format!("--ld-path={}", bald_executable().display()))
+        .arg(format!("--ld-path={}", bald_bfd_executable().display()))
         .arg("-flto")
         .arg(&gcc_ir)
         .arg("-o")
@@ -529,7 +529,7 @@ fn foreign_target_bitcode_is_refused_once_extracted() {
         output_ok(Command::new(compiler_archiver("clang")).arg("crs").arg(t.path(archive)).arg(member), "ar");
     }
     let link = |args: &[&std::ffi::OsStr]| {
-        Command::new(bald_executable()).arg(&main).args(args).arg("-o").arg(t.path("foreign.out")).output().unwrap()
+        Command::new(bald_bfd_executable()).arg(&main).args(args).arg("-o").arg(t.path("foreign.out")).output().unwrap()
     };
     let archive = t.path("libga.a");
     for (args, name) in [

@@ -12,11 +12,11 @@ fn bare_size_keys_fail_in_lld_mode() {
     let mut t = TestDir::new();
     t.compile("t.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     for key in ["max-page-size", "common-page-size", "stack-size"] {
-        let (_, output) = t.link(&["--personality=lld", "-z", key]);
+        let (_, output) = t.link(&["-flavor", "ld.lld", "-z", key]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{key}");
         assert!(stderr.contains(&format!("invalid {key}: ")), "{key}: {stderr}");
-        let (_, output) = t.link(&["--personality=gnu", "-z", key]);
+        let (_, output) = t.link(&["-flavor", "ld.bfd", "-z", key]);
         assert!(output.status.success(), "{key}");
         assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("-z {key} ignored")));
     }

@@ -54,7 +54,7 @@ impl A {
     }
     pub fn link_bald(&self, out: &str, entry: &str, objs: &[&Path]) -> (PathBuf, std::process::Output) {
         let exe = self.path(out);
-        let o = Command::new(crate::bald_executable())
+        let o = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(&exe)
             .args(["-e", entry])

@@ -220,7 +220,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         return;
     }
     let t = TestDir::new();
-    let bald = env!("CARGO_BIN_EXE_bald");
+    let bald = bald_test_support_base::bald_bfd_executable();
     let assemble = |name: &str, source: &str| -> PathBuf {
         let src = t.path(&format!("{name}.s"));
         let obj = t.path(&format!("{name}.o"));
@@ -240,7 +240,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
                  .section .note.GNU-stack,\"\",@progbits\n"
             ),
         );
-        let out = Command::new(bald)
+        let out = Command::new(&bald)
             .args(["--no-fork", "-shared", "--unresolved-symbols=ignore-all", "-o"])
             .arg(t.path(&format!("missing-{visibility}.so")))
             .arg(&object)
@@ -277,7 +277,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
     );
     let weak_stage = t.path("weak-nondefault-stage.o");
     output_ok(
-        Command::new(bald).args(["--no-fork", "-r", "-o"]).arg(&weak_stage).arg(&weak),
+        Command::new(&bald).args(["--no-fork", "-r", "-o"]).arg(&weak_stage).arg(&weak),
         "staging weak visibility object",
     );
     let staged_symbols = readelf_stdout(&["--syms", "-W"], &weak_stage);
@@ -352,18 +352,17 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         } else {
             bald_test_support_elf::elf_script::system_ld_path()
         };
-        for (is_bald, linker) in reference.into_iter().map(|path| (false, path)).chain([(true, PathBuf::from(bald))]) {
+        for (is_bald, linker) in reference.into_iter().map(|path| (false, path)).chain([(true, bald.clone())]) {
             let merged = t.path("visibility-merged.o");
             let library = t.path("libvisibility-merged.so");
             for (mode, destination, inputs) in
                 [("-r", &merged, vec![&declarations, &definitions]), ("-shared", &library, vec![&merged])]
             {
                 let mut command = Command::new(&linker);
-                command.arg(mode).arg("-o").arg(destination).args(inputs);
                 if is_bald {
-                    command.arg(if lld { "--personality=lld" } else { "--personality=gnu" }).env("BALD_CACHE", "0");
+                    command.args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }]).env("BALD_CACHE", "0");
                 }
-                output_ok(&mut command, "visibility pipeline");
+                output_ok(command.arg(mode).arg("-o").arg(destination).args(inputs), "visibility pipeline");
             }
             let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &library);
             assert!(!dynsym.lines().any(|line| line.ends_with(" hidden_defined")));

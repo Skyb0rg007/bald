@@ -16,7 +16,7 @@ fn a_raw_zdebug_section_links() {
          .section .zdebug_raw,\"\",@progbits\n.byte 1, 2, 3, 4\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    for personality in ["--personality=gnu", "--personality=lld"] {
-        t.link_ok(&[personality]);
+    for personality in ["ld.bfd", "ld.lld"] {
+        t.link_ok(&["-flavor", personality]);
     }
 }

@@ -3,7 +3,7 @@
 // helpers here go unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::tools_available;
 use bald_test_support_host_tools::{gnu_ld, ok, works};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -58,7 +58,11 @@ pub(crate) fn have_gcc_lto() -> bool {
 pub(crate) fn linker_dir(root: &Path, name: &str, target: &Path) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).expect("linker dir");
-    bald_test_support_base::fs::make_file_link(target, dir.join("ld")).expect("symlink ld");
+    if target.file_name().is_some_and(|name| name == "ld.bfd") && target != Path::new("ld.bfd") {
+        bald_test_support_base::stage_bfd_linker(target, dir.join("ld")).expect("stage ld.bfd");
+    } else {
+        bald_test_support_lld::stage_elf_linker(target, dir.join("ld")).expect("symlink ld");
+    }
     dir
 }
 
@@ -103,7 +107,7 @@ pub(crate) fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: [&
         }
     }
     let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     for step in prepare {
         let mut command = Command::new(step[0]);
         command.current_dir(dir).args(&step[1..]);
@@ -155,9 +159,9 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
     for sub in ["bald", "ref"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    bald_test_support_base::fs::make_file_link(bald_executable(), dir.join("bald/ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bald/ld")).unwrap();
     if gnu_ld().is_file() {
-        bald_test_support_base::fs::make_file_link(gnu_ld(), dir.join("ref/ld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(gnu_ld(), dir.join("ref/ld")).unwrap();
     }
     dir
 }
@@ -239,11 +243,15 @@ impl LtoCase {
     pub(crate) fn unchecked(style: Style, reference: &Path) -> Self {
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
+        for (name, linker) in [("bald", bald_bfd_executable()), ("gnu", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
-            for alias in ["ld", "ld.bfd"] {
-                bald_test_support_base::fs::make_file_link(&linker, bin.join(alias)).unwrap();
+            if name == "bald" {
+                bald_test_support_base::stage_bfd_linker(&linker, bin.join("ld")).unwrap();
+            } else {
+                for alias in ["ld", "ld.bfd"] {
+                    bald_test_support_lld::stage_elf_linker(&linker, bin.join(alias)).unwrap();
+                }
             }
         }
         Self { _tmp: tmp, dir, style }
@@ -360,15 +368,14 @@ impl ProvideCase {
         for sub in ["bald", "ref"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        for name in ["ld", "ld.bfd", "ld.lld"] {
-            bald_test_support_base::fs::make_file_link(bald_executable(), dir.join("bald").join(name)).unwrap();
-        }
+        bald_test_support_base::bald_as(&dir.join("bald"), "ld");
+        bald_test_support_base::bald_as(&dir.join("bald"), "ld.lld");
         if gnu_ld().is_file() {
             for name in ["ld", "ld.bfd"] {
-                bald_test_support_base::fs::make_file_link(gnu_ld(), dir.join("ref").join(name)).unwrap();
+                bald_test_support_lld::stage_elf_linker(gnu_ld(), dir.join("ref").join(name)).unwrap();
             }
         }
-        bald_test_support_base::fs::make_file_link(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld"))
+        bald_test_support_lld::stage_elf_linker(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld"))
             .unwrap();
         Self { _tmp: tmp, dir }
     }

@@ -249,7 +249,7 @@ fn elf32_thread_local_label_below_the_tls_segment_is_written_wrapped() {
          .section .tdata,\"awT\",@progbits\n.globl tl\n.type tl,@tls_object\ntl: .long 1\n",
     );
     let gnu = dir.path().join("ld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &gnu).expect("symlink ld");
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &gnu).expect("symlink ld");
     let out = Command::new(&gnu)
         .env("BALD_CACHE", "0")
         .args(["-m", "elf_i386", "-shared"])

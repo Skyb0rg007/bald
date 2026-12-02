@@ -17,7 +17,7 @@ fn parse_as<'arg>(program: &str, argv: &'arg [&'arg str]) -> anyhow::Result<Args
 }
 
 fn gnu<'arg>(argv: &'arg [&'arg str]) -> Args<'arg> {
-    parse_as("ld", argv).unwrap()
+    parse_as("ld.bfd", argv).unwrap()
 }
 
 fn lld<'arg>(argv: &'arg [&'arg str]) -> Args<'arg> {
@@ -100,7 +100,7 @@ fn lld_keeps_shared_beside_no_pie_and_refuses_it_with_pie() {
 #[test]
 fn gnu_plugin_options_stay_with_the_plugin_they_follow() {
     let args = parse_as(
-        "ld",
+        "ld.bfd",
         &["-plugin", "gcc.so", "-plugin-opt=first", "-plugin", "llvm.so", "--plugin-opt", "second", "a.o"],
     )
     .unwrap();
@@ -143,7 +143,7 @@ fn gnu_no_pie_replaces_relocatable_like_any_other_output_type() {
         &["-shared", "-r", "-no-pie", "a.o"],
         &["-pie", "-r", "-no-pie", "a.o"],
     ] {
-        assert!(parse_as("ld", argv).is_err(), "{argv:?}");
+        assert!(parse_as("ld.bfd", argv).is_err(), "{argv:?}");
     }
 }
 

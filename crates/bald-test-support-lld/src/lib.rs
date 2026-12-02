@@ -173,6 +173,51 @@ fn link_file(original: &Path, link: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Stage a GCC-compatible `ld` launcher for Bald's GNU ELF driver.
+pub fn stage_gcc_linker(binary: &Path, linker: &Path) -> std::io::Result<()> {
+    if linker.file_name().is_none_or(|name| name != "ld") {
+        return link_file(binary, linker);
+    }
+    #[cfg(unix)]
+    {
+        let alias = linker.with_file_name("ld.bfd");
+        if !alias.exists() {
+            link_file(binary, &alias)?;
+        }
+        let launcher = Path::new(env!("CARGO_MANIFEST_DIR")).join("ld-launcher.sh");
+        link_file(&launcher, linker)
+    }
+    #[cfg(not(unix))]
+    {
+        link_file(binary, linker)
+    }
+}
+
+/// Keep the selected GNU driver when a GCC fixture gives it the `ld` name.
+pub fn stage_elf_linker(binary: impl AsRef<Path>, linker: impl AsRef<Path>) -> std::io::Result<()> {
+    let (binary, linker) = (binary.as_ref(), linker.as_ref());
+    let name = linker.file_name().and_then(|name| name.to_str());
+    if binary.file_name().is_some_and(|name| name == "ld.bfd") {
+        if name == Some("ld") {
+            return stage_gcc_linker(binary, linker);
+        }
+        #[cfg(unix)]
+        if name == Some("ld.bfd") && std::fs::read_link(linker).is_ok_and(|target| target == binary) {
+            return Ok(());
+        }
+    }
+    link_file(binary, linker)
+}
+
+/// Add the explicit driver before any options added by a fixture helper.
+pub fn take_elf_flavor<'a>(command: &mut std::process::Command, args: &'a [&'a str]) -> Vec<&'a str> {
+    let Some(index) = args.windows(2).position(|pair| matches!(pair, ["-flavor", "ld.bfd" | "ld.lld"])) else {
+        return args.to_vec();
+    };
+    command.args(&args[index..index + 2]);
+    [&args[..index], &args[index + 2..]].concat()
+}
+
 fn check_version(ld_lld: &Path, rust_lld: &Path) {
     let output = Command::new(ld_lld)
         .arg("--version")

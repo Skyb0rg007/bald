@@ -94,7 +94,7 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
     let mut t = TestDir::new();
     let data = t.obj("data.c", "int external_data = 9;", &["-fPIC"]);
     let so = t.path("libdata.so");
-    output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&so).arg(data), "bald");
+    output_ok(Command::new(bald_bfd_executable()).args(["-shared", "-o"]).arg(&so).arg(data), "bald");
     for (name, instruction, copy) in [
         ("direct.s", "mov external_data(%rip),%edi", true),
         ("got.s", "mov external_data@GOTPCREL(%rip),%rax; mov (%rax),%edi", false),
@@ -102,7 +102,7 @@ fn nocopyreloc_rejects_copy_but_accepts_got_imports() {
         let object = t.obj(name, &format!(".text\n.globl _start\n_start: {instruction}; mov $60,%eax; syscall\n"), &[]);
         let output = t.path("copy-test");
         for prohibit in [false, true] {
-            let mut link = Command::new(bald_executable());
+            let mut link = Command::new(bald_bfd_executable());
             link.args(["-o"]).arg(&output).arg(&object).arg(&so);
             if prohibit {
                 link.args(["-z", "nocopyreloc"]);

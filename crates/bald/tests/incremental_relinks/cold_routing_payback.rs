@@ -11,7 +11,7 @@ fn link(dir: &Path, cold: bool, extra: &[&str]) -> String {
     checked(link_command(dir, cold).args(extra))
 }
 fn link_command(dir: &Path, cold: bool) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
     command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" }).args([
         "--no-fork",
         "--threads=1",
@@ -483,7 +483,7 @@ fn forked_cold_publication_and_repeated_nulls_keep_the_content_seal() {
     let original = link_command(dir, false);
     let forked = || {
         checked(
-            Command::new(env!("CARGO_BIN_EXE_bald"))
+            Command::new(original.get_program())
                 .current_dir(dir)
                 .env("BALD_CACHE", "cache")
                 .args(original.get_args().filter(|arg| *arg != "--no-fork")),

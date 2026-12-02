@@ -54,13 +54,13 @@ fn lld_strip_debug_lists_debug_section_locals_at_abs() {
         abs(2, "mid_local"),
     ];
     for extra in [&[][..], &["-X"], &["--discard-none"]] {
-        let args: Vec<&str> = ["--personality=lld", "--strip-debug"].into_iter().chain(extra.iter().copied()).collect();
+        let args: Vec<&str> = ["-flavor", "ld.lld", "--strip-debug"].into_iter().chain(extra.iter().copied()).collect();
         assert_eq!(locals(&dir, &args), expected, "{args:?}");
     }
-    assert!(locals(&dir, &["--personality=lld", "--strip-debug", "-x"]).is_empty());
-    assert!(locals(&dir, &["--personality=gnu", "--strip-debug"]).is_empty());
+    assert!(locals(&dir, &["-flavor", "ld.lld", "--strip-debug", "-x"]).is_empty());
+    assert!(locals(&dir, &["-flavor", "ld.bfd", "--strip-debug"]).is_empty());
     // Without stripping, the locals keep their sections and output values.
-    let kept = locals(&dir, &["--personality=lld"]);
+    let kept = locals(&dir, &["-flavor", "ld.lld"]);
     assert_eq!(kept.len(), 5, "{kept:?}");
     assert!(kept.iter().all(|(_, section, _)| section != "ABS"), "{kept:?}");
 }

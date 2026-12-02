@@ -17,8 +17,8 @@ fn emitted_records_follow_the_absolute_toc_setup() {
         return;
     };
     assert!(status.success());
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args(["--personality=gnu", "-m", "elf64lppc", "--emit-relocs", "-o"])
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
+        .args(["-flavor", "ld.bfd", "-m", "elf64lppc", "--emit-relocs", "-o"])
         .arg(path("out"))
         .arg(path("t.o"))
         .output()

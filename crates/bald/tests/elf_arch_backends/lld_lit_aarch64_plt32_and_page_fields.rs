@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -37,7 +37,7 @@ fn plt32_words_use_local_and_loader_selected_function_addresses() {
                 &[&format!("--target={target}")],
             );
             for mode in ["-static", "-pie", "-shared"] {
-                for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+                for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
                     for threads in ["--threads=1", "--threads=4"] {
                         let image = t.path("image");
                         success(link(&linker, &image, &[&object], &[mode, threads, "--emit-relocs", "-e", "foo"]));
@@ -69,7 +69,7 @@ fn plt32_words_use_local_and_loader_selected_function_addresses() {
             &[&format!("--target={target}")],
         );
         for mode in ["-static", "-pie", "-shared"] {
-            for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+            for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
                 let image = t.path("weak");
                 success(link(&linker, &image, &[&weak], &[mode]));
                 let place = sym_addr(&image, "field");
@@ -105,7 +105,7 @@ fn low_page_fields_refuse_preemption_but_keep_local_pic_and_copy_bindings() {
             );
             for mode in ["-shared", "-pie", "-static"] {
                 let expected = mode != "-shared" || !definition.starts_with(".data");
-                for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+                for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
                     let out = link(&linker, &t.path("image"), &[&object], &[mode]);
                     assert_eq!(
                         out.status.success(),
@@ -136,7 +136,7 @@ fn imported_plt32_words_keep_noncanonical_dynamic_symbol_values() {
                 ),
                 &[&format!("--target={target}")],
             );
-            for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+            for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
                 let library = t.path("provider.so");
                 success(link(&linker, &library, &[&provider], &["-shared", "--soname=provider.so"]));
                 for mode in ["-no-pie", "-pie", "-shared"] {

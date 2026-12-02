@@ -29,16 +29,16 @@ fn symtab_bindings_must_respect_sh_info() {
         let out = Command::new(bald_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .args([personality, "-shared", "p.o", "-o", "out.so"])
+            .args(["-flavor", personality, "-shared", "p.o", "-o", "out.so"])
             .output()
             .unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
-    for personality in ["--personality=gnu", "--personality=lld"] {
+    for personality in ["ld.bfd", "ld.lld"] {
         let (ok, stderr) = link(personality, 1);
         assert!(!ok && stderr.contains("local symbol at index 1 (>= sh_info of 1)"), "{personality}: {stderr}");
     }
     // a.o's symbols: null, loc1, loc2, g; g at index 3.
-    let (ok, stderr) = link("--personality=lld", 4);
+    let (ok, stderr) = link("ld.lld", 4);
     assert!(!ok && stderr.contains("non-local symbol (3) found at index < .symtab's sh_info (4)"), "{stderr}");
 }

@@ -1,4 +1,4 @@
-//! The ELF-header anchor exists only where the output personality supplies it.
+//! The ELF-header anchor exists only where the driver supplies it.
 use anyhow::Result;
 use bald_elf_abi::Phdr;
 use bald_elf_types::{Arch, PT_LOAD};

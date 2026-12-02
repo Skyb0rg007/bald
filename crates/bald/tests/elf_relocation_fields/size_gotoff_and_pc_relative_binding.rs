@@ -2,7 +2,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
-use bald_test_support_base::{bald_executable, i386};
+use bald_test_support_base::{bald_bfd_executable, i386};
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 use std::process::Command;
 
@@ -44,7 +44,7 @@ fn defsym_size_relocations_use_the_alias_size_and_preserve_addends() {
                 for threads in ["--threads=1", "--threads=4"] {
                     let image = t.path("sizes");
                     output_ok(
-                        Command::new(bald_executable())
+                        Command::new(bald_bfd_executable())
                             .env("BALD_CACHE", "0")
                             .args(["--no-fork", icf, threads, "--defsym=alias=target", "--defsym=chain=alias"])
                             .args(&t.objects)
@@ -123,7 +123,7 @@ fn gotoff_imports_get_copy_storage_and_canonical_function_addresses() {
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("consumer");
             output_ok(
-                Command::new(bald_executable())
+                Command::new(bald_bfd_executable())
                     .env("BALD_CACHE", "0")
                     .args(["--no-fork", pie, threads])
                     .args(&t.objects)
@@ -194,7 +194,7 @@ fn unrelated_absolute_symbols_do_not_allow_preemptible_pc_relative_references() 
                 for threads in ["--threads=1", "--threads=4"] {
                     let image = t.path("relative.so");
                     let link = |local| {
-                        let mut command = Command::new(bald_executable());
+                        let mut command = Command::new(bald_bfd_executable());
                         command.env("BALD_CACHE", "0").args(["-flavor", "gnu", "--no-fork", "-shared", threads]);
                         if local {
                             command.arg("-Bsymbolic");

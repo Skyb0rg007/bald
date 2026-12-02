@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::Path;
@@ -33,13 +33,13 @@ fn dynamic_relocations_use_the_output_sections_write_permission() {
     )
     .unwrap();
     output_ok(Command::new("cc").arg(&source).args(["-ldl", "-o"]).arg(&loader), "compile loader");
-    for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
+    for linker in [Path::new("ld").to_path_buf(), bald_bfd_executable()] {
         for threads in ["--threads=1", "--threads=4"] {
             for text in ["text", "notext"] {
                 let library = t.path("merged.so");
                 let mut command = Command::new(&linker);
                 command.env("BALD_CACHE", "0").arg("-shared");
-                if linker == bald_executable() {
+                if linker == bald_bfd_executable() {
                     command.args(["--no-fork", threads]);
                 }
                 output_ok(
@@ -53,7 +53,7 @@ fn dynamic_relocations_use_the_output_sections_write_permission() {
         }
     }
     // Without the writable merge, this really is a text relocation.
-    let output = Command::new(bald_executable())
+    let output = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-shared", "-z", "text"])
         .arg(&object)

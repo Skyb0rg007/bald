@@ -41,7 +41,7 @@ fn gnu_driver_ignores_pauth_report_once_without_enabling_target_policy() {
     let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
         &diagnostics,
         ["-z", "pauth-report=error", "input.o"].into_iter(),
-        Some(OsStr::new("ld")),
+        Some(OsStr::new("ld.bfd")),
     )
     .unwrap() else {
         panic!("expected link arguments")

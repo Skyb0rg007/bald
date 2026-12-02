@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::write;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::tools_available;
@@ -15,7 +15,7 @@ fn driver_dir(t: &TestDir, dir: &str, name: &str, linker: &Path) -> PathBuf {
     std::fs::create_dir_all(&path).unwrap();
     let link = path.join(name);
     if !link.exists() {
-        std::os::unix::fs::symlink(linker, link).expect("symlink linker");
+        bald_test_support_lld::stage_elf_linker(linker, link).expect("symlink linker");
     }
     path
 }
@@ -70,7 +70,7 @@ fn gnu_debug_loc_tombstone_for_collected_function_is_zero() {
         let reference = link(&driver_dir(&t, "gnu", "ld", Path::new(GNU_LD_244)), "loc.gnu");
         assert_eq!(one_one_entries(&reference), 0, "GNU ld 2.44 writes 0 into .debug_loc");
     }
-    let image = link(&driver_dir(&t, "bald", "ld", &bald_executable()), "loc.bald");
+    let image = link(&driver_dir(&t, "bald", "ld", &bald_bfd_executable()), "loc.bald");
     assert_eq!(
         one_one_entries(&image),
         0,
@@ -120,7 +120,7 @@ fn lld_gdb_index_skips_custom_tombstone_low_pc_ranges() {
     };
     let reference = link(&bald_test_support_lld::fuse_ld_lld(), "lld.out");
     assert_eq!(reference.len(), 1, "LLD 23 indexes only main: {reference:x?}");
-    let dir = driver_dir(&t, "bald", "ld.lld", &bald_executable());
+    let dir = driver_dir(&t, "bald", "ld.lld", &bald_bfd_executable());
     let ours = link(&[format!("-B{}/", dir.display()), "-fuse-ld=lld".to_string()], "bald.out");
     let bogus: Vec<_> = ours.iter().filter(|(low, _, _)| *low == 0x1000).collect();
     assert!(bogus.is_empty(), "bald indexes the tombstone address of the collected function: {ours:x?}");
@@ -172,7 +172,7 @@ fn gnu_gc_sections_keeps_lto_early_debug_objects() {
         output_ok(command.arg("-o").arg(&image), out);
         compile_units(&image)
     };
-    let bald = driver_dir(&t, "bald", "ld", &bald_executable());
+    let bald = driver_dir(&t, "bald", "ld", &bald_bfd_executable());
     let expected = if Path::new(GNU_LD_244).exists() {
         link(&driver_dir(&t, "gnu", "ld", Path::new(GNU_LD_244)), "gnu.out", true)
     } else {

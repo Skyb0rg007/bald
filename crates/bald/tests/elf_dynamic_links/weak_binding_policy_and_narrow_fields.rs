@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 
 fn lld_driver(t: &TestDir) -> PathBuf {
     let driver = t.path("ld.lld");
-    make_file_link(bald_executable(), &driver).unwrap();
+    make_file_link(bald_bfd_executable(), &driver).unwrap();
     driver
 }
 
@@ -35,7 +35,7 @@ fn narrow_absolute_fields_in_pic_follow_the_selected_driver() {
     };
     let t = TestDir::new();
     let lld = lld_driver(&t);
-    let bald = bald_executable();
+    let bald = bald_bfd_executable();
     let reference_lld = reference_lld_path(Flavor::LdLld);
     let absolute = clang_object(&t.path("absolute.s"), ".globl value\n.set value,17\n", &[]);
     for (kind, width) in [("R_X86_64_8", 1), ("R_X86_64_16", 2)] {
@@ -188,7 +188,7 @@ fn riscv_preemptible_ifunc_label_fields_are_refused_in_both_modes() {
             ),
             &["--target=riscv64-linux-gnu"],
         );
-        for (driver, is_lld) in [(bald_executable(), false), (lld.clone(), true)] {
+        for (driver, is_lld) in [(bald_bfd_executable(), false), (lld.clone(), true)] {
             let result = link(&driver, &t.path("library.so"), &[&object], &["-shared"]);
             assert!(!result.status.success(), "{kind}: {result:?}");
             let message = String::from_utf8_lossy(&result.stderr);

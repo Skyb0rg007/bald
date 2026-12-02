@@ -28,7 +28,7 @@ fn relocatable_gc_keeps_only_what_its_roots_reach() {
             assert!(!t.symbols().contains_key("_start"), "{case}");
         }
     }
-    assert_eq!(t.link(&t.bald("bald"), &["-r", "--gc-sections", "entry.o", &dead]).status.code(), Some(1));
+    assert_eq!(t.link(&t.bald("ld.bfd"), &["-r", "--gc-sections", "entry.o", &dead]).status.code(), Some(1));
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn lld_rejects_unterminated_merge_strings() {
                 linker.display()
             );
         }
-        t.link_ok(&t.bald("bald"), &["entry.o", &obj]);
+        t.link_ok(&t.bald("ld.bfd"), &["entry.o", &obj]);
     }
 }
 

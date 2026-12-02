@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
@@ -109,7 +109,7 @@ fn large_cross_file_plain_cies_preserve_signal_and_personality_distinctions() {
     let mut original = None;
     for round in 0..2 {
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", t.path("cache"))
                 .args(["--no-fork", "--icf=all", "--incremental", "--stats", "-o"])
                 .arg(&cached)

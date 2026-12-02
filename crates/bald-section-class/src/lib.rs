@@ -96,7 +96,7 @@ impl SectionClass {
         self.alloc() || self.0 & (Self::GC_NAMED | Self::GC_PINNED) == Self::GC_PINNED
     }
 
-    /// Header capacity predicate; note roots are filtered per output personality.
+    /// Header capacity predicate; note roots are filtered per output driver.
     #[inline]
     pub fn gc_candidate(self, header: &Shdr) -> bool {
         self.alloc() || gc_source_header(header)
@@ -216,7 +216,7 @@ pub fn keeps_pin_with_script(name: &[u8], shdr: &Shdr, lld: bool, builtin: bool)
             && shdr.sh_flags & (bald_elf_types::SHF_GROUP | bald_elf_types::SHF_LINK_ORDER) == 0
 }
 
-/// The cached classifier is a personality-independent candidate set. Apply
+/// The cached classifier is a driver-independent candidate set. Apply
 /// the selected linker's KEEP rules only to those few candidates at marking.
 pub fn is_pinned_for(name: &[u8], shdr: &Shdr, lld: bool) -> bool {
     if shdr.sh_flags & bald_elf_types::SHF_EXCLUDE != 0 {

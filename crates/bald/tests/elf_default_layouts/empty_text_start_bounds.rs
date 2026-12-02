@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use crate::support::symbols;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::Path;
@@ -49,8 +49,8 @@ fn compare(source: &str, flags: &[&str], lld: bool, header_geometry: bool) {
         );
     }
     output_ok(reference.current_dir(t.dir.path()).args(&common).arg("ref").args(flags), "reference");
-    let linker = t.path(if lld { "ld.lld" } else { "ld" });
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    let linker = t.path(if lld { "ld.lld" } else { "ld.bfd" });
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), &linker).unwrap();
     output_ok(
         Command::new(linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(&common).arg("out").args(flags),
         "bald",
@@ -162,7 +162,7 @@ fn readonly_start_noop(section: &str) {
     std::fs::write(t.path("input.s"), format!("{TEXT}.section {section},\"a\"\n.long 0\n{BSS}")).unwrap();
     output_ok(Command::new("gcc").current_dir(t.dir.path()).args(["-c", "input.s", "-o", "input.o"]), "gcc");
     let linker = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), &linker).unwrap();
     for mode in ["separate-code", "noseparate-code", "separate-loadable-segments"] {
         for (name, driver) in [("GNU", Path::new("ld")), ("Bald", linker.as_path())] {
             if name == "GNU" && mode == "separate-loadable-segments" {

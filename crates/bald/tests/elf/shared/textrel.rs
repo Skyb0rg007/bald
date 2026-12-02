@@ -8,8 +8,13 @@ fn link_textrel_library(t: &mut TestDir, extra: &[&str]) -> (PathBuf, Output) {
         &["-fno-pic", "-mcmodel=large"],
     );
     let library = t.path("libtextrel.so");
-    let output =
-        Command::new(bald_executable()).args(["-shared", "-o"]).arg(&library).arg(object).args(extra).output().unwrap();
+    let output = Command::new(bald_bfd_executable())
+        .args(["-shared", "-o"])
+        .arg(&library)
+        .arg(object)
+        .args(extra)
+        .output()
+        .unwrap();
     (library, output)
 }
 

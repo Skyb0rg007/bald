@@ -67,7 +67,7 @@ def snapshot(binary, destination):
     return destination
 
 
-def linker_shim(directory, linker, trace):
+def linker_shim(directory, linker, trace, driver="ld"):
     """Trace before exec, including failed links and negative-test invocations."""
     directory.mkdir(parents=True, exist_ok=True)
     script = directory / "invoke.py"
@@ -76,7 +76,7 @@ def linker_shim(directory, linker, trace):
         f"fd = os.open({str(trace)!r}, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)\n"
         "os.write(fd, (json.dumps({'cwd': os.getcwd(), 'args': sys.argv[1:]}) + '\\n').encode())\n"
         "os.close(fd)\n"
-        f"os.execv({str(linker)!r}, ['ld', *sys.argv[1:]])\n")
+        f"os.execv({str(linker)!r}, [{driver!r}, *sys.argv[1:]])\n")
     wrapper = directory / "ld"
     wrapper.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, "-I", str(script)])
                        + ' "$@"\n')

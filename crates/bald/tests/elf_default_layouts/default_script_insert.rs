@@ -160,9 +160,10 @@ fn gnu_ppc64_plt_binding_policy_matches_both_abis_with_and_without_insert() {
                     let image = dir.path().join(&tag);
                     let mut command =
                         if reference { Command::new("powerpc64le-linux-gnu-ld") } else { Command::new(bin.join("ld")) };
-                    command
-                        .env("BALD_PERSONALITY", "gnu")
-                        .args(["-m", emulation, "-pie", "-e", "_start", "-z", "relro", "-z", binding]);
+                    if !reference {
+                        command.args(["-flavor", "ld.bfd"]);
+                    }
+                    command.args(["-m", emulation, "-pie", "-e", "_start", "-z", "relro", "-z", binding]);
                     if insert {
                         command.arg("-T").arg(&script);
                     }

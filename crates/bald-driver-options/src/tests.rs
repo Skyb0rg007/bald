@@ -113,13 +113,13 @@ fn control_scans_skip_every_declared_operand() {
                 _ => 0,
             };
             let mut args = vec![name];
-            args.extend(std::iter::repeat_n("--personality=invalid", count));
-            args.push("--personality=gnu");
+            args.extend(std::iter::repeat_n("--chroot=literal", count));
+            args.push("--chroot=actual");
             let mut options = super::scan::Options::new(&args, driver);
             let (flag, values) = options.next().unwrap();
             assert_eq!(flag, name);
             assert_eq!(values.len(), count, "{driver:?} {name}");
-            assert_eq!(options.next().unwrap().0, "--personality=gnu", "{driver:?} {name}");
+            assert_eq!(options.next().unwrap().0, "--chroot=actual", "{driver:?} {name}");
         }
     }
 }

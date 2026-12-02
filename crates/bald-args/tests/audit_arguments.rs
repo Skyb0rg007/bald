@@ -19,13 +19,13 @@ fn printed(program: &str, argv: &[&str]) -> String {
 }
 #[test]
 fn gnu_defaults_follow_user_dirs_and_sysroot_and_can_be_disabled() {
-    let a = args("ld", &["-L/user", "--sysroot=/sdk", "a.o"]);
+    let a = args("ld.bfd", &["-L/user", "--sysroot=/sdk", "a.o"]);
     assert_eq!(a.common.lib_dirs[0], Path::new("/user"));
     assert!(a.elf.linking.standard_library_dirs);
-    assert_eq!(args("ld", &["-L/user", "-nostdlib", "a.o"]).common.lib_dirs, [PathBuf::from("/user")]);
+    assert_eq!(args("ld.bfd", &["-L/user", "-nostdlib", "a.o"]).common.lib_dirs, [PathBuf::from("/user")]);
     assert!(args("ld.lld", &["-L/user", "a.o"]).common.lib_dirs.iter().all(|p| p == Path::new("/user")));
     assert_eq!(
-        args("ld", &["-L/user", "-Y", "P,/custom", "a.o"]).common.lib_dirs,
+        args("ld.bfd", &["-L/user", "-Y", "P,/custom", "a.o"]).common.lib_dirs,
         [PathBuf::from("/user"), PathBuf::from("/custom")]
     );
 }
@@ -61,7 +61,7 @@ fn prefixed_mingw_defaults_keep_pe_machine_and_information() {
     }
     assert_eq!(printed("i686-w64-mingw32-ld", &["-r", "--print-output-format"]), "pe-i386\n");
     assert_eq!(args("i686-w64-mingw32-ld", &["-m", "i386pep", "a.o"]).pe.machine, Some(0x8664));
-    let bare = args("arm-none-eabi-ld", &["a.o"]);
+    let bare = args("arm-none-eabi-ld.bfd", &["a.o"]);
     assert!(bare.elf.optimization.arm.bare_metal);
     let bsd = args("x86_64-unknown-freebsd-ld.lld", &["a.o"]);
     assert_eq!(bsd.elf.optimization.emulation, Some(Arch::X86_64));
@@ -107,7 +107,7 @@ fn native_non_elf_verbose_probes_do_not_return_an_elf_default_script() {
     for program in ["bald-pe", "bald-macho"] {
         let error = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
-            ["--personality=gnu", "--verbose"].into_iter(),
+            ["--verbose"].into_iter(),
             Some(OsStr::new(program)),
         )
         .err()
@@ -119,12 +119,12 @@ fn native_non_elf_verbose_probes_do_not_return_an_elf_default_script() {
 #[test]
 fn info_waits_for_the_selected_emulation_and_uses_recognisable_versions() {
     for options in [["--print-output-format", "-m", "elf_i386"], ["-m", "elf_i386", "--print-output-format"]] {
-        assert_eq!(printed("ld", &options), "elf32-i386\n");
+        assert_eq!(printed("ld.bfd", &options), "elf32-i386\n");
     }
-    assert_eq!(printed("ld", &["--print-output-format", "--oformat=elf32-i386"]), "elf32-i386\n");
-    assert!(printed("ld", &["--version"]).starts_with("GNU ld "));
+    assert_eq!(printed("ld.bfd", &["--print-output-format", "--oformat=elf32-i386"]), "elf32-i386\n");
+    assert!(printed("ld.bfd", &["--version"]).starts_with("GNU ld "));
     assert!(printed("ld.lld", &["--version"]).contains(" LLD 23.1.1 "));
-    let verbose = printed("ld", &["-m", "elf_i386", "--verbose"]);
+    let verbose = printed("ld.bfd", &["-m", "elf_i386", "--verbose"]);
     assert!(verbose.contains("OUTPUT_FORMAT(\"elf32-i386\")"));
     assert!(verbose.contains("SEARCH_DIR(\"=/usr/lib\")"));
     let script = verbose.split("==================================================\n").nth(1).unwrap();
@@ -132,7 +132,7 @@ fn info_waits_for_the_selected_emulation_and_uses_recognisable_versions() {
 }
 #[test]
 fn help_documents_options_and_preserves_gnu_abbreviations() {
-    let help = printed("ld", &["--help"]);
+    let help = printed("ld.bfd", &["--help"]);
     let detailed_help = printed("bald", &["--help-all"]);
     // libtool looks for an ELF target in the supported-targets line of ld --help.
     assert!(help.contains(": supported targets: elf64-x86-64"), "{help}");
@@ -157,7 +157,7 @@ fn help_documents_options_and_preserves_gnu_abbreviations() {
     assert!(!help.contains("\n  --lto-\n"));
     assert!(!help.contains("--incremental-record"));
     let a = args(
-        "ld",
+        "ld.bfd",
         &[
             "--whole-arch",
             "--export-dyn",
@@ -190,11 +190,11 @@ fn help_documents_options_and_preserves_gnu_abbreviations() {
 #[test]
 fn map_substitutes_only_first_percent_and_empty_sysroot_preserves_absolute_paths() {
     assert_eq!(
-        args("ld", &["-o", "chosen", "-Map=prefix-%.%.map", "a.o"]).common.map_file,
+        args("ld.bfd", &["-o", "chosen", "-Map=prefix-%.%.map", "a.o"]).common.map_file,
         Some(PathBuf::from("prefix-chosen.%.map"))
     );
     assert_eq!(args("ld.lld", &["-o", "chosen", "-Map=%.map", "a.o"]).common.map_file, Some(PathBuf::from("%.map")));
-    for mode in ["ld", "ld.lld"] {
+    for mode in ["ld.bfd", "ld.lld"] {
         assert!(
             args(mode, &["-nostdlib", "--sysroot=", "-L=/absolute", "a.o"])
                 .common

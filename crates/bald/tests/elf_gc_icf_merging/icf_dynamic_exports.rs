@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
@@ -60,7 +60,7 @@ int main(void) {
     );
     let driver = t.path("driver");
     std::fs::create_dir(&driver).unwrap();
-    make_file_link(bald_executable(), driver.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), driver.join("ld")).unwrap();
     let lld_driver = t.path("reference");
     std::fs::create_dir(&lld_driver).unwrap();
     make_file_link(reference_lld_path(Flavor::LdLld), lld_driver.join("ld")).unwrap();
@@ -153,7 +153,7 @@ int main(void) {
     );
     let driver = t.path("driver");
     std::fs::create_dir(&driver).unwrap();
-    make_file_link(bald_executable(), driver.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), driver.join("ld")).unwrap();
     for gc in [false, true] {
         let image = t.path("objects");
         let mut cc = Command::new("cc");

@@ -29,7 +29,7 @@ fn native_report_paths_cannot_replace_objects() {
     std::fs::write(dir.join("out"), b"previous output").unwrap();
     compile(dir, "x86_64-linux-gnu", "elf.o");
     for flag in ["-Map", "--dependency-file", "--reproduce", "--time-trace"] {
-        refuses(dir, &["--personality=gnu", "elf.o", "-o", "out", &format!("{flag}=./elf.o")], "elf.o");
+        refuses(dir, &["-flavor", "ld.bfd", "elf.o", "-o", "out", &format!("{flag}=./elf.o")], "elf.o");
     }
     compile(dir, "arm64-apple-macos14", "macho.o");
     refuses(
@@ -87,7 +87,8 @@ fn native_reports_protect_resolved_libraries_and_failed_link_inputs() {
         refuses(
             dir,
             &[
-                "--personality=gnu",
+                "-flavor",
+                "ld.bfd",
                 "-m",
                 "elf_x86_64",
                 "-L.",
@@ -103,7 +104,8 @@ fn native_reports_protect_resolved_libraries_and_failed_link_inputs() {
     #[cfg(unix)]
     {
         let args = [
-            "--personality=lld",
+            "-flavor",
+            "ld.lld",
             "--cache=cache",
             "--stats",
             "-m",
@@ -132,7 +134,7 @@ fn native_reports_protect_resolved_libraries_and_failed_link_inputs() {
         assert_eq!(std::fs::read(dir.join("cached")).unwrap(), image);
         assert_eq!(std::fs::read_link(dir.join("cached.map")).unwrap(), Path::new("elf.o"));
 
-        let mut args = vec!["--personality=gnu", "-r", "--allow-multiple-definition", "-o", "out", "-Map=elf.o"];
+        let mut args = vec!["-flavor", "ld.bfd", "-r", "--allow-multiple-definition", "-o", "out", "-Map=elf.o"];
         std::os::unix::fs::symlink("elf.o", dir.join("source-alias.o")).unwrap();
         args.push("source-alias.o");
         let names: Vec<_> = (0..40).map(|i| format!("extra-{i}.o")).collect();
@@ -142,5 +144,5 @@ fn native_reports_protect_resolved_libraries_and_failed_link_inputs() {
         }
         refuses(dir, &args, "elf.o");
     }
-    refuses(dir, &["--personality=lld", "elf.o", "missing.o", "-o", "out", "--reproduce=elf.o"], "elf.o");
+    refuses(dir, &["-flavor", "ld.lld", "elf.o", "missing.o", "-o", "out", "--reproduce=elf.o"], "elf.o");
 }

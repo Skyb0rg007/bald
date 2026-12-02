@@ -3,7 +3,7 @@
 //! 2.44 names the input sections the script does not place; LLD 23 also
 //! its own `.note.GNU-stack` and symbol and section-name tables.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -15,10 +15,10 @@ fn relocatable_script_reports_orphans() {
     std::fs::write(dir.join("a.lds"), "SECTIONS { .text : { *(.text) } }\n").unwrap();
     assert!(Command::new("as").current_dir(&dir).args(["x.s", "-o", "x.o"]).status().unwrap().success());
     let link = |personality: &str, handling: &str| {
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .args([&format!("--personality={personality}"), "-r", "-T", "a.lds"])
+            .args(["-flavor", bald_test_support_drivers::elf_flavor(personality), "-r", "-T", "a.lds"])
             .arg(format!("--orphan-handling={handling}"))
             .args(["x.o", "-o", "out.o"])
             .output()

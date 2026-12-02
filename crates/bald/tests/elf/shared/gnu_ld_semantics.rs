@@ -629,7 +629,10 @@ fn sort_section_orders_input_sections_by_name_or_alignment() {
     );
     let order = |args: &[&str]| {
         output_ok(
-            Command::new(bald_executable()).current_dir(t.dir.path()).args(args).args(["s1.o", "s2.o", "-o", "out"]),
+            Command::new(bald_bfd_executable())
+                .current_dir(t.dir.path())
+                .args(args)
+                .args(["s1.o", "s2.o", "-o", "out"]),
             "bald",
         );
         let output = output_ok(Command::new("nm").arg("-n").arg(t.path("out")), "nm");
@@ -666,7 +669,7 @@ fn raw_output_formats_write_what_gnu_ld_writes() {
     output_ok(Command::new("as").current_dir(t.dir.path()).args(["r.s", "-o", "r.o"]), "as");
     let link = |args: &[&str], output: &str| {
         output_ok(
-            Command::new(bald_executable()).current_dir(t.dir.path()).args(args).args(["r.o", "-o", output]),
+            Command::new(bald_bfd_executable()).current_dir(t.dir.path()).args(args).args(["r.o", "-o", output]),
             "bald",
         );
         std::fs::read(t.path(output)).unwrap()
@@ -732,7 +735,7 @@ fn pc_relative_reference_to_absolute_symbol_is_refused_in_pic_output() {
     let local_got =
         t.obj("local_got.s", ".text\n.globl f\nf: movq abs1@GOTPCREL(%rip), %rax\nret\n.set abs1, 0x5000\n", &[]);
     let link = |mode: &str, object: &Path| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args([mode, "--no-undefined", "-e", "f", "-o"])
             .arg(t.path("out"))
             .arg(object)
@@ -778,7 +781,7 @@ fn call_to_absolute_symbol_is_refused_in_pic_output() {
     let gotoff = t.obj("gotoff.s", &source("movabsq $abs1@GOTOFF, %rax", true), &[]);
     let defsym = t.obj("defsym.s", ".text\n.globl f\nf: call abs1\nret\n", &[]);
     let link = |mode: &str, object: &Path, extra: &[&str]| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args([mode, "--no-undefined", "-e", "f", "-o"])
             .arg(t.path("out"))
             .args(extra)
@@ -821,7 +824,7 @@ fn pc_relative_reference_to_preemptible_symbol_is_refused_in_shared_library() {
     let object =
         t.obj("direct.s", ".text\n.globl f\nf: leaq dat(%rip), %rax\nret\n.data\n.globl dat\ndat: .quad 1\n", &[]);
     let link = |extra: &[&str]| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-shared", "-o"])
             .arg(t.path("libdirect.so"))
             .arg(&object)

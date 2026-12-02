@@ -121,7 +121,7 @@ fn bald(args: &[&str], inputs: &[&Path], output: &Path) -> Output {
 
 fn bald_as(personality: &str, args: &[&str], inputs: &[&Path], output: &Path) -> Output {
     Command::new(bald_test_support_base::bald_executable())
-        .env("BALD_PERSONALITY", personality)
+        .args(["-flavor", if personality == "lld" { "ld.lld" } else { "ld.bfd" }])
         .args(args)
         .args(inputs)
         .arg("-o")

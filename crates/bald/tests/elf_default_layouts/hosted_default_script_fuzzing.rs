@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::x86_64_tools;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_drivers::driver_dir;
@@ -151,7 +151,7 @@ fn lld_driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-lld");
     if !dir.exists() {
         std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld.lld")).expect("symlink bald");
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("ld.lld")).expect("symlink bald");
     }
     dir
 }
@@ -233,7 +233,7 @@ fn gnu_orphan_data_beside_insert_after_data_stays_before_edata() {
     write(&t, "f.ld", "SECTIONS { .mytab : { *(.mytab) } } INSERT AFTER .data;\n");
     let out = Command::new("as").current_dir(t.path("")).args(["o.s", "-o", "o.o"]).output().expect("run as");
     assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .current_dir(t.path(""))
         .args(["o.o", "-T", "f.ld", "-o", "image"])

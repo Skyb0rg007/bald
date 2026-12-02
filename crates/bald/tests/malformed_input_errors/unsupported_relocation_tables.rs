@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -68,7 +68,7 @@ fn unsupported_or_inconsistent_tables_fail_instead_of_losing_relocations() {
                 } else {
                     input.clone()
                 };
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command.env("BALD_CACHE", "0").arg("--no-fork");
                 if partial {
                     command.arg("-r");

@@ -35,7 +35,12 @@ fn clang(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
 fn link(t: &TestDir, name: &str, args: &[&str], objects: &[&PathBuf]) -> PathBuf {
     let out = t.path(name);
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald")).arg("--no-fork").args(args).arg("-o").arg(&out).args(objects),
+        Command::new(bald_test_support_base::bald_bfd_executable())
+            .arg("--no-fork")
+            .args(args)
+            .arg("-o")
+            .arg(&out)
+            .args(objects),
         "bald",
     );
     out
@@ -340,7 +345,10 @@ fn safe_icf_ignores_an_addrsig_table_relinked_by_ld_r() {
     }
     let out = t.path("out");
     let output = output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald")).args(["--no-fork", "--icf=safe", "-o"]).arg(&out).arg(&relinked),
+        Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["--no-fork", "--icf=safe", "-o"])
+            .arg(&out)
+            .arg(&relinked),
         "bald",
     );
     assert!(

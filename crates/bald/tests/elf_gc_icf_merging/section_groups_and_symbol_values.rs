@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 
 fn link(image: &Path, objects: &[&Path], flags: &[&str]) {
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(["--no-fork", "--threads=1"])
             .args(flags)
@@ -88,7 +88,7 @@ fn retained_gc_rechecks_group_membership_when_only_group_words_change() {
     let image = t.path("cached");
     let cached = || {
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env_remove("BALD_CACHE")
                 .args(["--no-fork", "--threads=1", "--gc-sections"])
                 .arg(&input)

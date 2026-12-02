@@ -19,7 +19,7 @@ fn a_nobits_orphan_load_address_is_aligned() {
     let script = t.path("t.ld");
     std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text) } .data : AT(0x600010) { *(.data) } }\n")
         .unwrap();
-    let exe = t.link_ok(&["--personality=gnu", "-static", "-T", script.to_str().unwrap()]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-static", "-T", script.to_str().unwrap()]);
     let headers = readelf_stdout(&["-lW"], &exe);
     let load = headers.lines().rfind(|line| line.contains("LOAD")).unwrap();
     let paddr = u64::from_str_radix(load.split_whitespace().nth(3).unwrap().trim_start_matches("0x"), 16).unwrap();

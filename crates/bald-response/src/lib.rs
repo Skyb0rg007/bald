@@ -135,8 +135,8 @@ impl Arguments {
             arguments.push_environment_args()?
         };
         let explicit_flavor = arguments.take_flavor(&mut unexpanded)?;
-        let program_is_link =
-            bald_args_spelling::program::flavor(arguments.program()) == Some(bald_args_spelling::program::Flavor::Coff);
+        let flavor = bald_args_spelling::program::flavor(arguments.program());
+        let program_is_link = flavor == Some(bald_args_spelling::program::Flavor::Coff);
         if program_is_link {
             // lld-link runs llvm-lib for a first `/lib`, which Bald lacks.
             if let Some(&first) = unexpanded.first()
@@ -157,11 +157,13 @@ impl Arguments {
         } else {
             Quoting::Undecided
         };
-        arguments.gnu_response = !explicit_flavor
-            && !windows_quoting
-            && !arguments.program().is_some_and(bald_args_spelling::names_ld_lld)
-            && bald_args_spelling::program::flavor(arguments.program()).is_none()
-            && bald_args_spelling::program::name(arguments.program()) != Some("bald-macho");
+        arguments.gnu_response = !windows_quoting
+            && flavor.is_none()
+            && if explicit_flavor {
+                bald_args_spelling::program::name(arguments.program()) == Some("ld.bfd")
+            } else {
+                bald_args_spelling::program::name(arguments.program()) != Some("bald-macho")
+            };
         arguments.take_quoting(&unexpanded);
         arguments.expand_all(unexpanded, 0)?;
         Ok(arguments)
@@ -219,24 +221,28 @@ impl Arguments {
 
     /// lld's `-flavor NAME` as the first two arguments (as rustc runs
     /// `rust-lld -flavor gnu` and `lld-link -flavor link`): drop both and
-    /// take that personality's program name instead of argv[0], so every
+    /// take the selected driver's program name instead of argv[0], so every
     /// later reader (response quoting, option parsing, replay) sees it.
     fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) -> Result<bool> {
-        let [flag, name, ..] = unexpanded[..] else {
+        let Some(&flag) = unexpanded.first() else {
             return Ok(false);
         };
         if self.text(flag) != "-flavor" {
             return Ok(false);
         }
+        let Some(&name) = unexpanded.get(1) else {
+            bail!("-flavor requires a linker name");
+        };
         let Some(program) = flavor_program(self.text(name)) else {
-            return Ok(false);
+            bail!("unknown -flavor {:?}; expected ld.bfd, ld.lld, ld64.lld, lld-link or wasm-ld", self.text(name));
         };
         use bald_args_spelling::program::{Flavor, flavor};
         let selected = flavor(Some(std::ffi::OsStr::new(program)));
+        let elf = selected == Some(Flavor::Elf) || program == "ld.bfd";
         let allowed = match bald_args_spelling::program::name(self.program()) {
-            Some("bald-elf") => selected == Some(Flavor::Elf),
+            Some("bald-elf") => elf,
             Some("bald-macho") => selected == Some(Flavor::Macho),
-            Some("bald-pe") => matches!(selected, Some(Flavor::Coff | Flavor::Elf)),
+            Some("bald-pe") => elf || selected == Some(Flavor::Coff),
             Some("bald-wasm" | "bald-wasm-lto") => selected == Some(Flavor::Wasm),
             _ => true,
         };
@@ -607,8 +613,7 @@ impl Arguments {
     }
 }
 
-/// The program name of lld's personality for `-flavor NAME`, as lld's
-/// getFlavor() reads NAME (in any case).
+/// The program name for `-flavor NAME`. Accepts lld's spellings, ignoring case.
 pub fn flavor_program(name: &str) -> Option<&'static str> {
     use bald_args_spelling::program::{request_flavor, request_program};
     if let Some(flavor) = request_flavor(Some(std::ffi::OsStr::new(name))) {
@@ -617,11 +622,13 @@ pub fn flavor_program(name: &str) -> Option<&'static str> {
     let is = |n: &str| name.eq_ignore_ascii_case(n);
     if is("gnu") || is("ld") || is("ld.lld") {
         Some("ld.lld")
-    } else if is("link") {
+    } else if is("ld.bfd") {
+        Some("ld.bfd")
+    } else if is("link") || is("lld-link") {
         Some("lld-link")
     } else if is("darwin") || is("ld64") || is("ld64.lld") {
         Some("ld64.lld")
-    } else if is("wasm") || is("ld-wasm") {
+    } else if is("wasm") || is("ld-wasm") || is("wasm-ld") {
         Some("wasm-ld")
     } else {
         None
@@ -704,7 +711,7 @@ mod tests {
         }
     }
     #[test]
-    fn leading_flavor_selects_the_lld_personality() {
+    fn leading_flavor_selects_the_driver() {
         let link = Arguments::from_strings(&["-flavor", "link", "/nologo", "a.obj"]).unwrap();
         assert_eq!(link.program(), Some(std::ffi::OsStr::new("lld-link")));
         assert_eq!(link.iter().collect::<Vec<_>>(), ["/nologo", "a.obj"]);
@@ -715,6 +722,11 @@ mod tests {
         let later = Arguments::from_strings(&["e.o", "-flavor", "gnu"]).unwrap();
         assert_eq!(later.program(), None);
         assert_eq!(later.iter().count(), 3);
+        for name in ["ld.bfd", "ld.lld", "ld64.lld", "lld-link", "wasm-ld"] {
+            assert_eq!(flavor_program(name), Some(name));
+        }
+        assert!(Arguments::from_strings(&["-flavor"]).is_err());
+        assert!(Arguments::from_strings(&["-flavor", "bogus"]).is_err());
         assert_eq!(flavor_program("ld64"), Some("ld64.lld"));
         assert_eq!(flavor_program("wasm"), Some("wasm-ld"));
         assert_eq!(flavor_program("bogus"), None);

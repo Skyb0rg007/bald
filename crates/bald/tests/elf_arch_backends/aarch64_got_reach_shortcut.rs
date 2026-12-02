@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::run;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -48,7 +48,7 @@ fn aarch64_far_script_got_targets_are_not_local_to_large_constant_files() {
         std::fs::write(dir.join(name), script).unwrap();
     }
     for personality in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_executable(), dir.join(personality)).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join(personality)).unwrap();
     }
     let cases: [(&str, &[&str]); 6] = [
         ("numeric", &["--defsym=far=0x200000000"]),

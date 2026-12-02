@@ -1,4 +1,5 @@
 Common options:
+    -flavor NAME                         Select a driver first (lld-link, ld.bfd, ld.lld)
     /out:<file>                          Write the output to <file>
     /machine:<arch>                      Select x64, x86, or arm64
     /entry:<symbol>                      Set the entry point

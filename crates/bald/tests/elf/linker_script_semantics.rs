@@ -370,7 +370,7 @@ fn lld_loads_follow_declared_regions_that_overlap() {
         "MEMORY { ROM (rwx) : ORIGIN = 0x1000, LENGTH = 1M\n RAM (rwx) : ORIGIN = 0x100000, LENGTH = 64K }\n\
          SECTIONS { .text : { *(.text) } > ROM .data : { *(.data) } > ROM\n\
          .data.rel.ro : { *(.data.rel.ro) } > RAM /DISCARD/ : { *(.note*) *(.comment) } }\n",
-        &["--personality=lld", "--no-fork"],
+        &["-flavor", "ld.lld", "--no-fork"],
     );
     let loads = loads(&exe);
     assert!(loads.iter().all(|&(_, size)| size < 0x1000), "{loads:?}");
@@ -398,7 +398,7 @@ fn lld_backwards_order_keeps_code_executable_on_a_shared_page() {
         "backwards",
         "SECTIONS { .text 0x2000 : { *(.text) } .data.rel.ro : { *(.data.rel.ro) }\n\
          .data 0x1000 : { *(.data) } /DISCARD/ : { *(.note*) *(.comment) } }\n",
-        &["--personality=lld", "--no-fork"],
+        &["-flavor", "ld.lld", "--no-fork"],
     );
     let phdrs = readelf_ok(&["-lW"], &exe);
     let on_code_page: Vec<String> = phdrs
@@ -877,7 +877,7 @@ fn defsym_expressions_keep_what_they_read_under_gc_sections() {
     );
     let exe = t.path("lld-gc");
     assert_success(
-        &std::process::Command::new(bald_test_support_base::bald_executable())
+        &std::process::Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-flavor", "gnu", "--gc-sections", "--defsym", "x=kept+4", "--defsym", "y=aliased"])
             .args(&t.objects)
             .arg("-o")
@@ -1084,7 +1084,7 @@ fn check_relocatable_object_reference(source: &str, expected: i32) {
     let object = t.obj("referenced.s", source, &[]);
     let script =
         write_file(&t, "reference.ld", "SECTIONS { .text : { *(.text) } .data : { *(.data) } } result = datum;");
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let partial = t.path("reference-partial.o");
         assert_success(
             &std::process::Command::new(&linker)
@@ -1096,7 +1096,7 @@ fn check_relocatable_object_reference(source: &str, expected: i32) {
                 .output()
                 .unwrap(),
         );
-        for consumer in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for consumer in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("reference.out");
             assert_success(
                 &std::process::Command::new(consumer).arg("-o").arg(&output).arg(&partial).output().unwrap(),
@@ -1144,7 +1144,7 @@ fn scripts_read_object_symbols_with_extended_section_indices() {
          mov $60,%eax\nsyscall\n",
     );
     let object = t.obj("extended.s", &source, &[]);
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_test_support_base::bald_bfd_executable();
     for partial in [false, true] {
         let script = write_file(
             &t,
@@ -1194,7 +1194,7 @@ fn check_common_script(script: &str, reads_common: bool, partial: bool) {
     let object = t.obj("common.s", &source, &[]);
     let script = write_file(&t, "common.ld", script);
     let mut expected = None;
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let executable = t.path("common.out");
         let mut command = std::process::Command::new(linker);
         if partial {
@@ -1323,7 +1323,7 @@ fn common_blocks_follow_script_command_order() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("common-order.out");
             let mut command = std::process::Command::new(linker);
             if mode == "partial" {
@@ -1376,7 +1376,7 @@ fn common_placement_skips_dropped_script_descriptions() {
          .bad : ONLY_IF_RO { *(.data) *(COMMON) }\n\
          .storage : { *(.data) . = ALIGN(8); begin = .; *(COMMON) end = .; } }",
     );
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let output = t.path("common-constraint.out");
         assert_success(
             &std::process::Command::new(linker)
@@ -1410,7 +1410,7 @@ fn partial_script_data_commands_read_script_and_object_symbols() {
          QUAD(ABSOLUTE(item)); LONG(absolute); LONG(. - begin); } }",
     );
     let mut expected = None;
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let output = t.path("partial-data.out");
         assert_success(
             &std::process::Command::new(linker)
@@ -1453,7 +1453,7 @@ fn common_symbols_count_as_writable_for_script_constraints() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("constraint.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -1559,7 +1559,7 @@ fn input_section_flags_prefix_filters_ordinary_sections() {
                  .picked : {{ {spec} }} .rest : {{ *(.one .two) }} }}"
             ),
         );
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("filtered.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -1606,7 +1606,7 @@ fn scripts_discard_allocated_common_symbols() {
             "SECTIONS { . = 0x400000; .text : { *(.text) }\n\
              /DISCARD/ : { *(COMMON) } .storage : { *(COMMON) } }",
         );
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("discard-common.out");
             let result = std::process::Command::new(linker)
                 .args(args)
@@ -1688,7 +1688,7 @@ fn discarded_common_values_are_zero_in_script_expressions() {
         "SECTIONS { . = 0x400000; .text : { *(.text) } /DISCARD/ : { *(COMMON) } alias = datum; .values : { QUAD(datum) } ASSERT(alias == 0, \"discarded value\") }",
     );
     for args in [&[][..], &["-r", "-d"][..], &["-shared"][..]] {
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("zero-common.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -1725,7 +1725,7 @@ fn discarded_common_does_not_satisfy_later_script_constraints() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("constraint-discard.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -1766,7 +1766,7 @@ fn common_discard_ignores_flag_filters_and_keeps_strong_overrides() {
                     "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} /DISCARD/ : {{ INPUT_SECTION_FLAGS({flags}) *(COMMON) }} .storage : {{ *(COMMON) }} }}"
                 ),
             );
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("discard-flags.out");
                 let result = std::process::Command::new(linker)
                     .arg("-T")
@@ -1803,7 +1803,7 @@ fn partial_common_discards_write_debug_range_tombstones() {
         "ranges-common.ld",
         "SECTIONS { .text : { *(.text) } /DISCARD/ : { *(COMMON) } .debug_ranges : { BYTE(0x7f); *(.debug_ranges) BYTE(0x6e); } }",
     );
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let output = t.path("ranges-common.out");
         assert_success(
             &std::process::Command::new(linker)
@@ -1844,7 +1844,7 @@ fn partial_scripts_write_data_and_fill_in_nonallocated_sections() {
         "debug-script.ld",
         "SECTIONS { .text : { *(.text) } .debug_info : { BYTE(0xaa); *(.debug_info) FILL(0x65); . += 3; BYTE(0xbb); } }",
     );
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let output = t.path("debug-script.out");
         assert_success(
             &std::process::Command::new(linker)
@@ -1881,7 +1881,7 @@ fn common_placement_honors_input_section_flags() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("filtered-common.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -1925,7 +1925,7 @@ fn common_blocks_follow_script_subalign() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("subalign-common.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -1961,7 +1961,7 @@ fn script_data_survives_discarding_every_input_section() {
     );
     for args in [&[][..], &["-r"][..]] {
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("discard-input.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -2025,7 +2025,7 @@ fn partial_scripts_replay_nonallocated_symbols_and_alignment_in_order() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("debug-order.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -2113,7 +2113,7 @@ fn output_section_types_and_script_data_match_gnu() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("section-types.out");
                         let mut command = std::process::Command::new(linker);
                         if partial {
@@ -2156,7 +2156,7 @@ fn unused_section_provides_do_not_evaluate_their_expressions() {
                     if mode == "insert" { "INSERT AFTER .data;" } else { "" }
                 ),
             );
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("unused-provide.out");
                 let mut command = std::process::Command::new(linker);
                 if mode == "partial" {
@@ -2183,7 +2183,7 @@ fn referenced_section_provides_still_evaluate_their_expressions() {
     let script =
         write_file(&t, "used-provide.ld", "SECTIONS { .text 0x400000 : { *(.text) PROVIDE(used = missing_symbol); } }");
     for partial in [false, true] {
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("used-provide.out");
             let mut command = std::process::Command::new(linker);
             if partial {
@@ -2218,7 +2218,7 @@ fn section_dot_cannot_move_before_its_start() {
                     "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .storage 0x8000 : {{ {prefix} {movement} BYTE(170); }} }}"
                 ),
             );
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let mut command = std::process::Command::new(linker);
                 if partial {
                     command.arg("-r");
@@ -2263,7 +2263,7 @@ fn final_nonallocated_sections_replay_data_symbols_and_dynamic_padding() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("nonalloc-final.out");
                 let mut command = std::process::Command::new(linker);
                 if partial {
@@ -2316,7 +2316,7 @@ fn nonallocated_section_types_keep_memory_region_selection() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("info-memory.out");
                             let mut command = std::process::Command::new(linker);
                             if partial {
@@ -2364,7 +2364,7 @@ fn noload_sections_suppress_input_relocations_and_undefined_references() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("noload-relocs.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -2407,7 +2407,7 @@ fn noload_only_excuses_references_in_its_own_inputs() {
         "noload-live-ref.ld",
         "SECTIONS { .text 0x400000 : { *(.text) } .metadata (NOLOAD) : { *(.payload) } }",
     );
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let result = std::process::Command::new(linker)
             .arg("-T")
             .arg(&script)
@@ -2440,7 +2440,7 @@ fn discarded_input_references_do_not_keep_discarded_common_live() {
         "SECTIONS { .text 0x400000 : { *(.text) } /DISCARD/ : { *(COMMON .junk) } }",
     );
     for args in [&[][..], &["-r", "-d"][..]] {
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("dead-common-ref.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -2475,7 +2475,7 @@ fn script_body_overflow_is_a_diagnostic_instead_of_a_panic() {
                     "SECTIONS {{ .text : {{ *(.text) . += 0x7fffffffffffffff; . += 0x7fffffffffffffff; {command} }} /DISCARD/ : {{ *(*) }} }}"
                 ),
             );
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let result = std::process::Command::new(&linker)
                     .args(args)
                     .arg("-T")
@@ -2488,7 +2488,7 @@ fn script_body_overflow_is_a_diagnostic_instead_of_a_panic() {
                 assert!(!result.status.success(), "{linker:?} accepted overflowing {command}");
                 let stderr = String::from_utf8_lossy(&result.stderr);
                 assert!(!stderr.contains("panicked"), "{stderr}");
-                if linker == bald_test_support_base::bald_executable() {
+                if linker == bald_test_support_base::bald_bfd_executable() {
                     assert!(stderr.contains("address space"), "{stderr}");
                     assert!(!stderr.contains("internal"), "{stderr}");
                 }
@@ -2514,8 +2514,8 @@ fn discarded_local_references_in_noload_and_discarded_inputs_are_ignored() {
         for noload in [true, false] {
             let body = if noload { ".payload (NOLOAD) : { *(.payload) }" } else { "/DISCARD/ : { *(.payload) }" };
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
-                let bald = linker == bald_test_support_base::bald_executable();
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
+                let bald = linker == bald_test_support_base::bald_bfd_executable();
                 let discard = if bald { "" } else { "/DISCARD/ : { *(.drop) }" };
                 let script = write_file(
                     &t,
@@ -2561,7 +2561,7 @@ fn discarded_local_references_in_live_inputs_remain_errors() {
         "discard-live-local.ld",
         "SECTIONS { .text 0x400000 : { *(.text) } .payload : { *(.payload) } }",
     );
-    let result = std::process::Command::new(bald_test_support_base::bald_executable())
+    let result = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
         .arg("--discard-section=.drop")
         .arg("-T")
         .arg(script)
@@ -2593,7 +2593,7 @@ fn script_discarded_global_definitions_refuse_live_references() {
     // as GNU ld does.
     for noinhibit in [false, true] {
         let output = t.path(&format!("discard-global-{noinhibit}.out"));
-        let result = std::process::Command::new(bald_test_support_base::bald_executable())
+        let result = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
             .arg("-T")
             .arg(&script)
             .arg(&caller)
@@ -2644,7 +2644,7 @@ fn insert_nonallocated_bodies_replay_at_their_actual_addresses() {
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("insert-metadata.out");
                     assert_success(
                         &std::process::Command::new(&linker)
@@ -2691,7 +2691,7 @@ fn insert_trailing_commands_run_before_the_following_allocated_sections() {
                 extra = usize::from(!body.is_empty()),
             ),
         );
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("insert-command-order.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -2729,7 +2729,7 @@ fn script_only_storage_flags_follow_the_first_initializing_command() {
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("script-only-flags.out");
                     assert_success(
                         &std::process::Command::new(&linker)
@@ -2778,7 +2778,7 @@ fn common_allocation_keeps_nonallocated_types_and_replays_insert_offsets() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("common-info.out");
                         let mut command = std::process::Command::new(&linker);
                         if mode == "partial" {
@@ -2823,7 +2823,7 @@ fn insert_nonallocated_fixed_offsets_keep_data_and_fill_sites() {
         LONG(end - begin); LONG(marker - begin); end = .; } after = ABSOLUTE(.); } INSERT AFTER .text;",
     );
     let mut expected = None;
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let output = t.path("insert-static-metadata.out");
         assert_success(
             &std::process::Command::new(linker)
@@ -2960,7 +2960,7 @@ fn repeated_live_output_descriptions_preserve_boundaries_and_symbol_sections() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("repeated.out");
                 let mut command = std::process::Command::new(&linker);
                 if partial {
@@ -3001,7 +3001,7 @@ fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
     );
     for (partial, override_address) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("repeated-relocs.out");
             let mut command = std::process::Command::new(&linker);
             if override_address {
@@ -3035,7 +3035,7 @@ fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
     }
     let undefined = t.obj("repeated-undefined.s", ".text\n.global _start\n_start: ret\n.section .one,\"aw\"\n.quad missing_one\n.section .two,\"aw\"\n.quad missing_two\n", &[]);
     for suppressed in ["one", "two"] {
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let script = write_file(
                 &t,
                 "repeated-undefined.ld",
@@ -3079,7 +3079,7 @@ fn repeated_descriptions_preserve_load_addresses_and_declared_segments() {
         "MEMORY { rom (rx) : ORIGIN = 0x8000, LENGTH = 0x1000 ram1 (rw) : ORIGIN = 0x9000, LENGTH = 0x1000 ram2 (rw) : ORIGIN = 0xa000, LENGTH = 0x1000 } PHDRS { code PT_LOAD FLAGS(5); first PT_LOAD FLAGS(4); second PT_LOAD FLAGS(6); } SECTIONS { .text : { *(.text) } >rom :code .storage : { begin1 = .; *(.one) end1 = .; } >ram1 AT>rom :first middle = ABSOLUTE(.); .storage : { begin2 = .; *(.two) end2 = .; } >ram2 AT>rom :second finish = ABSOLUTE(.); load1 = LOADADDR(.storage); }",
     );
     let mut expected = None;
-    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
         let output = t.path("repeated-regions.out");
         assert_success(
             &std::process::Command::new(linker)
@@ -3135,7 +3135,7 @@ fn parallel_binning_preserves_repeated_output_description_identity() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("parallel-repeated.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -3189,7 +3189,7 @@ fn repeated_array_descriptions_keep_their_runtime_section_type() {
                 format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} {name} : {{ *(.one) }} {name} : {{ *(.two) }} }}"),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("repeated-array.out");
                 let mut command = std::process::Command::new(linker);
                 if partial {
@@ -3238,7 +3238,7 @@ fn adjacent_nonallocated_sections_resume_the_counter_unless_a_command_commits_it
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("nonallocated-cursors.out");
                         let mut command = std::process::Command::new(linker);
                         if partial {
@@ -3286,7 +3286,7 @@ fn empty_descriptions_evaluate_symbols_at_their_declared_address() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("empty-cursors.out");
                         let mut command = std::process::Command::new(linker);
                         if partial {
@@ -3323,7 +3323,7 @@ fn partial_empty_descriptions_retain_relative_symbol_sections() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("empty-partial.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -3376,7 +3376,7 @@ fn noload_dynamic_sources_do_not_initialize_discarded_words() {
                     "SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .storage : { *(.kept) } .storage (NOLOAD) : { *(.payload) } }",
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("noload-dynamic.out");
                     let mut command = std::process::Command::new(linker);
                     command.args(args);
@@ -3438,7 +3438,7 @@ fn insert_addresses_are_validated_after_input_allocation_is_known() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("insert-natural-metadata.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -3468,7 +3468,7 @@ fn insert_addresses_are_validated_after_input_allocation_is_known() {
     let mut expected = None;
     for (name, linker) in [
         ("insert-allocated-gnu.out", PathBuf::from(ld)),
-        ("insert-allocated.out", bald_test_support_base::bald_executable()),
+        ("insert-allocated.out", bald_test_support_base::bald_bfd_executable()),
     ] {
         let output = t.path(name);
         run_script(&mut std::process::Command::new(linker), &script, [&object].as_slice(), &output);
@@ -3516,7 +3516,7 @@ fn file_selected_common_preserves_ownership_and_each_script_position() {
                     format!("SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("selected-common.out");
                     assert_success(
                         &std::process::Command::new(linker)
@@ -3572,7 +3572,7 @@ fn equal_size_common_owners_keep_the_first_input_declaration() {
                     format!("SECTIONS {{ /DISCARD/ : {{ *(.data .bss) }} .text 0x8000 : {{ *(.text) }} {body} }}"),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("tie-common.out");
                     assert_success(
                         &std::process::Command::new(linker)
@@ -3616,7 +3616,7 @@ fn file_selected_common_survives_gc_and_relocation_rewriting() {
     );
     for args in [&[][..], &["--gc-sections"][..], &["-r", "-d"][..]] {
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("live-common.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -3677,7 +3677,7 @@ fn outer_exclude_file_prefix_applies_to_the_following_input_spec() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("excluded.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -3727,7 +3727,7 @@ fn partial_subalign_retains_natural_section_header_alignment() {
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("subalign-kind.out");
                     assert_success(
                         &std::process::Command::new(linker)
@@ -3789,7 +3789,7 @@ fn parallel_binning_keeps_file_selected_common_and_fallback_groups_distinct() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("parallel-common.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -3839,7 +3839,7 @@ fn common_file_selectors_match_archive_member_owners() {
         );
         for whole in [false, true] {
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("archive-common.out");
                 let mut command = std::process::Command::new(linker);
                 command.arg("-T").arg(&script).arg(&start);
@@ -3891,7 +3891,7 @@ fn bare_file_specs_route_their_common_symbols() {
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("bare-common.out");
                     assert_success(
                         &std::process::Command::new(linker)
@@ -3961,7 +3961,7 @@ fn rejected_constraints_evaluate_body_assignments_and_temporary_counters() {
                     ),
                 );
                 let mut previous = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let out = t.path("rejected-symbols.out");
                     assert_success(
                         &std::process::Command::new(linker)
@@ -4008,7 +4008,7 @@ fn rejected_constraints_reject_dot_assignments_and_evaluate_data_expressions() {
                         "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .rejected : {constraint} {{ *({input}) {body} }} .rodata : {{ *(.rodata) }} .data : {{ *(.data) }} }}"
                     ),
                 );
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = std::process::Command::new(linker)
                         .args(args)
                         .arg("-T")
@@ -4061,7 +4061,7 @@ fn rejected_constraints_keep_existing_dynamic_exports_and_bindings() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let out = t.path("rejected-dynamic.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -4118,7 +4118,7 @@ fn rejected_temporary_counters_resume_before_outputs_and_outer_dot_assignments()
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let out = t.path("rejected-counters.out");
                     assert_success(
                         &std::process::Command::new(linker)
@@ -4163,7 +4163,7 @@ fn rejected_self_aliases_converge_when_gc_collects_the_original_definition() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let out = t.path("rejected-self.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -4233,7 +4233,7 @@ fn file_selected_linker_storage_belongs_to_the_first_regular_input() {
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("synthetic-owner.out");
                     let mut command = std::process::Command::new(linker);
                     command.arg("-shared");
@@ -4295,7 +4295,7 @@ fn synthetic_inputs_participate_in_output_constraints() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("synthetic-constraints.out");
                         let mut command = std::process::Command::new(linker);
                         // Compare constraints with the same synthetic tables,
@@ -4349,7 +4349,7 @@ fn empty_backend_inputs_keep_permissions_alignment_and_do_not_pad_data() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("empty-backend.out");
                         let mut command = std::process::Command::new(linker);
                         if elf32 {
@@ -4395,7 +4395,7 @@ fn build_id_notes_take_the_type_of_the_first_input_or_data_command() {
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("synthetic-note.out");
                     let mut command = std::process::Command::new(linker);
                     if shared {
@@ -4449,7 +4449,7 @@ fn script_selected_got_plt_keeps_reserved_loader_words_without_call_entries() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("reserved-got.out");
                         let mut command = std::process::Command::new(linker);
                         if elf32 {
@@ -4521,7 +4521,7 @@ fn scripts_read_got_and_dynamic_symbols_as_their_storage_moves() {
                         ),
                     );
                     let mut expected_span = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("backend-values.out");
                         let mut command = std::process::Command::new(linker);
                         if elf32 {
@@ -4574,7 +4574,7 @@ fn shared_script_aliases_keep_their_declared_section_outside_its_address_range()
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("relative-alias.so");
                         let mut command = std::process::Command::new(linker);
                         command.arg("-shared");
@@ -4646,7 +4646,7 @@ int main(int argc, char **argv) {
     );
     for symbolic in [false, true] {
         for stripped in [false, true] {
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let library = t.path("loader-alias.so");
                 let mut command = std::process::Command::new(linker);
                 command.arg("-shared");
@@ -4695,7 +4695,7 @@ fn empty_backend_headers_cursors_and_boundary_owners_match_gnu() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("backend-empty.out");
                             let mut command = std::process::Command::new(linker);
                             // Hash defaults differ: GNU on this host emits only GNU hash,
@@ -4771,7 +4771,7 @@ fn empty_counter_commands_keep_only_explicit_dot_identity_headers() {
                 ),
             );
             let mut expected = None;
-            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                 let output = t.path("empty-counter.out");
                 assert_success(
                     &std::process::Command::new(linker)
@@ -4833,7 +4833,7 @@ fn empty_regular_and_common_inputs_require_a_matching_keep_to_retain_headers() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("regular-empty.out");
                             let mut command = std::process::Command::new(linker);
                             command.args(args);
@@ -4895,7 +4895,7 @@ fn repeated_empty_descriptions_use_their_own_header_retention_rules() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("empty-repeated.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -4940,7 +4940,7 @@ fn subalign_does_not_raise_empty_backend_input_alignment() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                                 let output = t.path("backend-subalign.out");
                                 let mut command = std::process::Command::new(linker);
                                 if shared {
@@ -5005,7 +5005,7 @@ fn discarded_empty_inputs_leave_memory_and_load_region_cursors_unchanged() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("empty-region.out");
                             let mut command = std::process::Command::new(linker);
                             if elf32 {
@@ -5051,7 +5051,7 @@ fn kept_empty_inputs_own_pending_outer_dot_symbols() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("kept-empty-dot.out");
                         let mut command = std::process::Command::new(linker);
                         command.args(args);
@@ -5099,7 +5099,7 @@ fn partial_links_create_unavailable_backend_headers_only_when_addresses_are_read
                     ),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("partial-backend.out");
                     let mut command = std::process::Command::new(linker);
                     command.arg("-r");
@@ -5151,7 +5151,7 @@ fn partial_link_note_headers_require_actual_requested_notes() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("partial-notes.out");
                         let mut command = std::process::Command::new(linker);
                         command.arg("-r").args(args);
@@ -5206,7 +5206,7 @@ fn requested_build_id_and_package_notes_obey_script_discard_order() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("discard-notes.out");
                             let mut command = std::process::Command::new(linker);
                             command.args(args).args(["--build-id=0x11223344", "--package-metadata={}"]);
@@ -5266,9 +5266,9 @@ fn partial_note_payloads_follow_body_commands_and_noload() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("note-bodies.out");
-                            let linker_is_bald = linker == bald_test_support_base::bald_executable();
+                            let linker_is_bald = linker == bald_test_support_base::bald_bfd_executable();
                             let mut command = std::process::Command::new(linker);
                             command.arg("-r").args(args);
                             if elf32 {
@@ -5323,7 +5323,7 @@ fn partial_build_id_hashes_are_written_after_complete_output() {
                         ),
                     );
                     let output = t.path("hash-notes.out");
-                    let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+                    let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
                     command.arg("-r").arg(format!("--build-id={style}"));
                     if elf32 {
                         command.args(["-m", "elf_i386"]);
@@ -5371,7 +5371,7 @@ fn partial_section_headers_describe_the_actual_address_alignment() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("header-alignment.out");
                         let mut command = std::process::Command::new(linker);
                         command.args(args);
@@ -5413,7 +5413,7 @@ fn requested_android_notes_obey_discard_and_have_valid_partial_payloads() {
                 );
                 let output = t.path("android-notes.out");
                 assert_success(
-                    &std::process::Command::new(bald_test_support_base::bald_executable())
+                    &std::process::Command::new(bald_test_support_base::bald_bfd_executable())
                         .args(args)
                         .args(["--android-memtag-heap", "--android-memtag-stack"])
                         .arg(format!("--android-memtag-mode={mode}"))
@@ -5469,7 +5469,7 @@ fn literal_build_id_payload_sizes_match_gnu_without_padding() {
                     );
                     let name = if renamed { ".host" } else { ".note.gnu.build-id" };
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("literal-note.out");
                         let mut command = std::process::Command::new(linker);
                         command.args(args).arg(format!("--build-id=0x{id}"));
@@ -5527,7 +5527,7 @@ fn final_note_payloads_follow_their_own_patterns_and_keep_types() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("final-note-body.out");
                             let mut command = std::process::Command::new(linker);
                             command.args(mode).args(args);
@@ -5591,7 +5591,7 @@ fn rebuilt_property_notes_preserve_the_input_section_type() {
                             ),
                         );
                         let mut expected = None;
-                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                             let output = t.path("typed-property.out");
                             let mut command = std::process::Command::new(linker);
                             command.args(mode);
@@ -5639,7 +5639,7 @@ fn final_noload_notes_do_not_write_past_the_file_contents() {
                                 "SECTIONS {{ .text 0x8000 : {{ *(.text) }} {host} 0x9000 (NOLOAD) : {{ begin = .; *({name}) end = .; }} {tail} }}"
                             ),
                         );
-                        let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+                        let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
                         command.args(mode).args(args);
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
@@ -5684,7 +5684,7 @@ fn final_build_id_hashes_preserve_script_prefixes() {
                     ),
                 );
                 let exe = t.path("prefixed-hash.out");
-                let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+                let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
                 command.arg("--build-id=sha1");
                 if elf32 {
                     command.args(["-m", "elf_i386"]);
@@ -5734,7 +5734,7 @@ fn cancelled_property_notes_drop_partial_headers_unless_addresses_are_read() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("cancelled-property.out");
                         let mut command = std::process::Command::new(linker);
                         command.arg("-r");
@@ -5787,7 +5787,7 @@ fn empty_partial_note_descriptions_have_name_derived_types() {
                     format!("SECTIONS {{ {name} : {{ {body} }} probe = {query}({name}); }}"),
                 );
                 let mut expected = None;
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("empty-note-type.out");
                     assert_success(
                         &std::process::Command::new(linker)
@@ -5844,7 +5844,7 @@ fn absent_property_padding_preserves_following_section_addresses() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("absent-padding.out");
                         let mut command = std::process::Command::new(linker);
                         if !mode.is_empty() {
@@ -5907,7 +5907,7 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
         );
         for partial in [false, true] {
             let reference = t.path("attributes-reference.out");
-            let mut reference_command = std::process::Command::new(bald_test_support_base::bald_executable());
+            let mut reference_command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
             if partial {
                 reference_command.arg("-r");
             }
@@ -5932,7 +5932,7 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
                         ),
                     );
                     let output = t.path("placed-attributes.out");
-                    let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+                    let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
                     if partial {
                         command.arg("-r");
                     }
@@ -6014,7 +6014,7 @@ fn counter_operands_wait_for_section_and_symbol_values() {
                         "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pad 0x9001 : {{ before = .; . += {operand}; after = .; }} .tail 0x20000 : {{ BYTE(0x5a); }} }}"
                     ),
                 );
-                for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                     let output = t.path("counter-operands.out");
                     let mut command = script_command(linker, elf32, partial);
                     run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -6070,7 +6070,7 @@ fn script_only_note_storage_uses_name_derived_types() {
                         ),
                     );
                     let mut expected = None;
-                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                    for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                         let output = t.path("script-only-note.out");
                         let mut command = script_command(linker, elf32, partial);
                         run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -6105,7 +6105,7 @@ fn nonallocated_notes_preserve_script_data_and_metadata() {
                 (".note.android.memtag", &["--android-memtag-mode=sync"][..], 4),
             ] {
                 let reference = t.path("nonallocated-note-reference.out");
-                let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+                let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
                 if partial {
                     command.arg("-r");
                 }
@@ -6129,7 +6129,7 @@ fn nonallocated_notes_preserve_script_data_and_metadata() {
                                 ),
                             );
                             let output = t.path("nonallocated-note.out");
-                            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+                            let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
                             if partial {
                                 command.arg("-r");
                             }
@@ -6206,7 +6206,7 @@ fn nonallocated_allocated_inputs_advance_following_sections() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                                 let output = t.path("typed-counter.out");
                                 let mut command = std::process::Command::new(linker);
                                 if partial {
@@ -6260,7 +6260,7 @@ fn ordinary_typed_inputs_obey_script_section_kinds() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                                 let output = t.path("data-types.out");
                                 let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -6320,7 +6320,7 @@ fn attribute_section_kinds_preserve_types_and_following_addresses() {
                         let mut expected = None;
                         for (candidate, linker) in [
                             (false, PathBuf::from("riscv64-linux-gnu-ld")),
-                            (true, bald_test_support_base::bald_executable()),
+                            (true, bald_test_support_base::bald_bfd_executable()),
                         ] {
                             let output = t.path("attribute-kinds.out");
                             let mut command = std::process::Command::new(linker);
@@ -6390,7 +6390,7 @@ fn readonly_noload_blocks_do_not_capture_writable_orphans() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                                 let output = t.path("readonly-noload.out");
                                 let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -6454,7 +6454,7 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
                             let mut expected = None;
                             for (candidate, linker) in [
                                 (false, PathBuf::from("riscv64-linux-gnu-ld")),
-                                (true, bald_test_support_base::bald_executable()),
+                                (true, bald_test_support_base::bald_bfd_executable()),
                             ] {
                                 let output = t.path("mixed-attributes.out");
                                 let mut command = std::process::Command::new(linker);
@@ -6532,7 +6532,7 @@ fn rebuilt_notes_honor_subalignment() {
             let object = t.obj("subalign-notes.s", &source, if elf32 { &["-m32"] } else { &[] });
             let args: &[&str] = if property { &[] } else { &["--build-id=0x01020304"] };
             let reference = t.path("subalign-notes-reference.out");
-            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+            let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
             if elf32 {
                 command.args(["-m", "elf_i386"]);
             }
@@ -6557,7 +6557,7 @@ fn rebuilt_notes_honor_subalignment() {
                                 );
                                 let mut expected = None;
                                 for (candidate, linker) in
-                                    [(false, PathBuf::from(ld)), (true, bald_test_support_base::bald_executable())]
+                                    [(false, PathBuf::from(ld)), (true, bald_test_support_base::bald_bfd_executable())]
                                 {
                                     let output = t.path("subalign-notes.out");
                                     let mut command = script_command(linker, elf32, partial);
@@ -6652,7 +6652,7 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
                             let mut expected = None;
                             for (candidate, linker) in [
                                 (false, PathBuf::from("riscv64-linux-gnu-ld")),
-                                (true, bald_test_support_base::bald_executable()),
+                                (true, bald_test_support_base::bald_bfd_executable()),
                             ] {
                                 let output = t.path("subalign-attributes.out");
                                 let mut command = std::process::Command::new(linker);
@@ -6746,7 +6746,7 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
                             );
                             let mut expected = None;
                             for (candidate, linker) in
-                                [(false, PathBuf::from(ld)), (true, bald_test_support_base::bald_executable())]
+                                [(false, PathBuf::from(ld)), (true, bald_test_support_base::bald_bfd_executable())]
                             {
                                 let output = t.path("metadata-orphan.out");
                                 let mut command = script_command(linker, elf32, partial);
@@ -6807,7 +6807,7 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
         );
         let reference = t.path("symbolic-attributes-reference.out");
         assert_success(
-            &std::process::Command::new(bald_test_support_base::bald_executable())
+            &std::process::Command::new(bald_test_support_base::bald_bfd_executable())
                 .arg(&object)
                 .arg("-o")
                 .arg(&reference)
@@ -6834,7 +6834,7 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
                                 let mut expected = None;
                                 for (candidate, linker) in [
                                     (false, PathBuf::from("riscv64-linux-gnu-ld")),
-                                    (true, bald_test_support_base::bald_executable()),
+                                    (true, bald_test_support_base::bald_bfd_executable()),
                                 ] {
                                     let output = t.path("symbolic-attributes.out");
                                     let mut command = std::process::Command::new(linker);
@@ -6907,7 +6907,7 @@ fn explicit_script_addresses_keep_compatible_header_alignment() {
                                 ),
                             );
                             let mut expected = None;
-                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+                            for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
                                 let output = t.path("address-alignment.out");
                                 let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
@@ -6995,7 +6995,7 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
                                         let mut expected = None;
                                         for (name, linker) in [
                                             ("gnu-sorted.out", PathBuf::from(ld)),
-                                            ("bald-sorted.out", bald_test_support_base::bald_executable()),
+                                            ("bald-sorted.out", bald_test_support_base::bald_bfd_executable()),
                                         ] {
                                             let output = t.path(name);
                                             let mut command = script_command(linker, elf32, partial);
@@ -7055,7 +7055,7 @@ fn metadata_hosts_retain_natural_alignment_and_body_boundaries() {
                                 let mut expected = None;
                                 for (name, linker) in [
                                     ("gnu-aligned.out", PathBuf::from(ld)),
-                                    ("bald-aligned.out", bald_test_support_base::bald_executable()),
+                                    ("bald-aligned.out", bald_test_support_base::bald_bfd_executable()),
                                 ] {
                                     let output = t.path(name);
                                     let mut command = note_command(linker, elf32, partial);
@@ -7133,7 +7133,7 @@ fn loaded_note_orphans_form_alignment_groups() {
                                     let mut expected = None;
                                     for (name, linker) in [
                                         ("gnu-note-groups.out", PathBuf::from(ld)),
-                                        ("bald-note-groups.out", bald_test_support_base::bald_executable()),
+                                        ("bald-note-groups.out", bald_test_support_base::bald_bfd_executable()),
                                     ] {
                                         let output = t.path(name);
                                         let mut command = script_command(linker, elf32, partial);
@@ -7232,7 +7232,7 @@ fn reserved_section_names_do_not_create_phantom_backend_storage() {
                         let mut expected = None;
                         for (output_name, linker) in [
                             ("gnu-reserved.out", PathBuf::from(ld)),
-                            ("bald-reserved.out", bald_test_support_base::bald_executable()),
+                            ("bald-reserved.out", bald_test_support_base::bald_bfd_executable()),
                         ] {
                             let output = t.path(output_name);
                             let mut command = script_command(linker, elf32, partial);
@@ -7301,7 +7301,7 @@ fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
                             let mut expected = None;
                             for (name, linker) in [
                                 ("gnu-merged-sort.out", PathBuf::from(ld)),
-                                ("bald-merged-sort.out", bald_test_support_base::bald_executable()),
+                                ("bald-merged-sort.out", bald_test_support_base::bald_bfd_executable()),
                             ] {
                                 let output = t.path(name);
                                 let mut command = note_command(linker, elf32, partial);
@@ -7403,7 +7403,7 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                                         let mut command = if gnu {
                                             std::process::Command::new(ld)
                                         } else {
-                                            std::process::Command::new(bald_test_support_base::bald_executable())
+                                            std::process::Command::new(bald_test_support_base::bald_bfd_executable())
                                         };
                                         if elf32 {
                                             command.args(["-m", "elf_i386"]);
@@ -7508,7 +7508,7 @@ fn run_script<P: AsRef<std::ffi::OsStr>>(
 
 fn link_reference(t: &TestDir, name: &str, object: &Path, partial: bool) -> PathBuf {
     let output = t.path(name);
-    let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+    let mut command = std::process::Command::new(bald_test_support_base::bald_bfd_executable());
     if partial {
         command.arg("-r");
     }
@@ -7809,7 +7809,7 @@ fn insert_groups_can_own_their_anchor() {
             ),
         );
         let mut expected = None;
-        for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
+        for linker in [PathBuf::from(ld), bald_test_support_base::bald_bfd_executable()] {
             let output = t.path("own-anchor.out");
             assert_success(
                 &std::process::Command::new(linker)
@@ -7849,7 +7849,7 @@ fn unspaced_output_section_assignment_is_a_filename() {
     assert_eq!(sym(&spaced, "empty_start"), text.1);
     let path = write_file(&t, "lld.ld", script);
     let exe = t.path("lld-out");
-    let out = std::process::Command::new(bald_test_support_base::bald_executable())
+    let out = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["-flavor", "gnu", "-T"])
         .arg(&path)
         .arg("-o")
@@ -7875,7 +7875,7 @@ fn adjacent_notes_share_a_header_before_address_replay() {
         assert_eq!(headers.lines().filter(|line| line.trim_start().starts_with("NOTE ")).count(), 1, "{headers}");
         let lld = t.path("ld.lld");
         if !lld.exists() {
-            std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
         }
         let path = write_file(&t, "lld-notes.ld", &script);
         assert_success(
@@ -7944,7 +7944,7 @@ fn lld_header_page_offsets_and_unmapped_header_size() {
     let mut t = TestDir::new();
     let obj = t.compile("header-page.s", OBJECT, &[]);
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     for arg in ["-Ttext=0x200200", "--section-start=.data=0x200300"] {
         let exe = t.path("header-page");
         assert_success(&std::process::Command::new(&lld).arg(arg).arg(&obj).arg("-o").arg(&exe).output().unwrap());
@@ -7998,7 +7998,7 @@ fn arm_xosegment_preserves_purecode_layout() {
     };
     assert_success(&result);
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     for partial in [false, true] {
         let mut images = Vec::new();
         for xo in [false, true] {
@@ -8293,7 +8293,7 @@ fn large_code_empty_bss_bounds_run_in_both_personalities() {
     assert_success(&result);
     assert!(std::process::Command::new(gnu).status().unwrap().success());
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     let image = t.path("large-lld");
     assert_success(&std::process::Command::new(lld).arg(object).arg("-o").arg(&image).output().unwrap());
     assert!(std::process::Command::new(image).status().unwrap().success());
@@ -8409,7 +8409,7 @@ fn gnu_dead_conditional_arms_do_not_activate_provides() {
             "SECTIONS {{ .text 0x1000 : {{ *(.text) }} {before} PROVIDE(s2 = 3); \
              .bss 0x100 : {{ s3 = {expression}; }} {after} }}"
         );
-        let exe = link_ok(&t, name, &script, &["--personality=gnu", "--no-fork"]);
+        let exe = link_ok(&t, name, &script, &["-flavor", "ld.bfd", "--no-fork"]);
         let path = t.path(&format!("{name}.ld"));
         let expected = t.path("reference");
         let output = std::process::Command::new(reference)
@@ -8429,10 +8429,10 @@ fn gnu_dead_conditional_arms_do_not_activate_provides() {
     let script = format!(
         "SECTIONS {{ .text 0x1000 : {{ *(.text) }} s1 = 1; PROVIDE(s2 = 3); .bss 0x100 : {{ s3 = {nested}; }} }}"
     );
-    let eager = link_ok(&t, "lld-eager", &script, &["--personality=lld", "--no-fork"]);
+    let eager = link_ok(&t, "lld-eager", &script, &["-flavor", "ld.lld", "--no-fork"]);
     assert_eq!((sym(&eager, "s2"), sym(&eager, "s3")), (3, 0x100));
     t.compile("demand.s", ".data\n.quad s2\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
-    let demanded = link_ok(&t, "object-demand", &script, &["--personality=gnu", "--no-fork"]);
+    let demanded = link_ok(&t, "object-demand", &script, &["-flavor", "ld.bfd", "--no-fork"]);
     assert_eq!((sym(&demanded, "s2"), sym(&demanded, "s3")), (3, 0x100));
 }
 
@@ -8479,7 +8479,7 @@ fn gnu_absent_defined_guard_does_not_activate_a_provide() {
             let mut ordered = expand(before);
             ordered.extend(["-T".to_owned(), path.to_str().unwrap().to_owned()]);
             ordered.extend(expand(after));
-            let mut flags = vec!["--personality=gnu", "--no-fork"];
+            let mut flags = vec!["-flavor", "ld.bfd", "--no-fork"];
             flags.extend(ordered.iter().map(String::as_str));
             let (exe, output) = t.link(&flags);
             assert_success(&output);
@@ -8514,6 +8514,6 @@ fn gnu_absent_defined_guard_does_not_activate_a_provide() {
     }
     let mut t = TestDir::new();
     t.compile("entry.s", entry, &[]);
-    let eager = link_ok(&t, "lld-absent-guard", script, &["--personality=lld", "--no-fork"]);
+    let eager = link_ok(&t, "lld-absent-guard", script, &["-flavor", "ld.lld", "--no-fork"]);
     assert_eq!((sym(&eager, "unused"), sym(&eager, "result")), (3, 0));
 }

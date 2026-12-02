@@ -414,7 +414,7 @@ def cmd_warm(args):
     os.makedirs(grid.RESULTS, exist_ok=True)
     edits = warmcore.pick(args.edits, EDITS, "edit")
     modes = warmcore.pick(args.modes, MODES, "mode")
-    pers = warmcore.pick(args.personalities, PERSONALITIES, "personality")
+    pers = warmcore.pick(args.drivers, PERSONALITIES, "personality")
     meta = grid.snapshot_bald()
     try:
         for arch in grid.arches(args):
@@ -449,7 +449,7 @@ def cmd_warm_one(args):
         ctx.build_common()
         rec = do_cell(ctx, cells[args.id], warmcore.pick(args.edits, EDITS, "edit"),
                       warmcore.pick(args.modes, MODES, "mode"),
-                      warmcore.pick(args.personalities, PERSONALITIES, "personality"), keep=True)
+                      warmcore.pick(args.drivers, PERSONALITIES, "personality"), keep=True)
     finally:
         grid.release_snapshot()
     warmcore.show_one(rec, ctx.work, args.id)

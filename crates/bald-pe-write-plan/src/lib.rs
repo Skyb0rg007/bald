@@ -294,7 +294,7 @@ pub struct PeOptions {
     /// `bald_pe_gnu_symbols`).
     pub gnu_symbols: bool,
     pub gnu_dll: bool,
-    /// GNU ld's personality (`ld`, not ld.lld's MinGW driver or lld-link):
+    /// GNU ld's driver (`ld`, not ld.lld's MinGW driver or lld-link):
     /// BFD's relocation overflow checks and absolute SECREL and SECTION.
     pub gnu_ld: bool,
     pub leading_underscore: Option<bool>,

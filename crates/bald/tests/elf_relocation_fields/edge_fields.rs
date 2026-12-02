@@ -2,12 +2,12 @@
 use crate::support::{ready, records, success};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::path::Path;
 use std::process::{Command, Output};
 
 fn link(image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
-    Command::new(bald_executable())
+    Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1"])
         .args(flags)
@@ -501,7 +501,7 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
          .globl f\n.type f,@function\nf: ret\n",
     );
     let library = t.path("libdef.so");
-    success(link(&library, &[&lib], &["--personality=gnu", "-shared", "-soname", "libdef.so"]));
+    success(link(&library, &[&lib], &["-shared", "-soname", "libdef.so"]));
     let object = cross_object(
         &t,
         target,
@@ -531,8 +531,7 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
         }
     };
     for lld in [false, true] {
-        let personality = if lld { "--personality=lld" } else { "--personality=gnu" };
-        success(link_as(&t, lld, &image, &[&object, &library], &["-no-pie", personality]));
+        success(link_as(&t, lld, &image, &[&object, &library], &["-no-pie"]));
         check(&image, lld);
         let reference = if lld {
             Some(bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld))

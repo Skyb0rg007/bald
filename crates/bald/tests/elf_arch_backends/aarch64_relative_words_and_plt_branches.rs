@@ -35,7 +35,7 @@ impl Fixture {
         )
     }
     fn link(&self, objects: &[&Path], flags: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-flavor", "gnu", "--no-fork", "--threads=1", "-z", "max-page-size=4096", "-e", "_start", "-o"])
             .arg(self.dir.path().join("out.elf"))
             .args(flags)
@@ -458,7 +458,8 @@ fn small_pic_ifunc_slots_remain_unsigned_reachable_across_multiple_pages() {
         let object = t.compile("multipage_ifunc", &source);
         for binding in ["lazy", "now"] {
             let mut command = Command::new(
-                std::env::var_os("CARGO_BIN_EXE_bald").unwrap_or_else(|| env!("CARGO_BIN_EXE_bald").into()),
+                std::env::var_os("CARGO_BIN_EXE_bald")
+                    .unwrap_or_else(|| bald_test_support_base::bald_bfd_executable().into()),
             );
             command
                 .args([

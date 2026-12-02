@@ -46,7 +46,7 @@ fn relative_relocation_reports_name_targets_and_relr_offsets() {
                  .globl target\n.hidden target\ntarget: {word} 0\n"
             ),
         );
-        for linker in [gnu_ld(), t.bald("ld")] {
+        for linker in [gnu_ld(), t.bald("ld.bfd")] {
             for packed in [false, true] {
                 let mut args = vec!["-m", emulation, "-shared", "-z", "report-relative-reloc"];
                 if packed {

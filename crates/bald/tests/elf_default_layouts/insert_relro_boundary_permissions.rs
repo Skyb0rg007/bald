@@ -86,7 +86,7 @@ fn retained_links_moving_an_insert_across_data_match_fresh_ones() {
         return;
     }
     let t = AsmLinks::new();
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     let obj = t.obj(
         "start",
         ".text\n.globl _start\n_start:mov $60,%eax;mov $42,%edi;syscall\n.data\n.quad 9\n.section .extra,\"aw\"\n.quad 17\n",

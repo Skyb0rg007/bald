@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::sym_addr_opt;
 use bald_test_support_elf::elf_script::system_ld;
@@ -16,7 +16,7 @@ fn insert_preserves_default_input_sorting() {
     std::fs::write(&script, "SECTIONS { .ins : { BYTE(3) } } INSERT AFTER .text;").unwrap();
     let image = t.path("image");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .arg("--sort-section=name")
             .arg("-T")
             .arg(script)
@@ -38,7 +38,7 @@ fn lld_partial_insert_defsym_keeps_argument_order() {
     let script = t.path("insert.ld");
     std::fs::write(&script, "SECTIONS { .ins : { a = .; LONG(1) } } INSERT AFTER .text;").unwrap();
     let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let image = t.path("image");
     for before in [true, false] {
         let mut cmd = Command::new(&linker);
@@ -65,7 +65,7 @@ fn lld_writable_insert_preceding_relro_stays_writable() {
     let script = t.path("insert.ld");
     std::fs::write(&script, "SECTIONS { .ins : { *(.insert) } } INSERT AFTER .eh_frame;").unwrap();
     let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let image = t.path("image");
     output_ok(Command::new(linker).arg("-T").arg(script).arg(object).arg("-o").arg(&image), "link writable INSERT");
     let value = sym_addr_opt(&image, "value").unwrap();
@@ -98,7 +98,7 @@ fn gnu_insert_keeps_remaining_data_protected() {
     ] {
         std::fs::write(&script, text).unwrap();
         output_ok(
-            Command::new(bald_executable()).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
+            Command::new(bald_bfd_executable()).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
             "GNU INSERT RELRO",
         );
         if text.contains("BEFORE .tdata") {
@@ -142,7 +142,7 @@ fn gnu_trailing_insert_assignments_and_dot_definitions_follow_argument_order() {
     let image = t.path("image");
     std::fs::write(&script, "SECTIONS { .ins : { LONG(a) } } INSERT AFTER .text; a = 7;").unwrap();
     for before in [true, false] {
-        let mut cmd = Command::new(bald_executable());
+        let mut cmd = Command::new(bald_bfd_executable());
         if before {
             cmd.args(["--defsym", "a=16"]);
         }
@@ -155,7 +155,7 @@ fn gnu_trailing_insert_assignments_and_dot_definitions_follow_argument_order() {
     }
     std::fs::write(&script, "SECTIONS { .text 0x400000 : { *(.text) } }").unwrap();
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["--defsym", "v=.+_start"])
             .arg("-T")
             .arg(&script)
@@ -167,7 +167,7 @@ fn gnu_trailing_insert_assignments_and_dot_definitions_follow_argument_order() {
     assert_eq!(sym_addr_opt(&image, "v"), Some(0x400000));
     for (expr, expected) in [("v=.", 0x400001), ("v=ALIGN(32)", 0x400020)] {
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .arg("-T")
                 .arg(&script)
                 .args(["--defsym", expr])
@@ -188,7 +188,7 @@ fn lld_full_layout_resolves_later_insert_anchors() {
     let mut t = TestDir::new();
     let object = t.obj("anchor.s", ".text\n.globl _start\n_start: ret\n", &[]);
     let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let full = t.path("full.ld");
     let first = t.path("first.ld");
     let last = t.path("last.ld");
@@ -228,7 +228,7 @@ fn gnu_default_bounds_follow_insert_dot_statements() {
         )
         .unwrap();
         output_ok(
-            Command::new(bald_executable()).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
+            Command::new(bald_bfd_executable()).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
             "GNU INSERT bounds",
         );
         assert_eq!(sym_addr_opt(&image, bound), sym_addr_opt(&image, "after"));
@@ -246,8 +246,8 @@ fn insert_keeps_default_constructor_priorities() {
     std::fs::write(&script, "SECTIONS { .ins : { BYTE(3) } } INSERT AFTER .data;").unwrap();
     let image = t.path("image");
     for lld in [false, true] {
-        let linker = t.path(if lld { "ld.lld" } else { "ld" });
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+        let linker = t.path(if lld { "ld.lld" } else { "ld.bfd" });
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
         output_ok(
             Command::new(linker).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
             "INSERT priority link",
@@ -268,7 +268,7 @@ fn insert_relocatable_orphans_use_default_script_names() {
     std::fs::write(&script, "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;").unwrap();
     for policy in ["--unique", "--orphan-handling=discard"] {
         let mut reports = Vec::new();
-        for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+        for linker in [std::path::PathBuf::from("ld"), bald_bfd_executable()] {
             let image = t.path("image.o");
             output_ok(
                 Command::new(linker)
@@ -304,7 +304,7 @@ fn gnu_insert_trailing_cli_dot_is_before_default_sections() {
     for (expr, expected) in [("v=.", 0), ("v=ALIGN(32)", 0), ("v=.+0x10", 16)] {
         let image = t.path("image");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .arg("-T")
                 .arg(&script)
                 .arg(&object)
@@ -330,7 +330,7 @@ fn gnu_assignments_between_inserts_move_with_following_group() {
     for rhs in ["a=0x10", "a=b"] {
         let image = t.path("image");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .arg("-T")
                 .arg(&script)
                 .arg("--defsym")
@@ -356,7 +356,7 @@ fn gnu_writable_insert_before_rodata_keeps_relro() {
     for mode in ["-pie", "-shared", "-no-pie"] {
         let image = t.path("image");
         output_ok(
-            Command::new(bald_executable()).arg(mode).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
+            Command::new(bald_bfd_executable()).arg(mode).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
             "before rodata link",
         );
         assert!(sym_addr_opt(&image, "inserted").unwrap() < sym_addr_opt(&image, "ro").unwrap());
@@ -379,7 +379,7 @@ fn gnu_insert_trailing_dot_replays_default_bound_alignment() {
         std::fs::write(&script, format!("SECTIONS {{ .ins : {{ *(.foo) }} {expression} }} INSERT AFTER {anchor};"))
             .unwrap();
         let mut values = Vec::new();
-        for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+        for linker in [std::path::PathBuf::from("ld"), bald_bfd_executable()] {
             let image = t.path("image");
             output_ok(
                 Command::new(linker).arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),
@@ -415,7 +415,7 @@ fn gnu_insert_can_anchor_to_a_later_fragment() {
     std::fs::write(&base, "SECTIONS { . = 0x100000; .text : { *(.text) } .data : { *(.data) } }").unwrap();
     std::fs::write(&first, "SECTIONS { .bar : { *(.bar) } } INSERT AFTER .foo;").unwrap();
     std::fs::write(&later, "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;").unwrap();
-    for linker in std::iter::once(bald_executable()).chain(system_ld().map(std::path::PathBuf::from)) {
+    for linker in std::iter::once(bald_bfd_executable()).chain(system_ld().map(std::path::PathBuf::from)) {
         for positional in [false, true] {
             for (scripts, failure, bar) in [
                 (vec![&base, &first, &later], None, 0x100011),
@@ -484,7 +484,7 @@ fn gnu_small_data_and_bss_bounds_follow_insert_statement_phases() {
                 std::fs::write(&script, format!("SECTIONS {{ .ins : {{ *(.custom) }} }} INSERT {direction} {anchor};"))
                     .unwrap();
                 output_ok(
-                    Command::new(bald_executable())
+                    Command::new(bald_bfd_executable())
                         .args(["-m", emulation])
                         .arg("-T")
                         .arg(&script)
@@ -524,7 +524,7 @@ fn gnu_gc_empty_data_cursors_include_late_inserted_writable_sections() {
         let image = t.path("image");
         std::fs::write(&script, format!("SECTIONS {{ .foo : {{ KEEP(*(.foo)) }} }} INSERT {direction} .bss;")).unwrap();
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .arg("--gc-sections")
                 .arg("-T")
                 .arg(&script)
@@ -554,7 +554,7 @@ fn gnu_missing_sdata_assignment_keeps_its_statement_cursor() {
     let image = t.path("image");
     std::fs::write(&script, "SECTIONS { .ins : { *(.custom) } } INSERT AFTER .data;").unwrap();
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-m", "elf64lriscv"])
             .arg("-T")
             .arg(&script)

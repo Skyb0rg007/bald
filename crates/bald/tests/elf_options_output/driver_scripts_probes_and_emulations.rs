@@ -13,7 +13,7 @@ const PT_LOAD: u32 = 1;
 const BLOB: [&str; 4] = ["-r", "-b", "binary", "blob.bin"];
 
 fn stdout(t: &AsmLinks, args: &[&str]) -> String {
-    String::from_utf8_lossy(&t.run_ok(&t.bald("bald"), args).stdout).into_owned()
+    String::from_utf8_lossy(&t.run_ok(&t.bald("ld.bfd"), args).stdout).into_owned()
 }
 
 /// `--verbose` prints the default script between `=` rules; linked back
@@ -141,7 +141,7 @@ fn driver_names_and_ldemulation_pick_the_elf_target() {
         if !emulation.ends_with("_fbsd") {
             t.link_to_ok(&gnu_ld(), "gnu-reference", &BLOB, false);
         }
-        t.incremental_pair(&t.bald("bald"), &BLOB, true);
+        t.incremental_pair(&t.bald("ld.bfd"), &BLOB, true);
         let data = std::fs::read(t.path("out")).unwrap();
         assert_eq!((data[7], data[4]), (osabi, lld_image[4]), "{emulation}");
     }
@@ -149,11 +149,11 @@ fn driver_names_and_ldemulation_pick_the_elf_target() {
     for (emulation, osabi) in [("elf_x86_64", 0), ("elf_x86_64_fbsd", 9), ("elf_x86_64", 0)] {
         t.set_env("LDEMULATION", emulation);
         t.link_to_ok(&lld, "reference", &["-m", emulation, "-shared", object.as_str()], false);
-        t.incremental_pair(&t.bald("bald"), &[object.as_str(), "-shared"], true);
+        t.incremental_pair(&t.bald("ld.bfd"), &[object.as_str(), "-shared"], true);
         assert_eq!(std::fs::read(t.path("out")).unwrap()[7], osabi, "{emulation}");
     }
     t.set_env("LDEMULATION", "bogus");
-    t.incremental_pair(&t.bald("bald"), &[&["-m", "elf_x86_64"][..], &BLOB].concat(), true);
+    t.incremental_pair(&t.bald("ld.bfd"), &[&["-m", "elf_x86_64"][..], &BLOB].concat(), true);
     assert_eq!(std::fs::read(t.path("out")).unwrap()[4], 2);
 }
 

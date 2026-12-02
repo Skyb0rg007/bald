@@ -71,7 +71,7 @@ impl Fixture {
     }
 
     fn link(&self, objects: &[&Path], flags: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-flavor", "gnu", "--no-fork", "--threads=1", "-e", "_start", "-o"])
             .arg(self.dir.path().join("out.elf"))
             .args(flags)

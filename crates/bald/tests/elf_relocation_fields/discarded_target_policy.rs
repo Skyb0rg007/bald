@@ -3,7 +3,7 @@
 use crate::support::success;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -24,7 +24,7 @@ fn object(t: &TestDir, name: &str, target: Target, source: &str) -> PathBuf {
     clang_object(&t.path(name), source, &["-target", target.triple])
 }
 fn link(t: &TestDir, inputs: &[&Path], flags: &[&str], threads: &str) -> Output {
-    link_as(bald_executable(), t, inputs, flags, threads)
+    link_as(bald_bfd_executable(), t, inputs, flags, threads)
 }
 /// Link in ld.lld mode, through a symlink of that name.
 fn link_lld(t: &TestDir, inputs: &[&Path], flags: &[&str], threads: &str) -> Output {

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use std::path::Path;
@@ -8,9 +8,8 @@ use std::process::{Command, Output};
 
 fn link(t: &TestDir, objects: &[&Path], script: &str, flags: &[&str]) -> Output {
     std::fs::write(t.path("script.ld"), script).unwrap();
-    Command::new(bald_executable())
+    Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
-        .env("BALD_PERSONALITY", "gnu")
         .args(flags)
         .args(["--no-fork", "-T"])
         .arg(t.path("script.ld"))
@@ -117,8 +116,8 @@ fn start_stop_reference_to_section_merged_by_script_is_undefined() {
     let script = "SECTIONS { .text 0x400000 : { *(.text) } .data ALIGN(0x1000) : { *(.data) *(mysec) } }";
     let own = "SECTIONS { .text 0x400000 : { *(.text) } mysec ALIGN(0x1000) : { *(mysec) } }";
     for lld in [false, true] {
-        let mode = if lld { "--personality=lld" } else { "--personality=gnu" };
-        let result = link(&t, &[&strong], script, &[mode]);
+        let mode = if lld { "ld.lld" } else { "ld.bfd" };
+        let result = link(&t, &[&strong], script, &["-flavor", mode]);
         assert!(!result.status.success());
         let error = stderr(&result);
         // GNU's synthesized marker is PROTECTED, so its diagnostic differs
@@ -134,14 +133,14 @@ fn start_stop_reference_to_section_merged_by_script_is_undefined() {
         };
         // Merging the input section under another name leaves a weak marker
         // unbound: verify its relocated address and actual execution are zero.
-        let result = link(&t, &[&weak], script, &[mode]);
+        let result = link(&t, &[&weak], script, &["-flavor", mode]);
         assert!(result.status.success(), "{}", stderr(&result));
         assert_eq!(decoded_address(), 0);
         assert_eq!(Command::new(&image).status().unwrap().code(), Some(0));
         // Keeping the section's own name defines the marker even for a weak
         // reference, at the first byte of the actual surviving input payload.
         for object in [&strong, &weak] {
-            let result = link(&t, &[object], own, &[mode]);
+            let result = link(&t, &[object], own, &["-flavor", mode]);
             assert!(result.status.success(), "{}", stderr(&result));
             assert_eq!(decoded_address(), sym_addr(&image, "item"));
             assert_eq!(sym_addr(&image, "__start_mysec"), sym_addr(&image, "item"));

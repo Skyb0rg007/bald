@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 fn have(tool: &str) -> bool {
     let ok = Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success());
@@ -17,7 +17,7 @@ fn scratch(triple: &str) -> (tempfile::TempDir, PathBuf) {
     let bin = tmp.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["ld".to_string(), format!("{triple}-ld")] {
-        std::os::unix::fs::symlink(bald_executable(), bin.join(name)).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), bin.join(name)).unwrap();
     }
     (tmp, bin)
 }

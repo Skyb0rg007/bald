@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use crate::support::host;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
@@ -50,12 +50,12 @@ fn executable_exports_explicit_definitions_needed_by_a_dso() {
     let script = t.path("aliases.ld");
     let executable = t.path("out");
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
     for (definition, command_line, expected) in
         [("alias = target + 0;", None, 1), ("alias = 7;", None, 0), ("unused = 0;", Some("--defsym=alias=7"), 0)]
     {
         std::fs::write(&script, definition).unwrap();
-        for linker in [PathBuf::from("ld"), bald_executable(), lld.clone()] {
+        for linker in [PathBuf::from("ld"), bald_bfd_executable(), lld.clone()] {
             for gc in [false, true] {
                 let mut flags = vec!["--dynamic-linker=/lib64/ld-linux-x86-64.so.2"];
                 if gc {
@@ -109,8 +109,8 @@ fn command_line_aliases_of_script_tls_symbols_keep_their_type() {
     std::fs::write(&script, "typed = value;").unwrap();
     let library = t.path("tls.so");
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
-    for linker in [PathBuf::from("ld"), bald_executable(), lld] {
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
+    for linker in [PathBuf::from("ld"), bald_bfd_executable(), lld] {
         for chain in [vec!["--defsym=alias=typed"], vec!["--defsym=alias=middle", "--defsym=middle=typed"]] {
             let mut flags = vec!["-shared", "--gc-sections"];
             flags.extend(chain);
@@ -146,7 +146,7 @@ fn conditional_tls_types_ignore_condition_symbols_and_use_assignment_history() {
     cases.push(history);
     for assignments in &cases {
         std::fs::write(&script, assignments).unwrap();
-        for linker in [PathBuf::from("ld"), bald_executable()] {
+        for linker in [PathBuf::from("ld"), bald_bfd_executable()] {
             link(&linker, &library, &[object.clone(), script.clone()], &["-shared"]);
             output_ok(Command::new(&loader).arg(&library), assignments);
         }
@@ -189,7 +189,7 @@ fn resolved_defsym_references_do_not_reenter_dynsym_as_naked_imports() {
             if private {
                 flags.push(&version_option);
             }
-            link(&bald_executable(), &library, std::slice::from_ref(&object), &flags);
+            link(&bald_bfd_executable(), &library, std::slice::from_ref(&object), &flags);
             assert_eq!(symbol_count(&library, "alias"), usize::from(!private), "{hash}");
             output_ok(
                 Command::new(&loader).arg(&library).arg(if private { "0" } else { "1" }),
@@ -231,7 +231,7 @@ fn command_line_aliases_of_script_ifuncs_call_the_implementation() {
         [("typed = value;", vec!["--defsym=alias=typed"]), ("flag = 1; alias = flag ? value : 0;", vec![])]
     {
         std::fs::write(&script, assignments).unwrap();
-        for linker in [PathBuf::from("ld"), bald_executable()] {
+        for linker in [PathBuf::from("ld"), bald_bfd_executable()] {
             let library = t.path("ifunc.so");
             let mut flags = vec!["-shared", "-Bsymbolic", "--gc-sections"];
             flags.extend(&options);

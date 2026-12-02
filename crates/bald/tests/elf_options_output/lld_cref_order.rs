@@ -2,7 +2,7 @@
 //! LLD's `--cref` lists symbols in the order the objects name them, each
 //! with its definer first, and leaves out hidden, internal and undefined
 //! names.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -19,10 +19,10 @@ fn lld_cross_reference_table_follows_input_order() {
         &[],
     );
     let b = t.obj("b.s", ".globl bfn\n.text\nbfn: call alpha\n  ret\n", &[]);
-    let output = Command::new(bald_executable())
+    let output = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())
-        .args(["--personality=lld", "a.o", "b.o", "--cref", "-o", "out"])
+        .args(["-flavor", "ld.lld", "a.o", "b.o", "--cref", "-o", "out"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

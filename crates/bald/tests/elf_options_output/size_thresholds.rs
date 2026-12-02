@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::os::unix::process::CommandExt;
@@ -13,7 +13,7 @@ fn gnu_bald(t: &TestDir) -> PathBuf {
     let dir = t.path("gnu-bin");
     if !dir.exists() {
         std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
+        bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("ld")).expect("symlink bald");
     }
     dir.join("ld")
 }

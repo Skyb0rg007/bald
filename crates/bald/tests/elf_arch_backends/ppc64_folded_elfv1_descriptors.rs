@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{clang_object, read_at_va, readelf_stdout, sym_addr_opt};
 use std::process::Command;
@@ -12,8 +12,8 @@ fn folded_elfv1_descriptor_entry_words_are_relocated_in_pic_images() {
         clang_object(&t.path(&format!("{name}.s")), &source, &["--target=powerpc64-linux-gnu"])
     }).collect();
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-    for program in [bald_executable(), lld] {
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
+    for program in [bald_bfd_executable(), lld] {
         for mode in ["-pie", "-shared"] {
             for icf in ["--icf=all", "--icf=safe"] {
                 let image = t.path("out");
@@ -30,7 +30,7 @@ fn folded_elfv1_descriptor_entry_words_are_relocated_in_pic_images() {
                 }
                 output_ok(
                     Command::new(&program)
-                        .env("BALD_PERSONALITY", "gnu")
+                        .args(["-flavor", "ld.bfd"])
                         .args(["--no-fork", mode, icf, "-e", "first", "-o"])
                         .arg(&image)
                         .args(&objects),

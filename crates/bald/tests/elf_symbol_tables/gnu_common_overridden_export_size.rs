@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld keeps a COMMON's size and object type when a definition that
 //! has neither (`a: .long 42`, no `.type`/`.size`) replaces it.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
@@ -17,9 +17,9 @@ fn an_overridden_common_keeps_its_size_and_type_in_dynsym() {
     for (name, inputs) in [("one", [&common, &definition]), ("two", [&definition, &common])] {
         let library = t.path(&format!("lib{name}.so"));
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
-                .args(["--personality=gnu", "-shared", "-o"])
+                .args(["-flavor", "ld.bfd", "-shared", "-o"])
                 .arg(&library)
                 .args(inputs),
             "bald -shared",

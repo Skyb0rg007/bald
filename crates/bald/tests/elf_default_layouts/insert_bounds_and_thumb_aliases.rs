@@ -117,7 +117,7 @@ fn aarch64_empty_bss_keeps_the_arm_bss_aliases_at_the_data_end() {
         "n",
         "\t.text\n\t.globl _start\n_start:\tb _start\n\t.data\n\t.globl dv\ndv:\t.word 7\n",
     );
-    let ld = bald_link(&t, "aarch64-linux-gnu-ld");
+    let ld = bald_link(&t, "aarch64-linux-gnu-ld.bfd");
     for flag in ["-n", "-Tbss=0x600000"] {
         let out = link(&t, &ld, &["n.o", flag, "-o", "image"]);
         assert!(out.status.success(), "bald {flag}: {}", String::from_utf8_lossy(&out.stderr));

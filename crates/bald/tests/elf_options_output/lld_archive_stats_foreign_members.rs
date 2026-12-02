@@ -19,9 +19,9 @@ fn stats_skip_foreign_members() {
     let archive = t.path("libmix.a");
     let status = Command::new("ar").arg("rc").arg(&archive).arg(&lib).arg(&note).arg(&other).status().unwrap();
     assert!(status.success());
-    let output = Command::new(bald_test_support_base::bald_executable())
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
         .current_dir(t.path("x").parent().unwrap())
-        .args(["--personality=lld", "-o", "out", main.to_str().unwrap(), "libmix.a", "--print-archive-stats=-"])
+        .args(["-flavor", "ld.lld", "-o", "out", main.to_str().unwrap(), "libmix.a", "--print-archive-stats=-"])
         .output()
         .unwrap();
     let (stdout, stderr) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));

@@ -14,7 +14,7 @@ fn separated_tls_outputs_fail_before_publishing_only_as_gnu() {
     );
     t.tool("as", &["--64", "split.s", "-o", "split.o"]);
     t.write("split.ld", "SECTIONS { . = 0x400000; .t1 : { *(.t1) } .gap : { *(.gap) } .t2 : { *(.t2) } }");
-    for (personality, links) in [("bald", false), ("ld.lld", true)] {
+    for (personality, links) in [("ld.bfd", false), ("ld.lld", true)] {
         std::fs::write(t.path("split"), b"previous").unwrap();
         let result = t.link_to(&t.bald(personality), "split", &["-T", "split.ld", "split.o"], false);
         assert_eq!(result.status.success(), links, "{personality}: {}", String::from_utf8_lossy(&result.stderr));

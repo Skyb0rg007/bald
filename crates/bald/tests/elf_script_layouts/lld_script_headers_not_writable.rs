@@ -20,7 +20,7 @@ fn headers_stay_read_only_before_a_writable_first_section() {
     std::fs::write(&script, "SECTIONS { . = 0x200000 + SIZEOF_HEADERS; .data : { *(.data) } .text : { *(.text) } }")
         .unwrap();
     for extra in [None, Some("--no-rosegment")] {
-        let mut args = vec!["--personality=lld", "-T", script.to_str().unwrap()];
+        let mut args = vec!["-flavor", "ld.lld", "-T", script.to_str().unwrap()];
         args.extend(extra);
         let exe = t.link_ok(&args);
         let headers = readelf_stdout(&["-lW"], &exe);

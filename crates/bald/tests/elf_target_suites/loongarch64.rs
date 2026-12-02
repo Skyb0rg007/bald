@@ -42,7 +42,7 @@ impl La {
     }
 
     fn link_absolute(&self, args: &[&str], input: &Path) -> Output {
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-e", "f"])
             .args(args)
             .arg(input)
@@ -1046,7 +1046,7 @@ fn relocatable_emit_relocs_gc_and_icf() {
         })
         .collect();
     let combined = la.path("combined.o");
-    let out = Command::new(bald_test_support_base::bald_executable())
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["-m", "elf64loongarch", "-r", "-o"])
         .arg(&combined)
         .args(&objs)
@@ -1081,7 +1081,7 @@ fn refusals_are_named() {
     for (o, abi) in [(&soft, "-mabi=lp64s"), (&hard, "-mabi=lp64d")] {
         la.object(&f, o, &["-O2", abi]);
     }
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_test_support_base::bald_bfd_executable();
     let link = |args: &[&str], inputs: &[&Path]| {
         Command::new(&bald).args(args).args(inputs).arg("-o").arg(la.path("out.so")).output().unwrap()
     };
@@ -1247,7 +1247,7 @@ fn high_parts_out_of_reach_are_refused() {
         return;
     }
     let la = La::new();
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_test_support_base::bald_bfd_executable();
     let assemble = |name: &str, text: &str| {
         let src = la.write(
             &format!("{name}.s"),
@@ -1363,7 +1363,7 @@ fn malformed_relocations_are_refused() {
         return;
     }
     let la = La::new();
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_test_support_base::bald_bfd_executable();
     for (name, text, expected) in [
         ("oob", ".data\nd: .byte 0, 0\n.reloc d+1, R_LARCH_64, _start\n", "outside its 2-byte section"),
         ("align", ".text\nnop\n.reloc _start, R_LARCH_ALIGN, _start+100\n", "invalid alignment"),
@@ -1402,7 +1402,7 @@ fn text_at_the_image_base_keeps_what_precedes_it_mapped() {
     let obj = la.path("ttext.o");
     la.object(&src, &obj, &["-O2", "-fno-pic", "-mcmodel=extreme"]);
     let exe = la.path("ttext");
-    let out = Command::new(bald_test_support_base::bald_executable())
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["-static", "-Ttext=0x120000000", "--section-start=.fard=0x300000000", "-o"])
         .arg(&exe)
         .arg(&obj)

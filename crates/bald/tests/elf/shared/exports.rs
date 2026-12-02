@@ -237,7 +237,7 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
         let path = t.path(&format!("lib{name}.so"));
         let soname = format!("-soname=lib{name}.so");
         output_ok(
-            Command::new(bald_executable()).args(["-shared", &soname, "-o"]).arg(&path).arg(object).args(extra),
+            Command::new(bald_bfd_executable()).args(["-shared", &soname, "-o"]).arg(&path).arg(object).args(extra),
             "bald -shared",
         );
         path.display().to_string()
@@ -295,7 +295,7 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
     };
     let installed = |name: &str| Command::new(name).arg("--version").output().is_ok();
     for (inputs, gnu, lld) in &cases {
-        assert_eq!(exported(&bald_executable(), inputs), *gnu, "{inputs:?}");
+        assert_eq!(exported(&bald_bfd_executable(), inputs), *gnu, "{inputs:?}");
         assert_eq!(exported(&lld_driver, inputs), *lld, "ld.lld {inputs:?}");
         if installed("ld.bfd") {
             assert_eq!(exported(Path::new("ld.bfd"), inputs), *gnu, "ld.bfd {inputs:?}");

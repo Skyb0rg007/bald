@@ -43,7 +43,7 @@ fn candidate(links: &AsmLinks, lld: bool, explicit: bool) -> (PathBuf, Vec<&'sta
     let mut flags = if lld { vec!["-flavor", "gnu"] } else { vec![] };
     flags.extend(["--no-fork", "--threads=1"]);
     flags.extend(if explicit { &["-T", "case.ld"][..] } else { &["case.ld"][..] });
-    (links.bald("bald"), flags)
+    (links.bald("ld.bfd"), flags)
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn nested_script_outputs_match_reference_destinations_and_failure_cleanup() {
         [b"first\xff", b"second\xc3", "first\u{fffd}".as_bytes(), "second\u{fffd}".as_bytes(), b"a.out", b"override"];
     for lld in [false, true] {
         let reference = if lld { reference_lld_path(Flavor::LdLld) } else { gnu_ld() };
-        let bald = links.bald("bald");
+        let bald = links.bald("ld.bfd");
         let mut flags = if lld { vec!["-flavor", "gnu"] } else { vec![] };
         flags.extend(["--no-fork", "--threads=1", "--incremental"]);
         for explicit in [false, true] {

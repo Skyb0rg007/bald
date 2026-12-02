@@ -25,10 +25,7 @@ import subprocess
 import sys
 import tempfile
 
-# bald run as `ld` follows LLD unless asked (`ld.lld` follows it regardless);
-# these links are compared with GNU ld, so they ask for its behaviour.
-os.environ["BALD_PERSONALITY"] = "gnu"
-# Nor do they leave slack for relinks.
+# Compare links without incremental layout slack.
 os.environ["BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL"] = "0"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -214,7 +211,7 @@ def dynamic_symbol_rows(path):
 
 
 def semantic_linkers(bald):
-    return (("bald", [f"-B{os.path.dirname(bald)}"]), ("ref", REF_PICKER))
+    return (("bald", [f"-B{os.path.dirname(bald)}", "-fuse-ld=bfd"]), ("ref", REF_PICKER))
 
 
 def semantic_resolution(d, bald):
@@ -738,7 +735,7 @@ def one_iteration(seed, bald):
         for name, ld in (("bald", bald), ("ref", None)):
             out = f"{d}/out.{name}"
             picker = (
-                [f"-B{os.path.dirname(ld)}"] if ld else REF_PICKER
+                [f"-B{os.path.dirname(ld)}", "-fuse-ld=bfd"] if ld else REF_PICKER
             )
             if shared:
                 so = f"{d}/libd.{name}.so"
@@ -834,10 +831,10 @@ def main():
         REF_PICKER = [f"-B{rstage}"]
     if not elf_host():
         return 0
-    # g++ -fuse-ld needs an `ld` named binary; stage one next to a symlink.
+    # Stage the GNU-compatible driver for g++ -fuse-ld=bfd.
     stage = tempfile.mkdtemp(prefix="difftest-ld")
-    os.symlink(bald, f"{stage}/ld")
-    bald_ld = f"{stage}/ld"
+    os.symlink(bald, f"{stage}/ld.bfd")
+    bald_ld = f"{stage}/ld.bfd"
     semantic_fails, semantic_total = run_semantic_matrix(bald_ld)
     fails = semantic_fails
     for i in range(n):

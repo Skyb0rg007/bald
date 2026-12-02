@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn bald(t: &TestDir, triple: &str, args: &[&str]) -> Output {
-    let linker = bald_as(t.dir.path(), &format!("{triple}-ld"));
+    let linker = bald_as(t.dir.path(), &format!("{triple}-ld.bfd"));
     Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().expect("run bald")
 }
 

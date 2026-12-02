@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 fn link(t: &TestDir, object: &Path, script: &str, flags: &[&str]) -> Output {
     std::fs::write(t.path("script.ld"), script).unwrap();
-    Command::new(bald_executable())
+    Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-T"])
         .arg(t.path("script.ld"))
@@ -49,7 +49,7 @@ fn lld_short_circuits_literal_and_deferred_arithmetic() {
             let mut command = if reference {
                 reference_lld(Flavor::LdLld)
             } else {
-                let mut cmd = Command::new(bald_executable());
+                let mut cmd = Command::new(bald_bfd_executable());
                 cmd.args(["-flavor", "gnu"]);
                 cmd
             };
@@ -204,7 +204,7 @@ fn separate_code_places_headers_in_their_own_readonly_load() {
     let mut t = TestDir::new();
     let object = t.obj("code.s", ".text\n.globl _start\n_start: mov $60,%eax\n xor %edi,%edi\n syscall\n", &[]);
     let image = t.path("image");
-    let result = Command::new(bald_executable())
+    let result = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-z", "separate-code"])
         .arg(&object)
@@ -391,7 +391,7 @@ fn implicit_version_blocks_merge_with_earlier_versions_and_explicit_scripts_appl
         )
         .unwrap();
         let image = t.path("versions.so");
-        let mut cmd = Command::new(bald_executable());
+        let mut cmd = Command::new(bald_bfd_executable());
         cmd.env("BALD_CACHE", "0").args(["--no-fork", "-shared", "--version-script"]).arg(t.path("base.ver"));
         if explicit {
             cmd.arg("-T");
@@ -418,7 +418,7 @@ fn implicit_startup_precedes_inputs_and_output_selects_the_artifact() {
     let startup = t.obj("startup.s", ".text\n.globl _start\n_start: mov $60,%eax; mov $42,%edi; syscall\n", &[]);
     std::fs::write(t.path("startup.ld"), format!("STARTUP({}) OUTPUT(selected.out)", startup.display())).unwrap();
     let link = |flags: &[&str]| {
-        let result = Command::new(bald_executable())
+        let result = Command::new(bald_bfd_executable())
             .current_dir(t.path(""))
             .env("BALD_CACHE", "0")
             .arg("--no-fork")
@@ -458,7 +458,7 @@ fn implicit_common_allocation_and_no_cross_refs_directives_apply() {
     {
         std::fs::write(t.path("common.ld"), directive).unwrap();
         let image = t.path("common.out");
-        let result = Command::new(bald_executable())
+        let result = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .args(&flags)
@@ -477,7 +477,7 @@ fn implicit_common_allocation_and_no_cross_refs_directives_apply() {
     let object =
         t.obj("cross.s", ".text\n.globl _start\n_start: .quad data_target\n.data\ndata_target: .quad 0\n", &[]);
     std::fs::write(t.path("cross.ld"), "NOCROSSREFS(.text .data)").unwrap();
-    let result = Command::new(bald_executable())
+    let result = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .arg("--no-fork")
         .arg(&object)
@@ -508,7 +508,7 @@ fn lld_ignores_empty_output_addresses_for_both_symbols_and_sections() {
     )
     .unwrap();
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
     let image = t.path("lld-empty");
     let result = Command::new(&lld)
         .env("BALD_CACHE", "0")
@@ -644,7 +644,7 @@ fn absolute_script_expressions_take_no_relative_relocation_in_pie() {
     // image-relative provenance of `dv + 8`.
     for (flavor, expected) in [(Vec::new(), 0), (vec!["-flavor", "gnu"], 1)] {
         let image = t.path("pie");
-        let result = Command::new(bald_executable())
+        let result = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(flavor)
             .args(["--no-fork", "-pie"])

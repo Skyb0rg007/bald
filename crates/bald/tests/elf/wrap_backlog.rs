@@ -1,17 +1,17 @@
 #![cfg(not(windows))]
 use bald_test_support_base::{
-    bald_executable,
+    bald_bfd_executable,
     elf_core::{TestDir, elf_x86_64_host, output_ok},
     elf_tools::readelf_stdout,
 };
 use std::process::Command;
 fn link(t: &TestDir, name: &str, args: &[&str], lld: bool) {
-    let mut cmd = Command::new(bald_executable());
-    // Personality is selected by argv[0].
+    let mut cmd = Command::new(bald_bfd_executable());
+    // Select the driver by argv[0].
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.arg0(if lld { "ld.lld" } else { "ld" });
+        cmd.arg0(if lld { "ld.lld" } else { "ld.bfd" });
     }
     output_ok(cmd.current_dir(t.dir.path()).args(args).arg("-o").arg(name), "wrap link");
 }
@@ -140,7 +140,7 @@ fn needed_library_demands_precede_following_archive_weak_definition() {
     }
 }
 #[test]
-fn overlapping_wraps_follow_personality_precedence() {
+fn overlapping_wraps_follow_driver_precedence() {
     if !elf_x86_64_host() {
         return;
     }

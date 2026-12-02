@@ -3,7 +3,7 @@
 //! strongly undefined symbol, whose PLT entry ±32 KiB or ±1 MiB may not
 //! reach; a weak undefined one stays a branch to zero.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -19,10 +19,10 @@ fn gnu_aarch64_conditional_branch_to_undefined() {
             .status()
             .unwrap();
         assert!(mc.success());
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .args(["--personality=gnu", "-shared", "c.o", "-o", "out.so"])
+            .args(["-flavor", "ld.bfd", "-shared", "c.o", "-o", "out.so"])
             .output()
             .unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())

@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ fn bald_as(t: &TestDir, name: &str) -> Command {
     std::fs::create_dir_all(&dir).unwrap();
     let link = dir.join(name);
     if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &link).expect("symlink bald");
     }
     let mut command = Command::new(link);
     command.env("BALD_CACHE", "0");

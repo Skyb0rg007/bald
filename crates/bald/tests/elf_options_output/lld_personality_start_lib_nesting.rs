@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-//! `--personality=lld` follows ld.lld, which rejects a nested `--start-lib`,
+//! `ld.lld` follows ld.lld, which rejects a nested `--start-lib`,
 //! a stray `--end-lib`, and `--start-lib` inside `--start-group`.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
@@ -20,8 +20,8 @@ fn unbalanced_lib_brackets_fail() {
             "may not nest --start-lib in --start-group",
         ),
     ] {
-        let output = std::process::Command::new(bald_test_support_base::bald_executable())
-            .args(["--personality=lld", "-o", t.path("out").to_str().unwrap(), main])
+        let output = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", "ld.lld", "-o", t.path("out").to_str().unwrap(), main])
             .args(args)
             .output()
             .unwrap();

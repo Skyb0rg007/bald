@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, sym_addr};
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::process::Command;
 
 #[test]
@@ -21,7 +21,7 @@ fn cached_candidates_keep_folding_when_the_prefilter_switches_on_and_off() {
     source.push_str(".data\n.globl probes\nprobes:.quad f,h,d\n.section .note.GNU-stack,\"\",@progbits\n");
     let large = t.obj("large.s", &source, &[]);
     let lld = bald_as(t.dir.path(), "ld.lld");
-    for (flavor, linker) in [bald_executable(), lld].into_iter().enumerate() {
+    for (flavor, linker) in [bald_bfd_executable(), lld].into_iter().enumerate() {
         for threads in ["--threads=1", "--threads=4"] {
             let cache = t.path(&format!("cache-{flavor}-{threads}"));
             for (step, expanded) in [false, true, true, false, true].into_iter().enumerate() {

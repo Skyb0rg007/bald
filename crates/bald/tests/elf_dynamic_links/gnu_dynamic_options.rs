@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ fn driver_dir(t: &TestDir, name: &str, linker: &Path) -> PathBuf {
     let dir = t.path(name);
     if !dir.exists() {
         std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(linker, dir.join("ld")).expect("symlink linker");
+        bald_test_support_lld::stage_elf_linker(linker, dir.join("ld")).expect("symlink linker");
     }
     dir
 }
@@ -104,7 +104,7 @@ fn gnu_insert_script_keeps_a_separate_rela_plt_section() {
         .unwrap();
     std::fs::write(t.path("lib.c"), "int printf(const char *, ...);\nint lf(void) { return printf(\"x\"); }\n")
         .unwrap();
-    let bald = driver_dir(&t, "bald-bin", &bald_executable());
+    let bald = driver_dir(&t, "bald-bin", &bald_bfd_executable());
     let gnu = Path::new(GNU_LD_244).exists().then(|| driver_dir(&t, "gnu-bin", Path::new(GNU_LD_244)));
 
     let mut bad = Vec::new();
@@ -175,7 +175,7 @@ fn gnu_insert_script_links_more_than_8192_input_sections() {
     asm.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     std::fs::write(t.path("many.s"), asm).unwrap();
     std::fs::write(t.path("main.c"), "int f8299(int);\nint main(void) { return f8299(1) - 8300; }\n").unwrap();
-    let bald = driver_dir(&t, "bald-bin", &bald_executable());
+    let bald = driver_dir(&t, "bald-bin", &bald_bfd_executable());
 
     let mut bad = Vec::new();
     for (name, script) in [("notes", "-Wl,-dT,notes.ld"), ("plain", "")] {

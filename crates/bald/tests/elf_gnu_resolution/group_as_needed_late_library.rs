@@ -3,7 +3,7 @@
 //! keeps `libb.so` on the group's second pass, once a member of `libc.a`
 //! references it, and a third pass extracts the member of `liba.a` that its
 //! references need.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
@@ -28,16 +28,16 @@ fn a_library_kept_on_a_later_group_pass_extracts_from_an_earlier_archive() {
     output_ok(Command::new("ar").arg("rcs").arg(&last).arg(&g0), "ar");
     let library = t.path("libb.so");
     output_ok(
-        Command::new(bald_executable())
-            .args(["--personality=gnu", "-shared", "-soname", "libb.so", "-o"])
+        Command::new(bald_bfd_executable())
+            .args(["-flavor", "ld.bfd", "-shared", "-soname", "libb.so", "-o"])
             .arg(&library)
             .arg(&g2),
         "bald -shared",
     );
     let exe = t.path("out");
     output_ok(
-        Command::new(bald_executable())
-            .args(["--personality=gnu", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-o"])
+        Command::new(bald_bfd_executable())
+            .args(["-flavor", "ld.bfd", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-o"])
             .arg(&exe)
             .arg(&start)
             .args(["--as-needed", "--start-group"])

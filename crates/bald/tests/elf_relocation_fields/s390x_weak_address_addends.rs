@@ -35,22 +35,22 @@ fn weak_larl_retains_positive_and_negative_addends() {
                 ),
                 &["-target", "s390x-linux-gnu"],
             );
-            for mode in ["--personality=gnu", "--personality=lld"] {
+            for mode in ["ld.bfd", "ld.lld"] {
                 for pie in [false, true] {
-                    if pie && (defined || mode == "--personality=lld") {
+                    if pie && (defined || mode == "ld.lld") {
                         continue;
                     }
                     for partial in [false, true] {
                         let combined = t.path("combined.o");
                         let input = if partial {
-                            let out = link(&object, &combined, &[mode, "-r"]);
+                            let out = link(&object, &combined, &["-flavor", mode, "-r"]);
                             assert!(out.status.success(), "{out:?}");
                             &combined
                         } else {
                             &object
                         };
                         let image = t.path("image");
-                        let mut flags = vec![mode, "-static"];
+                        let mut flags = vec!["-flavor", mode, "-static"];
                         if pie {
                             flags.extend(["-pie", "--no-dynamic-linker"]);
                         }

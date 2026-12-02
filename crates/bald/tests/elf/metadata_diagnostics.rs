@@ -332,10 +332,10 @@ fn just_symbols_collide_with_the_links_definitions_as_in_gnu_ld() {
     let common = t.obj("common.s", ".comm x,4\n", &[]);
     let reader = t.obj("reader.s", ".data\n.quad x\n", &[]);
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     let link = |object: &Path, symbols: &Path, as_lld: bool| {
         let out = t.path("out");
-        let linker = if as_lld { lld.clone() } else { env!("CARGO_BIN_EXE_bald").into() };
+        let linker = if as_lld { lld.clone() } else { bald_test_support_base::bald_bfd_executable().into() };
         let output =
             Command::new(linker).arg("-o").arg(&out).arg(&start).arg(object).arg("-R").arg(symbols).output().unwrap();
         (output, out)
@@ -408,7 +408,7 @@ fn dead_reloc_in_nonalloc_chooses_the_tombstone() {
     ];
     for (args, want) in cases {
         let exe = t.path("out");
-        let out = Command::new(bald_test_support_base::bald_executable())
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-flavor", "gnu", "--gc-sections"])
             .args(args)
             .args(&t.objects)
@@ -470,8 +470,13 @@ fn discard_modes_choose_the_temporaries_symtab_keeps() {
     output_ok(Command::new("as").arg("-L").arg("-o").arg(&object).arg(&src), "as -L");
     let exe = t.path("out");
     let symbols = |args: &[&str]| {
-        let out =
-            Command::new(env!("CARGO_BIN_EXE_bald")).args(args).arg("-o").arg(&exe).arg(&object).output().unwrap();
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&object)
+            .output()
+            .unwrap();
         assert_success(&out);
         let mut names: Vec<String> =
             static_symbol_names(&exe).into_iter().filter(|name| name.starts_with(".L")).collect();
@@ -632,7 +637,7 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     // -z rela on x86-64, -z rel on i386, as ld.lld writes them. The other
     // is refused on i386 too, where ld.lld writes .rela.dyn.
     let ld_lld = t3.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &ld_lld).unwrap();
     let lld = |t: &TestDir, args: &[&str]| {
         let out = Command::new(&ld_lld).args(args).args(&t.objects).arg("-o").arg(t.path("out.lld")).output().unwrap();
         (t.path("out.lld"), out)
@@ -739,10 +744,10 @@ fn dependency_file_lists_scripts_and_names_the_output_as_given() {
     let script = write_file(&t, "marker.ld", "marker = 1;\n");
     std::fs::write(t.path("real"), b"").unwrap();
     let link = t.path("link");
-    std::os::unix::fs::symlink(t.path("real"), &link).unwrap();
+    bald_test_support_lld::stage_elf_linker(t.path("real"), &link).unwrap();
     for output in [link.as_path(), Path::new("/dev/null")] {
         let dep = t.path("out.d");
-        let out = Command::new(bald_test_support_base::bald_executable())
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .arg("-o")
             .arg(output)
             .args(["-e", "main", "-T"])
@@ -768,7 +773,7 @@ fn reports_named_dash_go_to_standard_output() {
     let mut t = TestDir::new();
     t.compile("dmain.c", "int main(void){return 0;}\n", &[]);
     let dir = t.path("x").parent().unwrap().to_owned();
-    let out = Command::new(bald_test_support_base::bald_executable())
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .current_dir(&dir)
         .args(["-o", "out", "-e", "main", "--why-extract=-", "-Map=-"])
         .args(&t.objects)
@@ -805,7 +810,7 @@ void _start(void) {
         &["-ffreestanding", "-fno-pic", "-ffunction-sections", "-fno-asynchronous-unwind-tables"],
     );
     let exe = t.path("wl");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--gc-sections", "--why-live=middle", "--why-live=unused*", "-e", "_start", "-o"])
         .arg(&exe)
         .args(&t.objects)
@@ -856,7 +861,7 @@ fn dependent_libraries_are_added_to_the_link() {
         return;
     };
     let link = |extra: &[&str], out_name: &str| -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(t.path(out_name))
             .arg(format!("{GLIBC_DIR}/Scrt1.o"))
@@ -923,7 +928,7 @@ fn dependent_libraries_are_added_on_the_two_stage_route() {
     let dep = assemble("dep", ".text\n.globl depfun\ndepfun:\n mov $42, %eax\n ret\n").unwrap();
     let filler = assemble("fill", ".data\n.byte 1\n").unwrap();
     output_ok(Command::new("ar").arg("rcs").arg(t.path("libdep.a")).arg(&dep), "ar");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .env_remove("BALD_THREADS")
         .args(["--no-fork", "--stats", "-o"])
         .arg(t.path("out"))
@@ -972,7 +977,8 @@ fn no_documented_option_of_another_linker_is_an_unknown_flag() {
             if matches!(option, "-o" | "-h" | "--help" | "--version" | "-v" | "-V") {
                 continue;
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_bald")).arg(option).output().expect("run bald");
+            let out =
+                Command::new(bald_test_support_base::bald_bfd_executable()).arg(option).output().expect("run bald");
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(!stderr.contains("unknown flag"), "{linker} documents {option}, and bald calls it unknown");
             checked += 1;
@@ -1041,7 +1047,7 @@ fn lld_lto_option_values_are_checked_without_ir_inputs() {
 /// The general help documents how to use `-L` with `-l`.
 #[test]
 fn help_describes_the_library_search() {
-    let out = Command::new(env!("CARGO_BIN_EXE_bald")).arg("--help").output().expect("run bald");
+    let out = Command::new(bald_test_support_base::bald_bfd_executable()).arg("--help").output().expect("run bald");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.lines().any(|line| line.trim_start().starts_with("-L <dir>")), "{text}");
     assert!(text.lines().any(|line| line.trim_start().starts_with("-l <name>")), "{text}");
@@ -1061,10 +1067,10 @@ fn elf_links_refuse_pe_options() {
     t.objects.push(obj);
     for option in ["--dynamicbase", "--nxcompat", "--heap=4096", "--pdb=x.pdb"] {
         let output = t.path("e");
-        let (_, out) = t.link(&[option, "-o", output.to_str().unwrap()]);
+        let (_, out) = t.link(&["-flavor", "ld.bfd", option, "-o", output.to_str().unwrap()]);
         assert!(!out.status.success(), "{option}");
         let flag = option.split('=').next().unwrap();
-        assert_stderr_has(&out, &format!("unknown flag: {flag}"));
+        assert_stderr_has(&out, &format!("unknown argument: {flag}"));
     }
 }
 
@@ -1258,7 +1264,7 @@ fn eh_frame_pointers_a_pic_output_cannot_hold_are_refused() {
             ),
             &[],
         );
-        let out = Command::new(bald_test_support_base::bald_executable())
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-flavor", "gnu", mode, "-e", "foo"])
             .args(&t.objects)
             .arg("-o")

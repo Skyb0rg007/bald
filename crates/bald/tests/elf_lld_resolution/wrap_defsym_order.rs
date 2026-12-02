@@ -20,7 +20,7 @@ fn a_defsym_to_a_wrapped_name_defines_the_wrapper_beside_an_absolute_defsym() {
         &[],
     );
     for extra in [&[][..], &["--defsym=zz=0x10"], &["--defsym=zz=0x10", "--defsym=yy=0x20"]] {
-        let mut args = vec!["--personality=lld", "-static", "--wrap=fd", "--defsym=fd=fe"];
+        let mut args = vec!["-flavor", "ld.lld", "-static", "--wrap=fd", "--defsym=fd=fe"];
         args.extend_from_slice(extra);
         let exe = t.link_ok(&args);
         assert_eq!(run(&exe).status.code(), Some(7), "{args:?}");

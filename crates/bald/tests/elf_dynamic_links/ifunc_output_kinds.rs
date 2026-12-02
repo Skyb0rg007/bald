@@ -10,7 +10,8 @@ use bald_test_support_base::elf_tools::available;
 fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), bin.join("ld.lld")).expect("symlink bald");
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), bin.join("ld.lld"))
+        .expect("symlink bald");
     bin
 }
 

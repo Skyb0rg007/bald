@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD writes `.dynamic` with no spare DT_NULL entries; GNU ld adds five.
-//! `--spare-dynamic-tags` still sets the count.
+//! GNU ld accepts an explicit count with `--spare-dynamic-tags`.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 
@@ -18,8 +18,8 @@ fn only_gnu_mode_pads_dynamic() {
     }
     let mut t = TestDir::new();
     t.compile("t.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
-    let lld = dynamic_size(&t, &["--personality=lld", "-pie"]);
-    let gnu = dynamic_size(&t, &["--personality=gnu", "-pie"]);
+    let lld = dynamic_size(&t, &["-flavor", "ld.lld", "-pie"]);
+    let gnu = dynamic_size(&t, &["-flavor", "ld.bfd", "-pie"]);
     assert_eq!(gnu, lld + 5 * 16);
-    assert_eq!(dynamic_size(&t, &["--personality=lld", "-pie", "--spare-dynamic-tags=3"]), lld + 3 * 16);
+    assert_eq!(dynamic_size(&t, &["-flavor", "ld.bfd", "-pie", "--spare-dynamic-tags=3"]), lld + 3 * 16);
 }

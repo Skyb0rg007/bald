@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::w_in_relro_pages;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_drivers::bald_bin;
@@ -185,7 +185,7 @@ fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() 
         let script = dir.join(format!("{triple}{tag}.ld"));
         std::fs::write(&script, format!("SECTIONS {{ .xx : {{ LONG(1) }} }} INSERT {anchor};\n")).unwrap();
         let image = dir.join(format!("{triple}{tag}.out"));
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .arg(&obj)
             .arg("-T")
@@ -257,7 +257,7 @@ fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
     ] {
         let obj = asm(&dir, triple, triple, source);
         let image = dir.join(format!("{triple}.out"));
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(["-z", "norelro", "-z", "now"])
             .arg(&obj)
@@ -338,7 +338,7 @@ fn a34_insertrun_07_gnu_arm_static_insert_after_got_stays_writable() {
     let script = dir.join("w.ld");
     std::fs::write(&script, "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;\n").unwrap();
     let image = dir.join("r.out");
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .arg("-static")
         .arg(&obj)

@@ -13,7 +13,7 @@ fn ld_dir(dir: &Path, name: &str, target: &Path) -> PathBuf {
     std::fs::create_dir_all(&bin).expect("create ld dir");
     let link = bin.join("ld");
     if !link.exists() {
-        std::os::unix::fs::symlink(target, &link).expect("symlink ld");
+        bald_test_support_lld::stage_elf_linker(target, &link).expect("symlink ld");
     }
     bin
 }
@@ -81,7 +81,7 @@ fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
         }
     }
     let reference_dir = ld_dir(&dir, "ref", &gnu_ld());
-    let bald_dir = ld_dir(&dir, "bald", &bald_test_support_base::bald_executable());
+    let bald_dir = ld_dir(&dir, "bald", &bald_test_support_base::bald_bfd_executable());
     let mut results = Vec::new();
     for (name, bin) in [("ref", &reference_dir), ("bald", &bald_dir)] {
         let exe = dir.join(format!("{name}.exe"));

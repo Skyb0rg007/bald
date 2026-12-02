@@ -116,13 +116,9 @@ impl TestDir {
 
     pub fn link(&self, extra_args: &[&str]) -> (PathBuf, Output) {
         let exe = self.path("out");
-        let out = Command::new(crate::bald_executable())
-            .arg("-o")
-            .arg(&exe)
-            .args(extra_args)
-            .args(&self.objects)
-            .output()
-            .expect("run bald");
+        let mut command = Command::new(crate::bald_bfd_executable());
+        let extra_args = bald_test_support_lld::take_elf_flavor(&mut command, extra_args);
+        let out = command.arg("-o").arg(&exe).args(extra_args).args(&self.objects).output().expect("run bald");
         (exe, out)
     }
 

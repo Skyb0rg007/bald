@@ -61,7 +61,8 @@ impl Target {
 fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), bin.join("ld")).expect("symlink bald");
+    bald_test_support_base::stage_bfd_linker(bald_test_support_base::bald_bfd_executable(), bin.join("ld"))
+        .expect("symlink bald");
     bin
 }
 
@@ -145,7 +146,7 @@ fn lld_static_i386_lto_does_not_reextract_defined_libc_chk_members() {
     let bin = dir.path().join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
     let lld = bin.join("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).expect("symlink bald");
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).expect("symlink bald");
     std::fs::write(dir.path().join("h.c"), "#include <stdio.h>\nint main(void) { puts(\"hi\"); return 0; }\n")
         .expect("write h.c");
     let out = Command::new("clang")
@@ -225,7 +226,7 @@ fn lld_shared_library_extracts_earlier_archive_member_for_later_reference() {
     let bin = path.join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
     let lld = bin.join("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).expect("symlink bald");
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).expect("symlink bald");
     sh(lld.to_str().expect("utf-8 path"), &["-shared", "main.o", "liba.a", "libb.a", "-o", "libt.so"]);
     let run = Command::new(path.join("dl")).current_dir(path).output().expect("run dl");
     assert_eq!(
@@ -283,7 +284,8 @@ fn gc_command(dir: &Path, program: &Path, args: &[&str]) -> String {
 fn gc_flavors(dir: &Path) -> [(PathBuf, &'static str, bool); 2] {
     let bin = bald_dir(dir);
     let lld = bin.join("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).expect("symlink bald lld");
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld)
+        .expect("symlink bald lld");
     [(bin.join("ld"), "ld.bfd", false), (lld, "ld.lld", true)]
 }
 

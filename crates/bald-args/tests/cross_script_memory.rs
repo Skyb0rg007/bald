@@ -17,7 +17,7 @@ fn explicit_scripts_share_canonical_regions_before_standalone_alias_parsing() {
         ("REGION_ALIAS(\"a\", \"ram\") MEMORY { a : ORIGIN = 0x500000, LENGTH = 0x20000 }", true, false),
     ] {
         std::fs::write(&second, body).unwrap();
-        for (program, valid) in [("ld", gnu_ok), ("ld.lld", lld_ok)] {
+        for (program, valid) in [("ld.bfd", gnu_ok), ("ld.lld", lld_ok)] {
             let result = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 ["-T", first.to_str().unwrap(), "-T", second.to_str().unwrap(), "input.o"].into_iter(),

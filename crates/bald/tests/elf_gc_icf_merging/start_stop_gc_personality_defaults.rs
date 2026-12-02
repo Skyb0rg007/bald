@@ -20,8 +20,8 @@ fn start_stop_gc_defaults_follow_the_personality_and_the_last_option() {
     for (personality, flags, live) in [
         ("ld.lld", &[][..], false),
         ("ld.lld", &["-z", "nostart-stop-gc"], true),
-        ("bald", &[], true),
-        ("bald", &["-z", "start-stop-gc"], false),
+        ("ld.bfd", &[], true),
+        ("ld.bfd", &["-z", "start-stop-gc"], false),
         ("ld.lld", &["-z", "start-stop-gc", "-z", "nostart-stop-gc"], true),
         ("ld.lld", &["-z", "nostart-stop-gc", "-z", "start-stop-gc"], false),
     ] {

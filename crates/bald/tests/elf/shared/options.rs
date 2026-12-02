@@ -129,7 +129,7 @@ fn exclude_libs_matches_the_stem_only_for_gnu_ld() {
         assert_success(&out);
         readelf_stdout(&["--dyn-syms", "-W"], &so).contains("helper")
     };
-    assert!(!exports_helper(&bald_executable(), "libhelper"));
+    assert!(!exports_helper(&bald_bfd_executable(), "libhelper"));
     for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
         assert!(exports_helper(&linker, "libhelper"), "{}", linker.display());
         assert!(!exports_helper(&linker, "libhelper.a"), "{}", linker.display());

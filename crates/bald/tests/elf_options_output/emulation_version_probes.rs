@@ -5,8 +5,8 @@
 use std::process::Command;
 
 fn status(personality: &str, args: &[&str], emulation: Option<&str>) -> bool {
-    let mut command = Command::new(bald_test_support_base::bald_executable());
-    command.arg(personality).args(args).env_remove("LDEMULATION");
+    let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
+    command.args(["-flavor", personality]).args(args).env_remove("LDEMULATION");
     if let Some(name) = emulation {
         command.env("LDEMULATION", name);
     }
@@ -15,14 +15,14 @@ fn status(personality: &str, args: &[&str], emulation: Option<&str>) -> bool {
 
 #[test]
 fn version_and_help_respect_invalid_options() {
-    let gnu = "--personality=gnu";
+    let gnu = "ld.bfd";
     for args in [&["-m", "bogus", "--version"][..], &["--version", "-m", "bogus"], &["-m", "bogus", "-V"]] {
         assert!(!status(gnu, args, None), "{args:?}");
     }
     assert!(!status(gnu, &["--version"], Some("bogus")));
     assert!(status(gnu, &["-m", "gldelf_x86_64", "--version"], None));
     assert!(status(gnu, &["--version"], None));
-    let lld = "--personality=lld";
+    let lld = "ld.lld";
     for args in
         [&["--version", "--bogus"][..], &["--version", "-m", "bogus"], &["-m", "bogus", "-v"], &["--help", "--bogus"]]
     {

@@ -16,7 +16,7 @@ fn group_members_outside_the_section_table_fail_without_publishing() {
         let mut bytes = original.clone();
         bytes[group + 4..group + 8].copy_from_slice(&index.to_le_bytes());
         std::fs::write(t.path("bad.o"), bytes).unwrap();
-        for (personality, preserved) in [("bald", false), ("ld.lld", true)] {
+        for (personality, preserved) in [("ld.bfd", false), ("ld.lld", true)] {
             std::fs::write(t.path("bad-out"), b"previous").unwrap();
             let result = t.link_to(&t.bald(personality), "bad-out", &["-r", "bad.o"], false);
             let stderr = String::from_utf8_lossy(&result.stderr);

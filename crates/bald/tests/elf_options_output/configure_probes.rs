@@ -2,7 +2,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
@@ -38,7 +38,7 @@ fn lists_compress_format(help: &str, format: &str) -> bool {
 fn gnu_help_lists_compress_debug_formats_and_z_keywords() {
     let dir = tempfile_dir();
     let ld = dir.join("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     let bald = help(&ld);
     if Path::new(GNU_LD).exists() {
         let gnu = help(Path::new(GNU_LD));

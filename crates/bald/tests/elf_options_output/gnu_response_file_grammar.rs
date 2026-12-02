@@ -1,11 +1,10 @@
 #![cfg(unix)]
 //! Input names holding separators in GNU-style response files, plain,
-//! quoted or backslash-escaped: the default frontend follows GNU ld's
-//! response grammar and `-flavor gnu` LLVM's POSIX one.
+//! quoted or backslash-escaped: the automatic and ld.bfd drivers follow GNU
+//! response grammar, while the ld.lld driver follows LLVM's POSIX grammar.
 
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::PathBuf;
 use std::process::Command;
 
 #[test]
@@ -24,16 +23,15 @@ fn separators_and_escapes_follow_each_frontends_reference_grammar() {
                 _ => name.replace(separator, &format!("\\{separator}")),
             };
             t.write("gnu.rsp", &token);
-            for (reference, flavor) in [(&gnu, &[][..]), (&lld, &["-flavor", "gnu"])] {
-                let expected = form != "plain" || (!flavor.is_empty() && "\u{b}\u{c}".contains(separator));
-                let mut reference: PathBuf = reference.clone();
-                if flavor.is_empty() && separator == '\n' && form == "escaped" {
-                    let output = t.run(&gnu, &["-o", "gnu-image", "@gnu.rsp"]);
-                    assert!(!output.status.success(), "GNU ld took an escaped newline");
-                    // Bald keeps LLVM's escaped-newline policy in both frontends.
-                    reference = lld.clone();
-                }
-                for (linker, lead) in [(reference, &[][..]), (t.bald("bald"), flavor)] {
+            for (reference, flavor, llvm) in
+                [(&gnu, &[][..], false), (&gnu, &["-flavor", "ld.bfd"], false), (&lld, &["-flavor", "gnu"], true)]
+            {
+                let expected = match form {
+                    "plain" => llvm && "\u{b}\u{c}".contains(separator),
+                    "escaped" => llvm || separator != '\n',
+                    _ => true,
+                };
+                for (linker, lead) in [(reference.clone(), &[][..]), (t.bald("bald"), flavor)] {
                     let mut command = Command::new(&linker);
                     command.args(lead).args(["-o", "elf-image", "@gnu.rsp"]);
                     let output = command.current_dir(t.path("")).env("BALD_CACHE", "0").output().unwrap();

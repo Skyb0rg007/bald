@@ -61,8 +61,8 @@ impl Ppc {
         self.bald_as("gnu", args, output, inputs)
     }
     fn bald_as(&self, personality: &str, args: &[&str], output: &Path, inputs: &[&Path]) -> std::process::Output {
-        Command::new(bald_test_support_base::bald_executable())
-            .env("BALD_PERSONALITY", personality)
+        Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
             .args(args)
             .arg("-o")
             .arg(output)

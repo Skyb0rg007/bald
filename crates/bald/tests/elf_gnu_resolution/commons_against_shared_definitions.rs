@@ -22,7 +22,7 @@ fn setup() -> Option<AsmLinks> {
 }
 
 fn pairs(t: &AsmLinks) -> [[PathBuf; 2]; 2] {
-    [[gnu_ld(), t.bald("bald")], [reference_lld_path(Flavor::LdLld), t.bald("ld.lld")]]
+    [[gnu_ld(), t.bald("ld.bfd")], [reference_lld_path(Flavor::LdLld), t.bald("ld.lld")]]
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn an_ignored_muldefs_duplicate_does_not_lend_its_visibility() {
     let public = t.obj("public", ".data\n.globl value\nvalue: .quad 42\n");
     let hidden = t.obj("hidden", ".data\n.globl value\n.hidden value\nvalue: .quad 99\n");
     let library = t.dso(&gnu_ld(), "user", ".data\n.quad value\n");
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_ok(&linker, &["-z", "muldefs", "-E", "entry.o", &public, &hidden, &library]);
         assert_eq!(t.symbol("value")[4..6], ["GLOBAL", "DEFAULT"], "{}", linker.display());
     }

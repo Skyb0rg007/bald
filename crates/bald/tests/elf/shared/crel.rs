@@ -101,7 +101,7 @@ fn compact_relocations_match_rela_bytes_and_runtime() {
     // The relocation-preserving path must emit regular RELA for downstream tools.
     let partial = t.link_ok(&["-r", "--no-fork"]);
     let exe = t.path("final");
-    output_ok(Command::new(bald_executable()).args(["--no-fork", "-o"]).arg(&exe).arg(partial), "bald");
+    output_ok(Command::new(bald_bfd_executable()).args(["--no-fork", "-o"]).arg(&exe).arg(partial), "bald");
     assert_eq!(run(&exe).status.code(), Some(19));
 }
 
@@ -138,7 +138,7 @@ fn deferred_debug_crel_is_not_an_empty_relocation_table() {
     bytes[header + 32..header + 40].copy_from_slice(&(encoded.len() as u64).to_le_bytes());
     std::fs::write(&input, bytes).unwrap();
     let lld = bald_as(t.dir.path(), "ld.lld");
-    for program in [bald_executable(), lld] {
+    for program in [bald_bfd_executable(), lld] {
         for threads in ["--threads=1", "--threads=4"] {
             let result = Command::new(&program)
                 .env("BALD_CACHE", "0")

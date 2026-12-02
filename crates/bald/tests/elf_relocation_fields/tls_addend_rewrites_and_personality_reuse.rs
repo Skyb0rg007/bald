@@ -21,7 +21,7 @@ fn percent_tls(name: &str) -> String {
 
 /// bald as `ld` and `ld.lld`, and the reference LLD.
 fn drivers(t: &AsmLinks) -> [PathBuf; 3] {
-    [t.bald("bald"), t.bald("ld.lld"), reference_lld_path(Flavor::LdLld)]
+    [t.bald("ld.bfd"), t.bald("ld.lld"), reference_lld_path(Flavor::LdLld)]
 }
 
 fn link(t: &AsmLinks, linker: &Path, args: &[&str]) -> Image {

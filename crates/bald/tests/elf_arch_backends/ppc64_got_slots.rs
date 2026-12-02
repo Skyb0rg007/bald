@@ -70,7 +70,7 @@ fn got_dtprel_slots_hold_the_offset_and_imports_take_dtprel64_records() {
                  .globl local_tls\n.hidden local_tls\n.type local_tls,@tls_object\nlocal_tls: .quad 7\n"
             ),
         );
-        let linkers = if abi == 2 { vec![lld(), t.bald("bald"), t.bald("ld.lld")] } else { vec![t.bald("bald")] };
+        let linkers = if abi == 2 { vec![lld(), t.bald("ld.bfd"), t.bald("ld.lld")] } else { vec![t.bald("ld.bfd")] };
         for linker in &linkers {
             for flags in [&[][..], &["-shared"]] {
                 t.link_ok(linker, &[flags, &[&object]].concat());
@@ -98,7 +98,7 @@ fn got_dtprel_slots_hold_the_offset_and_imports_take_dtprel64_records() {
                  ld 3,external_tls@got@dtprel@l(3)\nblr\n"
             ),
         );
-        let modes: &[&str] = if abi == 2 { &["bald", "ld.lld"] } else { &["bald"] };
+        let modes: &[&str] = if abi == 2 { &["ld.bfd", "ld.lld"] } else { &["ld.bfd"] };
         for mode in modes {
             t.link_ok(&t.bald(mode), &["-shared", &imported]);
             let records = t.readelf("-rW");
@@ -123,7 +123,7 @@ fn addended_got_dtprel_slots_survive_got_reordering() {
          .section .tdata,\"awT\",@progbits\n.zero 16\n\
          .globl local_tls\n.hidden local_tls\n.type local_tls,@tls_object\nlocal_tls: .quad 7,9\n",
     );
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     let mut last = None;
     for add_reference in [false, true] {
         let relocation = if add_reference { ".reloc extra,R_PPC64_GOT_DTPREL16_HA,local_tls+16\n" } else { "" };
@@ -169,7 +169,7 @@ fn got_references_with_addends_take_one_slot_per_addend() {
              ld 5, value-8@got(2)\nld 6, value+8@got(2)\nblr\n.data\n.globl value\nvalue: .quad 7,8\n",
         );
         let reference = format!("{}-ld", target);
-        let mut linkers = vec![t.bald("bald")];
+        let mut linkers = vec![t.bald("ld.bfd")];
         if available(&reference) {
             linkers.insert(0, PathBuf::from(&reference));
         } else {
@@ -208,7 +208,7 @@ fn got_references_with_addends_take_one_slot_per_addend() {
             &[],
             ".text\n.globl _start\n_start:\nld 3, value+8@got(2)\nld 4, value+8@got(2)\nblr\n",
         );
-        let bald = t.bald("bald");
+        let bald = t.bald("ld.bfd");
         t.link_to_ok(&bald, "libvalue.so", &["-shared", &object], false);
         t.link_ok(&bald, &[&imported, "libvalue.so"]);
         let relocations = t.readelf("-rW");
@@ -235,7 +235,7 @@ fn absolute_personality_becomes_an_indirect_got_slot() {
             ".text\n.globl personality\n.type personality,@function\npersonality: blr\n"
         };
         let library = t.obj_for("personality", target, &[], &format!(".abiversion {abi}\n{body}"));
-        let provider = if abi == 1 { t.bald("bald") } else { lld() };
+        let provider = if abi == 1 { t.bald("ld.bfd") } else { lld() };
         t.link_to_ok(&provider, "libpersonality.so", &["-shared", &library], false);
         let object = t.obj_for(
             "unwind",
@@ -246,7 +246,7 @@ fn absolute_personality_becomes_an_indirect_got_slot() {
                  .cfi_personality 0, personality\nblr\n.cfi_endproc\n"
             ),
         );
-        t.link_ok(&t.bald("bald"), &[&object, "libpersonality.so"]);
+        t.link_ok(&t.bald("ld.bfd"), &[&object, "libpersonality.so"]);
         let frames = t.readelf("-wf");
         let augmentation = frames.split("Augmentation data:").nth(1).unwrap_or_else(|| panic!("{frames}"));
         assert!(augmentation.trim_start().starts_with("9c"), "{target}: {frames}");

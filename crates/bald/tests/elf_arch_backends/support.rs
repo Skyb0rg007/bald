@@ -181,7 +181,7 @@ impl Case {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         for name in ["ld", "ld.lld"] {
-            bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), dir.join(name))
+            bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), dir.join(name))
                 .unwrap();
         }
         Self { _tmp: tmp, dir }
@@ -205,7 +205,12 @@ impl Case {
     }
 
     pub(crate) fn run(&self, flavor: &str, args: &[&str]) -> Output {
-        Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
+        let mut command = Command::new(self.path(flavor));
+        let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
+        if command.get_args().len() == 0 && matches!(flavor, "bald" | "ld") {
+            command.args(["-flavor", "ld.bfd"]);
+        }
+        command.args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
 
     pub(crate) fn link(&self, flavor: &str, args: &[&str]) {

@@ -3,7 +3,7 @@
 // helpers here go unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_base::elf_core::output_ok;
@@ -15,7 +15,7 @@ use std::process::Command;
 use std::process::Output;
 
 pub(crate) fn bald(t: &TestDir, args: &[&str]) -> Output {
-    let linker = bald_test_support_base::bald_as(t.dir.path(), "ld");
+    let linker = bald_test_support_base::bald_as(t.dir.path(), "ld.bfd");
     Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().expect("run bald")
 }
 
@@ -112,7 +112,7 @@ impl BinCase {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         for name in ["ld", "ld.lld"] {
-            bald_test_support_base::fs::make_file_link(bald_executable(), dir.join(name)).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join(name)).unwrap();
         }
         Self { _tmp: tmp, dir }
     }
@@ -132,13 +132,12 @@ impl BinCase {
     }
 
     pub(crate) fn run(&self, linker: &str, args: &[&str]) -> Output {
-        Command::new(self.dir.join(linker))
-            .arg("--no-fork")
-            .args(args)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap()
+        let mut command = Command::new(self.dir.join(linker));
+        let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
+        if command.get_args().len() == 0 && linker == "ld" {
+            command.args(["-flavor", "ld.bfd"]);
+        }
+        command.arg("--no-fork").args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
 
     pub(crate) fn link(&self, linker: &str, args: &[&str]) {

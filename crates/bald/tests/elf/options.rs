@@ -21,14 +21,19 @@ fn section_names(image: &Path) -> Vec<String> {
 /// `bald --no-fork -r -o <output> <inputs>`, asserting success.
 fn bald_relocatable(output: &Path, inputs: &[PathBuf]) {
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald")).args(["--no-fork", "-r", "-o"]).arg(output).args(inputs),
+        Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["--no-fork", "-r", "-o"])
+            .arg(output)
+            .args(inputs),
         "bald -r",
     );
 }
 
 #[test]
 fn cli_errors_expose_stable_categories() {
-    let run = |args: &[&OsStr]| Command::new(env!("CARGO_BIN_EXE_bald")).arg("--no-fork").args(args).output().unwrap();
+    let run = |args: &[&OsStr]| {
+        Command::new(bald_test_support_base::bald_bfd_executable()).arg("--no-fork").args(args).output().unwrap()
+    };
     let category = |output: &Output, expected: &str| {
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -61,7 +66,7 @@ fn cli_errors_expose_stable_categories() {
 
     let malformed = t.path("malformed.o");
     std::fs::write(&malformed, b"not an object").unwrap();
-    let invalid_workers = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let invalid_workers = Command::new(bald_test_support_base::bald_bfd_executable())
         .arg("--no-fork")
         .arg(&malformed)
         .arg("-o")
@@ -155,7 +160,7 @@ fn executable_stack_and_rwx_segments_are_reported() {
     let (_, out) = t2.link(&["-T", &sc]);
     let stderr = assert_success(&out);
     assert!(stderr.contains("RWX permissions"), "GNU warns about the script's RWX LOAD: {stderr}");
-    let (_, out) = t2.link(&["-T", &sc, "--personality=lld"]);
+    let (_, out) = t2.link(&["-flavor", "ld.lld", "-T", &sc]);
     let stderr = assert_success(&out);
     assert!(!stderr.contains("RWX permissions"), "LLD leaves this warning disabled: {stderr}");
     let (_, out) = t2.link(&["-T", &sc, "--warn-rwx-segments"]);
@@ -280,7 +285,7 @@ fn end_of_options_and_group_flag() {
     std::fs::copy(&obj, &dashed).unwrap();
     let exe = t.path("eo.out");
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_executable())
             .current_dir(t.dir.path())
             .args(["--no-fork", "-e", "_start", "-o"])
             .arg(&exe)
@@ -330,7 +335,7 @@ fn icf_reporting_keep_unique_and_segment_shaping() {
     // GNU's --no-rosegment is already its default and has different semantics.
     t.compile("shaping.s", ".section .rodata\n.long 1\n", &[]);
     let driver = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &driver).unwrap();
     let shape = |flags: &[&str]| {
         let image = t.path("shaping.out");
         output_ok(Command::new(&driver).arg("-o").arg(&image).args(flags).args(&t.objects), "ld.lld segment shaping");
@@ -778,7 +783,7 @@ fn start_lib_objects_are_taken_only_when_needed() {
     let pic = t.obj("pic.c", "int helper(void){ return 5; }\n", &["-fPIC"]);
     let library = t.path("libhelper.so");
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-shared", "-soname", "libhelper.so", "-o"])
             .arg(&library)
             .arg(&pic),
@@ -802,7 +807,7 @@ fn ld_lld_refuses_misplaced_start_lib_brackets() {
     let lib = t.obj("lib.s", ".globl f\nf: ret\n", &[]);
     t.compile("m.s", ".globl _start\n_start: call f\n ret\n", &[]);
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &bald_lld).unwrap();
     let lib = lib.to_str().unwrap();
     let cases: [(&[&str], &str); 4] = [
         (
@@ -1197,7 +1202,7 @@ fn mllvm_options_do_not_change_non_lto_elf_links() {
     let object = t.compile("start.s", ".text\n.globl _start\n_start:\n xor %edi,%edi\n mov $60,%eax\n syscall\n", &[]);
     let output = t.path("out");
     let link = |options: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(&output)
             .arg(&object)
@@ -1328,7 +1333,7 @@ fn map_files_open_with_archive_members_like_gnu_ld() {
     output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&member), "ar");
     let map = t.path("out.map");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .arg("-r")
             .arg("-o")
             .arg(t.path("out.o"))
@@ -1366,7 +1371,7 @@ fn omagic_links_no_relro_and_searches_only_archives() {
     let lib = t.obj("v.s", ".text\n.globl val\nval: mov $7, %eax\nret\n", &[]);
     let so = t.path("libv.so");
     assert_success(
-        &Command::new(bald_test_support_base::bald_executable())
+        &Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-shared", "-o"])
             .arg(&so)
             .arg(&lib)
@@ -1565,7 +1570,7 @@ fn backlog_entry_and_debug_output_personalities() {
         assert_eq!(u64::from_le_bytes(bytes[24..32].try_into().unwrap()), want);
     }
     let driver = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &driver).unwrap();
     let link = |flags: &[&str]| {
         let out = t.path("lld.out");
         output_ok(Command::new(&driver).arg("-o").arg(&out).args(flags).arg(t.path("s.o")), "lld link");
@@ -1613,7 +1618,7 @@ fn lld_noinhibit_downgrades_executable_stack_with_counted_warning() {
     let mut t = TestDir::new();
     t.compile("s.s", ".text\n.globl _start\n_start: ret\n.section .note.GNU-stack,\"x\",@progbits\n", &[]);
     let driver = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &driver).unwrap();
     for (flags, success) in
         [(vec![], false), (vec!["--noinhibit-exec"], true), (vec!["--noinhibit-exec", "--fatal-warnings"], false)]
     {

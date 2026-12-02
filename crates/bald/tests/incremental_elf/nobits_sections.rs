@@ -18,7 +18,7 @@ fn check_resizes(tls: bool, lld: bool) {
         // Flavor selection belongs before output options in the dispatcher.
         let link = |t: &TestDir| {
             let image = t.path("out");
-            let output = std::process::Command::new(bald_test_support_base::bald_executable())
+            let output = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(&flags)
                 .arg("-o")
                 .arg(&image)

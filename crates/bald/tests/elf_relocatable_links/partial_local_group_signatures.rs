@@ -2,7 +2,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_executable, wait_child};
+use bald_test_support_base::{bald_bfd_executable, wait_child};
 use std::fmt::Write;
 use std::process::Command;
 use std::time::Duration;
@@ -20,7 +20,7 @@ fn partial_link_with_many_sections_and_locals() {
     }
     let object = t.compile("many.s", &source, &[]);
     let partial = t.path("partial.o");
-    let mut child = Command::new(bald_executable())
+    let mut child = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1", "-r"])
         .arg(object)

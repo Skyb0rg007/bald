@@ -62,7 +62,6 @@ else
 fi
 # As in scripts/test-all.sh: the stages outside cargo compare bald's links
 # with GNU ld's, LLD's and recorded expectations.
-export BALD_PERSONALITY=gnu
 export BALD_INTERNAL_REPLACE_SPACING=0
 export BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0
 stages=("$@")

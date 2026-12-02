@@ -8,12 +8,12 @@ expressions using `ADDR`/`SIZEOF`/`LOADADDR`/`ALIGNOF`/`MAX`/`MIN`/`DEFINED`
 and forward references. Under a script both personalities promise the
 reference's addresses, so every output section's address and size and every
 symbol's value must match exactly: GNU ld (`BALD_REFERENCE_GNU_LD`, default
-`ld`) for bald run as `ld`, the pinned LLD for bald run as `ld.lld`. A link
+`ld`) for Bald run as `ld.bfd`, the pinned LLD for bald run as `ld.lld`. A link
 only one side refuses also counts.
 
 Usage:
-  uv run --script scripts/fuzz-script-exact.py [--seed N] [--seeds N] [--personality gnu,lld] [--bald PATH]
-  uv run --script scripts/fuzz-script-exact.py --reduce WORK/c<seed> --symbol NAME [--personality gnu]
+  uv run --script scripts/fuzz-script-exact.py [--seed N] [--seeds N] [--driver gnu,lld] [--bald PATH]
+  uv run --script scripts/fuzz-script-exact.py --reduce WORK/c<seed> --symbol NAME [--driver gnu]
 
 `--reduce` shrinks a kept case's script (statements, then items inside
 section bodies) while the reference and bald still disagree on NAME's value
@@ -38,10 +38,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fuzz_probes import default_bald, driver_dir, new_case, reference_lld, require_tools, resolve_seed, seeds, shell, time_arguments  # noqa: E402
-
-# bald run as `ld` follows LLD unless asked (`ld.lld` follows it regardless);
-# these links are compared with GNU ld, so they ask for its behaviour.
-os.environ["BALD_PERSONALITY"] = "gnu"
 
 INSECS = [(".text.a", "ax", "progbits"), (".text.b", "ax", "progbits"), (".data.x", "aw", "progbits"), (".data.y", "aw", "progbits"), (".rodata.r", "a", "progbits"), (".bss.z", "aw", "nobits"), (".foo", "aw", "progbits"), (".bar", "a", "progbits")]
 def objects(rng, nobj):
@@ -136,7 +132,7 @@ def result(path):
 
 def linkers(personality, bald_dir):
     if personality == "gnu":
-        return os.environ.get("BALD_REFERENCE_GNU_LD") or shutil.which("ld"), f"{bald_dir}/ld"
+        return os.environ.get("BALD_REFERENCE_GNU_LD") or shutil.which("ld"), f"{bald_dir}/ld.bfd"
     return str(reference_lld("ld.lld")), f"{bald_dir}/ld.lld"
 
 
@@ -146,14 +142,14 @@ def run_case(seed, args, bald):
     objs = objects(rng, nobj)
     script = G(rng).script()
     case = new_case(args.work, f"c{seed}")
-    driver_dir(case, bald, ["ld", "ld.lld"])
+    driver_dir(case, bald, ["ld.bfd", "ld.lld"])
     for name, text in objs.items():
         (case / f"{name}.s").write_text(text)
         shell(f"llvm-mc -filetype=obj -triple=x86_64 {name}.s -o {name}.o", case)
     (case / "t.ld").write_text(script)
     inputs = " ".join(f"{name}.o" for name in objs)
     found = []
-    for personality in args.personality.split(","):
+    for personality in args.driver.split(","):
         reference, candidate = linkers(personality, case)
         rr = shell(f"timeout 60 {reference} -T t.ld -e 0 {inputs} -o r.out", case)
         rb = shell(f"BALD_CACHE=0 timeout -s KILL 60 {candidate} --no-fork -T t.ld -e 0 {inputs} -o b.out", case)
@@ -231,7 +227,7 @@ def main():
     parser.add_argument("--seed", type=int, default=random.randrange(1 << 20))
     parser.add_argument("--seeds", type=int, default=None, help="number of seeds (default 100, or unbounded with a time budget)")
     parser.add_argument("--strict", action="store_true", help="fail on every disagreement, not only crashes")
-    parser.add_argument("--personality", default="gnu,lld")
+    parser.add_argument("--driver", default="gnu,lld")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "bald-fuzz-script-exact")
     parser.add_argument("--reduce", type=Path, help="a kept case directory to shrink")
     parser.add_argument("--symbol", help="with --reduce: the symbol that differs, or rc")
@@ -241,8 +237,8 @@ def main():
         args.seeds = 100
     bald = (args.bald or default_bald()).resolve()
     if args.reduce:
-        driver_dir(args.reduce, bald, ["ld", "ld.lld"])
-        return reduce(args.reduce, args.symbol, args.personality.split(",")[0])
+        driver_dir(args.reduce, bald, ["ld.bfd", "ld.lld"])
+        return reduce(args.reduce, args.symbol, args.driver.split(",")[0])
     print(f"bald {bald}; first seed {args.seed}", flush=True)
     failed = crashed = ran = 0
     for seed in seeds(args):

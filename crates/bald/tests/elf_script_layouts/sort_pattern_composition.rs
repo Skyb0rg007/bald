@@ -78,7 +78,7 @@ fn sort_patterns_compose_like_the_reference_linkers_across_retained_edits() {
         "*(SORT_BY_NAME(EXCLUDE_FILE (*b.o) .item.*)) *(.item.*)",
         "*a.o(SORT_BY_NAME(.item.*)) *b.o(SORT_BY_ALIGNMENT(.item.*))",
     ];
-    let candidates = [t.bald("ld"), t.bald("ld.lld")];
+    let candidates = [t.bald("ld.bfd"), t.bald("ld.lld")];
     for pattern in patterns.iter().chain(&patterns[..1]) {
         t.write("script.ld", &format!("SECTIONS {{ . = 0x400000; .out : {{ {pattern} }} }}"));
         for default in [&[][..], &["--sort-section=name"], &["--sort-section=alignment"]] {
@@ -111,7 +111,7 @@ fn large_sorted_bucket_survives_two_partial_links() {
     let source: String = (0..3000).map(|i| format!(".section .item.{i:05},\"aw\",@progbits\n.long {i}\n")).collect();
     let object = t.obj("large", &source);
     t.write("large.ld", "SECTIONS { .out : { *(SORT_BY_NAME(.item.02*) SORT_BY_NAME(.item.*)) } }");
-    for (reference, candidate) in references().iter().zip([t.bald("ld"), t.bald("ld.lld")]) {
+    for (reference, candidate) in references().iter().zip([t.bald("ld.bfd"), t.bald("ld.lld")]) {
         t.link_to_ok(reference, "large-ref", &["-T", "large.ld", &object], false);
         let expected = out_bytes(&t, "large-ref");
         for threads in ["--threads=1", "--threads=4"] {
@@ -154,7 +154,7 @@ fn sorted_debug_sections_survive_compression_and_archive_qualification() {
     }
     t.tool("llvm-ar", &["rcs", "canonical/debug.a", "canonical/debug-a.o", "canonical/debug-b.o"]);
     let objects = ["debug-a.o", "debug-b.o"];
-    let candidates = [t.bald("ld"), t.bald("ld.lld")];
+    let candidates = [t.bald("ld.bfd"), t.bald("ld.lld")];
     for compression in [None, Some("zlib"), Some("zlib-gnu"), None] {
         for (file, object) in ["a", "b"].iter().zip(objects) {
             let plain = format!("plain-{file}.o");

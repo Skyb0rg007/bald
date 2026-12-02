@@ -133,9 +133,9 @@ fn transitive_providers_are_found_from_the_same_search_sources_as_gnu() {
     let runtime = format!("{}:{}", t.path("a").display(), t.path("").display());
     for (flags, env) in cases {
         let mut outcomes = Vec::new();
-        for linker in [gnu.clone(), t.bald("bald")] {
+        for linker in [gnu.clone(), t.bald("ld.bfd")] {
             let mut command = Command::new(&linker);
-            if linker == t.bald("bald") {
+            if linker == t.bald("ld.bfd") {
                 command.arg("--no-fork");
             }
             let args = [&["--enable-new-dtags", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"], flags].concat();

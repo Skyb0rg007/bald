@@ -28,7 +28,7 @@ fn setup() -> Option<AsmLinks> {
 }
 
 fn gnu_pair(t: &AsmLinks) -> [PathBuf; 2] {
-    [gnu_ld(), t.bald("bald")]
+    [gnu_ld(), t.bald("ld.bfd")]
 }
 
 #[derive(Default)]
@@ -128,7 +128,7 @@ fn claimed_rel_and_rela_records_tags_and_addends_match_gnu() {
         let mut args = vec!["-pie", "--no-dynamic-linker", "-z", "notext", "-T", &script, &object];
         args.extend(extra);
         for _ in 0..2 {
-            t.incremental_pair(&t.bald("bald"), &args, true);
+            t.incremental_pair(&t.bald("ld.bfd"), &args, true);
         }
     }
 }
@@ -240,7 +240,7 @@ fn claimed_records_on_other_architectures_and_byte_orders() {
         let object = t.obj_for("cross", target, &[], &source);
         let script = script(&t, "*(.rel*.rt)", false);
         let args = ["-pie", "--no-dynamic-linker", "-T", &script, &object];
-        t.link_ok(&t.bald("bald"), &args);
+        t.link_ok(&t.bald("ld.bfd"), &args);
         let image = Image::read(&t.path("out"));
         let expected = record(image.expect(".rt").addr, relative, image.symbol("_start") + 4);
         assert_eq!(image.records(".rt_rel"), [expected], "{target}");
@@ -252,7 +252,7 @@ fn claimed_records_on_other_architectures_and_byte_orders() {
         assert_eq!(tags[&table], owned.addr, "{target}");
         assert_eq!(tags[&size], stride * 2, "{target}");
         for _ in 0..2 {
-            t.incremental_pair(&t.bald("bald"), &args, true);
+            t.incremental_pair(&t.bald("ld.bfd"), &args, true);
         }
     }
 }
@@ -263,10 +263,10 @@ fn changed_claimed_addends_match_fresh_and_gnu() {
     let object = Fixture::default().build(&t);
     let script = script(&t, "*(.rel*.rt)", false);
     let args = ["-pie", "--no-dynamic-linker", "-z", "notext", "-T", &script, &object];
-    t.incremental_pair(&t.bald("bald"), &args, true);
+    t.incremental_pair(&t.bald("ld.bfd"), &args, true);
     for addend in [11, 19, 3] {
         Fixture { addend: Some(addend), ..Fixture::default() }.build(&t);
-        t.incremental_pair(&t.bald("bald"), &args, true);
+        t.incremental_pair(&t.bald("ld.bfd"), &args, true);
         let warm = Image::read(&t.path("out"));
         let mut images = images(&t, &gnu_pair(&t), &[&object], &script, &[]);
         images.push(warm);
@@ -333,7 +333,7 @@ fn claim_inside_the_generic_pool_keeps_its_bounds_and_loader_range() {
         ".text\n.globl _start\n_start: ret\n.section .rt,\"aw\",@progbits\n.quad _start\n.data\n.quad _start\n";
     for (target, extra) in [("x86_64-linux-gnu", &[][..]), ("aarch64_be-linux-gnu", &["-m", "aarch64linuxb"])] {
         let object = t.obj_for("same", target, &[], source);
-        let linkers = if extra.is_empty() { gnu_pair(&t).to_vec() } else { vec![t.bald("bald")] };
+        let linkers = if extra.is_empty() { gnu_pair(&t).to_vec() } else { vec![t.bald("ld.bfd")] };
         for image in images(&t, &linkers, &[&object], &script, extra) {
             let pool = image.expect(".rela.dyn").addr;
             assert_eq!(offsets(&image, ".rela.dyn"), [image.expect(".rt").addr, image.expect(".data").addr]);
@@ -359,7 +359,7 @@ fn symbolic_claims_of_several_inputs_follow_edits_in_warm_links() {
         if step == 2 {
             input("second", 19);
         }
-        t.incremental_pair(&t.bald("bald"), &args, true);
+        t.incremental_pair(&t.bald("ld.bfd"), &args, true);
         let image = Image::read(&t.path("out"));
         let mut addends: Vec<u64> = image.records(".rt_rel").iter().map(|record| record.addend).collect();
         addends.sort_unstable();
@@ -434,7 +434,7 @@ fn scripted_table_with_a_symbolic_first_record_advertises_no_relative_prefix() {
             "{run}local: ret\n.section .rt,\"aw\",@progbits\n.hidden hp\nhp: .quad datum\n.data\n.globl datum\ndatum: .quad 42\n.quad local\n"
         ),
     );
-    t.link_ok(&t.bald("bald"), &["-shared", "-z", "noexecstack", "-T", &script, &symbolic]);
+    t.link_ok(&t.bald("ld.bfd"), &["-shared", "-z", "noexecstack", "-T", &script, &symbolic]);
     assert_eq!(Image::read(&t.path("out")).dynamic().get(&RELACOUNT).copied().unwrap_or(0), 0);
     assert!(loaded_run_returns_42(&t));
 }
@@ -446,7 +446,7 @@ fn claim_among_thousands_of_inputs_keeps_its_one_record() {
     let object = t.obj("large", &format!(".text\n.globl _start\n_start: ret\n{parts}"));
     let script =
         sections(&t, "large.ld", ".selected : { begin = .; *(.rela.data.part7) end = .; } .rela.dyn : { *(.rela*) }");
-    let image = images(&t, &[t.bald("bald")], &[&object], &script, &[]).remove(0);
+    let image = images(&t, &[t.bald("ld.bfd")], &[&object], &script, &[]).remove(0);
     assert_eq!(image.records(".selected").len(), 1);
     assert_eq!(image.expect(".rela.dyn").size, 4095 * 24);
     assert_eq!(image.symbol("end") - image.symbol("begin"), 24);
@@ -489,7 +489,7 @@ fn claimed_authenticated_records_keep_their_input() {
     retype_relocations(&t.path(&object), R_AARCH64_AUTH_ABS64);
     let script = sections(&t, "dynamic.ld", ".rt_rel : { *(.rela.rt) } .rela.dyn : { *(.rela*) }");
     for extra in [&["-m", "aarch64linux"][..], &["-m", "aarch64linux", "-z", "pack-relative-relocs"]] {
-        let image = images(&t, &[t.bald("bald")], &[&object], &script, extra).remove(0);
+        let image = images(&t, &[t.bald("ld.bfd")], &[&object], &script, extra).remove(0);
         assert_eq!(offsets(&image, ".rt_rel"), [image.expect(".rt").addr], "{extra:?}");
         let record = &image.contents(image.expect(".rt_rel"))[8..16];
         assert_eq!(u64::from_le_bytes(record.try_into().unwrap()), R_AARCH64_AUTH_RELATIVE, "{extra:?}");
@@ -513,7 +513,7 @@ fn file_qualified_claim_of_crel_inputs() {
     let first = crel("first", &format!(".text\n.globl _start\n_start: ret\n{rt}"));
     let second = crel("second", rt);
     let script = sections(&t, "dynamic.ld", ".first_rel : { *first.o(.rela.rt) } .rela.dyn : { *(.rela*) }");
-    let image = images(&t, &[t.bald("bald")], &[&first, &second], &script, &[]).remove(0);
+    let image = images(&t, &[t.bald("ld.bfd")], &[&first, &second], &script, &[]).remove(0);
     let rt = image.expect(".rt").addr;
     assert_eq!(offsets(&image, ".first_rel"), [rt, rt + 8]);
     assert!(image.records(".rela.dyn").is_empty());
@@ -525,7 +525,7 @@ fn unapplied_claimed_relocations_leave_their_words_zero() {
     let object =
         t.obj("unapplied", ".text\n.globl _start\n_start: ret\n.section .rt,\"aw\",@progbits\n.quad _start+7\n");
     let script = sections(&t, "dynamic.ld", ".rt_rel : { *(.rela.rt) } .rela.dyn : { *(.rela*) }");
-    let image = images(&t, &[t.bald("bald")], &[&object], &script, &["--no-apply-dynamic-relocs"]).remove(0);
+    let image = images(&t, &[t.bald("ld.bfd")], &[&object], &script, &["--no-apply-dynamic-relocs"]).remove(0);
     assert_eq!(image.contents(image.expect(".rt")), [0; 8]);
     assert_eq!(image.records(".rt_rel")[0].addend, image.expect(".text").addr + 7);
 }
@@ -547,7 +547,7 @@ fn embedded_binary_inputs_add_no_claimed_records() {
     t.write("payload.bin", "embedded payload");
     let script = sections(&t, "dynamic.ld", ".rt_rel : { *(.rela.rt) } .rela.dyn : { *(.rela*) }");
     let extra = ["-b", "binary", "payload.bin", "-b", "elf64-x86-64"];
-    let image = images(&t, &[t.bald("bald")], &[&object], &script, &extra).remove(0);
+    let image = images(&t, &[t.bald("ld.bfd")], &[&object], &script, &extra).remove(0);
     assert_eq!(offsets(&image, ".rt_rel"), [image.expect(".rt").addr]);
     let data = image.contents(image.expect(".data"));
     assert!(data.windows(16).any(|window| window == b"embedded payload"));

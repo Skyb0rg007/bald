@@ -529,9 +529,9 @@ impl T {
         self.cc(big, tag, START_C, &[model])
     }
     fn bald(&self, big: bool, args: &[&str], objs: &[PathBuf], out: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("--no-fork")
-            .args(if big { self.v.args } else { &[] })
+        let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
+        let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
+        command.arg("--no-fork").args(if big { self.v.args } else { &[] })
             .args(args)
             .args(objs)
             .arg("-o")
@@ -822,7 +822,7 @@ fn static_pie_relocates_itself() {
         }
         let t = T::new(v);
         let flags = ["-static", "-pie", "--no-dynamic-linker"];
-        let ordinary = [&flags[..], &["--personality=gnu"]].concat();
+        let ordinary = [&["-flavor", "ld.bfd"][..], &flags].concat();
         let (pie, _) = t.twins(true, &ordinary, "spie");
         let relr = [&ordinary[..], &["-z", "pack-relative-relocs"]].concat();
         let (packed, _) = t.twins(true, &relr, "spie-gnu-relr");
@@ -844,7 +844,7 @@ fn static_pie_relocates_itself() {
         if v.name.starts_with("riscv") {
             // Keep a positive packed-RELR image and endian twin comparison
             // beside the GNU port's ignored-option control.
-            let relr = [&flags[..], &["--personality=lld", "-z", "pack-relative-relocs"]].concat();
+            let relr = [&["-flavor", "ld.lld", "-z", "pack-relative-relocs"][..], &flags].concat();
             let (packed, _) = t.twins(true, &relr, "spie-lld-relr");
             let tags = readelf_out(&["-d"], &packed);
             assert!(tags.contains("(RELR)"), "{}: {tags}", v.name);
@@ -1004,8 +1004,7 @@ fn shared_libraries_and_their_users_match_reference_linkers() {
             );
             // GNU ARM and AArch64 use a lazy descriptor resolver; mold uses
             // its eager scheme. Validate both backends before normalizing it.
-            let gnu_tlsdesc = (v.is("aarch64_be") || (v.is("armeb") && arm_gcc()))
-                && std::env::var("BALD_PERSONALITY").as_deref() == Ok("gnu");
+            let gnu_tlsdesc = (v.is("aarch64_be") || (v.is("armeb") && arm_gcc()));
             if gnu_tlsdesc {
                 assert_gnu_tlsdesc_tags(&ours, true);
                 assert_gnu_tlsdesc_tags(&theirs, gnu_reference);
@@ -1106,7 +1105,7 @@ fn thunks_and_veneers_reach_their_targets() {
         for big in [true, false] {
             let objs = [t.program(big, false), vec![t.start(big, false)]].concat();
             let name = format!("veneer-{}", if big { "be" } else { "le" });
-            let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            let out = Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(["--no-fork", "-static", "-e", "_start"])
                 .args(&objs)
                 .arg("-o")
@@ -1210,7 +1209,7 @@ fn byte_order_options_and_mismatches() {
     if v.usable() {
         let t = T::new(v);
         let objs = [vec![t.start(true, false)], t.program(true, false)].concat();
-        let plain = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let plain = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-static"])
             .args(&objs)
             .arg("-o")

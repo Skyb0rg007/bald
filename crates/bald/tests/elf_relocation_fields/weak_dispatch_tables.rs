@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::Path;
@@ -37,13 +37,13 @@ fn branch_threading_preserves_dispatch_literals_and_their_retained_relocations()
             ),
             &[],
         );
-        for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
+        for linker in [Path::new("ld").to_path_buf(), bald_bfd_executable()] {
             for threads in ["--threads=1", "--threads=4"] {
                 for optimized in [false, true] {
                     let image = t.path("chain-table");
                     let mut command = Command::new(&linker);
                     command.env("BALD_CACHE", "0").arg("--emit-relocs");
-                    if linker == bald_executable() {
+                    if linker == bald_bfd_executable() {
                         command.args([
                             "--no-fork",
                             threads,
@@ -80,7 +80,7 @@ fn branch_threading_preserves_dispatch_literals_and_their_retained_relocations()
                     assert_eq!(call[0], 0xe8);
                     let delta = i32::from_le_bytes(call[1..].try_into().unwrap());
                     let expected =
-                        if optimized && linker == bald_executable() { sym_addr(&image, "answer") } else { chain };
+                        if optimized && linker == bald_bfd_executable() { sym_addr(&image, "answer") } else { chain };
                     assert_eq!((site + 5).wrapping_add_signed(i64::from(delta)), expected);
                 }
             }
@@ -133,11 +133,11 @@ fn weak_plt_relative_dispatch_tables_reach_the_loader_bound_function() {
                     continue;
                 }
                 for threads in ["--threads=1", "--threads=4"] {
-                    for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
+                    for linker in [Path::new("ld").to_path_buf(), bald_bfd_executable()] {
                         let image = t.path("dispatch");
                         let mut command = Command::new(&linker);
                         command.env("BALD_CACHE", "0").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
-                        if linker == bald_executable() {
+                        if linker == bald_bfd_executable() {
                             command.args(["--no-fork", threads]);
                         }
                         command.arg(&object);
@@ -198,11 +198,11 @@ fn i386_weak_dispatch_table_entries_name_the_plt_and_keep_rel_addends() {
         );
         for pie in ["-pie", "-no-pie"] {
             for threads in ["--threads=1", "--threads=4"] {
-                for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
+                for linker in [Path::new("ld").to_path_buf(), bald_bfd_executable()] {
                     let image = t.path("dispatch32");
                     let mut command = Command::new(&linker);
                     command.env("BALD_CACHE", "0").args(["-m", "elf_i386", pie]);
-                    if linker == bald_executable() {
+                    if linker == bald_bfd_executable() {
                         command.args(["--no-fork", threads]);
                     }
                     output_ok(command.arg(&object).arg(&library).arg("-o").arg(&image), "link i386 dispatch table");

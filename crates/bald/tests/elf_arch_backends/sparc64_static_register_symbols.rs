@@ -46,7 +46,7 @@ fn register_records_stay_nameless_undefined_and_strip_with_the_table() {
         ".globl reg_2, reg_3\n.set reg_2, 2\n.set reg_3, 3\n.text\n.globl _start\n_start: retl\nnop\n",
     );
     make_register_records(&t.path(&object));
-    let mut linkers = vec![t.bald("bald")];
+    let mut linkers = vec![t.bald("ld.bfd")];
     if available("sparc64-linux-gnu-ld") {
         linkers.insert(0, PathBuf::from("sparc64-linux-gnu-ld"));
     } else {
@@ -65,6 +65,6 @@ fn register_records_stay_nameless_undefined_and_strip_with_the_table() {
             assert!(found, "{linker:?} %g{register}: {symbols}");
         }
     }
-    t.link_ok(&t.bald("bald"), &["-s", &object]);
+    t.link_ok(&t.bald("ld.bfd"), &["-s", &object]);
     assert!(!t.readelf("-sW").contains("REGISTER"));
 }

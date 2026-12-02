@@ -19,7 +19,7 @@ fn a_sixteen_bit_got_load_is_not_turned_into_an_immediate() {
         &[],
     );
     for mode in ["-static", "-no-pie"] {
-        let exe = t.link_ok(&["--personality=gnu", mode]);
+        let exe = t.link_ok(&["-flavor", "ld.bfd", mode]);
         assert_eq!(run(&exe).status.code(), Some(1), "{mode}");
     }
 }

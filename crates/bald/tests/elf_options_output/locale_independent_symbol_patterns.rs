@@ -38,7 +38,7 @@ fn locale_changes_leave_symbol_policies_alone() {
                 t.link_to_ok(&gnu, "reference", &args, false);
                 assert_eq!(exports(&t, "reference"), BTreeSet::new(), "{flags:?}");
             }
-            t.incremental_pair(&t.bald("bald"), &args, true);
+            t.incremental_pair(&t.bald("ld.bfd"), &args, true);
             assert_eq!(exports(&t, "out"), BTreeSet::new(), "{flags:?} {name}");
         }
     }
@@ -64,7 +64,7 @@ fn symbol_patterns_ignore_ctype_and_collate_environment() {
                 t.link_to_ok(&gnu, "reference", &args, false);
                 assert_eq!(exports(&t, "reference"), expected, "{pattern} {collate}");
             }
-            t.incremental_pair(&t.bald("bald"), &args, true);
+            t.incremental_pair(&t.bald("ld.bfd"), &args, true);
             assert_eq!(exports(&t, "out"), expected, "{pattern} {collate}");
         }
     }

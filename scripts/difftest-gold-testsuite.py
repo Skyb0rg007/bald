@@ -103,14 +103,14 @@ def check(tree, work, side, linker, jobs, timeout):
         raise SystemExit("gold configured no end-to-end tests; check the native GCC toolchain")
     trace = work / f"{side}-links.jsonl"
     trace.unlink(missing_ok=True)
-    shim = linker_shim(work / f"{side}-linker", linker, trace)
+    shim = linker_shim(work / f"{side}-linker", linker, trace, "ld.bfd" if side == "bald" else "ld")
     ld = tree / "gold/ld-new"
     ld.unlink()
     ld.symlink_to(shim)
     # The fresh shim must be newer than gold's objects, preventing make from
     # replacing it. Refuse to report if that assumption ever stops holding.
     os.utime(shim, None)
-    env = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu")
+    env = dict(os.environ, BALD_CACHE="0")
     build_code = run(["make", "-k", f"-j{jobs}", "MAKEINFO=true", "check"], directory,
                      work / f"{side}-build-tests.log", env=env, timeout=timeout)
     # check-am depends on all fixtures: a failed fixture can prevent check-TESTS.

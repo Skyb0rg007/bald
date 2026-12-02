@@ -1,12 +1,12 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use std::path::Path;
 use std::process::Command;
 
 fn link(image: &Path, objects: &[&Path], flags: &[&str]) {
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork"])
         .args(flags)

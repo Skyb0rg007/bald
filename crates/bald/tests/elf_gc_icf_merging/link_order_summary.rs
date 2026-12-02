@@ -2,7 +2,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::process::Command;
 
 #[test]
@@ -27,7 +27,7 @@ fn metadata_outside_a_comdat_follows_its_winning_section() {
         }
         let lld = bald_as(t.dir.path(), "ld.lld");
         for gc in [false, true] {
-            for linker in [bald_executable(), lld.clone(), "ld".into()] {
+            for linker in [bald_bfd_executable(), lld.clone(), "ld".into()] {
                 let image = t.path("image");
                 let mut command = Command::new(&linker);
                 command.env("BALD_CACHE", "0").args(&t.objects).arg("-o").arg(&image);

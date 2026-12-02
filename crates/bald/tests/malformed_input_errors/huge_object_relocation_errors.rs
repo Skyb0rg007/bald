@@ -62,7 +62,7 @@ fn refusal(t: &TestDir, object: &[u8], threads: &str) -> String {
     let result = Command::new(bald_executable())
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())
-        .args(["--personality=gnu", &format!("--threads={threads}"), "--no-fork", "-o", "out", "bad.o"])
+        .args(["-flavor", "ld.bfd", &format!("--threads={threads}"), "--no-fork", "-o", "out", "bad.o"])
         .output()
         .expect("run bald");
     assert!(!result.status.success(), "bald accepted a broken object");

@@ -273,7 +273,7 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
     assert_eq!(String::from_utf8_lossy(&out.stdout), "r=42\n", "{prefix}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Protected functions retain their library address in both personalities.
+/// Protected functions retain their library address in both drivers.
 /// GNU ld 2.44 instead publishes canonical non-PIE entries on several targets,
 /// which glibc warns can break pointer equality. Bald deliberately keeps safe
 /// pointers symbolic and rejects code or read-only words requiring that entry.
@@ -338,7 +338,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
     let libs = lib_args(dir, "plib");
     let libs = libs.each_ref().map(String::as_str);
     for flags in [["-O2", "-no-pie", "-fno-pie"], ["-O2", "-pie", "-fPIE"]] {
-        for personality in ["-Wl,--personality=gnu", "-Wl,--personality=lld"] {
+        for personality in ["-fuse-ld=bfd", "-fuse-ld=lld"] {
             let mut options = flags.to_vec();
             options.push(personality);
             let exe = cross_build(&t, &cc, &bdir, ("pmain.c", &main), "pmain.out", &options, &libs);
@@ -390,7 +390,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         )
     };
     std::fs::write(&code, address).unwrap();
-    for personality in ["-Wl,--personality=gnu", "-Wl,--personality=lld"] {
+    for personality in ["-fuse-ld=bfd", "-fuse-ld=lld"] {
         for source in [&ro, &code] {
             let refused = Command::new(&cc)
                 .arg(format!("-B{}", bdir.display()))

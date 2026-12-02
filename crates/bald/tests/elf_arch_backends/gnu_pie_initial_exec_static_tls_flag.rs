@@ -3,7 +3,7 @@
 //! initial-exec access in any position-independent output (`bfd_link_pic`),
 //! a PIE included; other back ends set it only for shared libraries.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 fn flags(triple: &str, source: &str, mode: &str) -> String {
@@ -17,10 +17,10 @@ fn flags(triple: &str, source: &str, mode: &str) -> String {
         .status()
         .unwrap();
     assert!(status.success());
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .current_dir(&dir)
         .env("BALD_CACHE", "0")
-        .args(["--personality=gnu", mode, "t.o", "-o", "out"])
+        .args(["-flavor", "ld.bfd", mode, "t.o", "-o", "out"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

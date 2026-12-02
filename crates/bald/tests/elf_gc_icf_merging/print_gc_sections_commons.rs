@@ -6,7 +6,7 @@
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 fn report(t: &TestDir, personality: &str) -> (String, String) {
-    let (_, output) = t.link(&[personality, "--gc-sections", "--print-gc-sections", "-e", "main"]);
+    let (_, output) = t.link(&["-flavor", personality, "--gc-sections", "--print-gc-sections", "-e", "main"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let strip = |text: &[u8]| {
         String::from_utf8_lossy(text).replace(&format!("{}/", t.path("x").parent().unwrap().display()), "")
@@ -26,7 +26,7 @@ fn commons_are_reported_where_each_linker_reports_them() {
         ".comm unused,4,4\n.section .rodata.x,\"a\"\n.long 1\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let (stdout, stderr) = report(&t, "--personality=gnu");
+    let (stdout, stderr) = report(&t, "ld.bfd");
     assert_eq!(stdout, "");
     assert_eq!(
         stderr,
@@ -34,7 +34,7 @@ fn commons_are_reported_where_each_linker_reports_them() {
          bald: removing unused section '.rodata.x' in file 'n.o'\n\
          bald: removing unused section 'COMMON' in file 'n.o'\n"
     );
-    let (stdout, _) = report(&t, "--personality=lld");
+    let (stdout, _) = report(&t, "ld.lld");
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines[..2], ["removing unused section m.o:(COMMON)", "removing unused section n.o:(COMMON)"]);
     assert!(lines[2..].iter().all(|line| !line.contains("COMMON")), "{stdout}");

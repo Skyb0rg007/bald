@@ -2,7 +2,7 @@
 //! GNU ld reports every reference that only a dropped `--as-needed` library
 //! listed before its referrers could satisfy, not just the first.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -25,10 +25,10 @@ fn gnu_dropped_as_needed_undefined_lists_every_symbol() {
     );
     assemble("m", ".globl _start\n_start: call lx@PLT\ncall z@PLT\n.section .note.GNU-stack,\"\",@progbits\n");
     let link = |args: &[&str]| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .arg("--personality=gnu")
+            .args(["-flavor", "ld.bfd"])
             .args(args)
             .output()
             .unwrap()

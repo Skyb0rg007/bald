@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use std::process::Command;
@@ -110,7 +110,8 @@ fn misaligned_ppc64_branch_is_an_error_instead_of_a_thunk_panic() {
         ".text\n.globl _start\n_start: bl target\nnop\n.globl target\n.set target,0x7fffffff\n",
         &["--target=powerpc64le-linux-gnu"],
     );
-    let out = Command::new(bald_executable()).arg("--no-fork").arg(obj).arg("-o").arg(t.path("out")).output().unwrap();
+    let out =
+        Command::new(bald_bfd_executable()).arg("--no-fork").arg(obj).arg("-o").arg(t.path("out")).output().unwrap();
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("not 4-byte aligned"), "{err}");
@@ -158,10 +159,10 @@ fn a_later_tls_contributor_still_gets_a_tls_template() {
     // Both personalities reject mixing ordinary and TLS storage, even though
     // GNU ld permits it. Keep that contract separate from valid TLS merging.
     for personality in ["gnu", "lld"] {
-        let mode = format!("--personality={personality}");
+        let mode = bald_test_support_drivers::elf_flavor(personality);
         for objects in [[&plain, &tls], [&tls, &plain]] {
             t.objects = objects.into_iter().cloned().collect();
-            let (_, out) = t.link(&["-shared", &mode]);
+            let (_, out) = t.link(&["-flavor", &mode, "-shared"]);
             assert!(!out.status.success(), "{mode}: mixed TLS storage was accepted");
             assert!(String::from_utf8_lossy(&out.stderr).contains("incompatible section flags"), "{out:?}");
         }
@@ -171,8 +172,8 @@ fn a_later_tls_contributor_still_gets_a_tls_template() {
     let client = t.obj("client.c", "extern __thread long value; int main(void) { return value != 42; }", &[]);
     let exe = t.path("client");
     for personality in ["gnu", "lld"] {
-        let mode = format!("--personality={personality}");
-        let lib = t.link_ok(&["-shared", &mode]);
+        let mode = bald_test_support_drivers::elf_flavor(personality);
+        let lib = t.link_ok(&["-flavor", &mode, "-shared"]);
         output_ok(Command::new("cc").arg(&client).arg(lib).arg("-o").arg(&exe), "TLS client");
         assert_eq!(run(&exe).status.code(), Some(0), "{mode}: later TLS contributor");
     }

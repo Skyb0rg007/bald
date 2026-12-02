@@ -23,11 +23,11 @@ fn a_bss_start_without_bss_leaves_text_and_data_in_place() {
          .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let exe = t.link_ok(&["--personality=gnu", "-Tbss=0xa00000"]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-Tbss=0xa00000"]);
     let sections = readelf_stdout(&["-SW"], &exe);
     assert!(address(&sections, ".text") < 0xa00000, "{sections}");
     assert!(address(&sections, ".data") < 0xa00000, "{sections}");
-    let exe = t.link_ok(&["--personality=gnu", "-Tbss=0xa00000", "-Tdata=0x900000"]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-Tbss=0xa00000", "-Tdata=0x900000"]);
     let sections = readelf_stdout(&["-SW"], &exe);
     assert_eq!(address(&sections, ".data"), 0x900000, "{sections}");
     assert!(address(&sections, ".text") < 0x900000, "{sections}");

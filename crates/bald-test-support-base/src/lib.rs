@@ -26,6 +26,21 @@ pub fn bald_executable() -> PathBuf {
         .find(|candidate| candidate.is_file())
         .expect("bald is built next to its integration tests")
 }
+/// Run GNU ELF fixtures through Bald's named BFD driver.
+pub fn bald_bfd_executable() -> PathBuf {
+    static BIN: std::sync::OnceLock<(tempfile::TempDir, PathBuf)> = std::sync::OnceLock::new();
+    BIN.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("BFD driver directory");
+        let executable = bald_as(dir.path(), "ld.bfd");
+        (dir, executable)
+    })
+    .1
+    .clone()
+}
+
+pub fn stage_bfd_linker(binary: impl AsRef<Path>, linker: impl AsRef<Path>) -> std::io::Result<()> {
+    bald_test_support_lld::stage_gcc_linker(binary.as_ref(), linker.as_ref())
+}
 pub mod bytes;
 
 pub fn wait_child(child: &mut std::process::Child, timeout: std::time::Duration) -> Option<std::process::ExitStatus> {
@@ -43,14 +58,19 @@ pub fn wait_child(child: &mut std::process::Child, timeout: std::time::Duration)
     }
 }
 
-/// `dir/name`, a link to bald, so bald runs under the personality `name` selects.
+/// `dir/name`, a link to bald, so Bald runs as the named driver.
 pub fn bald_as(dir: &Path, name: &str) -> PathBuf {
     // Named as the system runs it: `ld.lld` becomes `ld.lld.exe` on Windows,
     // and a name already carrying the suffix keeps it once.
     let suffix = std::env::consts::EXE_SUFFIX;
     let link = dir.join(if name.ends_with(suffix) { name.to_owned() } else { format!("{name}{suffix}") });
     if !link.exists() {
-        fs::make_file_link(bald_executable(), &link).unwrap();
+        let binary = bald_executable();
+        if name == "ld" && cfg!(unix) {
+            stage_bfd_linker(binary, &link).unwrap();
+        } else {
+            fs::make_file_link(binary, &link).unwrap();
+        }
     }
     link
 }

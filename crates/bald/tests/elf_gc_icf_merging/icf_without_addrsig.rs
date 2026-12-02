@@ -17,7 +17,7 @@ fn unnamed_sections_of_addrsig_less_objects_fold() {
          .section .rodata.named,\"a\",@progbits\nnamed: .quad 7\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let (_, output) = t.link(&["--personality=lld", "--icf=safe", "--print-icf-sections"]);
+    let (_, output) = t.link(&["-flavor", "ld.lld", "--icf=safe", "--print-icf-sections"]);
     let report = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success());
     assert!(report.contains("removing identical section"), "{report}");

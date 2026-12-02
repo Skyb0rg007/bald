@@ -33,7 +33,7 @@ fn group_link(t: &AsmLinks, linker: &Path, libraries: &[&str]) {
 }
 
 fn gnu_and_bald(t: &AsmLinks) -> [PathBuf; 2] {
-    [gnu_ld(), t.bald("bald")]
+    [gnu_ld(), t.bald("ld.bfd")]
 }
 
 /// A later loose input is outside the group and cannot retain an earlier

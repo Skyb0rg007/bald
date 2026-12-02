@@ -4,7 +4,7 @@
 //! the entry's code is Thumb and starts past its header: the call must be a
 //! BL to that code, not a BLX into the middle of it.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -24,8 +24,8 @@ fn gnu_arm_thumb_call_into_thumb_only_plt() {
         String::from_utf8(out.stdout).unwrap()
     };
     run("llvm-mc", &["-triple=thumbv7m-linux-gnueabi", "-filetype=obj", "t.s", "-o", "t.o"]);
-    let bald = bald_executable();
-    run(bald.to_str().unwrap(), &["--personality=gnu", "-shared", "t.o", "-o", "t.so"]);
+    let bald = bald_bfd_executable();
+    run(bald.to_str().unwrap(), &["-flavor", "ld.bfd", "-shared", "t.o", "-o", "t.so"]);
     let text = run("llvm-objdump", &["-d", "t.so"]);
     let call = text.lines().skip_while(|line| !line.contains("<foo>:")).nth(1).expect(&text);
     assert!(call.contains("\tbl\t") && !call.contains("blx"), "{call}");

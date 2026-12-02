@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
@@ -91,7 +91,7 @@ impl Fixture {
     }
 
     fn link(&self, output: &str, object: &Path, library: &Path, flags: &[&str]) -> Output {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["--no-fork", "--threads=1"])
             .args(flags)
             .arg(object)
@@ -329,7 +329,7 @@ fn runtime(target: &'static str, client: &str, qemu: &str, loader: &str, default
         let out = if target == "armv7" {
             // LLD supplies canonical addresses for REL32; GNU ARM uses an
             // ordinary fixed PLT and refuses this relocation in a PIE.
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .args(["-flavor", "gnu", "--no-fork"])
                 .args(flags)
                 .arg(&object)

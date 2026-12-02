@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Direct GNU libctf constructor and linker checks exercise non-compiler graphs.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::Path;
 use std::process::Command;
 
@@ -14,7 +14,7 @@ fn native_ctf_preserves_constructed_graphs_and_compilation_unit_associations() {
     let output = match Command::new("python3")
         .arg(script)
         .arg("--bald")
-        .arg(bald_executable())
+        .arg(bald_bfd_executable())
         .arg("--work")
         .arg(work.path())
         .args(["--seeds", "16", "--stop-on-failure"])

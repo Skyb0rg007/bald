@@ -15,7 +15,7 @@ fn debug_only_undefined_reference_follows_each_personality() {
     }
     let t = AsmLinks::new();
     let object = t.obj("debug", ".section .debug_info,\"\",@progbits\n.quad missing\n");
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_fails(&linker, &["entry.o", &object], "missing");
         t.link_ok(&linker, &["entry.o", &object, "-S"]);
     }

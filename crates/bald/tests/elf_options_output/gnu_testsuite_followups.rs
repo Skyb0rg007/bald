@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ fn link(linker: &Path, t: &TestDir, args: &[&str]) -> Output {
 }
 
 fn linkers() -> [PathBuf; 2] {
-    [PathBuf::from("ld"), bald_executable()]
+    [PathBuf::from("ld"), bald_bfd_executable()]
 }
 
 /// A `-T` script, version script or dynamic list that is not where it is
@@ -63,7 +63,7 @@ fn zlib_gabi_compresses_like_zlib() {
         assemble(&t, "debug", ".globl _start\n_start: ret\n.section .debug_info,\"\",@progbits\n.fill 4096,1,0x41\n");
     let object = object.to_str().unwrap();
     for mode in ["zlib", "zlib-gabi"] {
-        let out = link(&bald_executable(), &t, &[&format!("--compress-debug-sections={mode}"), object, "-o", mode]);
+        let out = link(&bald_bfd_executable(), &t, &[&format!("--compress-debug-sections={mode}"), object, "-o", mode]);
         assert!(out.status.success(), "{mode}: {out:?}");
     }
     // name, type, address, offset, size, entsize, then the flags.

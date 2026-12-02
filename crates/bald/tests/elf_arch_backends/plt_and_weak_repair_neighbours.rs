@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;
 
@@ -424,7 +424,7 @@ fn gcc_lto_run(case: &Case, linker: &std::path::Path, tag: &str) -> Option<Strin
     std::fs::create_dir_all(&bin).unwrap();
     let ld = bin.join("ld");
     if !ld.exists() {
-        std::os::unix::fs::symlink(linker, &ld).unwrap();
+        bald_test_support_lld::stage_elf_linker(linker, &ld).unwrap();
     }
     let exe = format!("{tag}.out");
     let out = Command::new("gcc")
@@ -481,7 +481,7 @@ fn gnu_probed_gcc_ir_member_still_contributes_its_code() {
             ["ctor member\n0 3\n", "0 -1\n"].contains(&expected.as_str()),
             "GNU probe behavior changed ({decl}): {expected:?}"
         );
-        let bald = gcc_lto_run(&case, &bald_executable(), "bald");
+        let bald = gcc_lto_run(&case, &bald_bfd_executable(), "bald");
         assert_eq!(
             bald.as_deref(),
             Some(expected.as_str()),

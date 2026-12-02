@@ -149,7 +149,7 @@ fn an_input_rewritten_while_the_cache_is_written_still_relinks() {
         file.write_all_at(&[value], marker as u64).unwrap();
     };
     let link = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .current_dir(t.path(""))
             .args(["start.o", "big.o", "-o", "out"])
             .output()
@@ -189,7 +189,7 @@ fn a_loaded_shared_library_is_relinked_not_patched_in_place() {
     );
     let library = t.path("lib.so");
     let link = || {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "--stats", "-shared", "-o"])
             .arg(&library)
             .arg(&object)
@@ -1370,7 +1370,7 @@ fn concurrent_identical_links_stay_correct() {
     for round in 0..3 {
         let children: Vec<_> = (0..4)
             .map(|_| {
-                Command::new(env!("CARGO_BIN_EXE_bald"))
+                Command::new(bald_test_support_base::bald_bfd_executable())
                     .arg("-o")
                     .arg(&exe)
                     .args(args)
@@ -1608,7 +1608,7 @@ fn a_library_loaded_for_dt_needed_is_an_input_of_the_relink_cache() {
         let object = t.obj("lib.s", source, &[]);
         let soname = format!("-soname={}", path.rsplit('/').next().unwrap());
         output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald"))
+            Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(["-shared", &soname, "-o"])
                 .arg(t.path(path))
                 .arg(object)
@@ -1703,7 +1703,7 @@ fn an_ld_so_conf_include_glob_is_an_input_of_the_relink_cache() {
         t.link_to_ok(&gnu, "reference", &args, false);
         assert_eq!(exports("reference"), expected, "{what}");
         for verdict in [Verdict::Full, Verdict::Null] {
-            let log = t.incremental_pair(&t.bald("bald"), &args, true);
+            let log = t.incremental_pair(&t.bald("ld.bfd"), &args, true);
             assert_eq!(log.contains("null-link"), verdict == Verdict::Null, "{what}: {log}");
             assert_eq!(exports("out"), expected, "{what} {verdict}");
         }
@@ -1775,7 +1775,7 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
             let folder = t.path(if scratch { "scratch" } else { "cached" });
             std::fs::create_dir_all(&folder).unwrap();
             let output = folder.join("out");
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
             command
                 .args(["--no-fork", "--stats", "--incremental", "--eh-frame-hdr", "--build-id=sha1", "-o"])
                 .arg(&output)
@@ -1828,7 +1828,7 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
         };
         repack();
         let repeated = |scratch: bool| {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
             let out = t.path(if scratch { "repeat-scratch" } else { "repeat" });
             command
                 .args(["--no-fork", "--stats", "--incremental", "--allow-multiple-definition", "-o"])
@@ -1970,7 +1970,7 @@ fn rebuilt_rlibs_patch_renamed_units() {
     };
     let link = |t: &TestDir, scratch: bool| {
         let output = t.path(if scratch { "scratch" } else { "out" });
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
         command
             .args(["--no-fork", "--stats", "-o"])
             .arg(&output)

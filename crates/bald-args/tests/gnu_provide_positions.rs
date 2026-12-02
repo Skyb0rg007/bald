@@ -1,4 +1,12 @@
-use bald_args::parse;
+use bald_args::parse_with_diagnostics_and_program;
+
+fn parse<'a>(args: impl Iterator<Item = &'a str>) -> bald_error_core::Result<bald_args::ParseOutcome<'a>> {
+    parse_with_diagnostics_and_program(
+        &bald_args_diagnostics::Diagnostics::default(),
+        args,
+        Some(std::ffi::OsStr::new("ld.bfd")),
+    )
+}
 use std::ops::ControlFlow;
 
 #[test]

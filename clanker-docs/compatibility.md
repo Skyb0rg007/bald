@@ -30,17 +30,16 @@ adds what differs on it.
 ### GNU ld and LLD behaviour
 
 ELF links follow LLD 23 unless GNU ld's behaviour is requested with
-`--personality=gnu`, by running bald as `ld.bfd`, or with
-`BALD_PERSONALITY=gnu` (see the [README](../README.md)). Each personality
-behaves as its reference linker does; this document lists only where bald
-departs from it, and limitations.
+`-flavor ld.bfd` or by running Bald as `ld.bfd` (see the
+[README](../README.md)). This document lists differences from the
+reference linkers and known limitations.
 
 ### Core linking
 
 - In GNU mode, where GNU ld's single archive pass would leave a symbol
   undefined, bald extracts lld's choice instead (`--warn-backrefs` reports
   these), so circular dependencies link without `--start-group`.
-- `-b binary` symbols are `NOTYPE` in both personalities (LLD 23 uses
+- `-b binary` symbols are `NOTYPE` in both ELF drivers (LLD 23 uses
   `OBJECT`).
 - `.gnu.linkonce.*` deduplicates by name and against a single-member COMDAT
   group signed with its key (lld does this only for `get_pc_thunk`; bald does
@@ -59,7 +58,7 @@ departs from it, and limitations.
   position-dependent executable pointing at a library IFUNC, which takes a
   canonical PLT entry as GNU ld does); canonical PLT entries are only for
   address-taking code.
-- Both personalities refuse an implicit canonical PLT address for a protected
+- Both ELF drivers refuse an implicit canonical PLT address for a protected
   function and a copy relocation against a protected variable, on every
   target, even where GNU ld only warns. LLD mode keeps
   `--ignore-function-address-equality` and `--ignore-data-address-equality`.
@@ -74,10 +73,10 @@ departs from it, and limitations.
 ### Relocations and TLS (x86-64)
 
 - GOTPCREL relaxation also rewrites a plain `R_X86_64_GOTPCREL` `mov` to `lea`
-  in both personalities, as GNU ld does (LLD relaxes only GOTPCRELX), so with
+  in both ELF drivers, as GNU ld does (LLD relaxes only GOTPCRELX), so with
   RELR no GOT slot or `.relr.dyn` is left for it.
 - Large code model: GNU ld's GOTPCREL64 and GOTPLT64 are accepted in both
-  personalities (LLD 23 and mold refuse them).
+  ELF drivers (LLD 23 and mold refuse them).
 - GOT32 and SIZE32/SIZE64: SIZE32 is range-checked as signed, as in lld (GNU
   ld: unsigned), and a size the loader binds becomes a dynamic SIZE32/SIZE64
   record, as in lld (GNU ld copies the value).
@@ -88,7 +87,7 @@ departs from it, and limitations.
   undefined weak symbol from PIC output.
 - Local-exec TLS against a shared library's thread-local is refused on every
   target, as by lld; run as ld.lld, `--noinhibit-exec` only warns.
-- IE in a library uses TPOFF64 with DF_STATIC_TLS in both personalities, as
+- IE in a library uses TPOFF64 with DF_STATIC_TLS in both ELF drivers, as
   lld does (GNU ld 2.44 sets no DF_STATIC_TLS on AArch64).
 - APX (`R_X86_64_CODE_4_*`, `CODE_5_*`, `CODE_6_*`): REX2 `mov` forms relax
   like legacy ones; EVEX forms keep their GOT slots, and an EVEX TLS
@@ -167,7 +166,7 @@ departs from it, and limitations.
   data separates them.
 - Under a `-z now` script's `.got` the GOT's own slots precede `.got.plt` (ld
   puts `.got.plt` first).
-- Without a script, strings are not tail-merged, in either personality.
+- Without a script, strings are not tail-merged, in both modes.
 - `OUTPUT_FORMAT` class conversions (including x32) and `OUTPUT_FORMAT` for
   another machine are not supported. `TARGET(binary)` applies only to the
   script's later `INPUT`/`GROUP` entries (GNU ld also applies it to the
@@ -177,7 +176,7 @@ departs from it, and limitations.
 
 - `--filler=HEX` fills file gaps (mold 2.42 accepts it but zeroes them).
 - x86-64 medium/large-model data stays out of the small-model window in both
-  personalities, as in lld, so a GNU-mode non-PIE whose `.lrodata` passes
+  ELF drivers, as in lld, so a GNU-mode non-PIE whose `.lrodata` passes
   2 GiB pushes text out of 32-bit range (GNU ld puts `.lrodata` after
   `.bss`).
 - `--oformat binary|ihex|srec` images are laid out as GNU ld does; with unwind
@@ -216,12 +215,12 @@ departs from it, and limitations.
   (`-export-dynamic-symbol=x`, `-undefined-version`, `-library=b`, ...) are
   refused.
 - GNU treats `-shared`, `-pie`, and `-no-pie` as ordered mode selectors.
-  The LLD personality rejects a shared link with PIE enabled and allows
+  The LLVM driver rejects a shared link with PIE enabled and allows
   `-no-pie` with a shared link.
 - Glob patterns match bytes in the C locale (GNU ld uses `LC_CTYPE`).
-- The GNU, gold, mold and LLVM option vocabularies work in either
-  personality, including gold's `--demangle[=STYLE]` (`none`, `auto`,
-  `gnu-v3`, `java`, `gnat`, `dlang`, `rust`). `--plugin-opt` values without
+- The automatic ELF driver accepts GNU, gold, mold and LLVM options,
+  including gold's `--demangle[=STYLE]` (`none`, `auto`, `gnu-v3`, `java`,
+  `gnat`, `dlang`, `rust`). `--plugin-opt` values without
   LTO inputs are accepted unapplied, as in mold. GNU numeric options use
   pre-C23 `strtoul` (GNU `0b` is not promised); LLVM integer options accept
   `0b` and `0o` but not leading spaces or `+`.
@@ -364,11 +363,11 @@ choice.
   - A `.def` file's `VERSION` is ignored.
   - `-r`/`-i`/`-Ur` are refused.
 - Relocation ranges: AMD64 and ARM64 ADDR32 and ADDR32NB fields, and AMD64
-  REL32 displacements, are range-checked in every personality (LLD silently
+  REL32 displacements, are range-checked in every PE driver (LLD silently
   drops high bits). A REL32 call to an unresolved weak function at zero is
   allowed (GCC's `if (f) f();`). i386 REL32 wraps modulo 2^32.
 - PE emulations `thumb2pe`, `arm64ecpe` and `arm64xpe` are refused.
-- Timestamps default to zero in every personality.
+- Timestamps default to zero in every PE driver.
 - `--use-nul-prefixed-import-tables` is ignored. The non-default
   `--[no-]leading-underscore` is refused.
 - ld.lld's MinGW driver options work in GNU-style links: `--guard-cf`,
@@ -379,7 +378,7 @@ choice.
   instruction relocations cannot be auto-imported (use
   `__declspec(dllimport)` or `.refptr`).
 - **Librarian mode.** `lld-link /lib` is refused; use `llvm-lib`.
-- **COMDAT** size mismatches are an error in every personality (GNU ld only
+- **COMDAT** size mismatches are an error in every PE driver (GNU ld only
   warns).
 - `/OPT:LBR`/`NOLBR` and `/OPT:[NO]LLDTAILMERGE` do nothing.
 - **Archives** are extracted lazily in every PE driver, as in lld-link: the
@@ -604,7 +603,7 @@ word width, as in mold; `R_LARCH_64` in allocated sections is refused and
 - **Import addresses.** Non-PIE executables use canonical PLT entries and
   copies. In a PIE, import addresses are symbolic text relocations, which
   the toolchain's own `Scrt1.o` needs, so SH-4 defaults to `-z notext` in
-  both personalities; an explicit `-z text` refuses them.
+  both ELF drivers; an explicit `-z text` refuses them.
 - **TLS**: No descriptors; executables keep GD/LD sequences (GNU ld relaxes
   them).
 - **Not supported**: IFUNC, FDPIC objects, absolute `.eh_frame` pointers in
@@ -653,7 +652,7 @@ limitations.
 ## ppc64 ELF (big-endian, ELFv1)
 
 Big-endian ELFCLASS64 with e_flags ABI 1 or 0 (`-m elf64ppc`). Select GNU
-compatibility with `--personality=gnu` or an `ld.bfd` alias. Shares
+compatibility with `-flavor ld.bfd` or an `ld.bfd` alias. Shares
 ppc64le's relocation, TLS and thunk rules, plus ELFv1 specifics following
 mold's `arch-ppc64v1.cc` and GNU ld.
 

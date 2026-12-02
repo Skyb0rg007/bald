@@ -338,7 +338,7 @@ pub fn build_lazy_table_query<'link, T: ExtractionInput<'link>, F: FnOnce() -> O
     build_lazy_table_query_for(keys, files, lazy_metadata, (false, queries))
 }
 
-/// Compatibility entry point with explicit personality after the query factory.
+/// Compatibility entry point with explicit driver after the query factory.
 pub fn build_lazy_table_query_for_driver<'link, T: ExtractionInput<'link>, F: FnOnce() -> Option<NameQueries>>(
     keys: &NameHashKeys,
     files: &[T],

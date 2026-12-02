@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::{AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr};
 use bald_test_support_elf::aarch64::{A, objdump, tools, without_segment};
 use std::{path::Path, process::Command};
@@ -48,7 +48,7 @@ fn veneers(exe: &Path) -> std::collections::HashMap<u64, u64> {
 }
 
 fn link_with_range(exe: &Path, objs: &[&Path], range: u64) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_bald"))
+    Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-e", "_start", "-o"])
         .arg(exe)
         .args(objs)
@@ -251,7 +251,7 @@ __attribute__((section(".code.start"),used)) int _start(void){ int r=target(10);
     let range = sym_addr(&base, "_start") - sym_addr(&base, "target") - 4;
 
     let exe = t.path("custom.elf");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-e", "_start", "-T", script, "-o"])
         .arg(&exe)
         .arg(&o)
@@ -339,7 +339,7 @@ fn shared_branch_veneers_keep_plt_addends() {
             AARCH64_PIC,
         );
         let image = t.path("addend.so");
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-shared", "-o"])
             .arg(&image)
             .arg(&object)
@@ -374,7 +374,7 @@ fn weak_executable_branch_veneers_target_the_plt() {
                     );
                     for workers in [1, 4] {
                         let image = t.path("weak-call");
-                        let out = Command::new(bald_executable())
+                        let out = Command::new(bald_bfd_executable())
                             .args([
                                 "--no-fork",
                                 "-pie",
@@ -516,7 +516,7 @@ fn trailing_alignment_absorbs_veneers() {
     .unwrap();
     let exe = t.path("nb.elf");
     let script = script.to_str().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-static", "-e", "_start", "-T", script, "-o"])
         .arg(&exe)
         .arg(&o)

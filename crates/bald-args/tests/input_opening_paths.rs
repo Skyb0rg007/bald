@@ -29,7 +29,7 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
         for included in [false, true] {
             std::fs::write(&top, if included { b"INCLUDE child-f330.ld".as_slice() } else { &body }).unwrap();
             std::fs::write(&child, &body).unwrap();
-            for program in ["ld", "ld.lld"] {
+            for program in ["ld.bfd", "ld.lld"] {
                 let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
                     &Diagnostics::default(),
                     ["-L", lib.to_str().unwrap(), "-T", top.to_str().unwrap()].into_iter(),
@@ -38,7 +38,7 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
                 .unwrap() else {
                     panic!("unexpected informational option")
                 };
-                let directory = if program == "ld" || included { &lib } else { &sub };
+                let directory = if program == "ld.bfd" || included { &lib } else { &sub };
                 let expected = directory.join(name);
                 let found: Vec<PathBuf> = args
                     .common
@@ -69,7 +69,7 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
 
 #[test]
 fn gnu_literal_producers_capture_final_input_switches_without_explicit_sections() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for (last, whole) in [("--whole-archive", true), ("--no-whole-archive", false)] {
             let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
@@ -80,7 +80,7 @@ fn gnu_literal_producers_capture_final_input_switches_without_explicit_sections(
                 panic!("unexpected informational option")
             };
             let mode = args.elf.script.literal_input_mode;
-            assert_eq!(mode.is_some(), program == "ld");
+            assert_eq!(mode.is_some(), program == "ld.bfd");
             if let Some(mode) = mode {
                 assert_eq!(mode.whole_archive, whole);
             }

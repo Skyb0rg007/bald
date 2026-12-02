@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
-use crate::bald_executable;
 use crate::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use crate::elf_fixtures::PLAIN;
 use crate::elf_libc::bald_as_ld;
 use crate::elf_tools::readelf;
+use bald_test_support_base::bald_bfd_executable;
 
 /// [`elf_x86_64_host`], announcing the skip when the host cannot.
 pub fn x86_64_host() -> bool {
@@ -31,7 +31,7 @@ pub fn write_file(t: &TestDir, name: &str, contents: impl AsRef<[u8]>) -> PathBu
 /// A compiler driver (`gcc`, `g++`, `cc`) that links with bald as its `ld`.
 pub fn driver(t: &TestDir, program: &str) -> Command {
     let mut command = Command::new(program);
-    command.arg(format!("-B{}", bald_as_ld(t).display()));
+    command.arg(format!("-B{}", bald_as_ld(t).display())).arg("-fuse-ld=bfd");
     command
 }
 
@@ -40,7 +40,12 @@ pub fn driver(t: &TestDir, program: &str) -> Command {
 pub fn link_image(t: &TestDir, name: &str, args: &[&str], envs: &[(&str, &str)]) -> Vec<u8> {
     let image = t.path(name);
     output_ok(
-        Command::new(bald_executable()).envs(envs.iter().copied()).args(args).arg("-o").arg(&image).args(&t.objects),
+        Command::new(bald_bfd_executable())
+            .envs(envs.iter().copied())
+            .args(args)
+            .arg("-o")
+            .arg(&image)
+            .args(&t.objects),
         "bald",
     );
     std::fs::read(image).unwrap()
@@ -69,7 +74,7 @@ pub fn touch_future(path: &Path) {
 /// Select the LLD ELF frontend before any output or input arguments.
 pub fn link_lld(t: &TestDir, arguments: &[&str]) -> (PathBuf, Output) {
     let image = t.path("out");
-    let result = Command::new(bald_executable())
+    let result = Command::new(bald_bfd_executable())
         .args(["-flavor", "gnu", "--no-fork", "-o"])
         .arg(&image)
         .args(arguments)

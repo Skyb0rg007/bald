@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
 use std::path::Path;
@@ -10,7 +10,7 @@ fn link(t: &TestDir, script: &str, object: &Path, args: &[&str]) -> std::path::P
     std::fs::write(&script_path, script).unwrap();
     let image = t.path("image");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(args)
             .arg("-T")
@@ -204,7 +204,7 @@ fn lld_overwrite_sections_keeps_default_output_names() {
         &[],
     );
     let ld_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld_lld).unwrap();
     let script = t.path("overwrite.ld");
     std::fs::write(&script, "OVERWRITE_SECTIONS { .data : { *(.data) } }\n").unwrap();
     let image = t.path("image");

@@ -16,7 +16,7 @@ fn output_path_is_a_directory_is_an_environment_error() {
         let out = Command::new(bald_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .arg("--personality=gnu")
+            .args(["-flavor", "ld.bfd"])
             .args(extra)
             .args(["a.o", "-o", "dd"])
             .output()

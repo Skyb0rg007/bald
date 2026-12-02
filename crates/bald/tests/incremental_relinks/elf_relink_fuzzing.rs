@@ -6,7 +6,7 @@ use std::path::Path;
 
 fn gnu_dir(lld: bool) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
-    let linker = temp.path().join(if lld { "ld.lld" } else { "bald-gnu" });
+    let linker = temp.path().join(if lld { "ld.lld" } else { "ld.bfd" });
     std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
     std::fs::write(temp.path().join("ld"), format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", linker.display())).unwrap();
     use std::os::unix::fs::PermissionsExt;

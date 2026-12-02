@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
@@ -36,7 +36,7 @@ fn empty_symbol_strings_keep_local_relocation_targets() {
                 let mut input = if archive_input { &archive } else { &object };
                 let intermediate = t.path("partial.o");
                 if partial {
-                    let mut command = Command::new(bald_executable());
+                    let mut command = Command::new(bald_bfd_executable());
                     command.env("BALD_CACHE", "0").args(["--no-fork", threads, "-r"]);
                     if archive_input {
                         command.arg("--whole-archive");
@@ -45,7 +45,7 @@ fn empty_symbol_strings_keep_local_relocation_targets() {
                     input = &intermediate;
                 }
                 let executable = t.path("image");
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command.env("BALD_CACHE", "0").args(["--no-fork", threads, "--defsym=_start=ADDR(.text)"]);
                 if archive_input && !partial {
                     command.arg("--whole-archive");

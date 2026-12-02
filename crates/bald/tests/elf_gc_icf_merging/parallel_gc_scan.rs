@@ -4,7 +4,7 @@
 //! chunks. The chunks must give the same output as one worker scanning the
 //! sections in order, in either personality.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::fmt::Write as _;
@@ -38,10 +38,15 @@ fn source() -> String {
 }
 
 fn link(t: &TestDir, personality: &str, threads: &str, output: &str) -> Vec<u8> {
-    let result = Command::new(bald_executable())
+    let result = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())
-        .args([&format!("--personality={personality}"), &format!("--threads={threads}"), "--no-fork"])
+        .args([
+            "-flavor",
+            bald_test_support_drivers::elf_flavor(personality),
+            &format!("--threads={threads}"),
+            "--no-fork",
+        ])
         .args(["--gc-sections", "--eh-frame-hdr", "-o", output, "big.o"])
         .output()
         .expect("run bald");

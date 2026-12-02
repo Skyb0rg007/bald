@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::dylib_commands;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
@@ -62,9 +62,9 @@ fn scratch(name: &str) -> PathBuf {
     for sub in ["bald", "ref"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bald/ld")).unwrap();
     if gnu_ld().is_file() {
-        std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(gnu_ld(), dir.join("ref/ld")).unwrap();
     }
     dir
 }
@@ -113,7 +113,7 @@ fn partial_link_of_mixed_ir_and_native_objects_keeps_native_code_for_lto() {
     cc(&dir, "fat", &["-flto", "-ffat-lto-objects"], "int lto_part(void) { return 5; }\n");
     cc(&dir, "main", &["-flto"], MIXED_MAIN);
     ok(
-        Command::new(bald_executable()).args(["-r", "native.o", "fat.o", "-o", "combined.o"]).current_dir(&dir),
+        Command::new(bald_bfd_executable()).args(["-r", "native.o", "fat.o", "-o", "combined.o"]).current_dir(&dir),
         "bald -r",
     );
     let bin = format!("-B{}", dir.join("ref").display());
@@ -195,11 +195,11 @@ fn mixed_partial_keeps_constructor_ownership_and_native_archive_providers() {
         "#include <stdio.h>\nextern int count, native_part(void), lto_part(void); int main(void) { printf(\"%d %d %d\\n\", native_part(), lto_part(), count); }\n",
     );
     ok(
-        Command::new(bald_executable()).args(["-r", "native.o", "fat.o", "-o", "combined.o"]).current_dir(&dir),
+        Command::new(bald_bfd_executable()).args(["-r", "native.o", "fat.o", "-o", "combined.o"]).current_dir(&dir),
         "mixed partial",
     );
     ok(
-        Command::new(bald_executable()).args(["-r", "combined.o", "extra.o", "-o", "nested.o"]).current_dir(&dir),
+        Command::new(bald_bfd_executable()).args(["-r", "combined.o", "extra.o", "-o", "nested.o"]).current_dir(&dir),
         "nested partial",
     );
     for linker in ["ref", "bald"] {
@@ -276,7 +276,7 @@ fn macho_u_option_makes_a_weak_import_strong() {
         "ld64.lld 23 loads libhook strongly for -u"
     );
     assert_eq!(
-        load_kinds(&bald_executable(), "bald"),
+        load_kinds(&bald_bfd_executable(), "bald"),
         [LC_LOAD_DYLIB],
         "-u _hook is a strong reference, so libhook.dylib must not be weakly linked"
     );

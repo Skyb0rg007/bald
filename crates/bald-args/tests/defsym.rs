@@ -1,4 +1,12 @@
-use bald_args::parse;
+use bald_args::parse_with_diagnostics_and_program;
+
+fn parse<'a>(args: impl Iterator<Item = &'a str>) -> bald_error_core::Result<bald_args::ParseOutcome<'a>> {
+    parse_with_diagnostics_and_program(
+        &bald_args_diagnostics::Diagnostics::default(),
+        args,
+        Some(std::ffi::OsStr::new("ld.bfd")),
+    )
+}
 use bald_args_types::Args;
 use std::ops::ControlFlow;
 
@@ -37,7 +45,7 @@ fn assignment_names_obey_script_token_boundaries() {
             Some(OsStr::new(program)),
         )?)
     }
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for text in ["foo /* comment */ =42", "foo# comment\n=42", "foo\n/* comment */=42"] {
             let ControlFlow::Continue(args) = parse_one(program, text).unwrap() else { panic!() };
             assert_eq!(args.elf.dynamic.defsyms, [("foo".to_owned(), 42)]);
@@ -47,7 +55,7 @@ fn assignment_names_obey_script_token_boundaries() {
         }
         for op in ["+", "-", "*", " /", "&", "|", "<<", ">>", "^"] {
             let text = format!("foo{op}=3");
-            assert_eq!(parse_one(program, &text).is_ok(), program == "ld", "{program}: {text}");
+            assert_eq!(parse_one(program, &text).is_ok(), program == "ld.bfd", "{program}: {text}");
         }
     }
 }
@@ -62,7 +70,7 @@ fn gnu_invalid_name_bytes_warn_without_joining_tokens() {
         let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
             &diagnostics,
             ["--defsym", text, "a.o"].into_iter(),
-            Some(OsStr::new("ld")),
+            Some(OsStr::new("ld.bfd")),
         )
         .unwrap() else {
             panic!()
@@ -75,7 +83,7 @@ fn gnu_invalid_name_bytes_warn_without_joining_tokens() {
             parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 ["--defsym", text, "a.o"].into_iter(),
-                Some(OsStr::new("ld"))
+                Some(OsStr::new("ld.bfd"))
             )
             .is_err()
         );

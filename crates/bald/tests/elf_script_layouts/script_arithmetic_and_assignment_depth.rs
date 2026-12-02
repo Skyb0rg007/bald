@@ -29,7 +29,7 @@ fn links() -> Option<AsmLinks> {
 
 /// Each reference linker with the bald personality that follows it.
 fn pairs(t: &AsmLinks) -> [(PathBuf, PathBuf); 2] {
-    [(gnu_ld(), t.bald("bald")), (reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))]
+    [(gnu_ld(), t.bald("ld.bfd")), (reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))]
 }
 
 fn run(t: &AsmLinks, linker: &Path, args: &[&str], cache: &str, seconds: u64) -> Output {
@@ -186,7 +186,7 @@ fn lld_rejects_an_output_section_alignment_that_is_not_a_power_of_two() {
         }
     }
     t.write("script.ld", "SECTIONS { .text 0x10000 : ALIGN(3) { *(.text) } .data : { *(.data) } }");
-    link_ok(&t, &t.bald("bald"), &[]);
+    link_ok(&t, &t.bald("ld.bfd"), &[]);
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn long_forward_assignment_chains_settle_like_the_references() {
     let definitions: Vec<String> =
         (0..count).map(|n| format!("--defsym=a{n}=a{}+1", n + 1)).chain([format!("--defsym=a{count}=7")]).collect();
     let args: Vec<&str> = ["entry.o", "-o", "out"].into_iter().chain(definitions.iter().map(String::as_str)).collect();
-    succeeded(&run(&t, &t.bald("bald"), &args, "0", 30), "--defsym chain");
+    succeeded(&run(&t, &t.bald("ld.bfd"), &args, "0", 30), "--defsym chain");
     assert_eq!(t.symbol_value("a0"), count as u64 + 7);
 }
 
@@ -295,7 +295,7 @@ fn discarded_dynamic_section_keeps_symbolic_relocations() {
     let Some(t) = links() else { return };
     t.obj("pointer", ".data\n.globl foo,ptr\nfoo: .quad 42\nptr: .quad foo\n");
     t.write("script.ld", "SECTIONS { .data : { *(.data) } /DISCARD/ : { *(.dynamic) } }");
-    for linker in [t.bald("bald"), t.bald("ld.lld")] {
+    for linker in [t.bald("ld.bfd"), t.bald("ld.lld")] {
         let output = run(&t, &linker, &["-shared", "-T", "script.ld", "pointer.o", "-o", "out"], "0", 30);
         succeeded(&output, linker.display());
         let relocations = t.readelf("-rW");
@@ -317,7 +317,7 @@ fn a_thousand_script_data_sections_keep_their_flags() {
         "script.ld",
         &format!("SECTIONS {{ . = 0x10000; .text : {{ *(.text) }} {sections}.data : {{ *(.data) }} .after : {{ QUAD(1); }} }}"),
     );
-    for (linker, after) in [(t.bald("bald"), SHF_ALLOC), (t.bald("ld.lld"), SHF_ALLOC | SHF_WRITE)] {
+    for (linker, after) in [(t.bald("ld.bfd"), SHF_ALLOC), (t.bald("ld.lld"), SHF_ALLOC | SHF_WRITE)] {
         succeeded(&link(&t, &linker, &[], 10), linker.display());
         let image = Image::read(&t.path("out"));
         let last = image.expect(".s999");

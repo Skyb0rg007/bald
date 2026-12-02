@@ -788,7 +788,7 @@ fn linker_script_errors_name_what_they_cannot_do() {
         ("frobnicate { }", "unknown script command"),
     ] {
         let path = write_file(&t, "bad.ld", script);
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-o", "/dev/null", "-T"])
             .arg(&path)
             .arg(&obj)
@@ -1430,7 +1430,10 @@ fn linker_script_top_level_commands_are_applied() {
         ),
     );
     // No -o and no input on the command line: the script supplies both.
-    let result = Command::new(env!("CARGO_BIN_EXE_bald")).args(["-T", script.to_str().unwrap()]).output().unwrap();
+    let result = Command::new(bald_test_support_base::bald_bfd_executable())
+        .args(["-T", script.to_str().unwrap()])
+        .output()
+        .unwrap();
     assert_success(&result);
     assert!(out.exists(), "OUTPUT() should have named the file");
     assert_eq!(run(&out).status.code(), Some(7));
@@ -1441,7 +1444,7 @@ fn linker_script_top_level_commands_are_applied() {
         "wrong.ld",
         "OUTPUT_FORMAT(\"elf64-x86-64\")\nOUTPUT_ARCH(aarch64)\nSECTIONS { .text : { *(.text) } }\n",
     );
-    let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let result = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["-o", "/dev/null", "-T", wrong.to_str().unwrap()])
         .arg(&obj)
         .output()
@@ -1514,7 +1517,7 @@ fn linker_script_automatic_binning_paths_agree() {
     let mut images = Vec::new();
     for (name, selection) in [("parallel", None), ("serial", Some("--unique=.bald_never_matches"))] {
         let exe = t.path(name);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
         command.env("BALD_CACHE", "0").args(["--no-fork", "-o"]).arg(&exe).args(["-T", script.to_str().unwrap()]);
         if let Some(argument) = selection {
             command.arg(argument);
@@ -1560,7 +1563,7 @@ fn print_memory_usage_reports_each_region() {
     let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
     let script = write_file(&t, "fw.ld", FIRMWARE_SCRIPT);
     let exe = t.path("out");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--print-memory-usage", "-o"])
         .arg(&exe)
         .args(["-T", script.to_str().unwrap()])
@@ -1619,7 +1622,7 @@ fn trace_symbol_and_cref_report_who_uses_a_name() {
     t.compile("use.c", "extern int table[4];\nint use(void){ return table[1]; }\n", &["-O1"]);
     let exe = t.path("out");
     let run_with = |flags: &[&str]| -> (String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .arg("-o")
             .arg(&exe)
             .args(flags)
@@ -2589,7 +2592,7 @@ fn linker_made_sections_go_where_script_patterns_claim_them() {
     );
     let so = t.path("libapi.so");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["-shared", "--build-id=sha1", "-T", script.to_str().unwrap(), "-o"])
             .arg(&so)
             .arg(&lib),
@@ -2750,7 +2753,10 @@ fn a_script_ahead_of_its_inputs_loads_the_files_it_names_first() {
     t.compile("b.s", ".text\nnop\n.data\n.long 0xb\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     write_file(&t, "s.ld", "SECTIONS { .text 0x400000 : { b.o(.text) *(.text) } .data : { *(.data) } }\n");
     let data = |args: &[&str]| {
-        output_ok(Command::new(bald_test_support_base::bald_executable()).current_dir(t.path(".")).args(args), "bald");
+        output_ok(
+            Command::new(bald_test_support_base::bald_bfd_executable()).current_dir(t.path(".")).args(args),
+            "bald",
+        );
         output_ok(
             Command::new("objcopy").current_dir(t.path(".")).args([
                 "-O",
@@ -2803,7 +2809,7 @@ fn a_script_loads_the_files_it_names_that_the_command_line_does_not() {
          .c : { c.o(.text.*) } }\n",
     );
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .current_dir(t.path("."))
             .args(["-T", "s.ld", "-Llib", "-o", "out", "a.o"]),
         "bald",
@@ -2820,7 +2826,7 @@ fn a_script_loads_the_files_it_names_that_the_command_line_does_not() {
         &[],
     );
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .current_dir(t.path("."))
             .args(["-T", "s.ld", "-Llib", "-o", "out", "a.o"]),
         "bald",
@@ -2875,7 +2881,7 @@ fn archive_member_patterns_match_thin_members_by_their_path() {
             ),
         );
         output_ok(
-            Command::new(bald_test_support_base::bald_executable()).current_dir(t.path(".")).args([
+            Command::new(bald_test_support_base::bald_bfd_executable()).current_dir(t.path(".")).args([
                 "-T",
                 "s.ld",
                 "-o",

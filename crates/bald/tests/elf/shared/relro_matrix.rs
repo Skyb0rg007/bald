@@ -194,7 +194,7 @@ struct Case<'a> {
 
 fn link_and_probe(t: &TestDir, case: Case<'_>) {
     let Case { page, size, gc, binding, relro, script, tail } = case;
-    let mut cmd = Command::new(bald_executable());
+    let mut cmd = Command::new(bald_bfd_executable());
     cmd.current_dir(t.dir.path()).args([
         "--no-fork",
         "-shared",
@@ -308,7 +308,7 @@ fn script_relro_uses_data_segment_maximum_like_gnu_ld() {
             .join("\n");
         std::fs::write(t.path("layout.ld"), script).unwrap();
         let mut ends = Vec::new();
-        for linker in [PathBuf::from("ld"), bald_executable()] {
+        for linker in [PathBuf::from("ld"), bald_bfd_executable()] {
             checked(Command::new(linker).current_dir(t.dir.path()).args([
                 "-shared",
                 "-z",

@@ -2,7 +2,7 @@
 
 use crate::support::cc;
 use crate::support::{gcc_link_and_run, have_gcc_lto, run_ok};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::have;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,9 +35,9 @@ fn scratch(name: &str) -> PathBuf {
     for sub in ["bald", "ref"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bald/ld")).unwrap();
     if gnu_ld().is_file() {
-        std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(gnu_ld(), dir.join("ref/ld")).unwrap();
     }
     dir
 }
@@ -114,7 +114,7 @@ fn partial_link_keeps_weak_binding_of_a_forced_undefined() {
         assert_eq!(gcc_link_and_run(&dir, "ref", &["main.o", "ref.o"]).as_deref(), Ok("41\n"));
     }
     run_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-r", "-u", "f1", "-u", "f2", "libpart.a", "-o", "bald.o"])
             .current_dir(&dir),
         "bald -r",

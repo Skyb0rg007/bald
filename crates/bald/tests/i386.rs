@@ -72,7 +72,7 @@ impl T {
     }
     fn link(&self, out_name: &str, extra: &[&str]) -> (PathBuf, std::process::Output) {
         let exe = self.path(out_name);
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", "elf_i386", "-e", "_start", "-o"])
             .arg(&exe)
             .args(extra)
@@ -113,7 +113,7 @@ fn object32(src: &Path, obj: &Path, flags: &[&str]) {
 /// `bald_args` too) or with `ld -m elf_i386`.
 fn relink(linker: &str, bald_args: &[&str], partial: &Path, exe: &Path) {
     let mut command = if linker == "bald" {
-        let mut bald = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut bald = Command::new(bald_test_support_base::bald_bfd_executable());
         bald.arg("--no-fork").args(bald_args);
         bald
     } else {
@@ -151,7 +151,12 @@ fn try_link_glibc32(
 ) -> Output {
     let (crt1, begin, end) =
         if pie { ("Scrt1.o", "crtbeginS.o", "crtendS.o") } else { ("crt1.o", "crtbegin.o", "crtend.o") };
-    Command::new(env!("CARGO_BIN_EXE_bald"))
+    let (driver, options) = match options {
+        ["-flavor", driver, rest @ ..] => (*driver, rest),
+        _ => ("ld.bfd", options),
+    };
+    Command::new(bald_test_support_base::bald_bfd_executable())
+        .args(["-flavor", driver])
         .args(["--no-fork", "-m", "elf_i386", "--eh-frame-hdr", "--hash-style=gnu", "-dynamic-linker"])
         .arg(i386::loader())
         .args(if pie { &["-pie"][..] } else { &[] })
@@ -499,7 +504,7 @@ fn i386_shared_library_is_usable_by_both_linkers() {
     let libobj = t.path("lib.o");
     object32(&libsrc, &libobj, &["-fPIC"]);
     let lib = t.path("libbald32.so");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-m", "elf_i386", "-shared", "-soname", "libbald32.so", "-o"])
         .arg(&lib)
         .arg(&libobj)
@@ -653,7 +658,7 @@ fn i386_ifunc_resolves_at_startup() {
         return;
     }
     let exe = t.path("ifunc-static");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-m", "elf_i386", "--hash-style=gnu", "-static", "-o"])
         .arg(&exe)
         .arg(format!("{lib32}/crt1.o"))
@@ -727,8 +732,11 @@ fn i386_output_agrees_with_ld() {
 fn bald_ld_dir(t: &T) -> PathBuf {
     let dir = t.path("bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let _ = std::fs::remove_file(dir.join("ld"));
-    bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), dir.join("ld")).unwrap();
+    for name in ["ld", "ld.bfd", "ld.lld"] {
+        let path = dir.join(name);
+        let _ = std::fs::remove_file(&path);
+        bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_executable(), &path).unwrap();
+    }
     dir
 }
 
@@ -880,7 +888,7 @@ fn i386_tls_descriptors_relax_in_executables_and_stay_in_libraries() {
     object32(&def, &def_obj, &[&flags[..], &["-ftls-model=global-dynamic"]].concat());
     let library = t.path("libdesc.so");
     let bald = |args: &[&str], out: &Path, inputs: &[&Path]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let output = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", "elf_i386"])
             .args(args)
             .arg("-o")
@@ -939,7 +947,7 @@ fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
     let object = t.path("strings.o");
     assert!(Command::new("as").args(["--32", "-o"]).arg(&object).arg(&source).status().unwrap().success());
     let exe = t.path("strings");
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["-m", "elf_i386", "-o"])
         .arg(&exe)
         .arg(&object)
@@ -1070,8 +1078,8 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
          .text\n.globl lib_size\n.type lib_size,@function\nlib_size:\ncall 1f\n1: popl %ecx\nmovl sz-1b(%ecx), %eax\nret\n",
     );
     let lib = t.path("libsz32.so");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--personality=gnu", "-m", "elf_i386", "-shared", "-soname", "libsz32.so", "-o"])
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
+        .args(["-flavor", "ld.bfd", "--no-fork", "-m", "elf_i386", "-shared", "-soname", "libsz32.so", "-o"])
         .arg(&lib)
         .arg(&libobj)
         .output()
@@ -1109,7 +1117,7 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
     let rpath = t.dir.path().to_str().unwrap();
     let expected = "40 39 24 26 33 1 1 1\n";
     let exe = t.path("check");
-    link_glibc32(&glibc, &exe, false, &["--personality=gnu", "-rpath", rpath], &[&checkobj, &main, &lib]);
+    link_glibc32(&glibc, &exe, false, &["-flavor", "ld.bfd", "-rpath", rpath], &[&checkobj, &main, &lib]);
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), expected, "bald");
     // A copy gives dsovar an executable-owned definition of size 24. GNU
@@ -1151,8 +1159,8 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
 
     // No absolute slot address in a PIC image.
     for kind in ["-pie", "-shared"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--personality=gnu", "-m", "elf_i386", kind, "-o"])
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", "ld.bfd", "--no-fork", "-m", "elf_i386", kind, "-o"])
             .arg(t.path("pic"))
             .arg(&main)
             .arg(&lib)
@@ -1191,7 +1199,7 @@ fn driver_with_bald(
     }
     let out = Command::new(driver)
         .arg(format!("-B{}", bin.display()))
-        .arg("-m32")
+        .args(["-m32", "-fuse-ld=bfd"])
         .args(options)
         .arg("-o")
         .arg(&exe)
@@ -1344,7 +1352,7 @@ fn i386_debug_sections_take_pc_relative_words_in_pic_output() {
     object32(&src, &obj, &[]);
     for kind in ["-pie", "-shared"] {
         let bald = t.path(&format!("bald{kind}"));
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", "elf_i386", kind, "-e", "f", "-o"])
             .arg(&bald)
             .arg(&obj)
@@ -1377,7 +1385,7 @@ fn i386_calls_to_preemptible_exports_go_through_the_plt() {
     object32(&src, &obj, &["-O1", "-fPIC"]);
     for (options, expected) in [(&[][..], 2), (&["-Bsymbolic"][..], 1)] {
         let lib = t.path("libinterp.so");
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
             .arg(&lib)
             .args(options)
@@ -1455,8 +1463,8 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
         std::fs::write(&src, source).expect("write");
         let obj = src.with_extension("o");
         object32(&src, &obj, &[]);
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--personality=lld", "-m", "elf_i386", "-shared", "-o"])
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", "ld.lld", "--no-fork", "-m", "elf_i386", "-shared", "-o"])
             .arg(t.path("refused.so"))
             .arg(&obj)
             .output()
@@ -1472,8 +1480,8 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
     object32(&src, &obj, &[]);
     let lib = t.path("libgnu-ie.so");
     for options in [&[][..], &["-z", "notext"], &["-z", "text"]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--personality=gnu", "-m", "elf_i386", "-shared", "-o"])
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", "ld.bfd", "--no-fork", "-m", "elf_i386", "-shared", "-o"])
             .arg(&lib)
             .args(options)
             .arg(&obj)
@@ -1499,8 +1507,7 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
             let expected = if interpose { 16 } else { 0 };
             let main =
                 format!("{definition} int getie(void); int main(void) {{ return getie() == {expected} ? 0 : 1; }}\n");
-            let exe = driver_with_bald(&t, "gcc", "gnu-ie-main.c", &main, &["-Wl,--personality=gnu"], &[&lib])
-                .expect("cc -m32");
+            let exe = driver_with_bald(&t, "gcc", "gnu-ie-main.c", &main, &["-fuse-ld=bfd"], &[&lib]).expect("cc -m32");
             assert_eq!(run(&exe).status.code(), Some(0), "{options:?}, interpose={interpose}");
         }
     }
@@ -1656,7 +1663,7 @@ fn i386_pc_relative_calls_wrap_around_the_address_space() {
     for layout in [&["--section-start=.far=0xf0000000"][..], &["-Ttext=0xf0000000", "--section-start=.far=0x08049000"]]
     {
         let bald = t.path("far-bald");
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", "elf_i386", "-o"])
             .arg(&bald)
             .args(layout)
@@ -1679,7 +1686,7 @@ fn i386_pc_relative_calls_wrap_around_the_address_space() {
         }
     }
     let exe = t.path("far-bald");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-m", "elf_i386", "--section-start=.far=0xf0000000", "-o"])
         .arg(&exe)
         .arg(&obj)
@@ -1703,7 +1710,7 @@ fn i386_negative_defsym_wraps_to_32_bits() {
     let obj = t.path("defsym.o");
     object32(&src, &obj, &[]);
     let exe = t.path("defsym");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-m", "elf_i386", "--defsym", "x=-4", "-o"])
         .arg(&exe)
         .arg(&obj)
@@ -1971,7 +1978,7 @@ fn elf32_compressed_debug_sections_are_read() {
     let functions: String = (0..64).map(|i| format!("int compressed_fn{i}(int x) {{ return x + {i}; }}\n")).collect();
     std::fs::write(&source, functions).unwrap();
     let bald = |emulation: &str, args: &[&str], input: &Path, output: &Path| {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", emulation, "-r"])
             .args(args)
             .arg(input)
@@ -2051,7 +2058,7 @@ b: .space 2
 
 #[cfg(unix)]
 fn shared32(library: &Path, object: &Path) {
-    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
         .arg(library)
         .arg(object)
@@ -2079,7 +2086,7 @@ fn i386_reset_vector_reaches_back_to_its_16_bit_entry() {
         false,
     );
     let lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     for (name, middle) in [("orphan", ""), ("placed", "  .text : { *(.text) }\n")] {
         let script = t.path(&format!("{name}.ld"));
         std::fs::write(
@@ -2090,7 +2097,7 @@ fn i386_reset_vector_reaches_back_to_its_16_bit_entry() {
             ),
         )
         .expect("write script");
-        for linker in [Path::new(env!("CARGO_BIN_EXE_bald")), lld.as_path()] {
+        for linker in [bald_test_support_base::bald_bfd_executable().as_path(), lld.as_path()] {
             let exe = t.path(name);
             let out = Command::new(linker)
                 .args(["--no-fork", "-m", "elf_i386", "-e", "_start", "-T"])
@@ -2129,7 +2136,7 @@ fn asm_link(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) -> Outpu
             obj
         })
         .collect();
-    Command::new(env!("CARGO_BIN_EXE_bald"))
+    Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker"])
         .arg(i386::loader())
         .args(args)
@@ -2189,7 +2196,7 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
         let dynsym = readelf_clean(&["--dyn-syms", "-W"], &lib);
         assert!(dynsym.lines().any(|l| l.contains("IFUNC") && l.ends_with(" gifn")), "{name}: {dynsym}");
         let exe = t.path("main");
-        let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let linked = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker"])
             .arg(i386::loader())
             .arg(t.path("main.o"))
@@ -2225,7 +2232,7 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
     let src = t.path("pie.s");
     std::fs::write(&src, pie_main).expect("write source");
     object32(&src, &t.path("pie.o"), &[]);
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let linked = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-m", "elf_i386", "-pie", "-dynamic-linker"])
         .arg(i386::loader())
         .arg(t.path("pie.o"))

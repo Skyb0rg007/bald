@@ -17,7 +17,7 @@ fn a_data_only_tdata_description_makes_no_tls_header() {
         "SECTIONS {\n . = 0x400000 + SIZEOF_HEADERS;\n .text : { *(.text) }\n .tdata : { QUAD(7) }\n .data : { *(.data) }\n}\n",
     )
     .unwrap();
-    let exe = t.link_ok(&["--personality=gnu", "-static", "-T", script.to_str().unwrap()]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-static", "-T", script.to_str().unwrap()]);
     let headers = readelf_stdout(&["-lW"], &exe);
     assert!(!headers.lines().any(|line| line.trim_start().starts_with("TLS")), "{headers}");
 }

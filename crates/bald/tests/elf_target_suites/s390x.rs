@@ -326,7 +326,7 @@ fn relaxed_tls_calls_need_no_tls_get_offset() {
         eprintln!("skipping: clang's s390x target unavailable");
         return;
     }
-    let linked = std::process::Command::new(env!("CARGO_BIN_EXE_bald"))
+    let linked = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-static", "-o"])
         .arg(path("free"))

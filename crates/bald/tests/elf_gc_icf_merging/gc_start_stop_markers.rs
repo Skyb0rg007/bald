@@ -1,7 +1,7 @@
 // These fixtures execute Linux x86-64 syscalls.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
@@ -42,7 +42,7 @@ fn marker_queries_keep_distinct_lengths_siblings_and_missing_weak_bounds() {
     for gc in [false, true] {
         for threads in ["--threads=1", "--threads=8"] {
             let output = t.path("lengths");
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command.env("BALD_CACHE", "0").args(["--no-fork", threads, "-o"]).arg(&output).args(&t.objects);
             if gc {
                 command.args(["--gc-sections", "-z", "nostart-stop-gc"]);
@@ -78,7 +78,7 @@ fn renamed_markers_become_undefined_when_their_section_is_collected() {
         for threads in ["--threads=1", "--threads=8"] {
             for mode in ["start-stop-gc", "nostart-stop-gc"] {
                 let output = t.path("out");
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command
                     .env("BALD_CACHE", "0")
                     .args(["--no-fork", "--gc-sections", "--start-stop", "-z", mode, threads])
@@ -124,7 +124,7 @@ fn weak_renamed_markers_of_collected_sections_are_zero() {
     for threads in ["--threads=1", "--threads=8"] {
         let output = t.path("weak");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["--no-fork", "--gc-sections", "--start-stop", threads, "-o"])
                 .arg(&output)
@@ -159,7 +159,7 @@ fn explicit_marker_roots_survive_start_stop_gc() {
             for marker in ["__start_items", "__stop_items"] {
                 let output = t.path("root");
                 output_ok(
-                    Command::new(bald_executable())
+                    Command::new(bald_bfd_executable())
                         .env("BALD_CACHE", "0")
                         .args(["--no-fork", "--gc-sections", "-z", "start-stop-gc", threads, root, marker, "-o"])
                         .arg(&output)
@@ -203,7 +203,7 @@ fn private_markers_need_live_references_in_shared_libraries() {
             std::fs::write(&script, "{ global: get; local: *; };\n").unwrap();
             for threads in ["--threads=1", "--threads=8"] {
                 let library = t.path("private.so");
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command.env("BALD_CACHE", "0").args(["--no-fork", "-shared", "--gc-sections", "-z", "defs", threads]);
                 if visibility == "version-local" {
                     command.arg(format!("--version-script={}", script.display()));

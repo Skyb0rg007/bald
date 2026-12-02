@@ -138,7 +138,7 @@ fn relocatable_lto_with_the_llvm_plugin() {
 
     let partial = t.path("partial.o");
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-plugin"])
             .arg(&plugin)
             .args(["-r", "-o"])

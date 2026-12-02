@@ -5,7 +5,7 @@ fn cc(t: &TestDir, flags: &[&str], source: &str, object: &str) {
 }
 
 fn bald(t: &TestDir, args: &[&str]) -> Output {
-    Command::new(bald_executable()).current_dir(t.dir.path()).args(args).output().unwrap()
+    Command::new(bald_bfd_executable()).current_dir(t.dir.path()).args(args).output().unwrap()
 }
 
 fn bald_ok(t: &TestDir, args: &[&str]) -> Output {

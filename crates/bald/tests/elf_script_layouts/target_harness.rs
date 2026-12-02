@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,7 +40,7 @@ fn linker_dir(root: &Path, name: &str, personality: Personality, program: &Path)
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     let link = if personality == Personality::Gnu { "ld" } else { "ld.lld" };
-    std::os::unix::fs::symlink(program, dir.join(link)).unwrap();
+    bald_test_support_lld::stage_elf_linker(program, dir.join(link)).unwrap();
     dir
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn each_target(
             let ld_dir = linker_dir(dir, "reference", personality, &program);
             link(dir, target, personality, &ld_dir, args, "reference.out")
         });
-        let bald = linker_dir(dir, "bald", personality, &bald_executable());
+        let bald = linker_dir(dir, "bald", personality, &bald_bfd_executable());
         check(target, reference, link(dir, target, personality, &bald, args, "bald.out"));
     }
     if !ran {

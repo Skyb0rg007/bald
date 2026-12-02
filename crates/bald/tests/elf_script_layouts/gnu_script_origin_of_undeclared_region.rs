@@ -21,7 +21,7 @@ fn reading_an_undeclared_region_requires_regions() {
     ] {
         let path = t.path("link.t");
         std::fs::write(&path, script).unwrap();
-        let (_, output) = t.link(&["--personality=gnu", "-static", "-T", path.to_str().unwrap()]);
+        let (_, output) = t.link(&["-flavor", "ld.bfd", "-static", "-T", path.to_str().unwrap()]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(!output.status.success(), fails, "{script}: {stderr}");
         if fails {

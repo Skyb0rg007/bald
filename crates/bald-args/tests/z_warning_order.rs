@@ -4,7 +4,7 @@ use std::{ffi::OsStr, ops::ControlFlow};
 
 #[test]
 fn ignored_z_options_follow_final_fatal_warning_policy() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for (options, fatal, warnings) in [
             (vec!["-z", "unknown"], false, 1),
             (vec!["--fatal-warnings", "-z", "unknown"], true, 1),
@@ -20,7 +20,7 @@ fn ignored_z_options_follow_final_fatal_warning_policy() {
                 options.iter().copied().chain(["a.o"]),
                 Some(OsStr::new(program)),
             );
-            if program == "ld" && fatal {
+            if program == "ld.bfd" && fatal {
                 assert!(
                     result
                         .err()
@@ -40,14 +40,18 @@ fn ignored_z_options_follow_final_fatal_warning_policy() {
 #[test]
 fn late_quiet_switches_suppress_early_llvm_parser_warnings() {
     for (program, flags, expected) in [
-        ("bald", vec!["--personality=lld", "--warn-section-align", "--no-warnings"], 0),
-        ("bald", vec!["--personality=gnu", "--warn-section-align", "--no-warnings"], 1),
-        ("bald", vec!["--personality=lld", "--warn-section-align", "-o", "--no-warnings"], 1),
+        ("bald", vec!["--warn-section-align", "--no-warnings"], 0),
+        ("ld.bfd", vec!["--warn-section-align", "--no-warnings"], 1),
+        ("bald", vec!["--warn-section-align", "-o", "--no-warnings"], 1),
         ("ld64.lld", vec!["-arch", "x86_64", "-i", "-w"], 0),
     ] {
         let diagnostics = Diagnostics::default();
-        parse_with_diagnostics_and_program(&diagnostics, flags.into_iter().chain(["a.o"]), Some(OsStr::new(program)))
-            .unwrap();
+        let _ = parse_with_diagnostics_and_program(
+            &diagnostics,
+            flags.into_iter().chain(["a.o"]),
+            Some(OsStr::new(program)),
+        )
+        .unwrap();
         assert_eq!(diagnostics.warnings(), expected, "{program}");
     }
 }

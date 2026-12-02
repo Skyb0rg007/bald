@@ -25,7 +25,7 @@ fn deferred_scalar_routes_require_the_invocations_binding_proof() {
             ),
         );
         let link = |cold| {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
             command.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
             if rewrite {
                 command.args(["-z", "rewrite-endbr"]);

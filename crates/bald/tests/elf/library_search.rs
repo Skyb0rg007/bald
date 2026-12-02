@@ -55,7 +55,8 @@ fn indirect_search_paths_and_dynamic_tags() {
     let good = root.join("good").display().to_string();
     let bad = root.join("bad").display().to_string();
     let lld = reference_lld_path(Flavor::LdLld);
-    let mut linkers = vec![Path::new(env!("CARGO_BIN_EXE_bald")), &lld];
+    let bfd = bald_test_support_base::bald_bfd_executable();
+    let mut linkers = vec![bfd.as_path(), &lld];
     if cfg!(target_os = "linux") && Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(Path::new("ld.bfd"));
     }
@@ -98,13 +99,17 @@ fn indirect_search_paths_and_dynamic_tags() {
     // the original libraries disappear.
     let archive = root.join("repro.tar");
     success(&mut link(
-        Path::new(env!("CARGO_BIN_EXE_bald")),
+        bald_test_support_base::bald_bfd_executable().as_path(),
         &[format!("-rpath-link={good}"), format!("--reproduce={}", archive.display())],
     ));
     success(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(root));
     std::fs::rename(root.join("good"), root.join("original-good")).unwrap();
     std::fs::rename(&library, root.join("original-parent.so")).unwrap();
-    success(Command::new(env!("CARGO_BIN_EXE_bald")).current_dir(root.join("repro")).arg("@response.txt"));
+    success(
+        Command::new(bald_test_support_base::bald_bfd_executable())
+            .current_dir(root.join("repro"))
+            .arg("@response.txt"),
+    );
 }
 
 /// As in GNU ld, `-l` passes over a library built for another target (an
@@ -149,7 +154,7 @@ fn search_skips_incompatible_libraries() {
         (&main64, [&l32, &l64], "-l:libfoo.a", &["l32/libfoo.a"]),
         (&main32, [&l64, &l32], "-lfoo", &["l64/libfoo.a"]),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let output = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(root.join("out"))
             .arg(main)
@@ -189,7 +194,7 @@ fn bstatic_refuses_a_named_shared_library() {
     let script = root.join("foo.ld");
     std::fs::write(&script, format!("INPUT({})\n", library.display())).unwrap();
     let link = |flags: &[&str], input: &Path| {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(root.join("out"))
             .arg(&main)
@@ -219,7 +224,7 @@ fn bstatic_refuses_a_named_shared_library() {
         let dynamic = success(Command::new(readelf()).arg("-dW").arg(root.join("out")));
         assert!(dynamic.contains("libfoo.so"), "{input:?}: {dynamic}");
         // Ahead of every input it makes the whole link static, as in GNU ld.
-        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let output = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(root.join("out"))
             .arg("-static")
@@ -256,7 +261,7 @@ fn script_library_follows_bstatic_and_records_its_name() {
     std::fs::write(&script, "INPUT(-lreal)\n").unwrap();
     for (flags, needed) in [(&[][..], Some("[libreal.so]")), (&["-Bstatic"], None)] {
         let out = root.join("out");
-        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let output = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(&out)
             .arg(&main)
@@ -304,8 +309,8 @@ fn ld_run_path_is_the_run_path_without_rpath() {
         success(command.args(["-shared", "-o", "g.so"]).arg(&object).args(flags));
         success(Command::new(readelf()).arg("-d").arg(root.join("g.so")))
     };
-    let bald = Path::new(env!("CARGO_BIN_EXE_bald"));
-    let mut linkers = vec![bald];
+    let bald = bald_test_support_base::bald_bfd_executable();
+    let mut linkers = vec![bald.as_path()];
     if cfg!(target_os = "linux") && Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(Path::new("ld.bfd"));
     }

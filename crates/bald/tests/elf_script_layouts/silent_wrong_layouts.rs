@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
@@ -22,7 +22,7 @@ fn lma_starting_at_full_region_end_reports_overflow() {
          SECTIONS { .text : { *(.text) } > FLASH\n           .data : { *(.data) } > RAM AT> FLASH }\n",
     )
     .unwrap();
-    let output = Command::new(bald_executable())
+    let output = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .arg("-T")
         .arg(&script)
@@ -67,7 +67,7 @@ fn orphan_init_array_merges_into_data_only_script_section() {
     .unwrap();
     let image = t.path("image");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .arg("-T")
             .arg(&script)

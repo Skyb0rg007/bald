@@ -45,7 +45,7 @@ fn zero_sized_shared_data_gets_an_empty_bss_definition() {
         return;
     }
     let t = AsmLinks::new();
-    let ld = t.bald("ld");
+    let ld = t.bald("ld.bfd");
     for (target, machine, instructions) in [
         ("aarch64-linux-gnu", "aarch64linux", "adrp x0, zero\nadd x0, x0, :lo12:zero\nret"),
         ("x86_64-linux-gnu", "elf_x86_64", "mov $zero, %rax\nret"),

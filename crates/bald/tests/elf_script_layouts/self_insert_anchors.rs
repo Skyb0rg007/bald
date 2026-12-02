@@ -98,7 +98,7 @@ fn gnu_keeps_default_sections_as_self_insert_anchors() {
                     "SECTIONS {{ .first : {{ BYTE(1) }} {name} : {{ *({name}) BYTE(2) }} .last : {{ BYTE(3) }} }} INSERT {direction} {name};"
                 ),
             );
-            t.agree(&[gnu_ld(), t.bald("bald")], &["entry.o", "-T", "script"], |t| {
+            t.agree(&[gnu_ld(), t.bald("ld.bfd")], &["entry.o", "-T", "script"], |t| {
                 sections_among(t, &[".first", name, ".last"])
             });
             for linker in t.lld_pair(Flavor::LdLld) {

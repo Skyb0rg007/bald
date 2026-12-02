@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::collections::BTreeMap;
@@ -57,7 +57,7 @@ fn loadaddr_uses_the_query_scope_and_reuses_only_matching_results() {
                 let mut command = Command::new(linker);
                 command.current_dir(t.dir.path()).env("BALD_CACHE", cache);
                 if bald {
-                    command.args(["--no-fork", &format!("--personality={personality}")]);
+                    command.args(["-flavor", bald_test_support_drivers::elf_flavor(personality), "--no-fork"]);
                 }
                 command.args(["-T", "t.ld", "-e", "0", "-o", "out"]).args(&t.objects);
                 output_ok(&mut command, &format!("{personality} AT({at})"));
@@ -75,10 +75,10 @@ fn loadaddr_uses_the_query_scope_and_reuses_only_matching_results() {
             if let Some(reference) = reference {
                 check(reference, "0", false);
             }
-            let uncached = check(&bald_executable(), "0", true);
+            let uncached = check(&bald_bfd_executable(), "0", true);
             let cache = t.path(&format!("cache-{personality}"));
             for _ in 0..3 {
-                assert_eq!(check(&bald_executable(), cache.to_str().unwrap(), true), uncached);
+                assert_eq!(check(&bald_bfd_executable(), cache.to_str().unwrap(), true), uncached);
             }
         }
     }
@@ -101,10 +101,10 @@ fn a_lazy_loadaddr_can_place_a_later_output_section() {
     )
     .unwrap();
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .current_dir(t.dir.path())
             .env("BALD_CACHE", "0")
-            .args(["--no-fork", "--personality=gnu", "-T", "t.ld", "-e", "0", "-o", "out"])
+            .args(["-flavor", "ld.bfd", "--no-fork", "-T", "t.ld", "-e", "0", "-o", "out"])
             .args(&t.objects),
         "GNU lazy LOADADDR section placement",
     );
@@ -127,10 +127,10 @@ fn a_future_output_does_not_turn_the_leading_location_counter_into_its_old_end()
     )
     .unwrap();
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .current_dir(t.dir.path())
             .env("BALD_CACHE", "0")
-            .args(["--no-fork", "--personality=lld", "-T", "t.ld", "-e", "0", "-o", "out"])
+            .args(["-flavor", "ld.lld", "--no-fork", "-T", "t.ld", "-e", "0", "-o", "out"])
             .args(&t.objects),
         "future output placement",
     );

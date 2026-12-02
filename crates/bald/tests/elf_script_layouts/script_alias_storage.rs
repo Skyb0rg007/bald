@@ -2,7 +2,7 @@
 // fixtures run through the Linux x86-64 dynamic loader.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_elf::elf_script::{symbol_value, system_ld};
@@ -38,7 +38,7 @@ fn fixture() -> Option<Fixture> {
     );
     let library = t.path("libd.so");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-shared", "-soname", "libd.so", "-o"])
             .arg(&library)
             .arg(&library_object),
@@ -54,7 +54,7 @@ fn fixture() -> Option<Fixture> {
     let canonical =
         t.obj("canonical.s", ".text\n.globl touch\ntouch: movq $dfunc, %rax\nmov dvar(%rip), %eax\nret\n", &[]);
     let bald_lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &bald_lld).unwrap();
+    make_file_link(bald_bfd_executable(), &bald_lld).unwrap();
     Some(Fixture { t, main, library, call, canonical, bald_lld })
 }
 
@@ -134,7 +134,7 @@ fn script_aliases_read_borrowed_dso_definitions_link_time_storage() {
         ("defsym", "-valias=dvar falias=dfunc"),
         ("defsym-chain", "-b=dvar valias=b c=dfunc falias=c"),
     ];
-    let mut gnu = vec![bald_executable()];
+    let mut gnu = vec![bald_bfd_executable()];
     gnu.extend(system_ld().map(PathBuf::from));
     for linker in &gnu {
         for (name, script) in scripts {
@@ -163,7 +163,7 @@ fn cross_references_own_imports_by_their_link_time_storage() {
     // Prohibited links name only the import; controls read it through an alias.
     let script =
         |restricted: &str, data: &str| format!("NOCROSSREFS(.text {restricted})\nvalias = {data}; falias = touch;\n");
-    let mut linkers = vec![(bald_executable(), false)];
+    let mut linkers = vec![(bald_bfd_executable(), false)];
     linkers.extend(system_ld().map(|ld| (PathBuf::from(ld), false)));
     linkers.push((f.bald_lld.clone(), true));
     linkers.push((reference_lld_path(Flavor::LdLld), true));
@@ -214,7 +214,7 @@ fn icf_keeps_script_output_section_ownership() {
         ),
     ];
     let bald_lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &bald_lld).unwrap();
+    make_file_link(bald_bfd_executable(), &bald_lld).unwrap();
     let split = "SECTIONS {\n . = 0x400000 + SIZEOF_HEADERS;\n\
                  .text : { *(.text._start) *(.text.f1) }\n\
                  .other ALIGN(0x1000) : { *(.text.f2) }\n}\n";
@@ -225,7 +225,7 @@ fn icf_keeps_script_output_section_ownership() {
         ("same", same.to_string(), Some(99)),
         ("xref", format!("NOCROSSREFS(.text .other)\n{split}"), None),
     ];
-    for linker in [bald_executable(), bald_lld, reference_lld_path(Flavor::LdLld)] {
+    for linker in [bald_bfd_executable(), bald_lld, reference_lld_path(Flavor::LdLld)] {
         for ((name, script, expected), (route, object)) in
             cases.iter().flat_map(|case| objects.iter().map(move |object| (case, object)))
         {

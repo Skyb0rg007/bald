@@ -22,7 +22,7 @@ fn lld_ignores_gnu_warn_execstack_and_warn_shared_textrel() {
     assert_eq!(given.warn_execstack, plain.warn_execstack);
     assert_eq!(given.warn_execstack_explicit, plain.warn_execstack_explicit);
     assert_eq!(given.warn_textrel, plain.warn_textrel);
-    let gnu = parse_as("ld", &["--warn-execstack", "--warn-shared-textrel"]);
+    let gnu = parse_as("ld.bfd", &["--warn-execstack", "--warn-shared-textrel"]);
     assert!(gnu.warn_execstack_explicit);
     assert_eq!(gnu.warn_textrel, Some(true));
 }

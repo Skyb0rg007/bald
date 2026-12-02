@@ -328,7 +328,7 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
                 let run = |args: &[&str]| {
                     let out = Command::new(&linker)
                         .current_dir(dir)
-                        .env("BALD_PERSONALITY", if lld { "lld" } else { "gnu" })
+                        .args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }])
                         .env("BALD_CACHE", &cache)
                         .args(args)
                         .output()

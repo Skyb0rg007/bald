@@ -126,7 +126,7 @@ fn icf_matches_unwind_rules_with_unsorted_relocations() {
             for cached in [false, true, true] {
                 let image = t.path("icf.out");
                 output_ok(
-                    Command::new(bald_test_support_base::bald_executable())
+                    Command::new(bald_test_support_base::bald_bfd_executable())
                         .env("BALD_CACHE", if cached { cache.as_path() } else { Path::new("0") })
                         .args([
                             "--no-fork",
@@ -156,7 +156,7 @@ fn icf_matches_unwind_rules_with_unsorted_relocations() {
 
 #[test]
 fn unsorted_unwind_edges_collect_dead_functions_across_record_runs() {
-    use bald_test_support_base::bald_executable;
+    use bald_test_support_base::bald_bfd_executable;
     use std::fmt::Write as _;
     if !cfg!(target_os = "linux") || !x86_64_host() {
         return;
@@ -196,7 +196,7 @@ fn unsorted_unwind_edges_collect_dead_functions_across_record_runs() {
             }
             for (threads, cache) in [(1, false), (4, false), (4, true), (4, true)] {
                 output_ok(
-                    Command::new(bald_executable())
+                    Command::new(bald_bfd_executable())
                         .env("BALD_CACHE", if cache { cache_path.as_path() } else { Path::new("0") })
                         .args([
                             "--no-fork",

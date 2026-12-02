@@ -1,7 +1,7 @@
 //! Unwind labels retain byte offsets and section-relative loader semantics.
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -33,7 +33,7 @@ fn labels_inside_surviving_unwind_records_keep_their_byte_offsets() {
                 let mut command = if reference {
                     reference_lld(Flavor::LdLld)
                 } else {
-                    let mut command = Command::new(bald_executable());
+                    let mut command = Command::new(bald_bfd_executable());
                     command.args(["--no-fork", &format!("--threads={threads}")]);
                     command
                 };
@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
         let mut command = if reference {
             reference_lld(Flavor::LdLld)
         } else {
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command.args(["--no-fork", &format!("--threads={threads}")]);
             command
         };

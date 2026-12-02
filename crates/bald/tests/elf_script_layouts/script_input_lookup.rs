@@ -1,6 +1,6 @@
 //! INPUT lookup happens during lexical replay for LLD and remains dialect-specific.
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -36,7 +36,7 @@ fn explicit_input_lookup_replays_the_resolved_include_source() {
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::create_dir_all(&wrong).unwrap();
     for program in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_executable(), t.path().join(program)).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), t.path().join(program)).unwrap();
     }
     for name in [b"unique-f330.o".as_slice(), b"unicode\xc3\xa9.o", b"native\xff.o", b"native\xc3.o"] {
         let name = OsStr::from_bytes(name);

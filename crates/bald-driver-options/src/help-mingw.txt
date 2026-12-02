@@ -1,4 +1,5 @@
 Common options:
+    -flavor NAME                         Select a driver first (ld.bfd, ld.lld)
     -o <file>                           Write the output to <file>
     -m <emulation>                      Select i386pep, i386pe, or arm64pe
     -e <symbol>, --entry=<symbol>        Set the entry point

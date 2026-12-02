@@ -1,4 +1,4 @@
-//! Personality-specific PLT allocation order, after relocation demand is known.
+//! Driver-specific PLT allocation order, after relocation demand is known.
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 pub fn ranks(

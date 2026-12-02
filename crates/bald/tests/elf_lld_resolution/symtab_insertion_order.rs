@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// The address of `name` in `.symtab`.
@@ -225,7 +225,7 @@ fn gnu_got_referenced_eh_frame_hdr_marker_stays_out_of_the_riscv_and_s390x_dynam
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).expect("bin dir");
         for name in ["ld".to_string(), format!("{triple}-ld")] {
-            std::os::unix::fs::symlink(bald_executable(), bin.join(name)).expect("symlink bald");
+            bald_as(&bin, &name);
         }
         let source = tmp.path().join("main.c");
         std::fs::write(

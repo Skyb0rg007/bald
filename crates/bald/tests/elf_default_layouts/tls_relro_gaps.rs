@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;
 
@@ -17,7 +17,7 @@ fn gnu_tls_relro_gaps_match_mapped_and_unmapped_reference_cases() {
             let directory = TestDir::new();
             let driver = directory.path("driver");
             std::fs::create_dir(&driver).unwrap();
-            std::os::unix::fs::symlink(bald_executable(), driver.join("ld")).unwrap();
+            bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), driver.join("ld")).unwrap();
             let initial = if initialized_tls { " = 4" } else { "" };
             std::fs::write(
                 directory.path("main.c"),

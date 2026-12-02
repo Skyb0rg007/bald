@@ -20,7 +20,7 @@ fn identical_code_in_different_outputs_stays_apart() {
         &[],
     );
     for prefix in [&[][..], &["-z", "keep-text-section-prefix"][..]] {
-        let mut args = vec!["--personality=lld", "--icf=all", "--print-icf-sections"];
+        let mut args = vec!["-flavor", "ld.lld", "--icf=all", "--print-icf-sections"];
         args.extend_from_slice(prefix);
         let (image, output) = t.link(&args);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

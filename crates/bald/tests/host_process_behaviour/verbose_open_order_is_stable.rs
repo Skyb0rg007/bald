@@ -18,7 +18,7 @@ fn verbose_reports_are_identical_across_links() {
     }
     t.compile("main.s", ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let missing: Vec<String> = (0..12).map(|i| format!("-L{}", t.path(&format!("missing{i}")).display())).collect();
-    let mut args = vec!["--personality=gnu", "--verbose", "-lnosuchlibrary", "--unresolved-symbols=ignore-all"];
+    let mut args = vec!["-flavor", "ld.bfd", "--verbose", "-lnosuchlibrary", "--unresolved-symbols=ignore-all"];
     args.extend(missing.iter().map(String::as_str));
     let report = || {
         let (_, output) = t.link(&args);

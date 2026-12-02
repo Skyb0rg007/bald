@@ -21,21 +21,21 @@ fn abi_zero_descriptor_objects_are_refused_in_lld_mode() {
         return;
     }
     let link = |personality: &str, extra: &[&str]| {
-        Command::new(bald_test_support_base::bald_executable())
-            .args([personality, "-static", "-o"])
+        Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", personality, "-static", "-o"])
             .arg(path("out"))
             .args(extra)
             .arg(path("a.o"))
             .output()
             .unwrap()
     };
-    let lld = link("--personality=lld", &[]);
+    let lld = link("ld.lld", &[]);
     let stderr = String::from_utf8_lossy(&lld.stderr);
     assert!(!lld.status.success());
     assert!(stderr.contains("ELFv1"), "{stderr}");
-    let gnu = link("--personality=gnu", &[]);
+    let gnu = link("ld.bfd", &[]);
     assert!(gnu.status.success(), "{}", String::from_utf8_lossy(&gnu.stderr));
     // A relocatable link keeps the object as LLD has it.
-    let partial = link("--personality=lld", &["-r"]);
+    let partial = link("ld.lld", &["-r"]);
     assert!(partial.status.success(), "{}", String::from_utf8_lossy(&partial.stderr));
 }

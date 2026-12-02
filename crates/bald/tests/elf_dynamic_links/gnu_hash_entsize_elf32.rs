@@ -6,8 +6,8 @@ use std::process::Command;
 
 fn entsize(dir: &std::path::Path, personality: &str, emulation: &str, object: &str) -> String {
     let out = dir.join(format!("{personality}-{emulation}.so"));
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args([personality, "-m", emulation, "-shared", "-o"])
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
+        .args(["-flavor", personality, "-m", emulation, "-shared", "-o"])
         .arg(&out)
         .arg(dir.join(object))
         .output()
@@ -33,7 +33,7 @@ fn elf32_gnu_hash_has_word_entries_in_gnu_mode() {
             return;
         }
     }
-    assert_eq!(entsize(dir.path(), "--personality=gnu", "elf_i386", "s32.o"), "04");
-    assert_eq!(entsize(dir.path(), "--personality=lld", "elf_i386", "s32.o"), "00");
-    assert_eq!(entsize(dir.path(), "--personality=gnu", "elf_x86_64", "s64.o"), "00");
+    assert_eq!(entsize(dir.path(), "ld.bfd", "elf_i386", "s32.o"), "04");
+    assert_eq!(entsize(dir.path(), "ld.lld", "elf_i386", "s32.o"), "00");
+    assert_eq!(entsize(dir.path(), "ld.bfd", "elf_x86_64", "s64.o"), "00");
 }

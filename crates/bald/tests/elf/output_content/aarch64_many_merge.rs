@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 fn put16(bytes: &mut [u8], at: usize, value: u16, be: bool) {
@@ -126,7 +126,7 @@ fn many_fragment_aarch64_absolute_references_preserve_byte_order_and_memo_hits()
             let input = dir.path().join("input.o");
             let output = dir.path().join("output");
             std::fs::write(&input, object(be, rtype)).unwrap();
-            let result = Command::new(bald_executable())
+            let result = Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-static", "-e", "_start", "-o"])
                 .arg(&output)
@@ -153,7 +153,7 @@ fn many_fragment_aarch64_rejects_unknown_codes_that_alias_x86_absolute_relocatio
             let dir = tempfile::tempdir().unwrap();
             let input = dir.path().join("input.o");
             std::fs::write(&input, object(be, rtype)).unwrap();
-            let result = Command::new(bald_executable())
+            let result = Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-static", "-e", "_start", "-o"])
                 .arg(dir.path().join("output"))
@@ -192,9 +192,9 @@ fn absolute_fields_follow_personality_ranges_and_byte_order() {
                     let input = dir.path().join("input.o");
                     let output = dir.path().join("output");
                     std::fs::write(&input, absolute_input(be, rtype, value)).unwrap();
-                    let result = Command::new(bald_executable())
+                    let result = Command::new(bald_bfd_executable())
                         .env("BALD_CACHE", "0")
-                        .arg(format!("--personality={personality}"))
+                        .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
                         .args(["--no-fork", "-static", "-e", "_start", "-o"])
                         .arg(&output)
                         .arg(input)
@@ -235,9 +235,9 @@ fn absolute_fields_reject_values_beyond_both_32_bit_bounds() {
                 let dir = tempfile::tempdir().unwrap();
                 let input = dir.path().join("input.o");
                 std::fs::write(&input, absolute_input(be, 258, value)).unwrap();
-                let result = Command::new(bald_executable())
+                let result = Command::new(bald_bfd_executable())
                     .env("BALD_CACHE", "0")
-                    .arg(format!("--personality={personality}"))
+                    .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
                     .args(["--no-fork", "-static", "-e", "_start", "-o"])
                     .arg(dir.path().join("output"))
                     .arg(input)

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::{have_all, run_ok_uncached, write};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::Path;
 use std::process::Command;
@@ -52,7 +52,7 @@ fn s390x_plt_stubs_are_named_for_their_own_imports_by_binutils() {
     }
     let so = t.path("libl.so");
     run_ok_uncached(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-m", "elf64_s390", "-shared", "-soname", "libl.so"])
             .arg(t.path("l.o"))
             .arg("-o")
@@ -61,9 +61,9 @@ fn s390x_plt_stubs_are_named_for_their_own_imports_by_binutils() {
     );
     let lld_dir = t.path("lld-bin");
     std::fs::create_dir(&lld_dir).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), lld_dir.join("ld.lld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), lld_dir.join("ld.lld")).unwrap();
     let expected = ["<lib_add@plt>", "<lib_mul@plt>", "<lib_sub@plt>"];
-    for (personality, program) in [(bald_executable(), "gnu.so"), (lld_dir.join("ld.lld"), "lld.so")] {
+    for (personality, program) in [(bald_bfd_executable(), "gnu.so"), (lld_dir.join("ld.lld"), "lld.so")] {
         let out = t.path(program);
         let mut cmd = Command::new(&personality);
         if program == "gnu.so" {

@@ -1,7 +1,7 @@
 //! PT_GNU_STACK's p_align per personality and target.
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use bald_test_support_elf::elf_script::system_ld;
@@ -37,7 +37,7 @@ fn gnu_stack_alignment_follows_each_personality() {
     }
     let t = TestDir::new();
     let ld_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld_lld).unwrap();
     let lld = reference_lld_path(Flavor::LdLld);
     let gnu = system_ld();
     // (clang target, emulation, GNU ld for it)
@@ -55,7 +55,7 @@ fn gnu_stack_alignment_follows_each_personality() {
         );
         for kind in [&[][..], &["-pie"][..], &["-shared"][..]] {
             let args: Vec<&str> = ["-m", emulation].into_iter().chain(kind.iter().copied()).collect();
-            let ours = link(&t, &bald_executable(), &args, &object, "bald");
+            let ours = link(&t, &bald_bfd_executable(), &args, &object, "bald");
             assert_eq!(stack_align(&ours), "0x10", "bald {target} {kind:?}");
             let ours = link(&t, &ld_lld, &args, &object, "bald-lld");
             assert_eq!(stack_align(&ours), "0", "bald as ld.lld {target} {kind:?}");

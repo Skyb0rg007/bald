@@ -42,7 +42,7 @@ fn tools() -> bool {
 }
 
 fn bald() -> PathBuf {
-    bald_test_support_base::bald_executable()
+    bald_test_support_base::bald_bfd_executable()
 }
 
 struct T {
@@ -113,9 +113,10 @@ impl T {
     }
     fn link(&self, linker: &Path, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
         let o = self.path(out);
-        let r = Command::new(linker)
-            .args(["-m", "elf32loongarch"])
-            .args(args)
+        let mut command = Command::new(linker);
+        let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
+        let r = command.args(["-m", "elf32loongarch"])
+            .args(&args)
             .args(objs)
             .arg("-o")
             .arg(&o)
@@ -583,14 +584,14 @@ fn packed_relative_relocations_follow_the_selected_personality() {
     let t = T::new();
     let pie = t.program(true, &[]);
     let flags = ["-static", "-pie", "--no-dynamic-linker", "-z", "pack-relative-relocs"];
-    let gnu = t.link(&bald(), &[&["--personality=gnu"][..], &flags].concat(), &pie, "gnu_relr");
+    let gnu = t.link(&bald(), &[&["-flavor", "ld.bfd"][..], &flags].concat(), &pie, "gnu_relr");
     assert!(!readelf(&["-SW"], &gnu).contains(".relr.dyn"));
     assert!(readelf(&["-rW"], &gnu).contains("R_LARCH_RELATIVE"));
     if available(QEMU) {
         run_ok(&gnu, true);
     }
     let reference = t.link(&reference_lld_path(Flavor::LdLld), &flags, &pie, "lld_relr");
-    let image = t.link(&bald(), &[&["--personality=lld"][..], &flags].concat(), &pie, "bald_lld_relr");
+    let image = t.link(&bald(), &[&["-flavor", "ld.lld"][..], &flags].concat(), &pie, "bald_lld_relr");
     for output in [&reference, &image] {
         assert!(readelf(&["-SW"], output).contains(".relr.dyn"));
     }

@@ -206,7 +206,7 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
     let main = compile(&mut t, "main.c", MAIN, &[]);
     let partial = t.path("partial.o");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-r", "-o"])
             .arg(&partial)
             .args([&caller, &callee]),
@@ -236,7 +236,7 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
     // relocation must retain its coordinate through another rewrite.
     let repacked = t.path("repacked.o");
     output_ok(
-        Command::new(bald_test_support_base::bald_executable())
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-r", "-o"])
             .arg(&repacked)
             .arg(&partial),

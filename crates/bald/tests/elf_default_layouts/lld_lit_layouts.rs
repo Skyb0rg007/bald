@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -33,7 +33,7 @@ fn elf32_defsym_wraps_before_symbol_emission_and_relocation() {
             &format!(".text\n.globl _start\n_start: .byte 0\n.data\n.globl pointer\npointer: {directive} bar\n"),
             &[&format!("--target={target}")],
         );
-        for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+        for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
             let image = t.path("image");
             link(&linker, &image, &[&object], &["--defsym=bar=_start+8-0x80000800", "--defsym=alias=bar"]);
             let expected = sym_addr(&image, "_start").wrapping_add(8).wrapping_sub(0x80000800) & mask;
@@ -47,7 +47,7 @@ fn elf32_defsym_wraps_before_symbol_emission_and_relocation() {
 fn lld_keeps_empty_input_sections_and_their_symbol_identity() {
     let t = TestDir::new();
     let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let object = clang_object(
         &t.path("empty.s"),
         ".text\n.globl f\n.type f,@function\nf:\n.section .empty,\"ax\",@progbits\n.globl g\n.type g,@function\ng:\n.data\n.long 1\n",
@@ -91,9 +91,9 @@ fn partial_script_groups_share_their_replayed_output_storage() {
     // lld merges the group members into the scripted `.text`; GNU ld (and
     // bald in its default GNU mode) keeps each as its own grouped section.
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     let gnu = t.path("gnu.o");
-    link(&bald_executable(), &gnu, &[&object, &object], &["-r", "-T", script.to_str().unwrap()]);
+    link(&bald_bfd_executable(), &gnu, &[&object, &object], &["-r", "-T", script.to_str().unwrap()]);
     let sections = readelf_stdout(&["-SW"], &gnu);
     for name in [".text.foo", ".text.bar"] {
         assert!(sections.lines().any(|line| line.contains(name) && line.contains("AXG")), "{sections}");

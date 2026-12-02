@@ -22,7 +22,7 @@ fn bss_boundary_symbols_ignore_a_relocated_orphan() {
     );
     t.tool("as", &["m.s", "-o", "m.o"]);
     for address in ["0x200000", "0x800000", "0x2000000"] {
-        for linker in [gnu_ld(), t.bald("ld")] {
+        for linker in [gnu_ld(), t.bald("ld.bfd")] {
             let start = format!("--section-start=myset={address}");
             t.link_ok(&linker, &["m.o", &start]);
             let image = Image::read(&t.path("out"));

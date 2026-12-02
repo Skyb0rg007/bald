@@ -27,7 +27,7 @@ fn lld_dropped_as_needed_weak_import_keeps_its_type() {
         let out = Command::new(bald_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .arg("--personality=lld")
+            .args(["-flavor", "ld.lld"])
             .args(args)
             .output()
             .unwrap();

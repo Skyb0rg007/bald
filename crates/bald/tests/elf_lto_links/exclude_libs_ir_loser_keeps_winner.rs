@@ -14,7 +14,7 @@ fn excluded_ir_archive_loser_does_not_hide_the_winner() {
         return;
     }
     let t = AsmLinks::new();
-    let linkers = [(reference_lld_path(Flavor::LdLld), true), (t.bald("ld.lld"), true), (t.bald("bald"), false)];
+    let linkers = [(reference_lld_path(Flavor::LdLld), true), (t.bald("ld.lld"), true), (t.bald("ld.bfd"), false)];
     for native in [false, true] {
         for strong in [false, true] {
             let weak = if strong { "" } else { "__attribute__((weak)) " };

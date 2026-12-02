@@ -164,7 +164,7 @@ pub struct PrepareOptions<'a> {
     pub synthetics: SyntheticOptions<'a>,
     /// lld-link's `/ALTERNATENAME`, which follows no chain of directives.
     pub one_hop_alternates: bool,
-    /// GNU ld's PE personality, rather than either LLD frontend.
+    /// GNU ld's PE driver, rather than either LLD frontend.
     pub gnu_ld: bool,
     pub fixed: bool,
     pub demangle: bool,

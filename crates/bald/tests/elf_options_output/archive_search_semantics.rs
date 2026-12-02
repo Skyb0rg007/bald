@@ -2,7 +2,7 @@
 
 use crate::support::{bald_as, ok, write};
 use bald_binary_read::endian::{ByteOrder, Le};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -191,7 +191,7 @@ fn ctor_order(dir: &Path, compiler: &str, flags: &[&str], ar_tool: &str, link: &
 fn lto_archive_members_are_claimed_in_extraction_order() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    std::os::unix::fs::symlink(bald_executable(), dir.join("ld.lld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("ld.lld")).unwrap();
     let mut checked = false;
     if have(&["clang", "llvm-ar"]) {
         let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
@@ -206,7 +206,7 @@ fn lto_archive_members_are_claimed_in_extraction_order() {
     if gnu.exists() && have(&["gcc", "gcc-ar"]) {
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), bin.join("ld")).unwrap();
+        bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), bin.join("ld")).unwrap();
         let flags = ["-flto", "-O2"];
         let with = |dir: &Path| vec![format!("-B{}/", dir.display())];
         let expected = ctor_order(dir, "gcc", &flags, "gcc-ar", &with(gnu.parent().unwrap())).unwrap();

@@ -23,11 +23,11 @@ fn tls_relocation_in_non_alloc_section_is_malformed_input() {
                 .unwrap()
                 .success()
         );
-        for personality in ["--personality=gnu", "--personality=lld"] {
+        for personality in ["ld.bfd", "ld.lld"] {
             let out = Command::new(bald_executable())
                 .current_dir(&dir)
                 .env("BALD_CACHE", "0")
-                .args([personality, "-static", &object, "-o", "out"])
+                .args(["-flavor", personality, "-static", &object, "-o", "out"])
                 .output()
                 .unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);

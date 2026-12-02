@@ -26,7 +26,7 @@ fn compile(dir: &Path, arch: &str, name: &str, source: &str) -> bool {
 }
 
 fn link(dir: &Path, args: &[&str], objects: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bald"))
+    Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "--threads=1", "-e", "caller", "-o"])
         .arg(dir.join("out.elf"))
         .args(args)

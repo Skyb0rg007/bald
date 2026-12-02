@@ -89,7 +89,7 @@ config.enable_threads = True
 import lit.llvm
 lit.llvm.initialize(lit_config, config)
 for name in ("BALD_LIT_MODE", "BALD_LIT_REF_DIR", "BALD_LIT_BALD_DIR",
-             "BALD_LIT_CAPTURE", "BALD_LIT_CACHE", "BALD_PERSONALITY",
+             "BALD_LIT_CAPTURE", "BALD_LIT_CACHE",
              "BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL"):
     if name in os.environ:
         config.environment[name] = os.environ[name]

@@ -339,7 +339,7 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     assert!(compiled.success());
     let error = isolated(&[], &undefined);
     assert_eq!(error.kind(), bald_error_core::ErrorKind::SymbolResolution);
-    assert!(error.to_string().contains("undefined reference to `missing'"), "{error:#}");
+    assert!(error.to_string().contains("undefined symbol: missing"), "{error:#}");
     let bitcode = root.join("entry.bc");
     let compiled = Command::new(compiler())
         .args(["-target", "x86_64-unknown-linux-gnu", "-flto", "-c"])
@@ -520,10 +520,12 @@ int onload(struct transfer *vector) {
     compile.args(if cfg!(target_os = "macos") { vec!["-dynamiclib"] } else { vec!["-shared", "-fPIC"] });
     assert!(compile.arg(source).arg("-o").arg(&plugin).status().unwrap().success());
     let mut args = arguments(&bitcode, "elf", &root.join("plugin-output"));
+    args.splice(0..0, ["-m".into(), "elf_x86_64".into()]);
     args.splice(0..0, ["-plugin".to_owned(), plugin.display().to_string()]);
-    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &LinkOptions::default()).unwrap_err();
+    let in_process = LinkOptions::default().with_program("ld.bfd");
+    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &in_process).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
-    let isolated = LinkOptions::default().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    let isolated = in_process.with_isolated_linker(bald_test_support_base::bald_bfd_executable());
     let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &isolated).unwrap_err();
     // The plugin's message is on stderr, as for any link; the error says why it stopped.
     assert!(error.to_string().starts_with("the LTO plugin host exited"), "{error:#}");

@@ -42,12 +42,12 @@ fn bad_symbol_index_in_non_alloc_input_is_reported() {
             .unwrap()
             .success()
     );
-    for personality in ["--personality=gnu", "--personality=lld"] {
+    for personality in ["ld.bfd", "ld.lld"] {
         let out = Command::new(bald_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
             .env("RUST_BACKTRACE", "0")
-            .args([personality, "-shared", "b.o", "bad.o", "-o", "out.so"])
+            .args(["-flavor", personality, "-shared", "b.o", "bad.o", "-o", "out.so"])
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);

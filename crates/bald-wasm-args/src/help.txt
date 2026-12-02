@@ -1,5 +1,6 @@
 bald-wasm [options] objects... (or run as wasm-ld)
 wasm32/wasm64 linker taking wasm-ld's options
+  -flavor wasm-ld     Select the WebAssembly driver as the first option
   --help, --help-all  --version
   --shared  --pie  -Bsymbolic
   --rpath=PATH  -Bstatic  -Bdynamic

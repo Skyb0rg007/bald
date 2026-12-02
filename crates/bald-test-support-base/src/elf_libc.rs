@@ -15,7 +15,7 @@ pub fn musl_available() -> bool {
 
 pub fn link_with_musl(t: &TestDir, objs: &[&Path]) -> PathBuf {
     let exe = t.path("out");
-    let mut cmd = Command::new(crate::bald_executable());
+    let mut cmd = Command::new(crate::bald_bfd_executable());
     cmd.arg("-o").arg(&exe);
     cmd.arg("-static");
     cmd.arg(format!("{MUSL_DIR}/crt1.o"));
@@ -77,7 +77,7 @@ pub fn glibc_static_available() -> bool {
 pub fn link_glibc_static(t: &TestDir, obj: &Path, cxx: bool) -> PathBuf {
     let exe = t.path("out");
     let gcc = gcc_dir().expect("GCC startup objects are installed");
-    let mut cmd = Command::new(crate::bald_executable());
+    let mut cmd = Command::new(crate::bald_bfd_executable());
     cmd.arg("-o").arg(&exe).arg("--eh-frame-hdr");
     cmd.arg(format!("{GLIBC_DIR}/crt1.o"));
     cmd.arg(format!("{GLIBC_DIR}/crti.o"));
@@ -99,8 +99,13 @@ pub fn bald_as_ld(t: &TestDir) -> PathBuf {
     let dir = t.path("bdir");
     std::fs::create_dir_all(&dir).unwrap();
     let ld = dir.join("ld");
-    let _ = std::fs::remove_file(&ld);
-    make_file_link(crate::bald_executable(), &ld).unwrap();
+    if !ld.exists() {
+        crate::stage_bfd_linker(crate::bald_executable(), &ld).unwrap();
+    }
+    let llvm = dir.join("ld.lld");
+    if !llvm.exists() {
+        make_file_link(crate::bald_executable(), &llvm).unwrap();
+    }
     dir
 }
 
@@ -172,7 +177,13 @@ pub fn link_via_gcc(t: &TestDir, src_name: &str, source: &str, flags: &[&str]) -
     let exe = t.path("out");
     let bdir = bald_as_ld(t);
     output_ok(
-        Command::new("gcc").arg(format!("-B{}", bdir.display())).args(flags).arg("-o").arg(&exe).arg(&src),
+        Command::new("gcc")
+            .arg(format!("-B{}", bdir.display()))
+            .arg("-fuse-ld=bfd")
+            .args(flags)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src),
         "gcc/bald",
     );
     exe

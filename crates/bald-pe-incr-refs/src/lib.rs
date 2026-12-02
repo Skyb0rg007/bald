@@ -19,7 +19,7 @@ use bald_coff_types::{
 pub struct RelocationOptions<'a> {
     pub machine: u16,
     pub mingw: bool,
-    /// GNU ld's personality (not lld-link's or ld.lld's MinGW driver's),
+    /// GNU ld's driver (not lld-link's or ld.lld's MinGW driver's),
     /// which refuses a field out of reach instead of truncating it.
     pub gnu: bool,
     pub fixed: bool,

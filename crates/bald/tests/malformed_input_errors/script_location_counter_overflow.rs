@@ -40,12 +40,12 @@ fn script_location_counter_overflow_is_an_error_not_a_panic() {
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
             .env("RUST_BACKTRACE", "0")
-            .args([personality, "-e", "0", "-T", script, object, "-o", "out"])
+            .args(["-flavor", personality, "-e", "0", "-T", script, object, "-o", "out"])
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
-    for personality in ["--personality=gnu", "--personality=lld"] {
+    for personality in ["ld.bfd", "ld.lld"] {
         let stderr = link(personality, "a.ld", "p.o");
         assert!(stderr.contains("unable to place section .comment") && !stderr.contains("panicked"), "{stderr}");
         let stderr = link(personality, "g.ld", "t.o");

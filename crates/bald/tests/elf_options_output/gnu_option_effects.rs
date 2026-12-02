@@ -30,7 +30,7 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 fn link(dir: &Path, args: &[&str]) -> Output {
-    Command::new(bald_as(dir, "ld")).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    Command::new(bald_as(dir, "ld.bfd")).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
 fn linked(dir: &Path, args: &[&str]) -> String {

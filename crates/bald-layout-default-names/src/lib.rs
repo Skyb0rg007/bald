@@ -172,7 +172,7 @@ pub fn small_rank(name: &[u8], machine: u16, lld: bool, rank: u32) -> u32 {
     }
     rank * 4
 }
-/// Output kind and driver personality occupy one byte in core options.
+/// Output kind and driver occupy one byte in core options.
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub enum LinkMode {

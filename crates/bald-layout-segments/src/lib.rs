@@ -655,7 +655,7 @@ fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<TlsIn
     tls_layout_in(outsecs, arch, page, false)
 }
 
-/// Personality-specific TP placement, including an unaligned PT_TLS start.
+/// Driver-specific TP placement, including an unaligned PT_TLS start.
 pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, _page: u64, lld: bool) -> (Option<TlsInfo>, u64) {
     let mut sections = outsecs
         .iter()

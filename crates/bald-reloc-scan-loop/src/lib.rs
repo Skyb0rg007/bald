@@ -310,7 +310,7 @@ impl Site<'_> {
 
     /// Executable local-exec can bind its own TLS or a locally resolved weak.
     /// LLD rejects loader-bound weak references in PIE; imported definitions
-    /// require a dynamic TLS access in either personality.
+    /// require a dynamic TLS access in either driver.
     #[inline(always)]
     pub fn local_exec(&self, name: fn(u32) -> String) -> Result<()> {
         if self.cx.common.lld && self.cx.common.pic && !self.cx.shared && self.interposable().is_some() {

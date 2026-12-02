@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
@@ -16,7 +16,7 @@ fn gnu_notype_dso_conflicts_with_native_tls_in_both_orders() {
         let tls = t.obj("tls.s", &format!(".text\n.globl _start\n_start: ret\n.section .tdata,\"awT\",@progbits\n.{binding} value\n.type value,@tls_object\nvalue: .long 5\n"), &[]);
         for first in [false, true] {
             let inputs = if first { [&tls, &dso] } else { [&dso, &tls] };
-            let result = Command::new(bald_executable())
+            let result = Command::new(bald_bfd_executable())
                 .args(["--no-fork", "-o"])
                 .arg(t.path("out"))
                 .args(inputs)
@@ -41,7 +41,7 @@ fn lld_whole_archive_refuses_dynamic_members_but_lazy_search_warns() {
     let archive = t.path("lib.a");
     output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&dso), "archive");
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
     for whole in [false, true] {
         let mut command = Command::new(&lld);
         command.args(["--no-fork", "-m", "elf_x86_64", "-shared", "-o"]).arg(t.path("out"));

@@ -18,7 +18,7 @@ tweaked in place keep the shape, which exercises the in-place patch.
 
 Usage: uv run --script scripts/fuzz-incremental-lua.py [--seed N] [--steps N]
            [--cflags "-O2 -fPIE"] [--ldflags "-pie -Wl,--incremental"]
-           [--personality ld|ld.lld] [--cross aarch64|riscv64|s390x] [--lua-src DIR] [--bald PATH]
+           [--driver ld.bfd|ld.lld] [--cross aarch64|riscv64|s390x] [--lua-src DIR] [--bald PATH]
 
 --lua-src is a Lua 5.4 source directory (lapi.c, ...). By default the
 `lua-src` crate in the Cargo registry is used: `cargo fetch` a scratch crate
@@ -90,7 +90,7 @@ class Session:
         self.work = args.work / f"{args.cross or 'native'}-{args.seed}"
         shutil.rmtree(self.work, ignore_errors=True)
         self.work.mkdir(parents=True)
-        (self.work / args.personality).symlink_to(bald)
+        (self.work / args.driver).symlink_to(bald)
         self.cc = f"{args.cross}-linux-gnu-gcc" if args.cross else "gcc"
         self.qemu = f"qemu-{args.cross}-static -L /usr/{args.cross}-linux-gnu " if args.cross else ""
         self.original = {name: (self.src / name).read_text() for name in self.files}
@@ -136,7 +136,7 @@ class Session:
         if not cache:
             env["BALD_CACHE"] = "0"
         objects = " ".join(f"{name[:-2]}.o" for name in self.files) + " host.o"
-        fuse = "-fuse-ld=lld" if self.args.personality == "ld.lld" else ""
+        fuse = "-fuse-ld=lld" if self.args.driver == "ld.lld" else "-fuse-ld=bfd"
         stats = "-Wl,--stats" if cache else ""
         return self.sh(f"{self.cc} -B{self.work} {fuse} {self.args.ldflags} {stats} {objects} -lm -ldl -o {output}", env=env)
 
@@ -192,7 +192,7 @@ def main():
     parser.add_argument("--steps", type=int, default=None, help="edits (default 50, or unbounded with a time budget)")
     parser.add_argument("--cflags", default="-O2 -fPIE")
     parser.add_argument("--ldflags", default="-pie -Wl,--incremental")
-    parser.add_argument("--personality", choices=["ld", "ld.lld"], default="ld")
+    parser.add_argument("--driver", choices=["ld.bfd", "ld.lld"], default="ld.bfd")
     parser.add_argument("--cross", choices=["aarch64", "riscv64", "s390x"])
     parser.add_argument("--lua-src", type=Path)
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "bald-fuzz-incremental-lua")

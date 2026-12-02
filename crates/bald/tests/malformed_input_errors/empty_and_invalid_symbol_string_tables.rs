@@ -127,7 +127,7 @@ fn nameless_relocations_execute_directly_from_archives_and_through_two_partial_s
         let archive = t.archive("empty", &[&obj]);
         let rejected = t.link_to(&lld, "lld-rejected", &[emulation, &["-r", &obj]].concat(), false);
         assert!(!rejected.status.success(), "LLD accepted a nameless partial link");
-        for linker in [gnu_ld(), t.bald("bald"), t.bald("ld.lld")] {
+        for linker in [gnu_ld(), t.bald("ld.bfd"), t.bald("ld.lld")] {
             let direct = [obj.as_str()];
             let archived = ["--whole-archive", &archive, "--no-whole-archive"];
             for original in [&direct[..], &archived[..]] {
@@ -154,7 +154,7 @@ fn nameless_relocations_execute_directly_from_archives_and_through_two_partial_s
 
 /// bald as GNU removes a failed link's output; as LLD it keeps it.
 fn rejects_string_table(t: &AsmLinks, args: &[&str], output: &str, publication: bool) {
-    for (personality, preserved) in [("bald", false), ("ld.lld", true)] {
+    for (personality, preserved) in [("ld.bfd", false), ("ld.lld", true)] {
         std::fs::write(t.path(output), b"previous output").unwrap();
         let result = t.link_to(&t.bald(personality), output, args, false);
         let stderr = String::from_utf8_lossy(&result.stderr);
@@ -238,7 +238,7 @@ fn shared_library_with_an_empty_dynstr_links_only_with_null_names() {
             let mut changed = data.clone();
             put(&mut changed, (sym.offset + sym.entsize) as usize, 4, u64::from(bad));
             std::fs::write(t.path("libempty.so"), changed).unwrap();
-            for personality in ["bald", "ld.lld"] {
+            for personality in ["ld.bfd", "ld.lld"] {
                 let result = t.link_to(&t.bald(personality), "consumer.so", &["-shared", "libempty.so"], false);
                 let stderr = String::from_utf8_lossy(&result.stderr);
                 assert_eq!(result.status.success(), bad == 0, "wide {wide} {personality} name {bad}: {stderr}");

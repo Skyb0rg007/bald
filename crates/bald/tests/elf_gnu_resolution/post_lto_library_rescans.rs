@@ -6,7 +6,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::{have_gcc_lto, linker_dir, run_ok};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::{gnu_ld, have};
 use std::path::PathBuf;
 use std::process::Command;
@@ -42,7 +42,7 @@ impl Links {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         linker_dir(&dir, "ref", &gnu_ld());
-        linker_dir(&dir, "bald", &bald_executable());
+        linker_dir(&dir, "bald", &bald_bfd_executable());
         Some(Self { _tmp: tmp, dir })
     }
 

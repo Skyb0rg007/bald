@@ -2,7 +2,7 @@
 //! Under a linker script whose input sections a gap separates, an erratum
 //! workaround's stubs go after the input section holding the site, and the
 //! veneer island at that section's end must go past them.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::{bald_bfd_executable, bald_executable};
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;
@@ -27,18 +27,18 @@ fn erratum_stubs_and_a_veneer_island_do_not_overlap() {
     )
     .unwrap();
     output_ok(Command::new("aarch64-linux-gnu-as").current_dir(t.dir.path()).args(["e.s", "-o", "e.o"]), "as");
-    for personality in ["--personality=gnu", "--personality=lld"] {
+    for driver in [bald_bfd_executable(), bald_executable()] {
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(&driver)
                 .env("BALD_CACHE", "0")
                 .current_dir(t.dir.path())
-                .args([personality, "-static", "-T", "gap.ld", "--fix-cortex-a53-835769", "e.o", "-o"])
+                .args(["-static", "-T", "gap.ld", "--fix-cortex-a53-835769", "e.o", "-o"])
                 .arg(&exe),
             "bald",
         );
         let status = Command::new("timeout").args(["20", "qemu-aarch64-static"]).arg(&exe).status().unwrap();
-        assert_eq!(status.code(), Some(42), "{personality}");
+        assert_eq!(status.code(), Some(42), "{}", driver.display());
         std::fs::remove_file(&exe).unwrap();
     }
 }

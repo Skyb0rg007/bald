@@ -115,7 +115,6 @@ class Driver:
     name: str
     package: str
     flavor: str
-    personality: str
     target: str
     flags: tuple
     schema: str
@@ -131,25 +130,25 @@ def drivers(gnu_ld, mingw_ld=None):
     pe = ("x86_64-pc-windows-msvc", ("/entry:entry", "/subsystem:console"))
     unknown_z = ("-z", "cli-audit-unknown")
     mingw_ld = mingw_ld or Path(os.environ.get("BALD_REFERENCE_MINGW_LD", "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
-    gnu = Driver("elf-gnu", "bald-elf", "gnu", "gnu", *elf, "elf", str(gnu_ld),
+    gnu = Driver("elf-gnu", "bald-elf", "ld.bfd", *elf, "elf", str(gnu_ld),
                  unknown_z, ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",))
     return [
         gnu,
-        replace(gnu, name="native-gnu"),
-        Driver("elf-lld", "bald-elf", "gnu", "lld", *elf, "elf", reference_lld("ld.lld"),
+        replace(gnu, name="native-elf"),
+        Driver("elf-lld", "bald-elf", "ld.lld", *elf, "elf", reference_lld("ld.lld"),
                unknown_z, ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
-        Driver("macho", "bald-macho", "darwin", "lld", "x86_64-apple-macos11.0",
+        Driver("macho", "bald-macho", "ld64.lld", "x86_64-apple-macos11.0",
                ("-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", "-dylib"),
                "macho", reference_lld("ld64.lld"), ("-s",), ("-fatal_warnings",), (), ("-w",)),
-        Driver("coff", "bald-pe", "link", "lld", *pe, "coff", reference_lld("lld-link"),
+        Driver("coff", "bald-pe", "lld-link", *pe, "coff", reference_lld("lld-link"),
                ("/align:4096",), ("/WX",), ("/WX:NO",), ()),
-        Driver("mingw", "bald-pe", "gnu", "lld", "x86_64-pc-windows-msvc",
+        Driver("mingw", "bald-pe", "ld.lld", "x86_64-pc-windows-msvc",
                ("-m", "i386pep", "-e", "entry", "--subsystem", "console"), "mingw",
                reference_lld("ld.lld"), (), ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
-        Driver("mingw-gnu", "bald-pe", "gnu", "gnu", "x86_64-pc-windows-msvc",
+        Driver("mingw-gnu", "bald-pe", "ld.bfd", "x86_64-pc-windows-msvc",
                ("-e", "entry", "--subsystem", "console"), "mingw", str(mingw_ld),
                (), ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
-        Driver("wasm", "bald-wasm", "wasm", "lld", "wasm32-unknown-unknown",
+        Driver("wasm", "bald-wasm", "wasm-ld", "wasm32-unknown-unknown",
                ("--no-entry", "--export=entry"), "", reference_lld("wasm-ld"),
                unknown_z, ("--fatal-warnings",), ("--no-fatal-warnings",), ("--no-warnings",)),
     ]
@@ -177,7 +176,7 @@ def gnu_operand_options(help_text):
 def operand_options(driver):
     # Arity facts are shared, but the oracles below do not use Bald's scanner.
     result = {"--cache": 1, "--lto-library": 1, "--dependency-file": 1, "--reproduce": 1}
-    if driver.name in ("elf-gnu", "native-gnu", "mingw-gnu"):
+    if driver.name in ("elf-gnu", "native-elf", "mingw-gnu"):
         # GNU and LLVM disagree about several arities. Obtain GNU's required
         # operands independently from its help rather than applying ELF.td.
         help_text = subprocess.run([driver.reference, "--help"], capture_output=True,
@@ -238,7 +237,7 @@ class Audit:
         if response:
             rsp = cwd / "arguments.rsp"
             launcher = command[:3] if command[1:2] == ["-flavor"] else command[:1]
-            windows = os.name == "nt" or launcher[1:] == ["-flavor", "link"]
+            windows = os.name == "nt" or launcher[1:] == ["-flavor", "lld-link"]
             values = command[len(launcher):]
             text = subprocess.list2cmdline(values) if windows else " ".join(
                 '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"' for value in values
@@ -271,11 +270,10 @@ class Audit:
 
     def bald_command(self, driver, frontend, incremental=False):
         package = "bald" if frontend == "universal" else driver.package
-        personality = [] if driver.name == "wasm" else [f"--personality={driver.personality}"]
-        flavor = [] if driver.name in ("elf-gnu", "native-gnu", "mingw-gnu") else ["-flavor", driver.flavor]
-        alias = {"elf-gnu": "ld", "mingw-gnu": "x86_64-w64-mingw32-ld"}.get(driver.name)
+        flavor = [] if driver.name in ("elf-gnu", "native-elf", "mingw-gnu") else ["-flavor", driver.flavor]
+        alias = {"elf-gnu": "ld.bfd", "mingw-gnu": "x86_64-w64-mingw32-ld.bfd"}.get(driver.name)
         executable = binary(self.work / "drivers" / frontend, alias) if alias else binary(self.directory, package)
-        return [executable, *flavor, *personality, "--no-fork",
+        return [executable, *flavor, "--no-fork",
                 "--incremental" if incremental else "--no-incremental"]
 
     def operands(self, driver, root):
@@ -306,14 +304,14 @@ class Audit:
                                    "operand-does-not-change-color", case_mode, p)
                         self.check(not p["stdout"], "operand-does-not-print-info", case_mode, p)
                         if payload == "--personality=invalid":
-                            self.check(b"unknown --personality 'invalid'" not in p["stderr"],
-                                       "operand-does-not-select-personality", case_mode, p)
+                            self.check(b"--personality was removed" not in p["stderr"],
+                                       "operand-is-not-a-removed-switch", case_mode, p)
                         if payload == "-mwasm32" and driver.name != "wasm":
                             self.check(not re.search(rb"WebAssembly|use bald-wasm", p["stderr"]),
                                        "operand-does-not-select-wasm", case_mode, p)
 
     def compatibility_operands(self, driver, root, obj):
-        if driver.name not in ("elf-gnu", "native-gnu", "mingw-gnu"):
+        if driver.name not in ("elf-gnu", "native-elf", "mingw-gnu"):
             return
         output = root / "literal-controls-output"
         base = [*driver.flags, str(obj), "-o", str(output)]
@@ -594,7 +592,7 @@ class Audit:
         out = root / "format-conflict"
         # Exercise the default grammar, where these switches are recognized
         # before the object determines the format.
-        if driver.name == "native-gnu":
+        if driver.name == "native-elf":
             commands = {
                 "universal": binary(self.directory, "bald"),
                 "standalone": binary(self.directory, "bald-elf"),
@@ -627,7 +625,7 @@ class Audit:
             case = f"{frontend}/{'rsp' if response else 'argv'}"
             p = self.invoke([*command, "--stats"], root, response)
             self.health(case, p)
-            magic = (b"\x7fELF" if driver.name in ("elf-gnu", "native-gnu", "elf-lld")
+            magic = (b"\x7fELF" if driver.name in ("elf-gnu", "native-elf", "elf-lld")
                      else {"macho": b"\xcf\xfa\xed\xfe", "wasm": b"\0asm"}.get(driver.name, b"MZ"))
             self.check(p["exit"] == 0 and p["stdout"].startswith(magic),
                        "stream-output-starts-with-image", case, p)
@@ -719,7 +717,7 @@ class Audit:
             self.current = driver
             root = self.work / driver.name
             root.mkdir()
-            alias_name = {"elf-gnu": "ld", "mingw-gnu": "x86_64-w64-mingw32-ld"}.get(driver.name)
+            alias_name = {"elf-gnu": "ld.bfd", "mingw-gnu": "x86_64-w64-mingw32-ld.bfd"}.get(driver.name)
             if alias_name:
                 for frontend, package in [("universal", "bald"), ("standalone", driver.package)]:
                     alias = binary(self.work / "drivers" / frontend, alias_name)

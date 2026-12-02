@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -40,7 +40,7 @@ impl Fixture {
             eprintln!("skip: clang {target} assembler unavailable");
             return None;
         }
-        std::os::unix::fs::symlink(bald_executable(), t.path("ld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), t.path("ld")).unwrap();
         Some(t)
     }
 

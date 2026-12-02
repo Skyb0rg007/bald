@@ -6,7 +6,7 @@ use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 
 fn tags(t: &TestDir, args: &[&str]) -> Vec<String> {
-    let mut all = vec!["--personality=gnu", "-shared", "--disable-new-dtags"];
+    let mut all = vec!["-flavor", "ld.bfd", "-shared", "--disable-new-dtags"];
     all.extend_from_slice(args);
     let image = t.link_ok(&all);
     readelf_stdout(&["-d"], &image)

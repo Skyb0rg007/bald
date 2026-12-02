@@ -58,7 +58,7 @@ fn gnu_attributes_merge_into_one_subsection() {
             .collect();
         for flags in [&[][..], &["-r"]] {
             let inputs: Vec<&str> = objects.iter().map(String::as_str).collect();
-            t.link_ok(&t.bald("bald"), &[flags, &inputs].concat());
+            t.link_ok(&t.bald("ld.bfd"), &[flags, &inputs].concat());
             let data = t.dump(".gnu.attributes");
             assert_eq!(data[0], b'A', "{target}");
             let raw = data[1..5].try_into().unwrap();
@@ -80,7 +80,7 @@ fn an_elfv1_script_alias_calls_the_descriptor_code() {
          .section .opd,\"aw\",@progbits\n.p2align 3\n.globl sf\n.type sf,@function\nsf: .quad code, .TOC., 0\n",
     );
     t.write("s.ld", "alias = sf;");
-    t.link_ok(&t.bald("bald"), &[&object, "-T", "s.ld"]);
+    t.link_ok(&t.bald("ld.bfd"), &[&object, "-T", "s.ld"]);
     let symbols = addresses(&t);
     assert_eq!(branch_target(&t, symbols["_start"]), symbols["code"]);
 }
@@ -99,7 +99,7 @@ fn a_script_assigned_toc_addresses_toc_relative_data() {
         "s.ld",
         "SECTIONS { . = 0x100000; .text : { *(.text) } .data : { *(.data) } .got : { *(.got) } .TOC. = ADDR(.data) + 0x100; }",
     );
-    t.link_ok(&t.bald("bald"), &[&object, "-T", "s.ld"]);
+    t.link_ok(&t.bald("ld.bfd"), &[&object, "-T", "s.ld"]);
     let text = t.dump(".text");
     let half = |at: usize| i64::from(i16::from_le_bytes([text[at], text[at + 1]]));
     assert_eq!((half(0) << 16) + half(4), -0x100);
@@ -118,7 +118,7 @@ fn shared_dtprel_words_stay_dynamic_and_toc_stays_local() {
         ".abiversion 2\n.section .tdata,\"awT\",@progbits\n.globl gd\n.type gd,@tls_object\ngd: .quad 7\n\
          .data\n.quad gd@dtprel+8, .TOC.\n",
     );
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     t.link_ok(&bald, &["-shared", &object]);
     let relocations = t.readelf("-rW");
     assert!(relocations.contains("R_PPC64_DTPREL64"), "{relocations}");
@@ -143,7 +143,7 @@ fn shared_dtprel_words_stay_dynamic_and_toc_stays_local() {
 #[test]
 fn elfv1_alias_chains_keep_descriptor_identity_for_calls_and_stored_pointers() {
     let Some(t) = setup() else { return };
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     for partial in [false, true] {
         let mut object = t.obj_for(
             "descriptors",
@@ -202,7 +202,7 @@ fn a_far_call_to_an_alias_addend_uses_the_script_toc_and_descriptor() {
         "alias = sf; SECTIONS { .text 0x10000 : { *(.text) } .far 0x3000000 : { *(.far) } \
          .opd 0x4000000 : { *(.opd) } .data 0x5000000 : { *(.data) } .TOC. = 0x5008000; }",
     );
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     for partial in [false, true] {
         let source = if partial {
             t.link_to_ok(&bald, "far-part.o", &["-r", &object], false);

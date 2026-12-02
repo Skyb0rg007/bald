@@ -38,7 +38,7 @@ fn exercise(thin: bool, relocations: usize) {
         inputs
     };
     let link = |cold| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut c = Command::new(bald_test_support_base::bald_bfd_executable());
         c.current_dir(dir).env("BALD_CACHE", if cold { "0" } else { "cache" });
         checked(
             c.args(["--no-fork", "--threads=1", "--build-id=none", "--stats", "-e", "entry", "entry.o"])
@@ -50,7 +50,7 @@ fn exercise(thin: bool, relocations: usize) {
     link(false);
     if !thin {
         let original = std::fs::read(dir.join("input0.o")).unwrap();
-        let rejected = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let rejected = Command::new(bald_test_support_base::bald_bfd_executable())
             .current_dir(dir)
             .env("BALD_CACHE", "cache")
             .args(["--no-fork", "--threads=1", "--build-id=none", "-e", "entry", "entry.o"])

@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::read_at_va;
 use bald_test_support_elf::elf_script::system_ld;
@@ -56,7 +56,7 @@ fn linkers(t: &TestDir) -> Vec<(&'static str, PathBuf)> {
     ];
     for (label, personality) in [("bald-gnu", "ld"), ("bald-lld", "ld.lld")] {
         let link = t.path(personality);
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &link).unwrap();
         linkers.push((label, link));
     }
     linkers

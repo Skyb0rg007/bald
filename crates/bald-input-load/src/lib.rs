@@ -127,7 +127,7 @@ impl<'a> InputContext<'a> {
         self.cache_paths = paths.map(Box::new);
         self
     }
-    /// Preserve cold personality-specific input names only for requested reports.
+    /// Preserve cold driver-specific input names only for requested reports.
     pub fn with_report_names(mut self, enabled: bool) -> Self {
         self.report_names = enabled;
         self

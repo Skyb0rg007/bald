@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 use crate::support::script;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::process::Command;
 
 fn link(t: &TestDir, name: &str, objects: &[&Path], flags: &[&str]) -> std::path::PathBuf {
     let path = t.path(name);
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=2"])
         .args(flags)

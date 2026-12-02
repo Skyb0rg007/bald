@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::support::{linker_dir, run_ok};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 fn reference_gnu_ld() -> Option<PathBuf> {
     let path = std::env::var_os("BALD_REFERENCE_GNU_LD")
@@ -58,7 +58,7 @@ fn chain_outputs(statements: &str) -> Option<Vec<(String, String, String)>> {
     run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-c", "main.c", "generic.c", "fallback.c"]), "gcc -c");
     run_ok(Command::new("ar").current_dir(dir).args(["rcs", "libsupport.a", "generic.o", "fallback.o"]), "ar");
     let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     let mut results = Vec::new();
     for script in ["defaults.ld", "-T,insert.ld"] {
         let mut outputs = Vec::new();
@@ -169,7 +169,7 @@ fn gnu_insert_fragment_provide_opened_before_the_full_script_keeps_its_value() {
     .expect("write main.c");
     run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-c", "main.c"]), "gcc -c");
     let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     let mut outputs = Vec::new();
     for (side, ld_dir) in [("ref", &ref_dir), ("bald", &bald_dir)] {
         let exe = dir.join(format!("{side}.out"));
@@ -229,7 +229,7 @@ fn gnu_defined_of_another_name_assigned_by_an_earlier_insert_fragment_follows_la
     }
     run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-c", "main.c"]), "gcc -c");
     let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     for script in ["defaults.ld", "-Wl,--defsym=__stack_reserve=DEFINED(__stack_size)?__stack_size:0x2000"] {
         let mut outputs = Vec::new();
         for (side, ld_dir) in [("ref", &ref_dir), ("bald", &bald_dir)] {

@@ -16,8 +16,8 @@ fn relocation_sections_are_not_reported() {
          .section .data.h,\"aw\",@progbits\nh: .quad _start\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    for personality in ["--personality=lld", "--personality=gnu"] {
-        let (_, output) = t.link(&[personality, "--gc-sections", "--print-gc-sections"]);
+    for personality in ["ld.lld", "ld.bfd"] {
+        let (_, output) = t.link(&["-flavor", personality, "--gc-sections", "--print-gc-sections"]);
         assert!(output.status.success());
         let report = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         assert!(report.contains(".data.g"), "{personality}: {report}");

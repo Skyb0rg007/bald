@@ -36,7 +36,7 @@ fn assemble(t: &A, name: &str, src: &str) -> PathBuf {
 
 fn link(t: &A, out: &str, objs: &[&Path], args: &[&str], range: Option<u64>) -> PathBuf {
     let exe = t.path(out);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
     command.args(["--no-fork", "-static", "-e", "_start", "-o"]).arg(&exe).args(args).args(objs);
     if let Some(range) = range {
         command.env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", range.to_string());
@@ -341,7 +341,7 @@ fn unused_843419_stubs_read_the_same_over_a_reused_output() {
     let garbage: Vec<u8> = (0..fresh.len() + 4096).map(|i| ((i * 167) ^ (i >> 8)) as u8).collect();
     std::fs::write(t.path("reused"), garbage).unwrap();
     // Without the input cache the relink writes the whole reused file.
-    let relink = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let relink = Command::new(bald_test_support_base::bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-static", "-e", "_start", "-o"])
         .arg(t.path("reused"))
@@ -662,7 +662,7 @@ fn incremental_erratum_patches_match_scratch_links() {
     for (dependent, value) in [(false, 1), (false, 2), (true, 2), (false, 2)] {
         let o = assemble(&t, "e835769.s", &src(dependent, value));
         let out = std::fs::read(link(&t, "out", &[&o], &args, None)).unwrap();
-        let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let scratch = Command::new(bald_test_support_base::bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(["--no-fork", "-static", "-e", "_start", "-o"])
             .arg(t.path("scratch"))
@@ -698,13 +698,13 @@ fn cached_links_with_erratum_fixes_patch_in_place() {
     let args = ["--fix-cortex-a53-843419", "--fix-cortex-a53-835769"];
     for (value, patched) in [(1, false), (2, true), (3, true)] {
         let o = assemble(&t, "fixed.s", &src(value));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
         command.args(["--no-fork", "--stats", "-static", "-e", "_start", "-o"]).arg(t.path("out"));
         let linked = command.args(args).arg(&o).output().unwrap();
         let log = String::from_utf8_lossy(&linked.stderr);
         assert!(linked.status.success(), "{log}");
         assert_eq!(log.contains("patch-link"), patched, "{value}: {log}");
-        let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let scratch = Command::new(bald_test_support_base::bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(["--no-fork", "-static", "-e", "_start", "-o"])
             .arg(t.path("scratch"))

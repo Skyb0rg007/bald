@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::support::{linker_dir, run_ok};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 fn reference_gnu_ld() -> Option<PathBuf> {
     let path = std::env::var_os("BALD_REFERENCE_GNU_LD")
@@ -48,7 +48,7 @@ fn gnu_later_hidden_reference_keeps_the_weak_definition_that_replaced_a_shared_o
     );
     run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-fPIE", "-c", "m.c", "public.c"]), "gcc -c m.c");
     let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     run_ok(
         Command::new("gcc")
             .current_dir(dir)
@@ -120,7 +120,7 @@ fn gnu_positional_provide_with_an_ir_defined_operand_keeps_the_rescanned_member_
     run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-flto", "-c", "o0.c", "helper.c"]), "gcc -flto -c");
     run_ok(Command::new("ar").current_dir(dir).args(["rcs", "libhook.a", "helper.o", "hook.o"]), "ar");
     let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     let mut outputs = Vec::new();
     for (side, ld_dir) in [("ref", &ref_dir), ("bald", &bald_dir)] {
         let exe = dir.join(format!("{side}.out"));
@@ -178,7 +178,7 @@ fn gnu_defined_conditional_provide_with_an_undefined_untaken_branch_leaves_an_as
         "gcc libs1.so",
     );
     let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    let bald_dir = linker_dir(dir, "bald", &bald_bfd_executable());
     let rpath = format!("-Wl,-rpath,{}", dir.display());
     let mut outputs = Vec::new();
     for (side, ld_dir) in [("ref", &ref_dir), ("bald", &bald_dir)] {
@@ -246,7 +246,7 @@ fn gnu_positional_provide_predicates_keep_script_and_dso_chronology() {
         );
     }
     let reference = linker_dir(dir, "reference", &reference);
-    let bald = linker_dir(dir, "bald", &bald_executable());
+    let bald = linker_dir(dir, "bald", &bald_bfd_executable());
     for (label, inputs, retained) in [
         ("prior-dso", vec!["-Wl,--no-as-needed", "-ltrigger", "-Wl,--as-needed", "dso.ld", "-lhook", "late.o"], true),
         ("later-dso", vec!["-Wl,--as-needed", "dso.ld", "-lhook", "late.o", "-Wl,--no-as-needed", "-ltrigger"], false),

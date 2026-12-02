@@ -30,7 +30,7 @@ fn lld_wrap_extracts_an_unreferenced_wrapper_member() {
         t.link_to_ok(linker, "image", args, false);
         names(&t).iter().any(|name| name == "__wrap_foo")
     };
-    let gnu = t.bald("bald");
+    let gnu = t.bald("ld.bfd");
     for partial in [&[][..], &["-r"]] {
         for (linker, retained) in [(&lld[0], true), (&lld[1], true), (&gnu, false)] {
             let args = [partial, &["--wrap=foo", &main, &both]].concat();

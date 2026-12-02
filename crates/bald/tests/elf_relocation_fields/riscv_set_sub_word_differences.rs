@@ -11,7 +11,7 @@ fn riscv_set32_sub32_pairs_at_high_addresses_survive_cached_edits() {
     }
     let t = AsmLinks::new();
     for target in ["riscv32-linux-gnu", "riscv64-linux-gnu"] {
-        for personality in ["--personality=gnu", "--personality=lld"] {
+        for personality in ["ld.bfd", "ld.lld"] {
             for high in [4u64, 8, 4] {
                 let source = format!(
                     ".option norvc\n.text\n.globl _start,lo,hi\n_start:\nlo:\n{}hi:ret\n{}\
@@ -21,7 +21,7 @@ fn riscv_set32_sub32_pairs_at_high_addresses_survive_cached_edits() {
                     ".byte 0\n".repeat(12 - high as usize)
                 );
                 let object = t.obj_for("labels", target, &[], &source);
-                t.incremental_pair(&t.bald("bald"), &[personality, "-Ttext=0x80001000", &object], true);
+                t.incremental_pair(&t.bald("ld.bfd"), &["-flavor", personality, "-Ttext=0x80001000", &object], true);
                 let image = Image::read(&t.path("out"));
                 let what = format!("{target} {personality} high={high}");
                 assert_eq!(image.symbol("hi") - image.symbol("lo"), high, "{what}");

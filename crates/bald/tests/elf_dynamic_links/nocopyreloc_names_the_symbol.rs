@@ -3,7 +3,7 @@
 //! the COPY relocation, as GNU ld and lld name the one their unsatisfiable
 //! relocation is against.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -25,12 +25,12 @@ fn nocopyreloc_names_the_symbol() {
             .unwrap();
         assert!(status.success());
     }
-    for personality in ["--personality=gnu", "--personality=lld"] {
+    for personality in ["ld.bfd", "ld.lld"] {
         let link = |args: &[&str]| {
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .current_dir(&dir)
                 .env("BALD_CACHE", "0")
-                .arg(personality)
+                .args(["-flavor", personality])
                 .args(args)
                 .output()
                 .unwrap()

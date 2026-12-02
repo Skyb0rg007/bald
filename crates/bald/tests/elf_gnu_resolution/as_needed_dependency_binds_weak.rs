@@ -3,7 +3,7 @@
 //! it, but a kept library's DT_NEEDED entry for it loads it again from the
 //! file the command line named, before any search path. Loaded as a
 //! dependency, it binds the weak references, with no DT_NEEDED of its own.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
@@ -16,9 +16,9 @@ fn a_set_aside_as_needed_library_needed_by_a_kept_one_binds_weak_references() {
     std::fs::create_dir(t.path("hidden")).unwrap();
     let shared = |t: &TestDir, name: &str, object: &std::path::Path, needed: &[&str]| {
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .current_dir(t.dir.path())
-                .args(["--personality=gnu", "-shared", "-soname", name, "-o"])
+                .args(["-flavor", "ld.bfd", "-shared", "-soname", name, "-o"])
                 .arg(t.path(&format!("hidden/{name}")))
                 .arg(object)
                 .args(needed),
@@ -37,10 +37,10 @@ fn a_set_aside_as_needed_library_needed_by_a_kept_one_binds_weak_references() {
         &[],
     );
     let output = output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .current_dir(t.dir.path())
-            .args(["--personality=gnu", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-o", "out"])
+            .args(["-flavor", "ld.bfd", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-o", "out"])
             .arg(&main)
             .args(["--as-needed", "hidden/liban2.so", "hidden/liban1.so"]),
         "bald",

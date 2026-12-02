@@ -27,7 +27,7 @@ fn assemble(t: &P, name: &str, source: &str) {
 
 fn gnu_ld(t: &P, args: &[&str]) {
     let bald = bald_test_support_base::bald_executable();
-    let mut all = vec!["--no-fork", "--personality=gnu", "-m", "i386pep", "-e", "start"];
+    let mut all = vec!["-flavor", "ld.bfd", "--no-fork", "-m", "i386pep", "-e", "start"];
     all.extend_from_slice(args);
     run(t, bald.to_str().unwrap(), &all);
 }

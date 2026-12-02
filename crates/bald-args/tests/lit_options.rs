@@ -1,4 +1,12 @@
-use bald_args::parse;
+use bald_args::parse_with_diagnostics_and_program;
+
+fn parse<'a>(args: impl Iterator<Item = &'a str>) -> bald_error_core::Result<bald_args::ParseOutcome<'a>> {
+    parse_with_diagnostics_and_program(
+        &bald_args_diagnostics::Diagnostics::default(),
+        args,
+        Some(std::ffi::OsStr::new("ld.bfd")),
+    )
+}
 use bald_args_types::Args;
 use std::ops::ControlFlow;
 
@@ -97,7 +105,7 @@ fn gcc_plugin_options_keep_their_single_dash_parser_form() {
 
 #[test]
 fn start_stop_gc_uses_driver_default_and_last_explicit_option() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for (flags, expected) in [
             (vec![], program == "ld.lld"),
             (vec!["-z", "start-stop-gc"], true),

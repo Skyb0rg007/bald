@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, sym_addr};
 use bald_test_support_elf::elf_harness::x86_64_host;
@@ -41,7 +41,7 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
                 std::fs::remove_file(&image).unwrap();
             }
             output_ok(
-                Command::new(bald_executable())
+                Command::new(bald_bfd_executable())
                     .args(["--no-fork", "--threads=2", "--stats", "--incremental", mode])
                     .arg(&object)
                     .arg("-o")
@@ -180,7 +180,7 @@ fn comdat_and_plain_code_fold() {
         let mode = "--icf=all";
         let image = t.path("groups");
         output_ok(
-            Command::new(bald_executable()).args(["--no-fork", mode]).arg(&object).arg("-o").arg(&image),
+            Command::new(bald_bfd_executable()).args(["--no-fork", mode]).arg(&object).arg("-o").arg(&image),
             "link group ICF",
         );
         let pointers = read_at_va(&image, sym_addr(&image, "probes"), 16);

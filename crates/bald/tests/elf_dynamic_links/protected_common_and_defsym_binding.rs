@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 
 use crate::support::host;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_base::fs::make_file_link;
@@ -70,7 +70,7 @@ fn protected_common_references_bind_locally() {
         let loader = loader(&t, "int target = 99;");
         for threads in ["--threads=1", "--threads=8"] {
             let library = t.path("common.so");
-            cold_link(&t, &bald_executable(), &library, &["--gc-sections", threads]);
+            cold_link(&t, &bald_bfd_executable(), &library, &["--gc-sections", threads]);
             check_runtime(&loader, &library, "get", 0);
             let relocations = readelf_stdout(&["-rW"], &library);
             assert!(!relocations.contains("target"), "{relocations}");
@@ -108,7 +108,7 @@ fn protected_common_cross_references_bind_locally() {
         );
         t.objects.push(object);
         let library = t.path("cross.so");
-        cold_link(&t, &bald_executable(), &library, &["--gc-sections"]);
+        cold_link(&t, &bald_bfd_executable(), &library, &["--gc-sections"]);
         let relocations = readelf_stdout(&["-rW"], &library);
         assert!(!relocations.contains("target"), "{target}: {relocations}");
     }
@@ -137,8 +137,8 @@ fn defsym_aliases_inherit_gnu_visibility() {
         );
         let loader = loader(&t, "int alias(void) { return 99; }");
         let lld = t.path("ld.lld");
-        make_file_link(bald_executable(), &lld).unwrap();
-        for (linker, gnu) in [(bald_executable(), true), (lld, false)] {
+        make_file_link(bald_bfd_executable(), &lld).unwrap();
+        for (linker, gnu) in [(bald_bfd_executable(), true), (lld, false)] {
             for threads in ["--threads=1", "--threads=8"] {
                 let library = t.path("alias.so");
                 cold_link(
@@ -185,7 +185,7 @@ fn strong_defsym_aliases_of_weak_functions_bind_symbolically() {
     ] {
         for threads in ["--threads=1", "--threads=8"] {
             let library = t.path("weak.so");
-            cold_link(&t, &bald_executable(), &library, &[binding, threads, "--defsym=alias=target"]);
+            cold_link(&t, &bald_bfd_executable(), &library, &[binding, threads, "--defsym=alias=target"]);
             check_runtime(&loader, &library, "get", alias_value);
             check_runtime(&loader, &library, "get_weak", target_value);
         }

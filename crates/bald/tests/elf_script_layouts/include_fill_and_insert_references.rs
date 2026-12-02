@@ -30,7 +30,7 @@ fn setup() -> Option<(AsmLinks, [Pair; 2])> {
     let t = AsmLinks::new();
     t.obj("start", START);
     let pairs = [
-        Pair { lld: false, reference: gnu_ld(), bald: t.bald("ld") },
+        Pair { lld: false, reference: gnu_ld(), bald: t.bald("ld.bfd") },
         Pair { lld: true, reference: reference_lld_path(Flavor::LdLld), bald: t.bald("ld.lld") },
     ];
     Some((t, pairs))

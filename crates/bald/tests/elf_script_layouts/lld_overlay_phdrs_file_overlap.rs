@@ -25,7 +25,7 @@ fn overlapping_file_ranges_are_rejected() {
     )
     .unwrap();
     for _ in 0..4 {
-        let (_, output) = t.link(&["--personality=lld", "-T", script.to_str().unwrap()]);
+        let (_, output) = t.link(&["-flavor", "ld.lld", "-T", script.to_str().unwrap()]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{stderr}");
         assert!(stderr.contains("section .ov1 file range overlaps with .ov2"), "{stderr}");

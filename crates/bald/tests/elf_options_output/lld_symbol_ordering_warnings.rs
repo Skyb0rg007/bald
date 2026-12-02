@@ -2,7 +2,7 @@
 //! LLD reads each `--symbol-ordering-file` name once, warns about a repeat
 //! only under `--warn-symbol-ordering` (the default), and calls a local in
 //! a discarded section discarded.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -21,9 +21,9 @@ fn symbol_ordering_names_are_read_once_and_classified() {
     let order = t.path("ord");
     std::fs::write(&order, "f2\nf1\nf2\nlocfn\n").unwrap();
     let link = |extra: &[&str]| {
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .arg("--personality=lld")
+            .args(["-flavor", "ld.lld"])
             .arg(&object)
             .arg(format!("--symbol-ordering-file={}", order.display()))
             .args(extra)

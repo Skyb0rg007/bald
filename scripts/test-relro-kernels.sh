@@ -96,7 +96,7 @@ cat > "$root/init" <<'INIT'
 export PATH=/usr/bin
 export TMPDIR=/tmp
 # As .cargo/config.toml sets for cargo-run tests.
-export BALD_PERSONALITY=gnu BALD_INTERNAL_REPLACE_SPACING=0 BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0
+export BALD_INTERNAL_REPLACE_SPACING=0 BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0
 echo BALD_KERNEL_RELEASE=$(/usr/bin/busybox uname -r)
 echo BALD_KERNEL_PAGE_SIZE=$(getconf PAGESIZE)
 /opt/bald/deps/elf_shared relro --nocapture --test-threads=1

@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf, sym_addr};
 use std::path::Path;
@@ -50,7 +50,7 @@ fn check(target: &str, setup: &str, first: &str, second: &str, size: usize) {
     };
     let object = clang_object(&src, &source(1), &flags);
     let link = |image: &Path, icf: &str, incremental: bool| {
-        let mut command = Command::new(bald_executable());
+        let mut command = Command::new(bald_bfd_executable());
         command.args(["--no-fork", "--threads=1", "--stats", icf]).arg(&object).arg("-o").arg(image);
         if incremental {
             command.arg("--incremental").env("BALD_CACHE", t.path("cache"));

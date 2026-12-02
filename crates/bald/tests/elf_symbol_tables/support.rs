@@ -3,7 +3,7 @@
 // helpers here go unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -32,11 +32,11 @@ impl Dir {
     }
 
     pub(crate) fn bald(&self, args: &[&str]) -> Output {
-        Command::new(bald_executable()).current_dir(&self.0).env("BALD_CACHE", "0").args(args).output().unwrap()
+        Command::new(bald_bfd_executable()).current_dir(&self.0).env("BALD_CACHE", "0").args(args).output().unwrap()
     }
 
     pub(crate) fn link(&self, personality: &str, args: &[&str]) {
-        let out = self.bald(&[&[format!("--personality={personality}").as_str()][..], args].concat());
+        let out = self.bald(&[&["-flavor", bald_test_support_drivers::elf_flavor(personality)][..], args].concat());
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 

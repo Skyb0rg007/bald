@@ -49,7 +49,7 @@ fn fails_cleanly(dir: &Path, args: &[&str]) {
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .env("RUST_BACKTRACE", "0")
-        .args(["--personality=gnu", "--no-fork", "-o", "out"])
+        .args(["-flavor", "ld.bfd", "--no-fork", "-o", "out"])
         .args(args)
         .output()
         .unwrap();
@@ -90,7 +90,7 @@ fn a_library_whose_hash_table_misses_a_listed_name() {
         .current_dir(&dir)
         .env("BALD_CACHE", "0")
         .env("RUST_BACKTRACE", "0")
-        .args(["--personality=gnu", "--no-fork", "-pie", "-e", "_start", "-o", "out", "m.o", "libl.so"])
+        .args(["-flavor", "ld.bfd", "--no-fork", "-pie", "-e", "_start", "-o", "out", "m.o", "libl.so"])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);

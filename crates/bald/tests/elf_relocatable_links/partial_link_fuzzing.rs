@@ -43,7 +43,7 @@ fn gnu_partial_gc_with_script_keeps_constructor_arrays() {
     );
     let partial = d.join("p.o");
     run_ok(
-        Command::new(bald_as(d, "ld"))
+        Command::new(bald_as(d, "ld.bfd"))
             .args(["-r", "--gc-sections", "-u", "main", "-T"])
             .arg(&script)
             .arg(&obj)
@@ -92,7 +92,7 @@ fn gnu_partial_gc_does_not_redirect_collected_debug_ranges_to_a_namesake_section
     );
     let partial = d.join("p.o");
     run_ok(
-        Command::new(bald_as(d, "ld"))
+        Command::new(bald_as(d, "ld.bfd"))
             .args(["-r", "--gc-sections", "-u", "main"])
             .arg(&a)
             .arg(&b)
@@ -136,7 +136,7 @@ fn gnu_partial_gc_keeps_array_types_but_final_replacing_script_keeps_its_own_roo
     let script = write(d, "roots.lds", "SECTIONS { . = 0x400000; .text : { *(.text*) } }\n");
     for partial in [false, true] {
         let output = d.join(if partial { "partial.o" } else { "final" });
-        let mut command = Command::new(bald_as(d, "ld"));
+        let mut command = Command::new(bald_as(d, "ld.bfd"));
         command.args(["--gc-sections", "-e", "main", "-T"]).arg(&script).arg(&object).arg("-o").arg(&output);
         if partial {
             command.args(["-r", "-u", "main"]);

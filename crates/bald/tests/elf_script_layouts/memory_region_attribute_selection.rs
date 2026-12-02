@@ -20,7 +20,7 @@ fn setup() -> Option<(AsmLinks, [PathBuf; 2])> {
         return None;
     }
     let t = AsmLinks::new();
-    let linkers = [gnu_ld(), t.bald("bald")];
+    let linkers = [gnu_ld(), t.bald("ld.bfd")];
     Some((t, linkers))
 }
 

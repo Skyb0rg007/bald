@@ -23,7 +23,7 @@ fn a34_gnuopts_01_just_symbols_directory_is_an_rpath() {
     let dir = dir.to_str().unwrap();
     let joined = format!("--just-symbols={dir}");
     for options in [vec!["--just-symbols", dir, "a.o"], vec![joined.as_str(), "a.o"]] {
-        let args = parsed("ld", &options);
+        let args = parsed("ld.bfd", &options);
         assert!(args.elf.linking.just_symbols.is_empty(), "{options:?}: directory read as --just-symbols");
         assert_eq!(args.common.rpath, [dir], "{options:?}");
     }
@@ -38,9 +38,9 @@ fn a34_gnuopts_01_just_symbols_directory_is_an_rpath() {
 /// joins as paths; bald's ld.lld personality is right.)
 #[test]
 fn a34_gnuopts_13_sysroot_prefix_is_string_concatenation() {
-    let args = parsed("ld", &["--sysroot=/r/d", "-L=x", "-L$SYSROOTy", "a.o"]);
+    let args = parsed("ld.bfd", &["--sysroot=/r/d", "-L=x", "-L$SYSROOTy", "a.o"]);
     assert_eq!(args.common.lib_dirs[..2], [std::path::PathBuf::from("/r/dx"), std::path::PathBuf::from("/r/dy")]);
-    let args = parsed("ld", &["--sysroot=/", "-L=d", "a.o"]);
+    let args = parsed("ld.bfd", &["--sysroot=/", "-L=d", "a.o"]);
     assert_eq!(args.common.lib_dirs[0], std::path::PathBuf::from("d"));
 }
 
@@ -49,7 +49,7 @@ fn a34_gnuopts_13_sysroot_prefix_is_string_concatenation() {
 /// Explicit separators and a sysroot ending in `/` select `sr/dir` in both.
 #[test]
 fn sysroot_library_directory_prefix_preserves_each_personality() {
-    for (mode, relative) in [("ld", "/srdir"), ("ld.lld", "/sr/dir")] {
+    for (mode, relative) in [("ld.bfd", "/srdir"), ("ld.lld", "/sr/dir")] {
         for (root, marker, expected) in [
             (Some("/sr"), "=dir", relative),
             (Some("/sr"), "=/dir", "/sr/dir"),

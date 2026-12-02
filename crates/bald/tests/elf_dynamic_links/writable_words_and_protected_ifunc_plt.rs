@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ fn mc(t: &TestDir, triple: &str, name: &str, source: &str) -> PathBuf {
 /// Link with `linker` (bald's GNU personality when `None`); panics on failure.
 fn link(t: &TestDir, linker: Option<&Path>, out: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
     let image = t.path(out);
-    let program = linker.map_or_else(bald_executable, Path::to_path_buf);
+    let program = linker.map_or_else(bald_bfd_executable, Path::to_path_buf);
     let o = Command::new(program)
         .env("BALD_CACHE", "0")
         .args(args)

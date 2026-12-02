@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 #[test]
 fn native_ctf_matches_gnu_without_loading_libctf() {
@@ -24,7 +24,7 @@ fn run_script(name: &str) {
     let output = match Command::new("python3")
         .arg(script)
         .arg("--bald")
-        .arg(bald_executable())
+        .arg(bald_bfd_executable())
         .arg("--work")
         .arg(work.path())
         .output()

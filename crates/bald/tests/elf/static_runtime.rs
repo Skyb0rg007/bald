@@ -188,7 +188,7 @@ int main(void) { level1(); return frames >= 4 ? 0 : 1; }
 
     let exe = t.path("out");
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .arg("-o")
             .arg(&exe)
             // Like ld, bald builds .eh_frame_hdr only when asked.

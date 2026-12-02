@@ -15,7 +15,7 @@ fn unloaded_section_kinds_advance_memory_regions_like_gnu() {
         return;
     }
     let t = AsmLinks::new();
-    let linkers = [gnu_ld(), t.bald("bald")];
+    let linkers = [gnu_ld(), t.bald("ld.bfd")];
     let obj = t.obj("memory", ".globl _start\n.text\n_start: ret\n.section .rodata,\"a\"\n.quad 1,2\n.data\n.quad 3\n");
     for kind in ["COPY", "INFO", "OVERLAY", "DSECT"] {
         for contents in ["*(.rodata)", ". = . + 16;"] {

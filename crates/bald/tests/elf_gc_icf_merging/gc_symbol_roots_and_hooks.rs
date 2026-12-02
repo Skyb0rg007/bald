@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -9,7 +9,7 @@ use std::process::Command;
 
 fn cold_link(t: &TestDir, output: &Path, options: &[&str]) {
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg("-o")

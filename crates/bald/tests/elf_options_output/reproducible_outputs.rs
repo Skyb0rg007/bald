@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::have;
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -137,7 +137,7 @@ fn gnu_pe_pdb_does_not_record_the_gcc_resolution_temp_file() {
     };
     let reference = (link(&gnu_pe_ld(), "ccAAAAAA.res"), link(&gnu_pe_ld(), "ccBBBBBB.res"));
     assert!(reference.0 == reference.1, "GNU ld 2.44's PDB is no longer reproducible");
-    let bald = (link(&bald_executable(), "ccAAAAAA.res"), link(&bald_executable(), "ccBBBBBB.res"));
+    let bald = (link(&bald_bfd_executable(), "ccAAAAAA.res"), link(&bald_bfd_executable(), "ccBBBBBB.res"));
     assert!(bald.0 == bald.1, "bald's PDB changes with gcc's temporary -fresolution file name");
 }
 
@@ -169,6 +169,6 @@ fn gnu_pe_pdb_guid_does_not_depend_on_the_working_directory_with_a_defsym() {
     };
     let reference = (link(&gnu_pe_ld(), "ref/one"), link(&gnu_pe_ld(), "ref/two/deeper"));
     assert!(reference.0 == reference.1, "GNU ld 2.44's image now depends on the working directory");
-    let bald = (link(&bald_executable(), "bald/one"), link(&bald_executable(), "bald/two/deeper"));
+    let bald = (link(&bald_bfd_executable(), "bald/one"), link(&bald_bfd_executable(), "bald/two/deeper"));
     assert!(bald.0 == bald.1, "bald's image (CodeView GUID) changes with the working directory");
 }

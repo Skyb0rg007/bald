@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::have;
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::PathBuf;
@@ -254,7 +254,7 @@ fn gnu_section_ordering_fragment_may_name_an_empty_default_output_section() {
     )
     .unwrap();
     let ld = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     let mut orders = Vec::new();
     for (linker, output) in [(gnu_ld(), "ref"), (ld, "bald")] {
         output_ok(
@@ -313,7 +313,7 @@ fn gnu_section_ordering_fragment_captures_orphan_inputs() {
     );
     std::fs::write(t.path("order.t"), ".text : { *(fastpath) }\n.data : { *(hotvars) }\n").unwrap();
     let ld = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     let mut layouts = Vec::new();
     for (linker, output) in [(gnu_ld(), "ref"), (ld, "bald")] {
         output_ok(

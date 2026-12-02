@@ -3,8 +3,8 @@ use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-pub fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(bald_as(dir, personality))
+pub fn bald(dir: &Path, driver: &str, args: &[&str]) -> Output {
+    Command::new(bald_as(dir, if driver == "ld" { "ld.bfd" } else { driver }))
         .env("BALD_CACHE", "0")
         .current_dir(dir)
         .args(args)
@@ -36,4 +36,13 @@ pub fn driver_dir(t: &TestDir, names: &[&str]) -> PathBuf {
         }
     }
     dir
+}
+
+/// The driver used by ELF comparisons against GNU ld and LLVM.
+pub fn elf_flavor(name: &str) -> &'static str {
+    match name {
+        "gnu" | "ld" | "ld.bfd" => "ld.bfd",
+        "lld" | "ld.lld" => "ld.lld",
+        _ => panic!("unknown ELF driver {name}"),
+    }
 }

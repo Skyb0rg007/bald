@@ -848,7 +848,7 @@ fn vfp11_and_stm32l4xx_fixes_move_their_sites_to_veneers() {
         // over a garbage-filled one gives the same bytes: an LDM's veneer is
         // shorter than its slot, which UDF fills.
         let link = || {
-            let out = Command::new(bald_test_support_base::bald_executable())
+            let out = Command::new(bald_test_support_base::bald_bfd_executable())
                 .current_dir(t.path(""))
                 .env("BALD_CACHE", "0")
                 .args(&args)
@@ -1564,7 +1564,7 @@ fn architecture_profiles_merge_or_conflict_as_in_gnu_ld() {
         assert_eq!(code, [0x40, 0xf2], "{name}: thunk at {thunk:#x}");
     }
     for inputs in [[caller, v7a], [v7a, caller]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let output = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-T", script, "-o"])
             .arg(dir.path().join("mixed.elf"))
             .args(inputs)

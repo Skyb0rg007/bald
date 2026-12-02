@@ -348,7 +348,7 @@ fn contains_late_values(e: &Expr) -> bool {
     }
 }
 
-/// TYPE reads actual region values in both personalities, unlike GNU FILL's
+/// TYPE reads actual region values in both drivers, unlike GNU FILL's
 /// early placeholder values. The recursion guard is shared by nested regions.
 struct TypeEnv<'a> {
     active: RefCell<Vec<(usize, bool)>>,

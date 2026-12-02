@@ -17,7 +17,7 @@ fn parse_as<'a>(program: &str, options: &'a [&'a str]) -> anyhow::Result<Args<'a
 
 #[test]
 fn quoted_assignment_names_keep_identity_in_both_option_forms() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for name in ["", "foo", "a=b", "a b", "a;b", "\u{a0}foo\u{a0}", "f\\oo"] {
             for rhs in ["42", "(40+2)"] {
                 let assignment = format!("\"{name}\"={rhs}");
@@ -54,14 +54,14 @@ fn explicit_build_ids_follow_frontend_hex_spelling() {
         let options = [&*option, "a.o"];
         let args = parse_as("ld.lld", &options).unwrap();
         assert_eq!(args.elf.layout.build_id, Some(BuildId::Hex(expected)));
-        assert_eq!(parse_as("ld", &options).unwrap().elf.layout.build_id, None);
+        assert_eq!(parse_as("ld.bfd", &options).unwrap().elf.layout.build_id, None);
     }
     for style in ["0X12", "0XABCD"] {
         let option = format!("--build-id={style}");
         assert!(parse_as("ld.lld", &[&option, "a.o"]).is_err());
-        assert!(parse_as("ld", &[&option, "a.o"]).is_ok());
+        assert!(parse_as("ld.bfd", &[&option, "a.o"]).is_ok());
     }
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for (style, expected) in
             [("0x00", vec![0]), ("0x12", vec![0x12]), ("0x1234", vec![0x12, 0x34]), ("0xABCD", vec![0xab, 0xcd])]
         {
@@ -94,7 +94,7 @@ fn gnu_build_id_warning_follows_final_style_and_warning_policy() {
         let args = parse_with_diagnostics_and_program(
             &diagnostics,
             options.iter().copied().chain(["a.o"]),
-            Some(OsStr::new("ld")),
+            Some(OsStr::new("ld.bfd")),
         )
         .unwrap();
         assert!(matches!(args, ControlFlow::Continue(_)));
@@ -104,7 +104,7 @@ fn gnu_build_id_warning_follows_final_style_and_warning_policy() {
 
 #[test]
 fn only_the_selected_build_id_style_can_fail() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for first in ["--build-id=bad", "--build-id=0xgg", "--build-id=0X12"] {
             for (last, expected) in [
                 ("--build-id=0x12", Some(BuildId::Hex(vec![0x12]))),

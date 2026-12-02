@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::cross::{Cross, Ld};
 use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;
@@ -127,7 +127,7 @@ fn textrel_warning_overrides_match_gnu_for_inferred_x86_and_non_x86_targets() {
             } else {
                 reference.into()
             };
-            for linker in [reference, bald_executable()] {
+            for linker in [reference, bald_bfd_executable()] {
                 let output = Command::new(&linker)
                     .env("BALD_CACHE", "0")
                     .current_dir(t.dir.path())

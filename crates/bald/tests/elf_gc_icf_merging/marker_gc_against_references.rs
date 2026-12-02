@@ -49,7 +49,7 @@ fn check(t: &AsmLinks, objects: &[&str], flags: &[&str], flavors: &[&str], secti
             expected = Some(t.exit_code(control));
             assert_ne!(expected, Some(Some(0)), "{what}: GNU keeps the live merge section whole");
         }
-        let personality: &[&str] = if flavor == "bald" { &["--personality=gnu"] } else { &[] };
+        let personality: &[&str] = if flavor == "bald" { &["-flavor", "ld.bfd"] } else { &[] };
         let args = [personality, &["--gc-sections"], flags, objects].concat();
         t.incremental_pair(&t.bald(flavor), &args, expected.is_some());
         if let Some(expected) = expected {

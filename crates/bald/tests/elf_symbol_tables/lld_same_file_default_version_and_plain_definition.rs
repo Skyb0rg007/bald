@@ -14,7 +14,7 @@ fn lld_same_file_default_version_and_plain_definition_link() {
     d.assemble("c2", ".text\n.globl f2\nf2: nop\nret\n.symver f2, foo@@V2\n");
     d.write("v.map", "V2 { global: foo; };\n");
     let link = |inputs: &[&str]| {
-        d.bald(&[&["--personality=lld", "-shared", "--version-script=v.map", "-o", "out.so"][..], inputs].concat())
+        d.bald(&[&["-flavor", "ld.lld", "-shared", "--version-script=v.map", "-o", "out.so"][..], inputs].concat())
     };
     let out = link(&["b.o"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

@@ -5,7 +5,7 @@ use bald_args_common::{CommonArgs, Input};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{OrphanHandling, OutputKind, SectionOrder};
 use bald_args_pe_options::slash;
-use bald_args_spelling::{names_ld_lld, names_lld_link_or_ld64};
+use bald_args_spelling::{names_ld_bfd, names_ld_lld, names_lld_link_or_ld64};
 use bald_args_state::{CommonState, InputState, ParseState, PrintRequest};
 use bald_args_types::Args;
 use bald_args_values::{expand_sysroot_path, print_text};
@@ -61,7 +61,6 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let mut argv: Vec<&'arg str> = argv.collect();
     let native_argv = bald_native_argv::Parse::prepare(&mut argv);
     let chroot = bald_chroot::prescan(scan::chroot_args(program, &argv));
-    let requested = scan::take_personality(program, &mut argv).map_err(anyhow::Error::msg)?;
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
     // The program name picks the option grammar; ld.lld's is LLVM's.
     let syntax = program.is_some_and(names_ld_lld);
@@ -76,7 +75,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     // formats and GNU-style PE keep their own drivers' behaviour.
     let lld = match driver {
         bald_driver_options::Driver::Native | bald_driver_options::Driver::Gnu | bald_driver_options::Driver::Elf => {
-            requested.unwrap_or(true)
+            !program.is_some_and(names_ld_bfd)
         }
         bald_driver_options::Driver::Mingw => true,
         bald_driver_options::Driver::GnuPe | bald_driver_options::Driver::Macho | bald_driver_options::Driver::Coff => {

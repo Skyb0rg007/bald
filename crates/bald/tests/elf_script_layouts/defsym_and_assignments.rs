@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 struct Case {
     _tmp: tempfile::TempDir,
@@ -17,7 +17,7 @@ impl Case {
         let out = Command::new("as").args(["a.s", "-o", "a.o"]).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
         for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join(name)).unwrap();
         }
         Self { _tmp: tmp, dir }
     }

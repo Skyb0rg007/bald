@@ -31,11 +31,13 @@ impl T {
         clang_object(&self.path(name), src, &["-target", self.target])
     }
     fn link(&self, mode: &str, name: &str, args: &[&str], files: &[&Path]) -> Output {
-        let driver = self.path(mode);
+        let driver = self.path(if mode == "ld" { "ld.bfd" } else { mode });
         if !driver.exists() {
-            make_file_link(bald_test_support_base::bald_executable(), &driver).unwrap();
+            make_file_link(bald_test_support_base::bald_bfd_executable(), &driver).unwrap();
         }
-        Command::new(driver)
+        let mut command = Command::new(driver);
+        let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
+        command
             .args(["--no-fork", "--threads=1"])
             .args(args)
             .arg("-o")
@@ -196,8 +198,8 @@ fn aarch64_ie_relaxes_only_a_local_standard_pair() {
     assert_eq!(t.word(&exe, "_start", 4), 0xf2800200); // TCB is 16 bytes.
     // Both GNU and LLD keep the input IE relocations with --emit-relocs,
     // even though the executable instructions use the fixed LE offset.
-    for (mode, personality) in [("ld", "--personality=gnu"), ("ld.lld", "--personality=lld")] {
-        let output = t.link(mode, "retained", &[personality, "--emit-relocs"], &[&obj]);
+    for (mode, personality) in [("ld", "ld.bfd"), ("ld.lld", "ld.lld")] {
+        let output = t.link(mode, "retained", &["-flavor", personality, "--emit-relocs"], &[&obj]);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let retained = t.path("retained");
         assert_eq!(t.word(&retained, "_start", 0), t.word(&exe, "_start", 0));

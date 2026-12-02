@@ -11,10 +11,10 @@ use support::accepted::accepted;
 #[test]
 fn gnu_equals_short_words_resolve_long_prefixes_before_short_fallback() {
     for flag in ["-o=out", "-e=f", "-u=g", "-h=x", "-f=x"] {
-        assert!(!accepted("ld", &[flag]), "{flag}");
+        assert!(!accepted("ld.bfd", &[flag]), "{flag}");
     }
     for flag in ["-b=sha1", "-L=x", "-l=x", "-ofoo=bar", "-eNTRy=f"] {
-        assert!(accepted("ld", &[flag]), "{flag}");
+        assert!(accepted("ld.bfd", &[flag]), "{flag}");
     }
     for flag in ["-o=out", "-e=f", "-u=g", "-h=x"] {
         assert!(accepted("ld.lld", &[flag]), "{flag}");
@@ -22,15 +22,15 @@ fn gnu_equals_short_words_resolve_long_prefixes_before_short_fallback() {
 }
 #[test]
 fn gnu_required_definitions_are_not_rejected_as_foreign_options() {
-    assert!(accepted("ld", &["--require-defined", "foo"]));
-    assert!(accepted("ld", &["--require-defined=foo"]));
+    assert!(accepted("ld.bfd", &["--require-defined", "foo"]));
+    assert!(accepted("ld.bfd", &["--require-defined=foo"]));
     assert!(!accepted("ld.lld", &["--require-defined=foo"]));
 }
 #[test]
 fn lld_call_graph_defaults_preserve_explicit_algorithm_selection() {
     for (program, flags, expected) in [
         ("ld.lld", vec![], "Cdsort"),
-        ("ld", vec![], "Hfsort"),
+        ("ld.bfd", vec![], "Hfsort"),
         ("ld.lld", vec!["--call-graph-profile-sort=hfsort"], "Hfsort"),
         ("ld.lld", vec!["--call-graph-profile-sort=cdsort"], "Cdsort"),
     ] {
@@ -91,7 +91,7 @@ fn lld_plugin_aliases_select_linker_owned_artifacts_in_every_accepted_spelling()
 
 #[test]
 fn gnu_remap_scope_distinguishes_repeated_occurrences_of_the_same_path() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         let parsed = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
             ["a.o", "--remap-inputs=a.o=b.o", "a.o"].into_iter(),

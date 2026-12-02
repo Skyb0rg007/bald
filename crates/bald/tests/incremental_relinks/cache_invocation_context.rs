@@ -29,7 +29,7 @@ fn changed_directory_rechecks_origin_dependencies() {
     for path in [&a, &b] {
         std::fs::create_dir(path).unwrap();
     }
-    let binary = bald_executable();
+    let binary = bald_test_support_base::bald_bfd_executable();
     let assemble = |cwd: &Path, name, source: &str| {
         compile(cwd, "x86_64-linux-gnu", name, source, false);
     };

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! The run-time checks need a glibc sysroot: `/usr/<triplet>` or `BALD_A34_SYSROOT_<ARCH>`.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +15,7 @@ impl Case {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
+        bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("ld")).unwrap();
         Self { _tmp: tmp, dir }
     }
 

@@ -10,12 +10,11 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 
 const IE_GOT: &str = "initial-exec TLS GOT relocation";
-const ELFV1: &str =
-    "ppc64 ELFv1 ABI is incompatible with ELFv2 in LLD mode; select --personality=gnu for an ELFv1 link";
+const ELFV1: &str = "ppc64 ELFv1 ABI is incompatible with ELFv2 in LLD mode; start with -flavor ld.bfd or run as ld.bfd for an ELFv1 link";
 
 /// bald as `ld` and `ld.lld`, and the reference LLD.
 fn drivers(t: &AsmLinks) -> [PathBuf; 3] {
-    [t.bald("bald"), t.bald("ld.lld"), reference_lld_path(Flavor::LdLld)]
+    [t.bald("ld.bfd"), t.bald("ld.lld"), reference_lld_path(Flavor::LdLld)]
 }
 
 fn link(t: &AsmLinks, linker: &Path, args: &[&str]) -> Image {

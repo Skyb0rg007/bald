@@ -83,9 +83,9 @@ impl Grid {
         let (program, personality): (String, &[&str]) = match mode {
             Mode::Gnu => (self.cross(arch, "ld"), &[]),
             Mode::Lld => (reference_lld_path(Flavor::LdLld).to_str().unwrap().to_owned(), &[]),
-            Mode::BaldGnu => (bald_as(self.t.dir.path(), "ld").to_str().unwrap().to_owned(), &["--personality=gnu"]),
+            Mode::BaldGnu => (bald_as(self.t.dir.path(), "ld").to_str().unwrap().to_owned(), &["-flavor", "ld.bfd"]),
             Mode::BaldLld => {
-                (bald_as(self.t.dir.path(), "ld.lld").to_str().unwrap().to_owned(), &["--personality=lld"])
+                (bald_as(self.t.dir.path(), "ld.lld").to_str().unwrap().to_owned(), &["-flavor", "ld.lld"])
             }
         };
         let result = self.run(&program, &[personality, &["-m", emulation], args, &["-o", &out]].concat());

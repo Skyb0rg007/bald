@@ -24,7 +24,7 @@ fn pe32_rel32_wraps_in_the_native_address_domain() {
     for flavor in FLAVORS {
         let flags: &[&str] = match flavor {
             "lld-link" => &["/entry:entry", "/subsystem:console", "/safeseh:no", "/base:0x400000"],
-            "bald" => &["-m", "i386pe", "-e", "_entry", "--image-base=0x400000", "--personality=gnu"],
+            "bald" => &["-flavor", "ld.bfd", "-m", "i386pe", "-e", "_entry", "--image-base=0x400000"],
             _ => &["-m", "i386pe", "-e", "_entry", "--image-base=0x400000"],
         };
         let output = t.link_to(&t.bald(flavor), "out", &[flags, &[&user, &target]].concat(), false);
@@ -67,7 +67,7 @@ fn narrow_gnu_pc_relative_relocations_check_the_sum() {
         data[relocation + 8..relocation + 10].copy_from_slice(&0x12u16.to_le_bytes());
         data[raw + 1..raw + 5].copy_from_slice(&[addend as u8, 0x90, 0x90, 0x90]);
         std::fs::write(t.path(&user), data).unwrap();
-        let flags = ["--personality=gnu", "-m", "i386pep", "-e", "entry", &user, &target];
+        let flags = ["-flavor", "ld.bfd", "-m", "i386pep", "-e", "entry", &user, &target];
         let output = t.link_to(&t.bald("bald"), "out", &flags, false);
         assert_eq!(output.status.success(), success, "{addend}: {}", stderr(&output));
         if success {
@@ -85,7 +85,7 @@ fn far_symbol_plus_addend_reaches_the_nearby_object() {
     for flavor in FLAVORS {
         let flags: &[&str] = match flavor {
             "lld-link" => &["/entry:entry", "/subsystem:console", "/opt:noref"],
-            "bald" => &["-m", "i386pep", "-e", "entry", "--personality=gnu"],
+            "bald" => &["-flavor", "ld.bfd", "-m", "i386pep", "-e", "entry"],
             _ => &["-m", "i386pep", "-e", "entry"],
         };
         for padding in [0x8000_2000u64, 0x8000_4000, 0x8000_2000] {

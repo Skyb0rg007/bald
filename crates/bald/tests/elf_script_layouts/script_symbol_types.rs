@@ -1,7 +1,7 @@
 // These fixtures use the Linux x86-64 loader and TLS ABI.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
@@ -10,8 +10,8 @@ use std::process::Command;
 
 fn linkers(t: &TestDir) -> [PathBuf; 2] {
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
-    [bald_executable(), lld]
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
+    [bald_bfd_executable(), lld]
 }
 
 fn link(t: &TestDir, linker: &Path, options: &[&str]) -> PathBuf {
@@ -258,7 +258,7 @@ fn conditional_script_aliases_use_only_the_evaluated_type_sources() {
     ] {
         std::fs::write(t.path("symbols.ld"), format!("alias = {expr};\n")).unwrap();
         for threads in ["--threads=1", "--threads=8"] {
-            let library = link(&t, &bald_executable(), &[threads, "--gc-sections"]);
+            let library = link(&t, &bald_bfd_executable(), &[threads, "--gc-sections"]);
             output_ok(Command::new(&loader).arg(&library), "load conditional TLS alias");
             for table in ["--dyn-syms", "--syms"] {
                 let symbols = readelf_stdout(&[table, "-W"], &library);

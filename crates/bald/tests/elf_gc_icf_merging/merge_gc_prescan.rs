@@ -23,7 +23,7 @@ fn discarded_object_comments_do_not_shift_prescanned_merge_tables() {
     for incremental in [false, true] {
         for threads in [1, 4] {
             let link = |cold: bool| {
-                let mut cmd = Command::new(bald_test_support_base::bald_executable());
+                let mut cmd = Command::new(bald_test_support_base::bald_bfd_executable());
                 cmd.current_dir(dir)
                     .env("BALD_CACHE", if cold { "0" } else { "cache" })
                     .arg(format!("--threads={threads}"))

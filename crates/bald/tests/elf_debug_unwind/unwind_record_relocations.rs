@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -10,7 +10,7 @@ use std::process::Command;
 fn link(linker: &Path, objects: &[PathBuf], image: &Path, threads: &str, relax: bool) {
     let mut command = Command::new(linker);
     command.env("BALD_CACHE", "0");
-    if linker == bald_executable() {
+    if linker == bald_bfd_executable() {
         command.args(["--no-fork", threads]);
     }
     command.arg(if relax { "--relax" } else { "--no-relax" });
@@ -75,7 +75,7 @@ fde_end:
 "#,
         &[],
     );
-    for linker in [PathBuf::from("ld"), bald_executable()] {
+    for linker in [PathBuf::from("ld"), bald_bfd_executable()] {
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("lsda");
             link(&linker, std::slice::from_ref(&object), &image, threads, true);
@@ -137,12 +137,12 @@ fde2_end:
 "#,
         &["-target", "riscv64-linux-gnu"],
     );
-    for linker in [reference_lld_path(Flavor::LdLld), bald_executable()] {
+    for linker in [reference_lld_path(Flavor::LdLld), bald_bfd_executable()] {
         for relax in [false, true] {
             // LLD also leaves these section-symbol unwind addends stale
             // after relaxation. Its unrelaxed link checks the input fixture;
             // the relaxed oracle is the final emitted function addresses.
-            if relax && linker != bald_executable() {
+            if relax && linker != bald_bfd_executable() {
                 continue;
             }
             for threads in ["--threads=1", "--threads=4"] {
@@ -150,7 +150,7 @@ fde2_end:
                 link(&linker, std::slice::from_ref(&object), &image, threads, relax);
                 let start = sym_addr(&image, "_start");
                 let second = sym_addr(&image, "second");
-                if linker == bald_executable() {
+                if linker == bald_bfd_executable() {
                     assert_eq!(second - start, if relax { 6 } else { 10 });
                 }
                 let frames = readelf_stdout(&["--debug-dump=frames"], &image);
@@ -225,7 +225,7 @@ fde_end:
     objects.push(delta);
     for threads in ["--threads=1", "--threads=4"] {
         let image = t.path("combined");
-        link(&bald_executable(), &objects, &image, threads, true);
+        link(&bald_bfd_executable(), &objects, &image, threads, true);
         let frames = readelf_stdout(&["--debug-dump=frames"], &image);
         assert_eq!(frames.matches(" CIE\n").count(), 2, "{frames}");
         for expected in [24, 8] {

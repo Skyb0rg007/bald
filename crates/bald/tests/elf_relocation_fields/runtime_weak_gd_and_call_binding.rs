@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -15,9 +15,9 @@ fn cold_link(image: &Path, objects: &[&Path], options: &[&str]) {
 
 fn cold_link_as(image: &Path, objects: &[&Path], options: &[&str], personality: &str) -> Output {
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .env("BALD_PERSONALITY", personality)
+            .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
             .args(["--no-fork", "-e", "get"])
             .args(options)
             .args(objects)

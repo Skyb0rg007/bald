@@ -40,11 +40,11 @@ fn malformed_groups_are_rejected() {
     cases.push((flags, "unsupported SHT_GROUP format"));
     for (bytes, error) in cases {
         std::fs::write(&object, &bytes).unwrap();
-        let (_, output) = t.link(&["--personality=lld"]);
+        let (_, output) = t.link(&["-flavor", "ld.lld"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{error}");
         assert!(stderr.contains(error), "{error}: {stderr}");
     }
     std::fs::write(&object, &original).unwrap();
-    t.link_ok(&["--personality=lld"]);
+    t.link_ok(&["-flavor", "ld.lld"]);
 }

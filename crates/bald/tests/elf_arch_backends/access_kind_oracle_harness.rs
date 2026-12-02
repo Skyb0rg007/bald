@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::works;
 
 struct Case {
@@ -14,11 +14,11 @@ impl Case {
     fn new(reference: &Path) -> Self {
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("ref", reference.to_path_buf())] {
+        for (name, linker) in [("bald", bald_bfd_executable()), ("ref", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
+                bald_test_support_lld::stage_elf_linker(&linker, bin.join(alias)).unwrap();
             }
         }
         Self { _tmp: tmp, dir }
@@ -41,7 +41,6 @@ impl Case {
             .args(["-o", output])
             .current_dir(&self.dir)
             .env("BALD_CACHE", "0")
-            .env("BALD_PERSONALITY", "gnu")
             .output()
             .unwrap();
         if link.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&link.stderr).into_owned()) }

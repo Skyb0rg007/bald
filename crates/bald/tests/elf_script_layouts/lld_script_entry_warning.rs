@@ -13,7 +13,7 @@ fn a_scripted_executable_without_start_warns() {
     let script = t.path("t.lds");
     std::fs::write(&script, "SECTIONS { .data 0x10000 : { *(.data) } }").unwrap();
     for (extra, warns) in [(None, true), (Some("-shared"), false)] {
-        let mut args = vec!["--personality=lld", "-T", script.to_str().unwrap()];
+        let mut args = vec!["-flavor", "ld.lld", "-T", script.to_str().unwrap()];
         args.extend(extra);
         let (_, output) = t.link(&args);
         let stderr = String::from_utf8_lossy(&output.stderr);

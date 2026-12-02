@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{bald_ok, readelf_stdout};
 use bald_test_support_base::fs::make_file_link;
@@ -20,8 +20,8 @@ fn dropped_as_needed_libraries_do_not_make_gnu_executables_dynamic() {
     );
     let used_start = t.obj("used.s", ".text\n.globl _start\n_start: call foo; mov %eax,%edi; mov $60,%eax; syscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     for lld in [false, true] {
-        let driver = t.path(if lld { "ld.lld" } else { "ld" });
-        make_file_link(bald_executable(), &driver).unwrap();
+        let driver = t.path(if lld { "ld.lld" } else { "ld.bfd" });
+        make_file_link(bald_bfd_executable(), &driver).unwrap();
         for (flags, dynamic, interpreter) in [
             (vec![], lld, lld),
             (vec!["-E"], lld, lld),
@@ -84,8 +84,8 @@ fn an_input_interpreter_runs_even_without_dynamic_metadata() {
     )
     .unwrap();
     for lld in [false, true] {
-        let driver = t.path(if lld { "ld.lld" } else { "ld" });
-        make_file_link(bald_executable(), &driver).unwrap();
+        let driver = t.path(if lld { "ld.lld" } else { "ld.bfd" });
+        make_file_link(bald_bfd_executable(), &driver).unwrap();
         for flags in [vec![], vec!["-pie"], vec!["-shared"], vec!["-T", script.to_str().unwrap()]] {
             let image = t.path("image");
             output_ok(
@@ -117,7 +117,7 @@ fn empty_interpreter_inputs_do_not_request_a_loader() {
     .unwrap();
     for name in ["ld", "ld.lld"] {
         let driver = t.path(name);
-        make_file_link(bald_executable(), &driver).unwrap();
+        make_file_link(bald_bfd_executable(), &driver).unwrap();
         for flags in [vec![], vec!["-pie"], vec!["-shared", "-e", "_start"], vec!["-T", script.to_str().unwrap()]] {
             let image = t.path("image");
             output_ok(

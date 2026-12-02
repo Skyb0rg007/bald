@@ -2,7 +2,7 @@
 //! LLD warns, once, when a version script uses `*` for both `global` and
 //! `local`, or as a global of two nodes; `--fatal-warnings` then fails the
 //! link.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -21,9 +21,9 @@ fn a_repeated_asterisk_warns_as_in_lld() {
     ] {
         let map = t.path("v.map");
         std::fs::write(&map, script).unwrap();
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .args(["--personality=lld", "-shared", "--fatal-warnings"])
+            .args(["-flavor", "ld.lld", "-shared", "--fatal-warnings"])
             .arg(format!("--version-script={}", map.display()))
             .arg(&object)
             .arg("-o")

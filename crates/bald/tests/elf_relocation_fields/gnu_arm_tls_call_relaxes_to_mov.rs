@@ -3,7 +3,7 @@
 //! which every ARM core runs; the ARMv6K NOP hint (0xe320f000) means
 //! `msr CPSR_, #0` to a pre-v6K core.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -23,10 +23,10 @@ fn gnu_arm_tls_call_relaxes_to_mov() {
         .status()
         .unwrap();
     assert!(mc.success());
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .current_dir(&dir)
         .env("BALD_CACHE", "0")
-        .args(["--personality=gnu", "t.o", "-o", "out"])
+        .args(["-flavor", "ld.bfd", "t.o", "-o", "out"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

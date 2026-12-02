@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! LLD's `--target2` default is `got-rel` whatever `-m` names; GNU ld's
 //! bare-metal `armelf` emulation makes it `rel`.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use std::process::Command;
@@ -30,9 +30,9 @@ fn lld_target2_is_got_relative_under_armelf() {
     );
     let out = t.path("out");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .args(["--personality=lld", "-m", "armelf"])
+            .args(["-flavor", "ld.lld", "-m", "armelf"])
             .arg(t.path("a.o"))
             .arg("-o")
             .arg(&out),

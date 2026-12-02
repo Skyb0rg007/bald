@@ -4,7 +4,7 @@
 //! and no BLX: GNU ld keeps a BL to 0x1000. On A-profile GNU ld calls it with
 //! BLX, to 0x2000 for 0x2001: the ARM address, not that plus three.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 fn call(dir: &std::path::Path, triple: &str, source: &str, defsym: &str) -> String {
@@ -12,10 +12,10 @@ fn call(dir: &std::path::Path, triple: &str, source: &str, defsym: &str) -> Stri
     let mut mc = Command::new("llvm-mc");
     mc.current_dir(dir).args([&format!("-triple={triple}"), "-filetype=obj", "t.s", "-o", "t.o"]);
     assert!(mc.status().unwrap().success());
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .current_dir(dir)
         .env("BALD_CACHE", "0")
-        .args(["--personality=gnu", "--defsym", defsym, "-e", "f", "t.o", "-o", "out"])
+        .args(["-flavor", "ld.bfd", "--defsym", defsym, "-e", "f", "t.o", "-o", "out"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

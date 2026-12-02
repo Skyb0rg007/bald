@@ -20,7 +20,7 @@ fn i386_import_library_symbols_follow_gnu_ld() {
         Command::new(bald_executable())
             .env("BALD_CACHE", "0")
             .current_dir(t.dir.path())
-            .args(["--personality=gnu", "-m", "i386pe", "--shared", "-e", "_ca", "d.o", "-o", "d.dll"])
+            .args(["-flavor", "ld.bfd", "-m", "i386pe", "--shared", "-e", "_ca", "d.o", "-o", "d.dll"])
             .args(["--out-implib", "libd.a", "--compat-implib"]),
         "bald",
     );

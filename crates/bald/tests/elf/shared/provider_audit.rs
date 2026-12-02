@@ -15,7 +15,7 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
     let needed_obj = t.obj("audit-needed.s", ".text\n.globl audit_unused\naudit_unused: ret\n", &[]);
     let needed = t.path("libaudit-needed.so");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["--no-fork", "-shared", "-soname", "libaudit-needed.so", "-o"])
             .arg(&needed)
             .arg(&needed_obj),
@@ -26,7 +26,7 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
         let name = format!("libaudit{index}.so");
         let path = t.path(&name);
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-shared", "-soname", &name, "-o"])
                 .arg(&path)
@@ -108,9 +108,9 @@ fn forced_undefined_name_is_not_a_library_undefined_reference() {
     let lib_obj = t.obj("u-lib.s", ".text\n.globl lf\nlf: call s1@PLT\n ret\n", &["-fPIC"]);
     let main = t.obj("u-main.s", ".globl _start\n_start: ret\n", &[]);
     let lib = t.path("libu.so");
-    output_ok(Command::new(bald_executable()).args(["--no-fork", "-shared", "-o"]).arg(&lib).arg(&lib_obj), "bald");
+    output_ok(Command::new(bald_bfd_executable()).args(["--no-fork", "-shared", "-o"]).arg(&lib).arg(&lib_obj), "bald");
     let link = |extra: &[&str]| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(t.path("u-exe"))
             .arg(&main)

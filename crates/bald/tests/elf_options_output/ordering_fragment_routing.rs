@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::{
-    bald_executable,
+    bald_bfd_executable,
     elf_core::{TestDir, output_ok},
 };
 use std::process::Command;
@@ -24,7 +24,7 @@ fn parallel_fragment_routing_keeps_overflow_names_and_captures_orphans() {
     assemble(&t, "parallel", &source);
     std::fs::write(t.path("order"), ".text : { *(fastpath) }\n.data : { *(hotvars) }\n").unwrap();
     let ld = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     output_ok(
         Command::new(ld).current_dir(t.dir.path()).env("BALD_CACHE", "0").args([
             "parallel.o",
@@ -54,7 +54,7 @@ fn mergeable_fragment_input_is_routed_before_packing_and_gc_keeps_its_live_refer
     );
     std::fs::write(t.path("order"), ".rodata : { strings.o(hotstrings) }\n.tdata : { *(.tdata) }\n").unwrap();
     let ld = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     output_ok(
         Command::new(ld).current_dir(t.dir.path()).env("BALD_CACHE", "0").args([
             "strings.o",
@@ -82,7 +82,7 @@ fn a_sole_destination_still_routes_orphans_and_inputs_of_a_replacing_script() {
     std::fs::write(t.path("order"), ".text : { *(.text.hot.entry) *(fastpath) }\n").unwrap();
     std::fs::write(t.path("base"), "SECTIONS { . = 0x10000; .text : { } }\n").unwrap();
     let ld = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld).unwrap();
     for (args, patterns, captures_orphan) in [
         (vec![], "*(.text.hot.entry) *(fastpath)", true),
         (vec!["-T", "base"], "*(.text.hot.entry)", false),

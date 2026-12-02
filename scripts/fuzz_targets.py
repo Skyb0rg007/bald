@@ -95,7 +95,7 @@ TARGETS = {
 }
 
 MODES = ("gnu", "lld")
-# The program names that select each mode in Bald, whatever BALD_PERSONALITY
+# Linker aliases select the driver directly.
 # says; GNU ld and LLD answer to them too.
 MODE_NAMES = {"gnu": "ld.bfd", "lld": "ld.lld"}
 

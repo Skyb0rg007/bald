@@ -15,23 +15,23 @@ fn section_addresses_follow_the_selected_frontend_on_every_route() {
             let value = if flag == "--section-start" { format!(".text={value}") } else { value.into() };
             for options in [vec![format!("{flag}={value}")], vec![flag.into(), value.clone()]] {
                 let options: Vec<&str> = options.iter().map(String::as_str).collect();
-                assert!(accepted("ld", &options), "{options:?}");
+                assert!(accepted("ld.bfd", &options), "{options:?}");
                 assert!(!accepted("ld.lld", &options), "{options:?}");
             }
         }
         for value in ["1000 ", "1000\t", "\u{a0}1000", "1000\u{2003}", "1000\u{85}"] {
             let value = if flag == "--section-start" { format!(".text={value}") } else { value.into() };
-            for program in ["ld", "ld.lld"] {
+            for program in ["ld.bfd", "ld.lld"] {
                 assert!(!accepted(program, &[flag, &value]), "{program} {flag} {value:?}");
             }
         }
     }
     for flag in ["-Ttext", "-Tdata", "-Tbss"] {
-        assert!(accepted("ld", &[&format!("{flag}=")]));
-        assert!(accepted("ld", &[flag, ""]));
+        assert!(accepted("ld.bfd", &[&format!("{flag}=")]));
+        assert!(accepted("ld.bfd", &[flag, ""]));
         assert!(!accepted("ld.lld", &[flag, ""]));
     }
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         assert!(!accepted(program, &["--section-start=.text="]));
     }
 }
@@ -40,11 +40,11 @@ fn section_addresses_follow_the_selected_frontend_on_every_route() {
 fn gnu_segment_addresses_share_the_gnu_grammar() {
     for flag in ["-Ttext-segment", "-Trodata-segment", "-Tldata-segment"] {
         for value in ["-1000", "+1000", " 1000", "0X1000"] {
-            assert!(accepted("ld", &[flag, value]));
-            assert!(accepted("ld", &[&format!("{flag}={value}")]));
+            assert!(accepted("ld.bfd", &[flag, value]));
+            assert!(accepted("ld.bfd", &[&format!("{flag}={value}")]));
         }
         for value in ["1000 ", "\u{a0}1000", "1000\u{2003}"] {
-            assert!(!accepted("ld", &[flag, value]));
+            assert!(!accepted("ld.bfd", &[flag, value]));
         }
     }
 }
@@ -58,16 +58,16 @@ fn gnu_reads_an_empty_address_as_zero() {
     for flag in ["-Ttext", "-Tdata", "-Tbss", "-Ttext-segment", "--image-base", "-Trodata-segment", "-Tldata-segment"] {
         let joined = format!("{flag}=");
         for options in [&[joined.as_str()][..], &[flag, ""]] {
-            assert!(accepted("ld", options), "ld {options:?}");
+            assert!(accepted("ld.bfd", options), "ld {options:?}");
             if matches!(flag, "-Ttext-segment" | "--image-base") {
-                assert_eq!(image_base("ld", options), Some(0), "ld {options:?}");
+                assert_eq!(image_base("ld.bfd", options), Some(0), "ld {options:?}");
             }
             if !flag.ends_with("-segment") {
                 assert!(!accepted("ld.lld", options), "ld.lld {options:?}");
             }
         }
     }
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         assert!(!accepted(program, &["--section-start", ".text="]), "{program}");
     }
 }
@@ -113,14 +113,14 @@ fn image_base_follows_each_frontend() {
         (" 1000000", Some(0x100_0000), None),
         ("1g", None, None),
     ] {
-        assert_eq!(image_base("ld", &["-Ttext-segment", value]), gnu, "ld -Ttext-segment {value:?}");
+        assert_eq!(image_base("ld.bfd", &["-Ttext-segment", value]), gnu, "ld -Ttext-segment {value:?}");
         for options in [vec![format!("--image-base={value}")], vec!["--image-base".into(), value.into()]] {
             let options: Vec<&str> = options.iter().map(String::as_str).collect();
-            assert_eq!(image_base("ld", &options), gnu, "ld {options:?}");
+            assert_eq!(image_base("ld.bfd", &options), gnu, "ld {options:?}");
             assert_eq!(image_base("ld.lld", &options), lld, "ld.lld {options:?}");
         }
     }
-    for program in ["ld", "ld.lld", "x86_64-w64-mingw32-ld"] {
+    for program in ["ld.bfd", "ld.lld", "x86_64-w64-mingw32-ld"] {
         assert_eq!(image_base(program, &["-m", "i386pep", "--image-base=4194304"]), Some(0x40_0000), "{program}");
     }
 }

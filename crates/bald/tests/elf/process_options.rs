@@ -13,7 +13,7 @@ const START: &str = ".text\n.globl _start\n_start:\n call bar\n mov %eax, %edi\n
 const BAR: &str = ".text\n.globl bar\nbar:\n mov $7, %eax\n ret\n";
 
 fn bald(dir: &Path, args: &[&str]) -> Output {
-    Command::new(BALD).current_dir(dir).args(args).output().expect("run bald")
+    Command::new(bald_test_support_base::bald_bfd_executable()).current_dir(dir).args(args).output().expect("run bald")
 }
 
 fn untar(tar: &Path, into: &Path) {
@@ -178,7 +178,7 @@ fn reproduce_replays_absolute_script_paths_from_the_tar() {
     // The replay reads the archive from the tar: the host's is gone.
     std::fs::rename(dir.join("lib"), dir.join("moved")).unwrap();
     let replay = dir.join("unpacked/bald");
-    assert_success(&bald(&replay, &["@response.txt"]));
+    assert_success(&Command::new(BALD).current_dir(&replay).arg("@response.txt").output().unwrap());
     assert_eq!(std::fs::read(dir.join("bald.out")).unwrap(), std::fs::read(replay.join("prog")).unwrap());
     assert!(replay.join("prog.map").exists());
 }
@@ -201,11 +201,11 @@ fn repro_response_quoting_matches_the_replay() {
     first.extend(args);
     let reproduce = format!("--reproduce={}", tar.display());
     first.push(&reproduce);
-    assert_success(&bald(&dir, &first));
+    assert_success(&Command::new(BALD).current_dir(&dir).args(&first).output().unwrap());
     let unpacked = dir.join("unpacked");
     untar(&tar, &unpacked);
     let replay = unpacked.join("q");
-    assert_success(&bald(&replay, &["@response.txt", "-o", "again.so"]));
+    assert_success(&Command::new(BALD).current_dir(&replay).args(["@response.txt", "-o", "again.so"]).output().unwrap());
     assert_eq!(
         std::fs::read(dir.join("first.so")).unwrap(),
         std::fs::read(replay.join("again.so")).unwrap(),
@@ -349,7 +349,7 @@ fn a_fifo_beside_the_output_holds_no_relink_cache() {
         "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
         &["-ffreestanding", "-fno-pic"],
     );
-    std::os::unix::fs::symlink("target.bin", t.path("link")).unwrap();
+    bald_test_support_lld::stage_elf_linker("target.bin", t.path("link")).unwrap();
     for (output, fifo) in [("out", "out.bald-cache"), ("link", "link.bald-cache")] {
         let made = Command::new("mkfifo").arg(t.path(fifo)).status().is_ok_and(|status| status.success());
         if !made {
@@ -435,9 +435,9 @@ fn symbolic_link_outputs_are_written_through() {
     let is_link = |path: &Path| std::fs::symlink_metadata(path).unwrap().file_type().is_symlink();
 
     let stdout = t.path("stdout");
-    std::os::unix::fs::symlink("/proc/self/fd/1", &stdout).unwrap();
+    bald_test_support_lld::stage_elf_linker("/proc/self/fd/1", &stdout).unwrap();
     let captured = t.path("captured.bin");
-    let output = Command::new(BALD)
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
         .arg("-o")
         .arg(&stdout)
         .args(&t.objects)
@@ -451,7 +451,7 @@ fn symbolic_link_outputs_are_written_through() {
     let target = t.path("target.bin");
     std::fs::write(&target, b"previous output").unwrap();
     let link = t.path("link");
-    std::os::unix::fs::symlink("target.bin", &link).unwrap();
+    bald_test_support_lld::stage_elf_linker("target.bin", &link).unwrap();
     let (_, output) = t.link(&["-o", link.to_str().unwrap()]);
     assert_success(&output);
     assert!(!is_link(&link));
@@ -459,7 +459,7 @@ fn symbolic_link_outputs_are_written_through() {
     assert_eq!(std::fs::read(&target).unwrap(), b"previous output");
 
     let dangling = t.path("dangling");
-    std::os::unix::fs::symlink("created.bin", &dangling).unwrap();
+    bald_test_support_lld::stage_elf_linker("created.bin", &dangling).unwrap();
     let (_, output) = t.link(&["-o", dangling.to_str().unwrap()]);
     assert_success(&output);
     assert!(is_link(&dangling));
@@ -482,11 +482,11 @@ fn ld_lld_replaces_a_symbolic_link_output() {
         &["-ffreestanding", "-fno-pic"],
     );
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(BALD, &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(BALD, &lld).unwrap();
     std::fs::write(t.path("target.bin"), b"previous output").unwrap();
-    std::os::unix::fs::symlink("target.bin", t.path("link")).unwrap();
-    std::os::unix::fs::symlink("lb", t.path("la")).unwrap();
-    std::os::unix::fs::symlink("la", t.path("lb")).unwrap();
+    bald_test_support_lld::stage_elf_linker("target.bin", t.path("link")).unwrap();
+    bald_test_support_lld::stage_elf_linker("lb", t.path("la")).unwrap();
+    bald_test_support_lld::stage_elf_linker("la", t.path("lb")).unwrap();
     for name in ["link", "la"] {
         let output = Command::new(&lld).arg("-o").arg(t.path(name)).args(&t.objects).output().unwrap();
         assert_success(&output);
@@ -513,8 +513,8 @@ fn symbolic_link_loops_and_descriptor_outputs() {
         &["-ffreestanding", "-fno-pic"],
     );
     let expected = std::fs::read(t.link_ok(&[])).unwrap();
-    std::os::unix::fs::symlink("lb", t.path("la")).unwrap();
-    std::os::unix::fs::symlink("la", t.path("lb")).unwrap();
+    bald_test_support_lld::stage_elf_linker("lb", t.path("la")).unwrap();
+    bald_test_support_lld::stage_elf_linker("la", t.path("lb")).unwrap();
     let (_, output) = t.link(&["-o", t.path("la").to_str().unwrap()]);
     assert!(!output.status.success());
     assert!(
@@ -527,7 +527,11 @@ fn symbolic_link_loops_and_descriptor_outputs() {
     std::fs::write(t.path("f"), b"previous output").unwrap();
     std::fs::hard_link(t.path("f"), t.path("f2")).unwrap();
     let script = format!("exec \"$0\" -o /dev/fd/3 {} 3>f", t.objects[0].display());
-    let output = Command::new("sh").current_dir(t.path("")).args(["-c", &script, BALD]).output().unwrap();
+    let output = Command::new("sh")
+        .current_dir(t.path(""))
+        .args(["-c", &script, bald_test_support_base::bald_bfd_executable().to_str().unwrap()])
+        .output()
+        .unwrap();
     assert_success(&output);
     assert_eq!(std::fs::read(t.path("f2")).unwrap(), expected);
 
@@ -539,7 +543,11 @@ fn symbolic_link_loops_and_descriptor_outputs() {
         std::fs::write(t.path("g"), b"previous output").unwrap();
         std::fs::set_permissions(t.path("g"), std::fs::Permissions::from_mode(0o600)).unwrap();
         let script = format!("umask 022; exec \"$0\" {args} -o /dev/fd/3 {} 3>g", t.objects[0].display());
-        let output = Command::new("sh").current_dir(t.path("")).args(["-c", &script, BALD]).output().unwrap();
+        let output = Command::new("sh")
+            .current_dir(t.path(""))
+            .args(["-c", &script, bald_test_support_base::bald_bfd_executable().to_str().unwrap()])
+            .output()
+            .unwrap();
         assert_success(&output);
         let actual = std::fs::metadata(t.path("g")).unwrap().permissions().mode() & 0o777;
         assert_eq!(actual, mode, "{args:?}: {actual:o}");
@@ -562,7 +570,7 @@ fn symbolic_link_outputs_keep_their_name() {
         &["-ffreestanding", "-fno-pic"],
     );
     std::fs::create_dir_all(t.path("real")).unwrap();
-    std::os::unix::fs::symlink("real/target.out", t.path("link.out")).unwrap();
+    bald_test_support_lld::stage_elf_linker("real/target.out", t.path("link.out")).unwrap();
     let mut args = vec!["-o", "link.out", "--dependency-file=dep.d"];
     let objects: Vec<String> = t.objects.iter().map(|o| o.display().to_string()).collect();
     args.extend(objects.iter().map(String::as_str));
@@ -592,7 +600,7 @@ fn inputs_that_are_the_output_file_are_refused() {
     let dir = t.path("");
     std::fs::write(t.path("in.ld"), "INPUT(start.o)\n").unwrap();
     std::fs::copy(&object, t.path("copy.o")).unwrap();
-    std::os::unix::fs::symlink("start.o", t.path("link.out")).unwrap();
+    bald_test_support_lld::stage_elf_linker("start.o", t.path("link.out")).unwrap();
     for args in [
         &["start.o", "-o", "start.o"][..],
         &["start.o", "-o", "./start.o"],
@@ -609,9 +617,9 @@ fn inputs_that_are_the_output_file_are_refused() {
     }
     // Through an input's own symbolic link of another name, which bald
     // skipped by its name; ld.bfd compares real paths.
-    std::os::unix::fs::symlink("start.o", t.path("alias")).unwrap();
+    bald_test_support_lld::stage_elf_linker("start.o", t.path("alias")).unwrap();
     std::fs::create_dir(t.path("sub")).unwrap();
-    std::os::unix::fs::symlink("..", t.path("sub/up")).unwrap();
+    bald_test_support_lld::stage_elf_linker("..", t.path("sub/up")).unwrap();
     std::fs::write(t.path("alias.ld"), "GROUP(alias)\n").unwrap();
     for (args, name) in [
         (&["alias", "-o", "start.o"][..], "alias"),
@@ -647,7 +655,7 @@ fn inputs_that_are_the_output_file_are_refused() {
     std::fs::write(&object, &original).unwrap();
     // An archive through a symbolic link.
     output_ok(Command::new("ar").current_dir(&dir).args(["rcs", "libpeer.a", "copy.o"]), "ar");
-    std::os::unix::fs::symlink("libpeer.a", t.path("archive")).unwrap();
+    bald_test_support_lld::stage_elf_linker("libpeer.a", t.path("archive")).unwrap();
     let output = bald(&dir, &["-u", "_start", "archive", "-o", "libpeer.a"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("input file 'archive' is the same as output file"));
@@ -668,7 +676,7 @@ fn ld_lld_links_an_input_that_is_the_output() {
     let original = std::fs::read(&object).unwrap();
     let dir = t.path("");
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(BALD, &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(BALD, &lld).unwrap();
     let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
     let mut outputs = Vec::new();
     for linker in [&lld, &reference] {
@@ -681,7 +689,7 @@ fn ld_lld_links_an_input_that_is_the_output() {
         }
         std::fs::write(t.path("a.o"), &original).unwrap();
         let _ = std::fs::remove_file(t.path("out"));
-        std::os::unix::fs::symlink("a.o", t.path("out")).unwrap();
+        bald_test_support_lld::stage_elf_linker("a.o", t.path("out")).unwrap();
         let output = Command::new(linker).current_dir(&dir).args(["a.o", "-o", "out"]).output();
         assert_success(&output.unwrap());
         assert!(std::fs::symlink_metadata(t.path("out")).unwrap().is_file());

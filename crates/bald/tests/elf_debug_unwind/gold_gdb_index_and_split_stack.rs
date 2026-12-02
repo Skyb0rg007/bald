@@ -2,7 +2,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::process::Command;
 
 #[test]
@@ -72,7 +72,7 @@ fn split_stack_objects_link_in_gnu_mode_and_are_rejected_by_lld_final_links() {
         &[],
     );
     let lld = bald_as(t.dir.path(), "ld.lld");
-    for (linker, lld_mode) in [(bald_executable(), false), (lld, true)] {
+    for (linker, lld_mode) in [(bald_bfd_executable(), false), (lld, true)] {
         for flags in [vec![], vec!["-shared"], vec!["-r"]] {
             for input in [&split, &archive] {
                 let image = t.path("split-out");
@@ -91,7 +91,10 @@ fn split_stack_objects_link_in_gnu_mode_and_are_rejected_by_lld_final_links() {
                 if lld_mode && !flags.contains(&"-r") {
                     assert!(!output.status.success(), "ld.lld {flags:?} accepted split-stack input");
                     assert!(stderr.contains("error[unsupported-feature]"), "{stderr}");
-                    assert!(stderr.contains("does not support split-stack objects; use --personality=gnu"), "{stderr}");
+                    assert!(
+                        stderr.contains("does not support split-stack objects; start with -flavor ld.bfd"),
+                        "{stderr}"
+                    );
                     assert!(!image.exists(), "unsupported link published an output");
                 } else {
                     assert!(output.status.success(), "lld={lld_mode} {flags:?}: {stderr}");
@@ -132,7 +135,7 @@ fn gcc_split_stack_program_runs_when_linked_by_the_gnu_personality() {
     .unwrap();
     let bin = t.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), bin.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), bin.join("ld")).unwrap();
     let exe = t.path("deep");
     output_ok(
         Command::new("gcc")

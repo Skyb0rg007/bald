@@ -49,7 +49,7 @@ fn gnu_fallback_start_entry_extracts_nothing() {
     output_ok(Command::new("ar").arg("rcs").arg(t.path("libs.a")).arg(&member), "ar");
     let path = script(&t, "SECTIONS { . = 0x1000; .text : { *(.text) } }");
     let libs = t.path("libs.a");
-    let exe = t.link_ok(&["--personality=gnu", "-T", &path, libs.to_str().unwrap()]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-T", &path, libs.to_str().unwrap()]);
     let symbols = output_ok(Command::new("nm").arg(&exe), "nm");
     let symbols = String::from_utf8_lossy(&symbols.stdout);
     assert!(!symbols.contains("start"), "{symbols}");
@@ -67,10 +67,10 @@ fn lld_insert_script_keeps_read_only_data_before_code() {
     let mut t = TestDir::new();
     t.compile("a.s", INPUT, &[]);
     let path = script(&t, "SECTIONS { .myo : { *(.orph1) } } INSERT AFTER .data;");
-    let exe = t.link_ok(&["--personality=lld", "-z", "noseparate-code", "-T", &path]);
+    let exe = t.link_ok(&["-flavor", "ld.lld", "-z", "noseparate-code", "-T", &path]);
     assert!(address(&exe, ".rodata") < address(&exe, ".text"), "{:?}", sections(&exe));
     // As without the script.
-    let plain = t.link_ok(&["--personality=lld", "-z", "noseparate-code"]);
+    let plain = t.link_ok(&["-flavor", "ld.lld", "-z", "noseparate-code"]);
     assert!(address(&plain, ".rodata") < address(&plain, ".text"));
 }
 
@@ -84,7 +84,7 @@ fn gnu_section_start_orphan_loads_at_its_address_under_memory() {
     let mut t = TestDir::new();
     t.compile("a.s", INPUT, &[]);
     let path = script(&t, REGIONS);
-    let exe = t.link_ok(&["--personality=gnu", "-T", &path, "--section-start=.orph1=0x30000"]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-T", &path, "--section-start=.orph1=0x30000"]);
     let segments = output_ok(Command::new("readelf").arg("-lW").arg(&exe), "readelf");
     let segments = String::from_utf8_lossy(&segments.stdout);
     assert!(
@@ -103,10 +103,10 @@ fn lld_section_start_outside_its_region_overflows() {
     let mut t = TestDir::new();
     t.compile("a.s", INPUT, &[]);
     let path = script(&t, REGIONS);
-    let (_, output) = t.link(&["--personality=lld", "-T", &path, "--section-start=.orph1=0x30000"]);
+    let (_, output) = t.link(&["-flavor", "ld.lld", "-T", &path, "--section-start=.orph1=0x30000"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success() && stderr.contains("will not fit in region `RAM'"), "{stderr}");
     assert!(stderr.contains("overflowed by 61448 bytes"), "{stderr}");
     // Inside the region it links.
-    t.link_ok(&["--personality=lld", "-T", &path, "--section-start=.orph1=0x20800"]);
+    t.link_ok(&["-flavor", "ld.lld", "-T", &path, "--section-start=.orph1=0x20800"]);
 }

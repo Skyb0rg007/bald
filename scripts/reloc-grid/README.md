@@ -6,7 +6,7 @@ on x86-64, aarch64, riscv64, i386, 32-bit ARM (ARM and Thumb), ppc64le
 sh4, riscv32 and the big-endian aarch64_be and armeb (see
 [Later targets](#later-targets)). Every cell (relocation type or instruction
 form × target kind × output kind × addend × placement) is assembled once
-and linked by bald as `ld`, bald as `ld.lld` (the personality comes from
+and linked by bald as `ld`, bald as `ld.lld` (the driver comes from
 the argv[0] symlink name), GNU ld and LLD; each output is run (natively or
 under qemu-user) and the outcomes are compared. Accepted links are also
 compared by their *dynamic shape*. Mismatches are triaged against
@@ -141,7 +141,7 @@ link; GNU ld's second step (the PIE that loads a `-shared` output, the
 | `norelax` | `--no-relax` | nopie, pie, shared | GOT and TLS instruction forms only |
 | `export-dynamic` | `--export-dynamic` | pie | global, protected, `hs_d` |
 | `ztext` | `-z text` instead of `-z notext` | nopie, pie, shared | text fields and instruction forms |
-| `zdefault` | neither: each personality's default (GNU notext, LLD text) | pie, shared | same |
+| `zdefault` | neither: each driver's default (GNU notext, LLD text) | pie, shared | same |
 | `relr` | `-z pack-relative-relocs` | pie, shared | targets with RELATIVE records |
 | `pack-dyn-relr` | `--pack-dyn-relocs=relr` (LLD only) | shared | same |
 | `hash-gnu`, `hash-sysv` | `--hash-style=...` (shape only) | pie, shared | a few word/call/GOT forms |
@@ -185,11 +185,11 @@ plain ones. The options section of `known-differences.toml` comes first.
 
 Each link has an outcome: REFUSE, FINAL_REFUSE (the second step of `-r`
 or `-shared` failed), PANIC (always a hit), or RUN:<value | SIGn | EXITn>.
-When GNU ld and LLD agree, both bald personalities must match them. When
-they disagree, bald-as-ld must match GNU ld and bald-as-ld.lld must match
+When GNU ld and LLD agree, both bald drivers must match them. When
+they disagree, Bald as `ld.bfd` must match GNU ld and Bald as `ld.lld` must match
 LLD. Each cell module can narrow this:
 
-- `GNU_ONLY` lists forms LLD lacks. Both personalities are judged against
+- `GNU_ONLY` lists forms LLD lacks. Both drivers are judged against
   GNU ld, and ld.lld mode may also refuse as LLD does.
 - `LLD_ONLY` lists forms GNU ld lacks ("unrecognized relocation type"),
   for example aarch64 PLT32 and GOTPCREL32. It mirrors `GNU_ONLY`.
@@ -210,9 +210,9 @@ tokens.
 
 ## Triage
 
-A *mismatch* is one bald personality disagreeing with its reference in one
+A *mismatch* is one bald driver disagreeing with its reference in one
 cell. Its kind is `run`, `shape`, `selfcheck` or `panic`. Every mismatch
-gets a *signature*: arch, kind, type or form, personality, the outcome pair
+gets a *signature*: arch, kind, type or form, driver, the outcome pair
 `ref->bald` (`ok` means the expected value, `val` another value, `ref`
 refused, `fref` the second step refused), and the normalized first error
 line (paths, names and numbers removed) or the shape diff. The report
@@ -224,7 +224,7 @@ values each cluster spans.
 Append a `[[rule]]` to `known-differences.toml`. A rule needs `id`,
 `class`, `reason` and `ref`, plus match keys. The header of that file
 documents every key: arch, kind, type (rtype or form), sym, out, place,
-fam, personality, addend (`zero|small|extreme` or a number), the
+fam, driver, addend (`zero|small|extreme` or a number), the
 gnu/lld/ref_sig/bald_sig outcome signatures, the
 gnu_msg/lld_msg/bald_msg/ref_msg regexes, shape_diff, and expected.
 Lists match any element, globs are fnmatch-style, and a leading `!`
@@ -263,7 +263,7 @@ produces. `warm.py` holds the ELF edits, builds and link commands;
 around them (per-cell edit loop, per-architecture run, stored results, the
 `warm`/`warm-report`/`warm-one` subcommands), shared with the PE/COFF grid.
 
-For a cell, every (edit, mode, personality) gets its own directory with
+For a cell, every (edit, mode, driver) gets its own directory with
 private copies of `t.o`, `other.o`, `libdef.so` and the start objects:
 
 1. **seed**: the cell's link, cache enabled (`<out>.bald-cache*` beside the
@@ -301,7 +301,7 @@ the report's "not applicable" line):
 
 A library-only edit does not apply to `-static` and `-r` cells (the library
 is not an input there). Modes (`--modes`): `plain` and `incr`
-(`--incremental`); personalities (`--personalities`): `bald_ld`,
+(`--incremental`); drivers (`--drivers`): `bald_ld`,
 `bald_lld`.
 
 **Sampling.** Cells are taken in a greedy maximum-coverage order (seeded by
@@ -313,7 +313,7 @@ panicked or timed out), `warm_refuses` / `warm_accepts` (one of the warm and
 cold links failed), `bytes` (both linked, outputs differ: the report names
 the differing parts, `ehdr`, `phdr` or section names), `run` (the run
 results differ), or `bytes+run`. Signatures are arch, kind, edit, mode,
-personality, warm path and the diff (or the normalised error line);
+driver, warm path and the diff (or the normalised error line);
 `warm-known-differences.toml` classifies them. `RELOC_GRID_WARM_SELFTEST=1` makes the cold link read the
 unedited `t.o` and `other.o`: every edit that reaches the output must then
 diverge (a harness check; use another `RELOC_GRID_WORK`).

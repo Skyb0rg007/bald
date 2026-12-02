@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
@@ -721,7 +721,10 @@ void _start(void){ exit(pa(1) + pb(2) + plain_a(0) + plain_b(1)); }
     );
     let exe = t.path("out");
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald")).args(["--no-fork", "--icf=safe", "-o"]).arg(&exe).arg(&obj),
+        Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["--no-fork", "--icf=safe", "-o"])
+            .arg(&exe)
+            .arg(&obj),
         "bald",
     );
     // taken_a(1)=7, taken_b(2)=12, plain_a(0)=9, plain_b(1)=15 -> 43
@@ -828,7 +831,7 @@ int small_user2() { S s; may_throw(); return 2; }
     }
     let lib = t.path("out.so");
     output_ok(
-        Command::new(bald_executable()).args(["-shared", "--icf=all", "-o"]).arg(&lib).args(&objects),
+        Command::new(bald_bfd_executable()).args(["-shared", "--icf=all", "-o"]).arg(&lib).args(&objects),
         "bald -shared --icf=all",
     );
     let a = sym_addrs(&lib, &["_Z10small_userv", "_Z11small_user2v"]);
@@ -1158,7 +1161,7 @@ fn stats_separates_enabled_icf_without_changing_the_image() {
     for (mode, enabled) in [("--icf=none", false), ("--icf=all", true)] {
         let expected = link_image(&t, "plain", &[mode], &[("BALD_CACHE", "0")]);
         let image = t.path("stats");
-        let result = Command::new(bald_executable())
+        let result = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args([mode, "--stats", "-o"])
             .arg(&image)

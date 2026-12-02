@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::sym_addr;
 use bald_test_support_elf::elf_script::system_ld;
@@ -51,7 +51,7 @@ fn merged_end_labels_and_section_addends_keep_their_addresses() {
                         let mut command = if reference {
                             Command::new(reference_ld)
                         } else {
-                            let mut command = Command::new(bald_executable());
+                            let mut command = Command::new(bald_bfd_executable());
                             command.args(["--no-fork", &format!("--threads={threads}")]);
                             command
                         };
@@ -119,7 +119,7 @@ fn relative_end_pointers_in_shared_libraries_are_relocated() {
             let mut command = if reference {
                 Command::new(reference_ld)
             } else {
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command.args(["--no-fork", &format!("--threads={threads}")]);
                 command
             };

@@ -116,7 +116,7 @@ fn address_ranges(t: &AsmLinks, output: &str) -> Vec<(u64, u64, u32)> {
 fn link(t: &AsmLinks, output: &str, warm: bool, end: u32) -> String {
     let stats: &[&str] = if warm { &["--stats"] } else { &[] };
     let args = [&["--threads=1", "--gdb-index", "-Ttext=0x401000", "debug.o"][..], stats].concat();
-    let result = t.link_to(&t.bald("bald"), output, &args, warm);
+    let result = t.link_to(&t.bald("ld.bfd"), output, &args, warm);
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
     assert!(result.status.success(), "{args:?}: {stderr}");
     assert_eq!(address_ranges(t, output), [(0x401000, 0x401000 + u64::from(end), 0)]);

@@ -9,7 +9,7 @@ fn compact_lld_common_page_size_is_finalized_after_script_option_ordering() {
     let script = directory.path().join("pages.ld");
     std::fs::write(&script, "SECTIONS { .text : { *(.text) } psz = CONSTANT(COMMONPAGESIZE); }").unwrap();
     let script = script.to_str().unwrap();
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for magic in ["-n", "-N"] {
             for before in [false, true] {
                 let mut words = vec!["-z", "common-page-size=8192"];

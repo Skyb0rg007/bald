@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::{bald_as_ld, build_id_of, glibc_static_available, link_via_gcc};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -115,7 +115,7 @@ fn build_id_fast_tree_sha256_and_unknown_styles() {
         assert!(out.status.success(), "{flag}: {stderr}");
         assert!(stderr.contains("unrecognized --build-id style ignored"), "{stderr}");
         assert_eq!(build_id_of(&exe), None, "{flag}");
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .args(["-flavor", "gnu", "-o"])
             .arg(t.path("lld-out"))
             .arg(&flag)
@@ -554,7 +554,11 @@ fn lazy_lto_archive_members_follow_symbol_reachability() {
     let link = |name: &str, inputs: &[&Path], extra: &[&str]| {
         let exe = t.path(name);
         output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald")).args(["-no-pie", "-o"]).arg(&exe).args(extra).args(inputs),
+            Command::new(bald_test_support_base::bald_bfd_executable())
+                .args(["-no-pie", "-o"])
+                .arg(&exe)
+                .args(extra)
+                .args(inputs),
             &format!("link {name}"),
         );
         exe
@@ -723,7 +727,7 @@ fn fat_lto_objects_stay_native_without_a_plugin() {
         return;
     };
     let out = t.path("fat-r.o");
-    output_ok(Command::new(bald_executable()).arg("-r").arg(&fat).arg("-o").arg(&out), "bald -r");
+    output_ok(Command::new(bald_bfd_executable()).arg("-r").arg(&fat).arg("-o").arg(&out), "bald -r");
     let symbols = readelf_stdout(&["-sW"], &out);
     assert!(
         symbols.lines().any(|line| line.contains("FUNC") && line.ends_with(" fat"))
@@ -746,7 +750,7 @@ fn declining_auto_loaded_lto_plugin_leaves_the_machine_code() {
         return;
     };
     let slim = t.obj("slim.c", "int slim(void) { return 1; }\n", &["-flto"]);
-    let output = Command::new(bald_executable())
+    let output = Command::new(bald_bfd_executable())
         .env("COLLECT_GCC_OPTIONS", "'-fno-use-linker-plugin'")
         .args(["-shared", "-o"])
         .arg(t.path("declined.so"))
@@ -1206,7 +1210,7 @@ fn large_streamed_build_id_hashes_every_output_byte() {
     let tiny = t.compile("tiny.s", ".data\n.byte 1\n", &[]);
     let link = |style: &str, out: &Path| {
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["--no-fork", &format!("--build-id={style}")])
                 .args(std::iter::repeat_n(&tiny, 199))
@@ -1283,7 +1287,7 @@ fn build_id_covers_script_data_and_emitted_relocations() {
             for threads in ["1", "16"] {
                 let out = t.path(&format!("out{value}-{threads}"));
                 output_ok(
-                    Command::new(bald_executable())
+                    Command::new(bald_bfd_executable())
                         .env("BALD_CACHE", "0")
                         .args(["--no-fork", "--build-id", "--emit-relocs", "-static"])
                         .arg(format!("--threads={threads}"))
@@ -1347,7 +1351,7 @@ fn streamed_build_id_waits_for_merged_strings_between_copy_jobs() {
             t.compile(&format!("p{tag}.s"), &format!(".section .rodata.str1.1,\"aMS\",@progbits,1\n{strings}"), &[]);
         let out = t.path(&format!("out-{tag}"));
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["--no-fork", "--build-id", "-static", "--gc-sections"])
                 .args(["--threads=16", "-T"])

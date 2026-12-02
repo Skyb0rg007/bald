@@ -20,7 +20,7 @@ fn an_assignment_reading_only_itself_is_undefined() {
         ("sym1 = DEFINED(sym1) ? sym1 : 7;\n", Some(7)),
     ] {
         std::fs::write(&script, text).unwrap();
-        let (exe, output) = t.link(&["--personality=gnu", script.to_str().unwrap()]);
+        let (exe, output) = t.link(&["-flavor", "ld.bfd", script.to_str().unwrap()]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         match value {
             None => {
@@ -36,7 +36,7 @@ fn an_assignment_reading_only_itself_is_undefined() {
         }
     }
     for args in [&["--defsym=sym1=sym1+0"][..], &["--defsym=sym1=sym1", "--defsym=sym2=1"]] {
-        let mut link = vec!["--personality=gnu"];
+        let mut link = vec!["-flavor", "ld.bfd"];
         link.extend_from_slice(args);
         let (_, output) = t.link(&link);
         assert!(!output.status.success(), "{args:?}");

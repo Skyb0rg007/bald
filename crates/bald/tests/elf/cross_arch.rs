@@ -460,7 +460,7 @@ fn default_interpreter_follows_the_target() {
         };
         let lib = t.path("libf.so");
         output_ok(
-            std::process::Command::new(bald_test_support_base::bald_executable())
+            std::process::Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(["-shared", "-o"])
                 .arg(&lib)
                 .arg(compile(&lib_src, "lib.o")),
@@ -468,7 +468,7 @@ fn default_interpreter_follows_the_target() {
         );
         let exe = t.path("exe");
         output_ok(
-            std::process::Command::new(bald_test_support_base::bald_executable())
+            std::process::Command::new(bald_test_support_base::bald_bfd_executable())
                 .arg("-o")
                 .arg(&exe)
                 .arg(compile(&main_src, "main.o"))
@@ -491,8 +491,8 @@ fn arm_merged_float_abi_preserves_explicit_and_static_interpreter_policy() {
     let provider = clang_object(&t.path("arm-provider.c"), "int f(void){return 1;}", &flags);
     let library = t.path("arm-provider.so");
     output_ok(
-        std::process::Command::new(bald_test_support_base::bald_executable())
-            .env("BALD_PERSONALITY", "gnu")
+        std::process::Command::new(bald_test_support_base::bald_bfd_executable())
+            .args(["-flavor", "ld.bfd"])
             .args(["--no-fork", "-shared", "-o"])
             .arg(&library)
             .arg(&provider),
@@ -506,8 +506,8 @@ fn arm_merged_float_abi_preserves_explicit_and_static_interpreter_policy() {
     ] {
         let image = t.path(name);
         output_ok(
-            std::process::Command::new(bald_test_support_base::bald_executable())
-                .env("BALD_PERSONALITY", "gnu")
+            std::process::Command::new(bald_test_support_base::bald_bfd_executable())
+                .args(["-flavor", "ld.bfd"])
                 .args(["--no-fork", "-e", "_start", "-o"])
                 .arg(&image)
                 .args(options)

@@ -3,7 +3,7 @@
 use crate::support::success;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use bald_test_support_elf_rewrite::retype_relocations;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -19,7 +19,7 @@ fn clang_ready() -> bool {
 }
 
 fn link(image: &Path, objects: &[&Path], flags: &[&str], threads: &str) -> Output {
-    Command::new(bald_executable())
+    Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(flags)
         .args(["--no-fork", "-e", "_start", threads])
@@ -555,7 +555,7 @@ fn aarch64_prel_unsigned_positive_values_are_refused_by_both_drivers() {
         );
         let script = t.path("prel.ld");
         std::fs::write(&script, "SECTIONS { .data 0x1000 : { *(.data) } }").unwrap();
-        for linker in [bald_executable(), lld.clone()] {
+        for linker in [bald_bfd_executable(), lld.clone()] {
             let image = t.path("prel");
             let out = Command::new(linker)
                 .env("BALD_CACHE", "0")
@@ -582,15 +582,15 @@ fn aarch64_executable_tls_ie_nonzero_addends_follow_reference_relaxation() {
         ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,tv+8\nadrp x0,0\n.reloc .,R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,tv+8\nldr x1,[x0]\nret\n.section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\ntv: .quad 1,2\n",
         &["--target=aarch64-linux-gnu"],
     );
-    for personality in ["--personality=gnu", "--personality=lld"] {
+    for personality in ["ld.bfd", "ld.lld"] {
         let image = t.path("tls");
-        success(link(&image, &[&object], &[personality], "--threads=1"));
+        success(link(&image, &[&object], &["-flavor", personality], "--threads=1"));
         let code = read_at_va(&image, sym_addr(&image, "_start"), 8);
         let page = u32::from_le_bytes(code[..4].try_into().unwrap());
         let load = u32::from_le_bytes(code[4..].try_into().unwrap());
         assert_eq!(page & 0x9f00_001f, 0x9000_0000, "{personality}: ADRP preserves the GOT base in x0");
         assert_eq!(load, 0xd280_0301, "{personality}: MOVZ sets x1 to the TCB size plus the addend");
-        success(link(&t.path("tls.so"), &[&object], &[personality, "-shared"], "--threads=1"));
+        success(link(&t.path("tls.so"), &[&object], &["-flavor", personality, "-shared"], "--threads=1"));
     }
 }
 

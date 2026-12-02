@@ -21,7 +21,7 @@ fn gnu_ld(t: &P, args: &[&str]) -> Output {
     let output = Command::new(bald_test_support_base::bald_executable())
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())
-        .args(["--no-fork", "--personality=gnu"])
+        .args(["-flavor", "ld.bfd", "--no-fork"])
         .args(args)
         .output()
         .unwrap();

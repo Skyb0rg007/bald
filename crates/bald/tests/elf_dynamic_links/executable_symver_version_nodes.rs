@@ -50,7 +50,7 @@ fn named_nodes_classify_executable_symver_by_base_name() {
         for mode in [&[][..], &["-pie"], &["-shared"]] {
             for dynamic in [&[][..], &["-E"]] {
                 for (reference, bald) in
-                    [(gnu_ld(), t.bald("bald")), (reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))]
+                    [(gnu_ld(), t.bald("ld.bfd")), (reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))]
                 {
                     let why = format!("{map} {mode:?} {dynamic:?} {}", bald.display());
                     let args =

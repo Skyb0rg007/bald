@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::cross::Cross;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_libc::bald_as_ld;
@@ -82,7 +82,7 @@ fn dynamic_list_still_binds_unlisted_symbols_under_bsymbolic_non_weak() {
     for policy in ["-Bsymbolic-non-weak-functions", "-Bsymbolic-non-weak"] {
         let so = t.path("libl.so");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args(["-shared", "-soname", "libl.so", "-o"])
                 .arg(&so)
@@ -191,7 +191,7 @@ fn riscv64_nonpie_canonical_ifunc_has_a_distinct_address_got_word() {
     );
     let image = t.path("canonical");
     output_ok(
-        Command::new(bald_executable()).env("BALD_CACHE", "0").args(["-static", "-o"]).arg(&image).arg(&object),
+        Command::new(bald_bfd_executable()).env("BALD_CACHE", "0").args(["-static", "-o"]).arg(&image).arg(&object),
         "link canonical IFUNC",
     );
     let headers = bald_test_support_base::elf_tools::readelf_stdout(&["-SW"], &image);

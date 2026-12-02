@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::{have_all, run_ok_uncached, write};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_drivers::driver_dir;
 use std::path::Path;
@@ -87,7 +87,7 @@ fn gnu_i386_ibt_plt_stubs_are_recognised_by_binutils() {
     let so = t.path("libl.so");
     let app = t.path("app");
     run_ok_uncached(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-m", "elf_i386", "-shared", "-z", "ibt", "-soname", "libl.so"])
             .arg(t.path("l.o"))
             .arg("-o")
@@ -95,7 +95,7 @@ fn gnu_i386_ibt_plt_stubs_are_recognised_by_binutils() {
         "bald -shared",
     );
     run_ok_uncached(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["-m", "elf_i386", "-pie", "-z", "ibt", "--dynamic-linker", "/lib/ld-linux.so.2"])
             .arg(t.path("m.o"))
             .arg(&so)

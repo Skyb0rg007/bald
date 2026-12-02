@@ -158,7 +158,8 @@ fn an_unchanged_gcc_lto_relink_reuses_the_output_and_an_edit_links_in_full() {
     }
     let t = TestDir::new();
     std::fs::create_dir(t.path("bin")).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), t.path("bin/ld")).unwrap();
+    bald_test_support_base::bald_as(&t.path("bin"), "ld.bfd");
+    bald_test_support_base::bald_as(&t.path("bin"), "ld.lld");
     let gcc = |name: &str, source: &str| {
         std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
         output_ok(
@@ -174,7 +175,7 @@ fn an_unchanged_gcc_lto_relink_reuses_the_output_and_an_edit_links_in_full() {
                 Command::new("gcc")
                     .current_dir(t.dir.path())
                     .env_remove("BALD_CACHE")
-                    .env("BALD_PERSONALITY", personality)
+                    .arg(if personality == "gnu" { "-fuse-ld=bfd" } else { "-fuse-ld=lld" })
                     .args(["-O2", "-flto", "-Bbin", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"])
                     .args(extra)
                     .args(["main.o", "a.o", "-o", "out"]),
@@ -212,7 +213,8 @@ fn an_incremental_gcc_15_lto_link_keeps_gcc_s_partition_cache() {
     };
     let t = TestDir::new();
     std::fs::create_dir(t.path("bin")).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), t.path("bin/ld")).unwrap();
+    bald_test_support_base::bald_as(&t.path("bin"), "ld.bfd");
+    bald_test_support_base::bald_as(&t.path("bin"), "ld.lld");
     let compile = |name: &str, source: &str| {
         std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
         output_ok(
@@ -227,7 +229,7 @@ fn an_incremental_gcc_15_lto_link_keeps_gcc_s_partition_cache() {
             Command::new(gcc)
                 .current_dir(t.dir.path())
                 .env_remove("BALD_CACHE")
-                .env("BALD_PERSONALITY", "gnu")
+                .arg("-fuse-ld=bfd")
                 .args(["-O2", "-flto", "-Bbin", "-Wl,--incremental", "-Wl,--no-fork"])
                 .args(extra)
                 .args(["main.o", "a.o", "-o", "out"]),

@@ -95,7 +95,7 @@ uv run --script scripts/difftest-cli.py target/ci-test --work /tmp/bald-cli-audi
 
 It generates flag-looking operands from the pinned LLVM arity tables and GNU
 ld's help, including every position of multiargument options. Bald and Gold
-extensions augment that inventory; personality and format selectors are tested
+extensions augment that inventory; driver and format selectors are tested
 as literal operands too. Advisory compatibility options also get successful
 link cases with flag-looking values. Wasm's separate operands are explicitly
 enumerated. It checks warning-policy combinations

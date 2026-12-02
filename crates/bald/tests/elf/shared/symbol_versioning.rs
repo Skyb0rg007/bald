@@ -288,7 +288,7 @@ fn hidden_and_script_local_definitions_follow_driver_binding_policy() {
         let relocatable = t.path("local.r.o");
         output_ok(
             Command::new(personality_linker(&t, lld))
-                .args([if lld { "--personality=lld" } else { "--personality=gnu" }, "-r", "-o"])
+                .args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }, "-r", "-o"])
                 .arg(&relocatable)
                 .arg(&object),
             "bald -r",
@@ -311,7 +311,7 @@ fn relocatable_links_keep_unprovided_versioned_references() {
         int main(void) { char b[3]; return cp(b, \"ok\", 3) == b ? 0 : 1; }\n";
     let object = compile_with(&t, "cc", &["-fPIC"], "pin.c", source);
     let relocated = t.path("pin-r.o");
-    let output = Command::new(bald_executable()).arg("-r").arg(&object).arg("-o").arg(&relocated).output().unwrap();
+    let output = Command::new(bald_bfd_executable()).arg("-r").arg(&object).arg("-o").arg(&relocated).output().unwrap();
     assert_success(&output);
     let symbols = readelf_stdout(&["-sW"], &relocated);
     assert!(symbols.lines().any(|line| line.contains(" UND ") && line.ends_with(" memcpy@GLIBC_2.2.5")), "{symbols}");
@@ -443,7 +443,7 @@ fn relocatable_link_keeps_a_reference_beside_its_default_version() {
     );
     let user = compile_with(&t, "cc", &["-fPIC"], "user.c", "int foo(void);\nint c2(void) { return foo(); }\n");
     let partial = t.path("partial.o");
-    checked(Command::new(bald_executable()).args(["-r", "-o"]).arg(&partial).args([&v2, &user]));
+    checked(Command::new(bald_bfd_executable()).args(["-r", "-o"]).arg(&partial).args([&v2, &user]));
     let symbols = readelf_stdout(&["-sW"], &partial);
     let foo: Vec<String> = symbols
         .lines()
@@ -457,7 +457,7 @@ fn relocatable_link_keeps_a_reference_beside_its_default_version() {
     let map = t.path("v2.map");
     std::fs::write(&map, "V2 { global: *; };").unwrap();
     // Each linker takes the partial link, GNU ld included when installed.
-    let mut linkers = vec![bald_executable()];
+    let mut linkers = vec![bald_bfd_executable()];
     if Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(PathBuf::from("ld.bfd"));
     }

@@ -31,7 +31,7 @@ fn an_assignment_reading_its_own_name_extracts_the_member_that_defines_it() {
         &["--defsym=fc=fc+0", "--defsym=g=fc"],
         &[script],
     ] {
-        let mut link = vec!["--personality=gnu", "-static"];
+        let mut link = vec!["-flavor", "ld.bfd", "-static"];
         link.extend_from_slice(args);
         let exe = t.link_ok(&link);
         assert_eq!(run(&exe).status.code(), Some(7), "{args:?}");

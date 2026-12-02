@@ -24,7 +24,7 @@ fn files(args: &Args<'_>) -> Vec<String> {
 #[test]
 fn a34_args_01_sort_common_underscore_alias() {
     for spelling in ["--sort_common", "-sort_common", "--sort_comm"] {
-        let args = parsed("ld", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        let args = parsed("ld.bfd", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
         assert_eq!(args.elf.linking.sort_common, SortCommon::Descending, "{spelling}");
     }
 }
@@ -34,7 +34,7 @@ fn a34_args_01_sort_common_underscore_alias() {
 #[test]
 fn a34_args_02_noinhibit_exec_underscore_alias() {
     for spelling in ["--noinhibit_exec", "-noinhibit_exec", "--noinhibit_e"] {
-        let args = parsed("ld", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        let args = parsed("ld.bfd", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
         assert!(args.elf.linking.noinhibit_exec, "{spelling}");
     }
 }
@@ -45,7 +45,7 @@ fn a34_args_02_noinhibit_exec_underscore_alias() {
 #[test]
 fn a34_args_03_dll_verbose_alias() {
     for spelling in ["--dll-verbose", "-dll-verbose", "--dll-v"] {
-        let args = parsed("ld", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        let args = parsed("ld.bfd", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
         assert!(args.elf.linking.verbose, "{spelling}");
     }
 }
@@ -62,7 +62,7 @@ fn a34_args_04_ignored_options_consume_their_separate_value() {
         ["--fuse-ld", "bfd", "a.o"],
         ["-fuse-ld", "bfd", "a.o"],
     ] {
-        let args = parsed("ld", &argv).unwrap_or_else(|error| panic!("{argv:?}: {error}"));
+        let args = parsed("ld.bfd", &argv).unwrap_or_else(|error| panic!("{argv:?}: {error}"));
         assert_eq!(files(&args), ["a.o"], "{argv:?}");
     }
 }
@@ -76,7 +76,7 @@ fn a34_args_04_ignored_options_consume_their_separate_value() {
 #[test]
 fn a34_args_05_long_only_abbreviations_of_aliases_are_ambiguous() {
     for spelling in ["--noinhibit", "-noinhibit", "--noinh", "-noi"] {
-        let error = parsed("ld", &[spelling, "a.o"]).err().unwrap_or_else(|| panic!("{spelling} accepted"));
+        let error = parsed("ld.bfd", &[spelling, "a.o"]).err().unwrap_or_else(|| panic!("{spelling} accepted"));
         assert!(error.contains("ambiguous") || error.contains("unknown"), "{spelling}: {error}");
     }
 }
@@ -86,8 +86,8 @@ fn a34_args_05_long_only_abbreviations_of_aliases_are_ambiguous() {
 #[test]
 fn a34_args_06_riscv_only_option_does_not_make_x86_abbreviation_ambiguous() {
     for spelling in ["--no-rela", "--no-rel"] {
-        let args =
-            parsed("ld", &["-m", "elf_x86_64", spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        let args = parsed("ld.bfd", &["-m", "elf_x86_64", spelling, "a.o"])
+            .unwrap_or_else(|error| panic!("{spelling}: {error}"));
         assert!(!args.elf.optimization.relax, "{spelling}");
     }
 }
@@ -97,7 +97,7 @@ fn a34_args_06_riscv_only_option_does_not_make_x86_abbreviation_ambiguous() {
 /// --force-exe-suffix s.o` links (GNU ld 2.42, an ELF-only build).
 #[test]
 fn a34_args_07_force_exe_suffix_is_not_pe_only() {
-    let args = parsed("ld", &["--force-exe-suffix", "a.o"]).unwrap();
+    let args = parsed("ld.bfd", &["--force-exe-suffix", "a.o"]).unwrap();
     assert_eq!(args.pe.gnu_pe_option, None);
 }
 
@@ -118,7 +118,7 @@ fn a34_args_09_lld_link_ignores_a_later_lib_flag() {
 /// (`ld -m elf_x86_64 -z cet-report=warn a.o`, GNU ld 2.42 and LLD 23).
 #[test]
 fn a34_args_13_invalid_cet_report_value_is_an_error() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for value in ["cet-report=warn", "cet-report=bogus", "cet-report="] {
             assert!(parsed(program, &["-m", "elf_x86_64", "-z", value, "a.o"]).is_err(), "{program} -z {value}");
         }
@@ -133,12 +133,12 @@ fn a34_args_13_invalid_cet_report_value_is_an_error() {
 #[test]
 fn a34_args_14_x86_64_isa_level_follows_strtoul() {
     for (value, level) in [("x86-64-v02", 2), ("x86-64-v+3", 3), ("x86-64-v004", 4)] {
-        let args = parsed("ld", &["-m", "elf_x86_64", "-z", value, "a.o"])
+        let args = parsed("ld.bfd", &["-m", "elf_x86_64", "-z", value, "a.o"])
             .unwrap_or_else(|error| panic!("-z {value}: {error}"));
         assert_eq!(args.elf.linking.z_flags.cet.isa_level, 1 << (level - 1), "-z {value}");
     }
     for value in ["x86-64-v5", "x86-64-v1", "x86-64-v", "x86-64-v3x"] {
-        assert!(parsed("ld", &["-m", "elf_x86_64", "-z", value, "a.o"]).is_err(), "-z {value}");
+        assert!(parsed("ld.bfd", &["-m", "elf_x86_64", "-z", value, "a.o"]).is_err(), "-z {value}");
     }
 }
 
@@ -149,7 +149,7 @@ fn a34_args_14_x86_64_isa_level_follows_strtoul() {
 #[test]
 fn a34_args_15_empty_gnu_z_numbers_are_strtoul_zero() {
     for value in ["max-page-size=", "common-page-size=", "stack-size="] {
-        assert!(parsed("ld", &["-z", value, "a.o"]).is_ok(), "-z {value}");
+        assert!(parsed("ld.bfd", &["-z", value, "a.o"]).is_ok(), "-z {value}");
     }
     assert!(parsed("ld.lld", &["-z", "max-page-size=", "a.o"]).is_err());
 }
@@ -170,10 +170,10 @@ fn a34_args_16_ignored_numeric_values_are_still_validated() {
         &["--max-cache-size=10k", "a.o"],
         &["--max-cache-size", "x", "a.o"],
     ] {
-        assert!(parsed("ld", argv).is_err(), "{argv:?}");
+        assert!(parsed("ld.bfd", argv).is_err(), "{argv:?}");
     }
     for argv in [&["-G8", "a.o"][..], &["--gpsize=0x10", "a.o"], &["--max-cache-size=100", "a.o"]] {
-        assert!(parsed("ld", argv).is_ok(), "{argv:?}");
+        assert!(parsed("ld.bfd", argv).is_ok(), "{argv:?}");
     }
 }
 
@@ -183,7 +183,7 @@ fn a34_args_16_ignored_numeric_values_are_still_validated() {
 #[test]
 fn a34_args_17_gnu_orphan_handling_is_case_insensitive() {
     for value in ["--orphan-handling=WARN", "--orphan-handling=Place", "--orphan-handling=DISCARD"] {
-        assert!(parsed("ld", &[value, "a.o"]).is_ok(), "{value}");
+        assert!(parsed("ld.bfd", &[value, "a.o"]).is_ok(), "{value}");
     }
     assert!(parsed("ld.lld", &["--orphan-handling=WARN", "a.o"]).is_err());
 }
@@ -194,9 +194,9 @@ fn a34_args_17_gnu_orphan_handling_is_case_insensitive() {
 #[test]
 fn a34_args_18_assert_keywords_are_checked() {
     for keyword in ["definitions", "nodefinitions", "nosymbolic", "pure-text"] {
-        assert!(parsed("ld", &["-assert", keyword, "a.o"]).is_ok(), "{keyword}");
+        assert!(parsed("ld.bfd", &["-assert", keyword, "a.o"]).is_ok(), "{keyword}");
     }
-    assert!(parsed("ld", &["-assert", "bogus", "a.o"]).is_err());
+    assert!(parsed("ld.bfd", &["-assert", "bogus", "a.o"]).is_err());
 }
 
 /// GNU ld's lexsup.c fails "-r and -z nosectionheader may not be
@@ -204,7 +204,7 @@ fn a34_args_18_assert_keywords_are_checked() {
 /// 23 does.
 #[test]
 fn a34_args_19_gnu_rejects_relocatable_without_section_headers() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for argv in [&["-r", "-z", "nosectionheader", "a.o"][..], &["-z", "nosectionheader", "-r", "a.o"]] {
             assert!(parsed(program, argv).is_err(), "{program} {argv:?}");
         }
@@ -217,7 +217,7 @@ fn a34_args_19_gnu_rejects_relocatable_without_section_headers() {
 /// for `-z gcs=bogus` and a bare `-z gcs`.
 #[test]
 fn a34_args_20_bad_gcs_values_are_errors() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for value in ["gcs=bogus", "gcs", "gcs="] {
             assert!(parsed(program, &["-m", "aarch64linux", "-z", value, "s.o"]).is_err(), "{program} -z {value}");
         }
@@ -231,9 +231,9 @@ fn a34_args_20_bad_gcs_values_are_errors() {
 /// value").
 #[test]
 fn a34_args_21_bare_feature_reports_follow_each_reference() {
-    assert!(parsed("ld", &["-m", "aarch64linux", "-z", "gcs-report-dynamic", "s.o"]).is_err());
+    assert!(parsed("ld.bfd", &["-m", "aarch64linux", "-z", "gcs-report-dynamic", "s.o"]).is_err());
     for value in ["bti-report", "gcs-report"] {
-        assert!(parsed("ld", &["-m", "aarch64linux", "-z", value, "s.o"]).is_ok(), "ld -z {value}");
+        assert!(parsed("ld.bfd", &["-m", "aarch64linux", "-z", value, "s.o"]).is_ok(), "ld -z {value}");
     }
     for value in ["bti-report", "gcs-report", "gcs-report-dynamic"] {
         assert!(parsed("ld.lld", &["-m", "aarch64linux", "-z", value, "s.o"]).is_err(), "ld.lld -z {value}");
@@ -246,10 +246,10 @@ fn a34_args_21_bare_feature_reports_follow_each_reference() {
 #[test]
 fn a34_args_22_power10_stubs_values_follow_each_reference() {
     for (value, expected) in [("--power10-stubs=YES", Some(true)), ("--power10-stubs=No", Some(false))] {
-        let args = parsed("ld", &[value, "a.o"]).unwrap_or_else(|error| panic!("{value}: {error}"));
+        let args = parsed("ld.bfd", &[value, "a.o"]).unwrap_or_else(|error| panic!("{value}: {error}"));
         assert_eq!(args.elf.optimization.power10_stubs, expected, "{value}");
     }
-    assert!(parsed("ld", &["--power10-stubs=bogus", "a.o"]).is_err());
+    assert!(parsed("ld.bfd", &["--power10-stubs=bogus", "a.o"]).is_err());
     let args = parsed("ld.lld", &["--power10-stubs=bogus", "a.o"]).unwrap();
     assert_eq!(args.elf.optimization.power10_stubs, Some(true));
 }
@@ -261,5 +261,5 @@ fn a34_args_22_power10_stubs_values_follow_each_reference() {
 fn a34_args_23_lld_empty_sort_section_is_the_default() {
     let args = parsed("ld.lld", &["--sort-section=name", "--sort-section=", "a.o"]).unwrap();
     assert_eq!(args.elf.layout.section_order, bald_args_elf::SectionOrder::Input);
-    assert!(parsed("ld", &["--sort-section=", "a.o"]).is_err());
+    assert!(parsed("ld.bfd", &["--sort-section=", "a.o"]).is_err());
 }

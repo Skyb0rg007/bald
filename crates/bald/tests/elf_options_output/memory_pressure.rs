@@ -25,7 +25,7 @@ fn address_space_limit_does_not_crash_a_trivial_link() {
             return;
         }
     }
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_test_support_base::bald_bfd_executable();
     let mut failures = Vec::new();
     // 640 MiB to 1536 MiB in 64 MiB steps, all far above what the link needs.
     for mib in (640..=1536).step_by(64) {

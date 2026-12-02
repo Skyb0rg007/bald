@@ -18,10 +18,9 @@ pub fn clang_object(src: &Path, text: &str, flags: &[&str]) -> PathBuf {
 
 /// Link `inputs` into `out` with `bald --no-fork <args>`, requiring success.
 pub fn bald_ok(out: &Path, args: &[&str], inputs: &[&Path]) -> Output {
-    output_ok(
-        Command::new(crate::bald_executable()).arg("--no-fork").args(args).arg("-o").arg(out).args(inputs),
-        "bald",
-    )
+    let mut command = Command::new(crate::bald_bfd_executable());
+    let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
+    output_ok(command.arg("--no-fork").args(args).arg("-o").arg(out).args(inputs), "bald")
 }
 
 /// Does `program --version` run and succeed?

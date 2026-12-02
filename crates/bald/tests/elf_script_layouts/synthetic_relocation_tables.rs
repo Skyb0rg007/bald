@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -24,10 +24,10 @@ fn link(script: &str, lld: bool, extra: &[&str]) -> Vec<u8> {
     std::fs::write(t.path("s.ld"), script).unwrap();
     let linker = if lld {
         let path = t.path("ld.lld");
-        std::os::unix::fs::symlink(bald_executable(), &path).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &path).unwrap();
         path
     } else {
-        bald_executable()
+        bald_bfd_executable()
     };
     let out = Command::new(linker)
         .env("BALD_CACHE", "0")

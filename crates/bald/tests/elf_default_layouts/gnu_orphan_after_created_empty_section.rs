@@ -26,7 +26,7 @@ fn an_orphan_does_not_follow_an_empty_section_that_assigns() {
             ),
         )
         .unwrap();
-        let exe = t.link_ok(&["--personality=gnu", "-static", "-T", script.to_str().unwrap()]);
+        let exe = t.link_ok(&["-flavor", "ld.bfd", "-static", "-T", script.to_str().unwrap()]);
         let sections = readelf_stdout(&["-SW"], &exe);
         let order: Vec<&str> = sections
             .lines()

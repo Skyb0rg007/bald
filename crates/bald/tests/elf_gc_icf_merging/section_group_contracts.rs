@@ -2,7 +2,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::process::Command;
 
 #[test]
@@ -40,8 +40,8 @@ fn ordinary_groups_survive_gc_and_partial_links_without_deduplication() {
     }
     // Test both direct links and a second linker consuming our partial.
     for (name, linker, inputs) in [
-        ("direct", bald_executable(), t.objects.clone()),
-        ("partial", bald_executable(), vec![partial.clone()]),
+        ("direct", bald_bfd_executable(), t.objects.clone()),
+        ("partial", bald_bfd_executable(), vec![partial.clone()]),
         ("gnu-consumer", "ld".into(), vec![partial.clone()]),
     ] {
         let exe = t.path(name);
@@ -92,7 +92,7 @@ fn scripted_partial_links_keep_comdat_members_apart_as_gnu_ld_does() {
     let script = t.path("r.ld");
     std::fs::write(&script, "SECTIONS { .text : { *(.text .text.*) } }\n").unwrap();
     let lld = bald_as(t.dir.path(), "ld.lld");
-    for (linker, kept) in [(bald_executable(), true), (lld, false), ("ld".into(), true)] {
+    for (linker, kept) in [(bald_bfd_executable(), true), (lld, false), ("ld".into(), true)] {
         let partial = t.path("partial.o");
         output_ok(
             Command::new(&linker)
@@ -153,7 +153,7 @@ fn linkonce_sections_dedupe_against_single_member_comdat_groups() {
         &["-m32"],
     );
     let lld = bald_as(t.dir.path(), "ld.lld");
-    for linker in [bald_executable(), lld] {
+    for linker in [bald_bfd_executable(), lld] {
         // The first copy wins, either way round, as in GNU ld and ld.lld.
         for (inputs, code) in [([&group, &linkonce], 1), ([&linkonce, &group], 2)] {
             let exe = t.path("thunk");

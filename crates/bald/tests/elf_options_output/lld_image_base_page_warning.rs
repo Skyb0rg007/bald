@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! LLD warns about an `--image-base` that is not a multiple of the maximum
 //! page size, so `--fatal-warnings` fails the link.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -17,9 +17,9 @@ fn an_unaligned_image_base_warns_as_in_lld() {
         (&["--image-base=0x1000", "-z", "max-page-size=0x10000"], true),
         (&["--image-base=0x200000"], false),
     ] {
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .args(["--personality=lld", "--fatal-warnings"])
+            .args(["-flavor", "ld.lld", "--fatal-warnings"])
             .args(args)
             .arg(&object)
             .arg("-o")

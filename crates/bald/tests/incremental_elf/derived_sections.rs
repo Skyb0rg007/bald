@@ -164,7 +164,7 @@ fn gdb_index_ranges_follow_mapped_debug_inputs() {
             let dir = temp.path();
             std::fs::write(dir.join("layout.ld"), "SECTIONS { .text : { *(.text) } .debug_info : { *(.payload) } }")
                 .unwrap();
-            let mut args = vec!["--no-fork", "--threads=1", "--stats", "--gdb-index", "-e", "entry", "entry.o"];
+            let mut args = vec!["-flavor", "ld.bfd", "--no-fork", "--threads=1", "--stats", "--gdb-index", "-e", "entry", "entry.o"];
             if incremental {
                 args.push("--incremental");
             }

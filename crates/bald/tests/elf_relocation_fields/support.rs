@@ -6,7 +6,7 @@
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_host_tools::elf_image::Image;
 use std::path::Path;
@@ -14,7 +14,9 @@ use std::process::Command;
 use std::process::Output;
 
 pub(crate) fn link(input: &Path, output: &Path, flags: &[&str]) -> Output {
-    Command::new(bald_executable())
+    let mut command = Command::new(bald_bfd_executable());
+    let flags = bald_test_support_lld::take_elf_flavor(&mut command, flags);
+    command
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1"])
         .args(flags)
@@ -50,10 +52,10 @@ pub(crate) fn success(out: Output) {
 
 /// Select GNU or LLD explicitly, independent of the default or inherited environment.
 pub(crate) fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str]) -> Output {
-    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_bfd_executable() };
     Command::new(program)
         .env("BALD_CACHE", "0")
-        .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
+        .args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }])
         .args(["--no-fork", "--threads=1"])
         .args(flags)
         .args(inputs)
@@ -65,7 +67,7 @@ pub(crate) fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], fl
 
 pub(crate) fn link_assembly(t: &AsmLinks, target: &str, source: &str, flags: &[&str]) -> Output {
     let object = t.obj_for("input", target, &[], source);
-    t.link(&t.bald("bald"), &[&["--threads=1"], flags, &[object.as_str()]].concat())
+    t.link(&t.bald("ld.bfd"), &[&["--threads=1"], flags, &[object.as_str()]].concat())
 }
 
 pub(crate) fn assembly_image(t: &AsmLinks, target: &str, source: &str, flags: &[&str]) -> Image {

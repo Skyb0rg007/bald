@@ -11,7 +11,7 @@ fn a_later_gold_worker_count_replaces_an_earlier_llvm_job_count() {
             vec!["--threads=0x2", "--thread-count", "2"],
             vec!["--threads=0x2", "-thread-count", "0x2"],
         ] {
-            let args = [vec!["--personality=lld"], options.clone(), vec!["input.o"]].concat();
+            let args = [options.clone(), vec!["input.o"]].concat();
             let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 args.into_iter(),
@@ -26,7 +26,7 @@ fn a_later_gold_worker_count_replaces_an_earlier_llvm_job_count() {
         for options in [["--thread-count=2", "--threads=0x2"], ["--threads=0x2", "--thread-count-initial=2"]] {
             let error = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
-                ["--personality=lld"].into_iter().chain(options).chain(["input.o"]),
+                options.into_iter().chain(["input.o"]),
                 Some(OsStr::new(program)),
             )
             .err()

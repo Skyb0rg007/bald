@@ -36,7 +36,7 @@ fn memory_origins_read_command_line_segment_starts() {
                   origin = ORIGIN(ram);\n\
                   SECTIONS { .text : { *(.text) } > ram .data : { *(.data) } > ram\n\
                   start = SEGMENT_START(\"text-segment\", 0x10000); }\n";
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_test_support_base::bald_bfd_executable();
     for (name, args, want) in [("defaults", &[][..], 0x10000), ("given", &["-Ttext-segment=0x400000"][..], 0x400000)] {
         let image = link(Path::new(&bald), &t, name, script, args);
         for symbol in ["origin", "start", "_start"] {
@@ -61,7 +61,7 @@ fn early_division_checks_read_command_line_segment_starts() {
                   .text : { *(.text) } .data : { *(.data) } }\n\
                   ratio = 0x800000 / SEGMENT_START(\"text-segment\", 0);\n";
     let args = ["-Ttext-segment=0x400000"];
-    let bald = bald_test_support_base::bald_executable();
+    let bald = bald_test_support_base::bald_bfd_executable();
     let image = link(Path::new(&bald), &t, "bald", script, &args);
     let ratio = symbol_value(&image, "ratio");
     if let Some(ld) = system_ld() {

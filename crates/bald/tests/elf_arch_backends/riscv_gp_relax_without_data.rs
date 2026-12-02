@@ -3,7 +3,7 @@
 //! of file-backed data, and relaxes small-data accesses against it. With
 //! no `.sdata` or `.data` contents bald found no section owning gp (the
 //! empty `.data` every `as` object carries stood in) and relaxed nothing.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;
@@ -28,10 +28,10 @@ fn small_data_relaxes_against_gp_without_a_data_section() {
     );
     let exe = t.path("out");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .current_dir(t.dir.path())
-            .args(["--personality=gnu", "a.o", "-o"])
+            .args(["-flavor", "ld.bfd", "a.o", "-o"])
             .arg(&exe),
         "bald",
     );

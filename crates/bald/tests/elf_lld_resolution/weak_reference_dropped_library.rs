@@ -21,7 +21,7 @@ fn a_weak_reference_to_a_dropped_library_stays_undefined() {
     std::fs::write(&map, "V1 { global: foo; };\n").unwrap();
     for (object, name, extra) in [(&a, "liba.so", None), (&b, "libb.so", Some(&map))] {
         let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").args(["--personality=gnu", "-shared", "-soname", name]);
+        command.env("BALD_CACHE", "0").args(["-flavor", "ld.bfd", "-shared", "-soname", name]);
         if let Some(map) = extra {
             command.arg(format!("--version-script={}", map.display()));
         }
@@ -33,11 +33,11 @@ fn a_weak_reference_to_a_dropped_library_stays_undefined() {
         Command::new(bald_executable())
             .env("BALD_CACHE", "0")
             .current_dir(t.dir.path())
-            .args(["--personality=lld", "-pie", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"])
+            .args(["-flavor", "ld.lld", "-pie", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"])
             .arg(&main)
             .args(["-L.", "--as-needed", "-la", "--no-as-needed", "-lb", "-o"])
             .arg(&exe),
-        "bald --personality=lld",
+        "bald ld.lld",
     );
     let symbols = readelf_stdout(&["--dyn-syms", "-W"], &exe);
     let foo = symbols.lines().find(|line| line.contains(" foo")).unwrap_or_else(|| panic!("{symbols}"));

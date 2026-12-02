@@ -74,7 +74,7 @@ impl Relink {
 
     /// Link to `output`; a `scratch` output never reuses a cache.
     fn link(&self, output: &str) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
         command.env_remove("BALD_CACHE");
         if output == "scratch" {
             command.env("BALD_CACHE", "0");

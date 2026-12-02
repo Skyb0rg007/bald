@@ -3,7 +3,7 @@ use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 
 struct Case {
     _tmp: tempfile::TempDir,
@@ -14,7 +14,7 @@ impl Case {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
+        bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("ld")).unwrap();
         Self { _tmp: tmp, dir }
     }
 
@@ -285,7 +285,7 @@ fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
     let mut drivers = vec![("bald", case.dir.clone())];
     if reference.exists() {
         std::fs::create_dir(&gnu).unwrap();
-        std::os::unix::fs::symlink(reference, gnu.join("ld")).unwrap();
+        bald_test_support_lld::stage_elf_linker(reference, gnu.join("ld")).unwrap();
         drivers.insert(0, ("GNU ld 2.44", gnu));
     }
     let mut failures = Vec::new();

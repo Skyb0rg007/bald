@@ -17,8 +17,8 @@ fn unreachable_marker_cycles_do_not_create_roots() {
                 ".quad __start_alpha\n".repeat(count)
             ),
         );
-        let flags = ["--personality=gnu", "--gc-sections", "-z", "start-stop-gc", &object];
-        t.incremental_pair(&t.bald("bald"), &flags, true);
+        let flags = ["-flavor", "ld.bfd", "--gc-sections", "-z", "start-stop-gc", &object];
+        t.incremental_pair(&t.bald("ld.bfd"), &flags, true);
         let image = Image::read(&t.path("out"));
         assert!(!image.has("alpha") && !image.has("beta"), "count={count}");
     }

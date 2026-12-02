@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
@@ -366,7 +366,7 @@ fn gnu_guarded_read_of_a_provided_symbol_settles() {
     )
     .unwrap();
     let linker = t.path("ld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let mut child = Command::new(&linker)
         .env("BALD_CACHE", "0")
         .arg("-T")
@@ -403,7 +403,7 @@ fn lld_static_default_version_is_localized_before_its_name_is_trimmed() {
     let version_script = t.path("versions.map");
     std::fs::write(&version_script, "V1 {global: foo;}; V2 {local: foo;};").unwrap();
     let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let image = t.path("image");
     output_ok(
         Command::new(linker)

@@ -20,7 +20,7 @@ fn object(t: &AsmLinks, encoding: u8) -> String {
 }
 
 /// `.eh_frame` at 0x40000 and `.text` at `text`, entered at `victim`.
-fn flags(t: &AsmLinks, personality: &'static str, text: u64) -> [&'static str; 6] {
+fn flags(t: &AsmLinks, personality: &'static str, text: u64) -> [&'static str; 7] {
     t.write(
         "layout.ld",
         &format!(
@@ -28,7 +28,7 @@ fn flags(t: &AsmLinks, personality: &'static str, text: u64) -> [&'static str; 6
              .text {text:#x} : SUBALIGN(1) {{ *(.text) }} }}\n"
         ),
     );
-    [personality, "--eh-frame-hdr", "-T", "layout.ld", "-e", "victim"]
+    ["-flavor", personality, "--eh-frame-hdr", "-T", "layout.ld", "-e", "victim"]
 }
 
 fn le<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
@@ -44,14 +44,14 @@ fn short_unwind_pointer_signedness_and_reach_in_full_and_cached_links() {
     ];
     for (encoding, low, high, deltas) in rows {
         let object = object(&t, encoding);
-        for personality in ["--personality=gnu", "--personality=lld"] {
+        for personality in ["ld.bfd", "ld.lld"] {
             for delta in deltas {
                 let what = format!("encoding={encoding:#x} {personality} delta={delta:#x}");
                 // This fixture's initial-location field is at .eh_frame+0x20.
                 let args =
                     [&flags(&t, personality, 0x40020u64.wrapping_add_signed(delta))[..], &[object.as_str()]].concat();
                 let valid = (low..=high).contains(&delta);
-                let message = t.incremental_pair(&t.bald("bald"), &args, valid);
+                let message = t.incremental_pair(&t.bald("ld.bfd"), &args, valid);
                 if !valid {
                     assert!(message.contains("out of range"), "{what}: {message}");
                     continue;
@@ -105,13 +105,13 @@ fn native_unwinder_finds_a_representable_short_pointer_frame() {
         return;
     }
     let object = object(&t, 0x1a);
-    for personality in ["--personality=gnu", "--personality=lld"] {
-        let library = format!("{}.so", &personality[14..]);
+    for personality in ["ld.bfd", "ld.lld"] {
+        let library = format!("{personality}.so");
         let args = [&flags(&t, personality, 0x44000)[..], &["-shared", object.as_str()]].concat();
-        t.link_to_ok(&t.bald("bald"), &library, &args, false);
+        t.link_to_ok(&t.bald("ld.bfd"), &library, &args, false);
         let found = std::process::Command::new(t.path("find")).arg(t.path(&library)).output().unwrap();
         assert_eq!(found.status.code(), Some(0), "{personality}: {}", String::from_utf8_lossy(&found.stderr));
         let args = [&flags(&t, personality, 0x4c000)[..], &["-shared", object.as_str()]].concat();
-        t.incremental_pair(&t.bald("bald"), &args, false);
+        t.incremental_pair(&t.bald("ld.bfd"), &args, false);
     }
 }

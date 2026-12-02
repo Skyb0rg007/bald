@@ -103,7 +103,7 @@ fn the_default_build_id_is_sha1() {
 #[test]
 fn joined_and_separate_auxiliary_names_accumulate() {
     let Some(t) = AsmLinks::ready(&["clang", "readelf"], true) else { return };
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_ok(&linker, &["-shared", "entry.o", "-ffirst.so", "--auxiliary=second.so", "-f", "third.so"]);
         assert_eq!(dynamic_values(&t, "AUXILIARY"), ["first.so", "second.so", "third.so"], "{}", linker.display());
     }

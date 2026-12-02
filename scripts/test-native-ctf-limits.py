@@ -24,7 +24,7 @@ def main():
     spec.loader.exec_module(base)
     work = args.work or Path(tempfile.mkdtemp(prefix="native-ctf-limits-"))
     work.mkdir(parents=True, exist_ok=True)
-    driver = work / "ld"
+    driver = work / "ld.bfd"
     driver.unlink(missing_ok=True)
     driver.symlink_to(args.bald.resolve())
     source, obj, plain = work / "input.c", work / "input.o", work / "plain.o"
@@ -33,7 +33,7 @@ def main():
     base.run(["gcc", "-c", source, "-o", plain])
     env = {k: v for k, v in os.environ.items() if not k.startswith("BALD_INTERNAL_CTF_MAX_")}
     # GNU links merge CTF; ELF links default to LLD's behaviour, which keeps it as is.
-    env.update(BALD_CACHE="0", BALD_PERSONALITY="gnu", LD_PRELOAD=str(base.denial_shim(work, "gcc")))
+    env.update(BALD_CACHE="0", LD_PRELOAD=str(base.denial_shim(work, "gcc")))
     results = []
 
     def case(name, input_file=obj, overrides=None, error=None):

@@ -19,7 +19,7 @@ fn a_kept_empty_section_gets_its_own_load() {
          \x20 .bss : { __bss_start = .; *(.bss) . = ALIGN(8); __bss_end = .; }\n}\n",
     )
     .unwrap();
-    let exe = t.link_ok(&["--personality=gnu", "-static", "-T", script.to_str().unwrap()]);
+    let exe = t.link_ok(&["-flavor", "ld.bfd", "-static", "-T", script.to_str().unwrap()]);
     let headers = readelf_stdout(&["-lW"], &exe);
     let loads: Vec<&str> = headers.lines().filter(|line| line.trim_start().starts_with("LOAD")).collect();
     assert_eq!(loads.len(), 3, "{headers}");

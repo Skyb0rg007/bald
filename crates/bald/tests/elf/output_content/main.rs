@@ -313,7 +313,7 @@ fn no_apply_dynamic_relocs_clears_only_the_relocated_field() {
     let obj = t.path("a.o");
     output_ok(Command::new("as").arg("-o").arg(&obj).arg(&src), "as");
     let exe = t.path("out");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["-pie", "-z", "noreloc-overflow", "--no-apply-dynamic-relocs", "-o"])
         .arg(&exe)
         .arg(&obj)
@@ -335,7 +335,7 @@ fn no_apply_dynamic_relocs_is_refused_on_rel_targets() {
         eprintln!("skipping: no 32-bit x86 assembler");
         return;
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-apply-dynamic-relocs", "-pie", "-o"])
         .arg(t.path("out"))
         .arg(&obj)
@@ -359,7 +359,7 @@ fn no_apply_dynamic_relocs_zeroes_places_on_32_bit_rela_targets() {
     }
     for (apply, words) in [(false, "11111111 00000000 00000000"), (true, "11111111 ")] {
         let lib = t.path(if apply { "apply.so" } else { "zero.so" });
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
         if !apply {
             command.arg("--no-apply-dynamic-relocs");
         }
@@ -510,7 +510,7 @@ fn a_relinked_shared_library_in_use_gets_a_new_file() {
     let mut t = TestDir::new();
     let object = t.compile("lib.c", "int f(void) { return 42; }\n", &["-fPIC"]);
     let link = || {
-        let status = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let status = Command::new(bald_test_support_base::bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(["-shared", "-o"])
             .arg(t.path("lib.so"))

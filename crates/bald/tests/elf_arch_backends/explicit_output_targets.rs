@@ -54,7 +54,7 @@ fn linker(t: &AsmLinks, driver: Driver) -> PathBuf {
     match driver {
         Gnu => gnu_ld(),
         Lld => reference_lld_path(Flavor::LdLld),
-        BaldGnu => t.bald("bald"),
+        BaldGnu => t.bald("ld.bfd"),
         BaldLld => t.bald("ld.lld"),
     }
 }

@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
@@ -17,7 +17,7 @@ fn late_gnu_roots_follow_transitive_metadata() {
             "SECTIONS { . = 0x400000; .text : { *(.text) } keepme : { KEEP(*(keepme)) } .data : { *(.data*) } }",
         )
         .unwrap();
-        let mut command = Command::new(bald_executable());
+        let mut command = Command::new(bald_bfd_executable());
         command
             .env("BALD_CACHE", "0")
             .args(["--no-fork", "--gc-sections"])
@@ -51,7 +51,7 @@ fn lld_nobits_never_evaluates_captured_data() {
         let script = t.path("data.ld");
         std::fs::write(&script, format!("SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} .noinit {noload} : {{ QUAD(DEFINED(_start) ? missing : .) *(.noinit) }} }}")).unwrap();
         let alias = t.path("ld.lld");
-        std::os::unix::fs::symlink(bald_executable(), &alias).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &alias).unwrap();
         output_ok(
             Command::new(alias)
                 .env("BALD_CACHE", "0")

@@ -2,7 +2,7 @@
 //! whose serialized symbol tables are missing or corrupt, through direct,
 //! archive and partial routes of bald and LLD.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_host_tools::have;
@@ -25,7 +25,7 @@ impl Modules {
             return None;
         }
         let tools = ["clang", "as", "llvm-cat", "llvm-ar", "llvm-nm", "llvm-dis", "llvm-as", "llvm-bcanalyzer"];
-        if !have(&tools) || native_helper(&bald_executable()).is_none() {
+        if !have(&tools) || native_helper(&bald_bfd_executable()).is_none() {
             return None;
         }
         let modules = Self { t: AsmLinks::new(), lld: reference_lld_path(Flavor::LdLld) };
@@ -46,7 +46,7 @@ impl Modules {
 
     /// bald under its own and the ld.lld personality, then LLD.
     fn linkers(&self) -> [PathBuf; 3] {
-        [self.t.bald("bald"), self.t.bald("ld.lld"), self.lld.clone()]
+        [self.t.bald("ld.bfd"), self.t.bald("ld.lld"), self.lld.clone()]
     }
 
     fn is_bald(&self, linker: &Path) -> bool {
@@ -344,7 +344,7 @@ fn corrupt_serialized_tables_reconstruct_valid_ir() {
         ("dependency_name", word(68), 0xffff_ffff),
     ];
     let expected_ir = ir(&m, "second.bc");
-    let bald = m.t.bald("bald");
+    let bald = m.t.bald("ld.bfd");
     for (label, field, value) in mutations {
         let mut data = original.clone();
         data[at + field..at + field + 4].copy_from_slice(&u32::to_le_bytes(value));
@@ -439,7 +439,7 @@ fn duplicate_definitions_in_a_later_module_are_diagnosed() {
         lower.contains("duplicate") || lower.contains("multiply defined")
     };
     m.tool("llvm-cat", &["-b", "first.bc", "second.bc", "second.bc", "-o", "duplicate.bc"]);
-    let bald = m.t.bald("bald");
+    let bald = m.t.bald("ld.bfd");
     let stderr = m.fails(&bald, &["-m", "elf_x86_64", "-r", "duplicate.bc", "-o", "bad.o"]);
     assert!(duplicate(&stderr), "{stderr}");
     m.link(&m.lld, &["duplicate.bc"], &["-r"], "reference-duplicate.o");

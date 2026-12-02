@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::sym_addr;
 use std::process::Command;
@@ -19,7 +19,7 @@ fn inserted_cursor_replays_each_following_default_assignment() {
                     .unwrap();
                 let image = t.path("bald");
                 let reference = t.path("gnu");
-                for (linker, path) in [(bald_executable(), &image), ("ld".into(), &reference)] {
+                for (linker, path) in [(bald_bfd_executable(), &image), ("ld".into(), &reference)] {
                     output_ok(
                         Command::new(linker)
                             .env("BALD_CACHE", "0")
@@ -53,7 +53,7 @@ fn plt_payload_in_same_name_insert_host_has_file_storage() {
     let library = t.obj("lib.s", ".globl callee\ncallee: ret\n", &[]);
     let shared = t.path("lib.so");
     output_ok(
-        Command::new(bald_executable()).env("BALD_CACHE", "0").arg("-shared").arg(&library).arg("-o").arg(&shared),
+        Command::new(bald_bfd_executable()).env("BALD_CACHE", "0").arg("-shared").arg(&library).arg("-o").arg(&shared),
         "shared",
     );
     let object = t.obj(
@@ -72,7 +72,7 @@ fn plt_payload_in_same_name_insert_host_has_file_storage() {
                     .unwrap();
                 let image = t.path("plt");
                 output_ok(
-                    Command::new(bald_executable())
+                    Command::new(bald_bfd_executable())
                         .env("BALD_CACHE", "0")
                         .arg(mode)
                         .arg("--dynamic-linker=/lib64/ld-linux-x86-64.so.2")
@@ -125,7 +125,7 @@ fn empty_data_pie_exports_all_default_bounds_with_section_identity() {
             for flag in ["noseparate-code", "separate-code"] {
                 let image = t.path("empty");
                 output_ok(
-                    Command::new(bald_executable())
+                    Command::new(bald_bfd_executable())
                         .env("BALD_CACHE", "0")
                         .args(["-pie", "-E", "-z", flag])
                         .arg(&object)

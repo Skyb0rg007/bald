@@ -71,7 +71,7 @@ fn script_start_and_segment_start_follow_each_personality() {
     let Some(t) = setup() else { return };
     let object = t.obj("start", ".text\n.globl _start\n_start: ret\n");
     t.write("s.ld", "SECTIONS { .text : { *(.text) } segment = SEGMENT_START(\"text-segment\", 0x70000); }");
-    for (mode, start, segment) in [("bald", 0, 0x900000), ("ld.lld", 0x900000, 0x70000)] {
+    for (mode, start, segment) in [("ld.bfd", 0, 0x900000), ("ld.lld", 0x900000, 0x70000)] {
         t.link_ok(&t.bald(mode), &[&object, "-T", "s.ld", "--image-base=0x900000"]);
         let image = Image::read(&t.path("out"));
         assert_eq!((image.symbol("_start"), image.symbol("segment")), (start, segment), "{mode}");

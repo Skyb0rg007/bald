@@ -8,7 +8,7 @@ use support::parsed::parsed;
 #[test]
 fn lld_ignores_d_and_rejects_gnu_define_common_spellings() {
     assert!(!parsed("ld.lld", &["-r", "-d", "a.o"]).unwrap().elf.linking.force_common);
-    assert!(parsed("ld", &["-r", "-d", "a.o"]).unwrap().elf.linking.force_common);
+    assert!(parsed("ld.bfd", &["-r", "-d", "a.o"]).unwrap().elf.linking.force_common);
     for option in ["-dc", "-dp", "--dc", "--dp", "--define-common", "--no-define-common"] {
         assert!(parsed("ld.lld", &[option, "a.o"]).err().unwrap().contains("unknown argument"), "{option}");
     }
@@ -20,7 +20,7 @@ fn symbol_donor_is_an_input_even_without_regular_objects() {
     // `-R` stat rule), so the GNU personality needs a file that exists.
     let exe = std::env::current_exe().unwrap();
     let exe = exe.to_str().unwrap();
-    for (program, donor) in [("ld", exe), ("ld.lld", "rom.o")] {
+    for (program, donor) in [("ld.bfd", exe), ("ld.lld", "rom.o")] {
         let args = parsed(program, &["--just-symbols", donor]).unwrap();
         assert_eq!(args.elf.linking.just_symbols, [donor]);
     }
@@ -28,7 +28,7 @@ fn symbol_donor_is_an_input_even_without_regular_objects() {
 
 #[test]
 fn debug_compression_consumes_separate_values() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for (value, expected) in
             [("zlib", DebugCompress::Zlib), ("zstd", DebugCompress::Zstd), ("none", DebugCompress::None)]
         {
@@ -47,7 +47,7 @@ fn lld_dynamic_lists_do_not_search_library_directories() {
     std::fs::write(&list, b"{ visible_name; };").unwrap();
     let directory = temporary.path().to_str().unwrap();
     for option in ["--dynamic-list", "--export-dynamic-symbol-list"] {
-        assert!(parsed("ld", &["-L", directory, option, "backlog-401-symbols.list", "a.o"]).is_ok());
+        assert!(parsed("ld.bfd", &["-L", directory, option, "backlog-401-symbols.list", "a.o"]).is_ok());
         assert!(parsed("ld.lld", &["-L", directory, option, "backlog-401-symbols.list", "a.o"]).is_err());
         assert!(parsed("ld.lld", &[option, list.to_str().unwrap(), "a.o"]).is_ok());
     }
@@ -55,7 +55,7 @@ fn lld_dynamic_lists_do_not_search_library_directories() {
 
 #[test]
 fn partial_links_search_static_libraries_even_after_bdynamic() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         let args = parsed(program, &["-r", "-Bdynamic", "-lx"]).unwrap();
         assert!(args.common.inputs[0].link_static);
     }
@@ -99,23 +99,23 @@ fn gnu_pe_option_prefixes_use_the_emulation_union() {
         ("--major-os", "--major-os-version", "6"),
         ("--subsys", "--subsystem", "console"),
     ] {
-        let a = parsed("ld", &["-m", "i386pep", short, value, "a.o"]).unwrap();
-        let b = parsed("ld", &["-m", "i386pep", full, value, "a.o"]).unwrap();
+        let a = parsed("ld.bfd", &["-m", "i386pep", short, value, "a.o"]).unwrap();
+        let b = parsed("ld.bfd", &["-m", "i386pep", full, value, "a.o"]).unwrap();
         assert_eq!(a.common.image_base, b.common.image_base);
         assert_eq!(a.pe.file_alignment, b.pe.file_alignment);
         assert_eq!(a.pe.section_alignment, b.pe.section_alignment);
         assert_eq!(a.pe.subsystem, b.pe.subsystem);
     }
     for flag in ["--export-all", "--enable-auto-imp", "--disable-auto-imp", "--high-entropy", "--dynamicb"] {
-        assert!(parsed("ld", &["-m", "i386pep", flag, "a.o"]).is_ok(), "{flag}");
+        assert!(parsed("ld.bfd", &["-m", "i386pep", flag, "a.o"]).is_ok(), "{flag}");
     }
-    let error = parsed("ld", &["-m", "i386pep", "--disable-auto", "a.o"]).err().unwrap();
+    let error = parsed("ld.bfd", &["-m", "i386pep", "--disable-auto", "a.o"]).err().unwrap();
     assert!(error.contains("ambiguous"), "{error}");
 }
 
 #[test]
 fn gnu_stripped_outputs_can_keep_relocations() {
-    assert!(parsed("ld", &["-s", "--emit-relocs", "a.o"]).is_ok());
+    assert!(parsed("ld.bfd", &["-s", "--emit-relocs", "a.o"]).is_ok());
     assert!(parsed("ld.lld", &["-s", "--emit-relocs", "a.o"]).is_err());
 }
 
@@ -123,11 +123,11 @@ fn gnu_stripped_outputs_can_keep_relocations() {
 fn gnu_pe_exact_and_abbreviated_long_options_keep_their_values() {
     // An exact `--output` is not an abbreviation of PE's `--output-def`.
     for argv in [&["-m", "i386pep", "--output", "x.exe", "a.o"][..], &["-m", "i386pep", "--output=x.exe", "a.o"]] {
-        let args = parsed("ld", argv).unwrap();
+        let args = parsed("ld.bfd", argv).unwrap();
         assert_eq!(args.common.output, std::path::Path::new("x.exe"), "{argv:?}");
         assert_eq!(args.pe.output_def, None, "{argv:?}");
     }
-    let args = parsed("ld", &["-m", "i386pep", "--output-def=exports.def", "--output=chosen.exe", "a.o"]).unwrap();
+    let args = parsed("ld.bfd", &["-m", "i386pep", "--output-def=exports.def", "--output=chosen.exe", "a.o"]).unwrap();
     assert_eq!(args.common.output, std::path::Path::new("chosen.exe"));
     assert_eq!(args.pe.output_def.as_deref(), Some(std::path::Path::new("exports.def")));
     // `--section-align=SIZE` abbreviates `--section-alignment`, keeping SIZE.
@@ -135,7 +135,7 @@ fn gnu_pe_exact_and_abbreviated_long_options_keep_their_values() {
         &["-m", "i386pep", "--section-align=0x2000", "a.o"][..],
         &["-m", "i386pep", "--section-align", "0x2000", "a.o"],
     ] {
-        let args = parsed("ld", argv).unwrap();
+        let args = parsed("ld.bfd", argv).unwrap();
         assert_eq!(args.pe.section_alignment, 0x2000, "{argv:?}");
         assert_eq!(args.common.inputs.len(), 1, "{argv:?}");
     }
@@ -143,7 +143,7 @@ fn gnu_pe_exact_and_abbreviated_long_options_keep_their_values() {
 
 #[test]
 fn gnu_joined_short_operands_are_not_long_option_abbreviations() {
-    let args = parsed("ld", &["-L/custom", "-lplugin-opt=literal", "-output=chosen", "tail.o"]).unwrap();
+    let args = parsed("ld.bfd", &["-L/custom", "-lplugin-opt=literal", "-output=chosen", "tail.o"]).unwrap();
     assert_eq!(args.common.output, std::path::Path::new("utput=chosen"));
     assert_eq!(args.common.lib_dirs[0], std::path::Path::new("/custom"));
     assert_eq!(args.common.inputs.len(), 2);

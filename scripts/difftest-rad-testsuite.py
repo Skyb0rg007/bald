@@ -130,7 +130,7 @@ def check(tree, work, side, linker, names, available, timeout, tools):
                    f"-out:{artifacts}", *[f"-{name}:{path}" for name, path in tools.items()], key]
         log = directory / "torture.log"
         # Use the same PE image defaults on every host for these layout assertions.
-        env = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu")
+        env = dict(os.environ, BALD_CACHE="0")
         code = run(command, tree / "build", log, env=env, timeout=timeout)
         output = log.read_text(errors="replace")
         trace = invocations(output, linker)
@@ -209,7 +209,7 @@ def main():
             raise SystemExit("Bald did not complete the compatibility fixtures: " + ", ".join(invalid))
         if selected:
             pe_status = check_pe(work, bald, selected, args.timeout,
-                                 dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu"))
+                                 dict(os.environ, BALD_CACHE="0"))
             status = status or pe_status
     return status
 

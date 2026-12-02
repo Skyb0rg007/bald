@@ -17,9 +17,9 @@ fn ready() -> bool {
 /// LLD and bald under both personalities for ELFv2; bald alone for ELFv1.
 fn linkers(t: &AsmLinks, abi: u32) -> Vec<PathBuf> {
     if abi == 2 {
-        vec![reference_lld_path(Flavor::LdLld), t.bald("bald"), t.bald("ld.lld")]
+        vec![reference_lld_path(Flavor::LdLld), t.bald("ld.bfd"), t.bald("ld.lld")]
     } else {
-        vec![t.bald("bald")]
+        vec![t.bald("ld.bfd")]
     }
 }
 

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ fn ready() -> bool {
 
 /// Link with bald as GNU ld or, with `lld`, as ld.lld.
 fn link(t: &TestDir, lld: bool, objects: &[&Path], flags: &[&str]) -> (PathBuf, Output) {
-    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_bfd_executable() };
     let image = t.path(if lld { "image.lld" } else { "image" });
     let output = Command::new(program)
         .env("BALD_CACHE", "0")
@@ -136,10 +136,10 @@ fn got_addends_apply_to_the_stored_address_and_dtp_offset() {
                     for partial in [false, true] {
                         let combined = t.path("combined.o");
                         let input = if partial {
-                            let program = if lld { "--personality=lld" } else { "--personality=gnu" };
-                            let output = Command::new(bald_executable())
+                            let program = if lld { "ld.lld" } else { "ld.bfd" };
+                            let output = Command::new(bald_bfd_executable())
                                 .env("BALD_CACHE", "0")
-                                .args([program, "-r", "-o"])
+                                .args(["-flavor", program, "-r", "-o"])
                                 .arg(&combined)
                                 .arg(&object)
                                 .output()

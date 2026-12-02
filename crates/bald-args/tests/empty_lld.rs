@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 
 #[test]
 fn lld_ignores_empty_standalone_tokens_but_preserves_empty_values() {
-    for program in ["ld.lld", "ld"] {
+    for program in ["ld.lld", "ld.bfd"] {
         let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
             &Diagnostics::default(),
             ["", "-rpath", "", "a.o", ""].into_iter(),

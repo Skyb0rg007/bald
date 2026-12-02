@@ -1,7 +1,7 @@
 //! Label-only assembler CUs need address coverage, but no GDB name entries.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use std::path::Path;
@@ -59,7 +59,7 @@ fn label_only_assembly_preserves_a_complete_mixed_gdb_index() {
                 let cache = t.path(&format!("gdb-{version}-{reverse}-{compressed}.cache"));
                 for (attempt, cached) in [false, true, true].into_iter().enumerate() {
                     let image = t.path("mixed.so");
-                    let mut command = Command::new(bald_executable());
+                    let mut command = Command::new(bald_bfd_executable());
                     command
                         .env("BALD_CACHE", if cached { cache.as_path() } else { Path::new("0") })
                         .args([

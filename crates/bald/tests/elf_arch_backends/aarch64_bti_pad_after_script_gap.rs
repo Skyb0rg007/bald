@@ -3,7 +3,7 @@
 //! assignment (`. += 0x8000000;`) folded the gap into the previous input's
 //! advance, so the assignment was applied twice: the callee moved, the
 //! veneer pointed at empty space and the program died with SIGILL.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;
@@ -28,13 +28,13 @@ fn a_bti_pad_after_a_script_gap_keeps_the_gap_once() {
     )
     .unwrap();
     output_ok(Command::new("aarch64-linux-gnu-as").current_dir(t.dir.path()).args(["pad.s", "-o", "pad.o"]), "as");
-    for personality in ["--personality=gnu", "--personality=lld"] {
+    for personality in ["ld.bfd", "ld.lld"] {
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .current_dir(t.dir.path())
-                .args([personality, "-static", "-T", "gap.ld", "pad.o", "-o"])
+                .args(["-flavor", personality, "-static", "-T", "gap.ld", "pad.o", "-o"])
                 .arg(&exe),
             "bald",
         );

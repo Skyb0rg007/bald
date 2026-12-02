@@ -31,6 +31,6 @@ fn ignored_undefined_references_are_not_imported_by_a_pie() {
         }
     }
     assert!(!t.link(&t.bald("ld.lld"), &["-pie", &object]).status.success());
-    t.link_ok(&t.bald("bald"), &["-pie", &object, "-z", "undefs"]);
+    t.link_ok(&t.bald("ld.bfd"), &["-pie", &object, "-z", "undefs"]);
     assert!(!imports_missing(&t));
 }

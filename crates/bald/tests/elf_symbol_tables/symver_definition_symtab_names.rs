@@ -21,7 +21,7 @@ fn symver_definitions_keep_versioned_symtab_names_only_under_gnu() {
         ".text\n.globl _start,f1,f2\n_start: ret\nf1: ret\nf2: ret\n.symver f1,foo@V1\n.symver f2,foo@@V2\n",
     );
     t.write("versions.map", "V1 {}; V2 {} V1;");
-    let pairs = [(false, gnu_ld(), t.bald("bald")), (true, reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))];
+    let pairs = [(false, gnu_ld(), t.bald("ld.bfd")), (true, reference_lld_path(Flavor::LdLld), t.bald("ld.lld"))];
     for (lld, reference, bald) in &pairs {
         for flags in [&[][..], &["-shared", "--version-script", "versions.map"]] {
             for (linker, warm) in [(reference, false), (bald, false), (bald, true), (bald, true)] {

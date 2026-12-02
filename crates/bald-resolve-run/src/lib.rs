@@ -78,7 +78,7 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     /// `name@VERSION`, so no unresolved-symbols policy waives it.
     pub shared: bool,
     pub no_undefined: bool,
-    /// ld.lld's personality: a symbol named only by R_*_NONE is no reference.
+    /// ld.lld's driver: a symbol named only by R_*_NONE is no reference.
     pub ld_lld: bool,
     pub debug: bald_layout_bin_names::DebugOutput,
 }

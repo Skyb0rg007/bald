@@ -17,7 +17,7 @@ fn link(t: &AsmLinks, lld: bool, reference: bool, objects: &[&str], flags: &[&st
     let linker = match (lld, reference) {
         (false, true) => gnu_ld(),
         (true, true) => reference_lld_path(Flavor::LdLld),
-        (false, false) => t.bald("bald"),
+        (false, false) => t.bald("ld.bfd"),
         (true, false) => t.bald("ld.lld"),
     };
     t.link_to(&linker, output, &[flags, objects].concat(), false)

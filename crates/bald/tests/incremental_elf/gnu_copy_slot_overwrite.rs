@@ -16,7 +16,7 @@ fn relinking_over_an_output_with_a_copy_slot_past_its_end_works() {
     let lib = t.obj("a.c", "int a8k __attribute__((aligned(8192))) = 10;\n", &["-fPIC"]);
     let library = t.path("liba.so");
     output_ok(
-        Command::new(bald_executable()).args(["--personality=gnu", "-shared", "-o"]).arg(&library).arg(&lib),
+        Command::new(bald_executable()).args(["-flavor", "ld.bfd", "-shared", "-o"]).arg(&library).arg(&lib),
         "bald -shared",
     );
     let start = t.obj("s.s", ".text\n.globl _start\n_start:\n  mov a8k(%rip), %eax\n  ret\n", &[]);
@@ -26,7 +26,7 @@ fn relinking_over_an_output_with_a_copy_slot_past_its_end_works() {
         output_ok(
             Command::new(bald_executable())
                 .env("BALD_CACHE", "0")
-                .arg("--personality=gnu")
+                .args(["-flavor", "ld.bfd"])
                 .args([&start, &bss, &library])
                 .arg("-o")
                 .arg(&exe),

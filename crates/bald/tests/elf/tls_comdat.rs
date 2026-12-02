@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_fixtures::{CXX_SHARED, EXIT_HELPERS, PLAIN, TLS_SETUP, text_size};
@@ -188,7 +188,7 @@ fn references_into_a_discarded_comdat_copy_are_errors() {
 
     // With the referring file's copy kept, the link is fine.
     let exe = t.path("kept");
-    let output = Command::new(bald_executable()).arg("-o").arg(&exe).arg(&late).arg(&early).output().unwrap();
+    let output = Command::new(bald_bfd_executable()).arg("-o").arg(&exe).arg(&late).arg(&early).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
@@ -331,8 +331,8 @@ tv: .zero 8
         let link = |name: &str, flags: &[&str], input: &Path| {
             let image = t.path(&format!("{personality}-{name}"));
             output_ok(
-                Command::new(bald_executable())
-                    .env("BALD_PERSONALITY", personality)
+                Command::new(bald_bfd_executable())
+                    .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
                     .args(["--no-fork", "-o"])
                     .arg(&image)
                     .args(flags)
@@ -525,11 +525,14 @@ fn tls_type_mismatches_are_refused() {
         &[],
     );
     let link = |inputs: &[&std::path::PathBuf], extra: &[&str]| {
-        Command::new(bald_executable()).arg("-o").arg(t.path("out")).args(extra).args(inputs).output().unwrap()
+        Command::new(bald_bfd_executable()).arg("-o").arg(t.path("out")).args(extra).args(inputs).output().unwrap()
     };
     let shared = |name: &str, object: &Path| {
         let library = t.path(name);
-        output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&library).arg(object), "shared library");
+        output_ok(
+            Command::new(bald_bfd_executable()).args(["-shared", "-o"]).arg(&library).arg(object),
+            "shared library",
+        );
         library
     };
     let object_library = shared("libobject.so", &object_def);
@@ -617,7 +620,7 @@ fn tls_rewrites_validate_the_paired_resolver_relocation() {
             ),
             &[],
         );
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .args(["--no-fork", "-static", "-o"])
             .arg(t.path("out"))
             .arg(&object)
@@ -638,7 +641,7 @@ fn tls_rewrites_validate_the_paired_resolver_relocation() {
             &[],
         );
         output_ok(
-            Command::new(bald_executable()).args(["--no-fork", "-static", "-o"]).arg(t.path("valid")).arg(valid),
+            Command::new(bald_bfd_executable()).args(["--no-fork", "-static", "-o"]).arg(t.path("valid")).arg(valid),
             &format!("{model} valid resolver"),
         );
     }

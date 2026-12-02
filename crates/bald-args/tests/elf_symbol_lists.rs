@@ -10,7 +10,7 @@ fn elf_lists_keep_personality_grammar_and_hash_edits() {
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("list");
     let original = b"\x0b#hash\x0b\nfoo bar\t\xff\n\xc2\xa0name\xc2\xa0\ninside\x0bvt\n";
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for flag in ["--retain-symbols-file", "--symbol-ordering-file", "--section-ordering-file"] {
             for joined in [false, true] {
                 std::fs::write(&path, original).unwrap();
@@ -34,7 +34,7 @@ fn elf_lists_keep_personality_grammar_and_hash_edits() {
                     "--symbol-ordering-file" => &first.elf.layout.symbol_order,
                     _ => &first.elf.layout.section_ordering,
                 };
-                let expected: Vec<Vec<u8>> = if program == "ld" && flag == "--retain-symbols-file" {
+                let expected: Vec<Vec<u8>> = if program == "ld.bfd" && flag == "--retain-symbols-file" {
                     [b"#hash".as_slice(), b"foo", b"bar", b"\xff", b"\xc2\xa0name\xc2\xa0", b"inside", b"vt"]
                         .into_iter()
                         .map(<[u8]>::to_vec)

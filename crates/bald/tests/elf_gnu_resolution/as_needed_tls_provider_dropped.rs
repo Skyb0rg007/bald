@@ -3,7 +3,7 @@
 //! refers to it. A TLS `x` in such a library ahead of every reference is
 //! no provider, so a later library's plain `x` binds without a TLS
 //! mismatch.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;
 
@@ -16,8 +16,8 @@ fn a_dropped_as_needed_tls_definition_is_no_mismatch() {
     for (source, name, text) in [("t.c", "libt.so", "__thread int x = 3;\n"), ("w.c", "libw.so", "int x = 21;\n")] {
         let object = t.obj(source, text, &["-fPIC"]);
         output_ok(
-            Command::new(bald_executable())
-                .args(["--personality=gnu", "-shared", "-soname", name, "-o"])
+            Command::new(bald_bfd_executable())
+                .args(["-flavor", "ld.bfd", "-shared", "-soname", name, "-o"])
                 .arg(t.path(name))
                 .arg(&object),
             "bald -shared",
@@ -25,11 +25,12 @@ fn a_dropped_as_needed_tls_definition_is_no_mismatch() {
     }
     let main = t.obj("m.s", ".text\n.globl _start\n_start:\n  mov x(%rip), %edi\n  mov $60, %eax\n  syscall\n", &[]);
     let run = |order: &[&str]| {
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .current_dir(t.dir.path())
             .args([
-                "--personality=gnu",
+                "-flavor",
+                "ld.bfd",
                 "-dynamic-linker",
                 "/lib64/ld-linux-x86-64.so.2",
                 "-L.",

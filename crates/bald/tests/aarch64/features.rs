@@ -90,7 +90,7 @@ fn got_page_relative_loads_are_supported() {
 
     let driver = t.path("driver");
     std::fs::create_dir_all(&driver).unwrap();
-    make_file_link(env!("CARGO_BIN_EXE_bald"), driver.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_test_support_base::bald_bfd_executable(), driver.join("ld")).unwrap();
     let exe = t.path("gotpage.elf");
     let out = Command::new(cc)
         .arg(format!("-B{}", driver.display()))
@@ -162,7 +162,7 @@ fn execute_only_is_refused_where_nothing_enforces_it() {
         eprintln!("skipping: no x86-64 target in this clang");
         return;
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "--execute-only", "-e", "_start", "-o"])
         .arg(a.path("xo2"))
         .arg(&obj)
@@ -214,7 +214,7 @@ fn lld_memtag_spellings_match_lld() {
     let obj = a.cc("mt.c", "void _start(void){}\n");
     let driver = a.path("driver");
     std::fs::create_dir_all(&driver).unwrap();
-    make_file_link(env!("CARGO_BIN_EXE_bald"), driver.join("ld.lld")).unwrap();
+    make_file_link(bald_test_support_base::bald_bfd_executable(), driver.join("ld.lld")).unwrap();
     let link = |lld: bool, out: &str, flags: &[&str]| {
         let mut command = if lld {
             reference_lld(Flavor::LdLld)
@@ -296,7 +296,7 @@ fn lld_memtag_spellings_match_lld() {
         }
     }
     // GNU ld 2.44 has no such keyword.
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-e", "_start", "-z", "memtag-mode=sync", "-o"])
         .arg(a.path("gnu"))
         .arg(&obj)

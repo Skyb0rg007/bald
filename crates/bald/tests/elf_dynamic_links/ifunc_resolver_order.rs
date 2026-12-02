@@ -1,4 +1,4 @@
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::Path;
 use std::process::Command;
 fn output(command: &mut Command) -> String {
@@ -27,7 +27,7 @@ fn ifunc_binding_aliases_and_slot_order() {
         for lld in [false, true] {
             let exe = dir.path().join("out.so");
             let linker = dir.path().join(if lld { "ld.lld" } else { "ld" });
-            bald_test_support_base::fs::make_file_link(bald_executable(), &linker).unwrap();
+            bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
             let mut cmd = Command::new(linker);
             cmd.args(["--no-fork", "-shared", "-z", "now", "-o"]).arg(&exe).arg(&obj);
             output(&mut cmd);
@@ -50,7 +50,7 @@ fn ifunc_binding_aliases_and_slot_order() {
             "static int impl(void){return 7;} static void *r(void){return impl;} int p(void) __attribute__((ifunc(\"r\"),visibility(\"protected\"))); void *addr(void){return p;} void *word=p;",
         );
         let exe = dir.path().join("protected.so");
-        output(Command::new(bald_executable()).args(["--no-fork", "-shared", "-o"]).arg(&exe).arg(protected));
+        output(Command::new(bald_bfd_executable()).args(["--no-fork", "-shared", "-o"]).arg(&exe).arg(protected));
         let syms = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&exe));
         assert!(syms.lines().any(|l| l.contains("IFUNC") && l.ends_with(" p")), "{syms}");
         let relocs = output(Command::new("readelf").args(["-rW"]).arg(&exe));
@@ -66,8 +66,8 @@ fn ifunc_binding_aliases_and_slot_order() {
         for lld in [false, true] {
             let exe = dir.path().join("alias.so");
             output(
-                Command::new(bald_executable())
-                    .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
+                Command::new(bald_bfd_executable())
+                    .args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }])
                     .args(["--no-fork", "-shared", "-Bsymbolic", "-o"])
                     .arg(&exe)
                     .arg(&obj)
@@ -146,7 +146,7 @@ fn lld_resolvers_observe_previously_bound_symbols() {
     }
     let dir = tempfile::tempdir().unwrap();
     let linker = dir.path().join("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let src = dir.path().join("defs.s");
     let a = dir.path().join("defs.o");
     std::fs::write(&src, ".text\n.globl g,f,usef\n.type g,@gnu_indirect_function\n.type f,@gnu_indirect_function\nusef: jmp f@PLT\ng: lea impl(%rip),%rax\nret\nf: sub $8,%rsp\ncall g@PLT\nadd $8,%rsp\ncmp $7,%eax\njne bad\nlea impl(%rip),%rax\nret\nbad: xor %eax,%eax\nret\nimpl: mov $7,%eax\nret\n.section .note.GNU-stack,\"\",@progbits\n").unwrap();
@@ -204,7 +204,7 @@ fn riscv_direct_ifunc_address_allocates_a_dynamic_plt() {
     std::fs::write(&src, ".text\n.globl f,get\n.type f,@gnu_indirect_function\nf: ret\nget: lla a0,f\nret\n").unwrap();
     output(Command::new("clang").args(["-target", "riscv64-linux-gnu", "-c"]).arg(src).arg("-o").arg(&obj));
     let so = dir.path().join("direct.so");
-    output(Command::new(bald_executable()).args(["--no-fork", "-shared", "-o"]).arg(&so).arg(obj));
+    output(Command::new(bald_bfd_executable()).args(["--no-fork", "-shared", "-o"]).arg(&so).arg(obj));
     let relocs = output(Command::new("readelf").arg("-rW").arg(so));
     assert!(relocs.lines().any(|l| l.contains("JUMP_SLOT") && l.contains(" f ")), "{relocs}");
 }
@@ -214,14 +214,14 @@ fn aarch64_nonalloc_import_values_follow_output_kind() {
     let dir = tempfile::tempdir().unwrap();
     let def = object(dir.path(), "aarch64-linux-gnu", "def", "int dfun(void){return 7;}");
     let lib = dir.path().join("lib.so");
-    output(Command::new(bald_executable()).args(["--no-fork", "-shared", "-o"]).arg(&lib).arg(def));
+    output(Command::new(bald_bfd_executable()).args(["--no-fork", "-shared", "-o"]).arg(&lib).arg(def));
     let src = dir.path().join("use.s");
     let obj = dir.path().join("use.o");
     std::fs::write(&src,".text\n.globl _start\n_start: bl dfun\n.section .debug_info,\"\",@progbits\n.xword dfun\n.word dfun\n.xword dfun+8\n").unwrap();
     output(Command::new("clang").args(["-target", "aarch64-linux-gnu", "-c"]).arg(src).arg("-o").arg(&obj));
     for mode in ["-no-pie", "-pie", "-shared"] {
         let exe = dir.path().join("exe");
-        output(Command::new(bald_executable()).args(["--no-fork", mode, "-o"]).arg(&exe).arg(&obj).arg(&lib));
+        output(Command::new(bald_bfd_executable()).args(["--no-fork", mode, "-o"]).arg(&exe).arg(&obj).arg(&lib));
         let dump = dir.path().join("debug.bin");
         output(Command::new("llvm-objcopy").arg(format!("--dump-section=.debug_info={}", dump.display())).arg(&exe));
         let bytes = std::fs::read(dump).unwrap();
@@ -278,7 +278,7 @@ fn dynamic_relocation_records(image: &Path) -> Vec<String> {
 fn lld_raw_symbol_insertion_order() {
     let dir = tempfile::tempdir().unwrap();
     let linker = dir.path().join("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     for target in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let a = object(dir.path(), target, "a", "extern int b2; int a1=1,a2=2; int *ref=&b2;");
         let b = object(dir.path(), target, "b", "int b1=3,b2=4;");
@@ -405,7 +405,7 @@ fn lld_raw_symbol_insertion_order() {
 fn lld_local_and_option_ifunc_dependencies_run() {
     let dir = tempfile::tempdir().unwrap();
     let linker = dir.path().join("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let obj = object(
         dir.path(),
         "x86_64-linux-gnu",
@@ -453,7 +453,7 @@ fn lld_local_and_option_ifunc_dependencies_run() {
 fn sysv_imported_ifunc_observes_initialized_export() {
     let dir = tempfile::tempdir().unwrap();
     let linker = dir.path().join("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     let b = object(
         dir.path(),
         "x86_64-linux-gnu",
@@ -491,7 +491,7 @@ fn lld_selected_archive_members_insert_undefined_names_at_load_time() {
     use bald_test_support_lld::{Flavor, reference_lld};
     let dir = tempfile::tempdir().unwrap();
     let linker = dir.path().join("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &linker).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &linker).unwrap();
     for target in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let first = object(
             dir.path(),

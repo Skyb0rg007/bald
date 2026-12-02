@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::works;
 
 const GNU_AARCH64_LD: &str = "/opt/bald-test/binutils-2.44-aarch64-linux-gnu/bin/aarch64-linux-gnu-ld";
@@ -18,11 +18,11 @@ impl Case {
     fn new(reference: &Path) -> Self {
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("ref", reference.to_path_buf())] {
+        for (name, linker) in [("bald", bald_bfd_executable()), ("ref", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd", "ld.lld"] {
-                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
+                bald_test_support_lld::stage_elf_linker(&linker, bin.join(alias)).unwrap();
             }
         }
         Self { _tmp: tmp, dir }

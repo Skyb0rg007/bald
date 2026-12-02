@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_drivers::bald_bin;
@@ -61,7 +61,7 @@ fn gnu_end_after_removed_large_data_sections_of_the_default_script() {
     )
     .unwrap();
     run_ok(&dir, "ld", &["-e", "0", "-T", "t.ld", "t.o", "-o", "t.gnu"]);
-    let bald = Command::new(bald_executable())
+    let bald = Command::new(bald_bfd_executable())
         .current_dir(&dir)
         .env("BALD_CACHE", "0")
         .args(["-e", "0", "-T", "t.ld", "t.o", "-o", "t.bald"])
@@ -127,7 +127,7 @@ fn gnu_consecutive_removed_outputs_keep_live_and_sizing_counters_distinct() {
             );
             std::fs::write(dir.join("script.ld"), script).unwrap();
             run_ok(&dir, "ld", &["-e", "0", "-T", "script.ld", "input.o", "-o", "reference"]);
-            let output = Command::new(bald_executable())
+            let output = Command::new(bald_bfd_executable())
                 .current_dir(&dir)
                 .env("BALD_CACHE", "0")
                 .args(["-e", "0", "-T", "script.ld", "input.o", "-o", "candidate"])

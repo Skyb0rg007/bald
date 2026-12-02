@@ -645,7 +645,7 @@ def legacy_cases(api, oracle, work, driver, env):
             base.run(["objcopy", "--add-section", f".ctf={raw}", work / "empty.o", obj])
             reference, native = directory / "reference.ctf", directory / "native.o"
             api.link_files([reference_input, reference_input], reference)
-            base.run([driver, "--no-fork", "--threads=1", "-r", obj, obj, "-o", native], env=env)
+            base.run([snapshot, "--no-fork", "--threads=1", "-r", obj, obj, "-o", native], env=env)
             base.compare(oracle, reference, native, directory / "merge")
             passed.append({"seed": label, "stage": "merge", "comparison": comparison})
     return passed
@@ -664,7 +664,7 @@ def duplicate_cu_case(api, oracle, work, driver, env):
         objects.append(obj)
     reference, native = directory / "reference.ctf", directory / "native.o"
     api.link_files(raws, reference)
-    base.run([driver, "--no-fork", "--threads=1", "-r", *objects, "-o", native], env=env)
+    base.run([snapshot, "--no-fork", "--threads=1", "-r", *objects, "-o", native], env=env)
     # Every private child retains the same original CU metadata but receives a
     # unique archive member identity, and its bindings must stay in that scope.
     source_closure_proof(api, oracle, raws, native, directory / "proof")
@@ -702,15 +702,12 @@ def main():
     bald = args.bald.resolve()
     # Keep a single immutable executable throughout the campaign even if the
     # caller rebuilds the original Cargo target concurrently.
-    snapshot = work / "bald-tested"
+    snapshot = work / "ld.bfd"
     shutil.copy2(bald, snapshot)
-    driver = work / "ld"
-    driver.unlink(missing_ok=True)
-    driver.symlink_to(snapshot)
     base.run(["gcc", "-c", "-x", "assembler", "/dev/null", "-o", work / "empty.o"])
     shim = base.denial_shim(work, "gcc")
     # GNU links merge CTF; ELF links default to LLD's behaviour, which keeps it as is.
-    env = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu", LD_PRELOAD=str(shim))
+    env = dict(os.environ, BALD_CACHE="0", LD_PRELOAD=str(shim))
     api, oracle = Api(), base.Oracle()
     require_nonroot_linking(api, oracle, work)
     passed, failures = [], []
@@ -739,7 +736,7 @@ def main():
             try:
                 api.link_files(gnu_inputs, reference)
                 native.unlink(missing_ok=True)
-                base.run([driver, "--no-fork", "--threads=1", "-r", *native_inputs, "-o", native], env=env)
+                base.run([snapshot, "--no-fork", "--threads=1", "-r", *native_inputs, "-o", native], env=env)
                 try:
                     base.compare(oracle, reference, native, prefix)
                     comparison = "gnu-exact"

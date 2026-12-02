@@ -23,7 +23,7 @@ pub fn native_owner(files: &[FileRef<'_>], resolution: &Resolution<'_>, id: Glob
     (owner != id).then_some(owner)
 }
 
-/// Compact after personality-specific ranking, so every alias retains its
+/// Compact after driver-specific ranking, so every alias retains its
 /// representative's final slot. Native aliases remain distinct input symbols.
 pub fn unify(resolution: &Resolution<'_>, iplt: &mut IpltTable) {
     if iplt.keys.len() < 2 || resolution.defsym_aliases.is_empty() && resolution.script_symbols.is_empty() {

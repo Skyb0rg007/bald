@@ -2,7 +2,7 @@
 //! LLD folds identical sections whatever they are named, but `.init`,
 //! `.fini` and C identifiers, and under `--icf=safe` folds read-only data
 //! no address-significance table names.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::{available, clang_object};
 use std::process::Command;
@@ -30,9 +30,9 @@ fn lld_icf_folds_sections_by_content_not_name() {
         &[],
     );
     for mode in ["all", "safe"] {
-        let output = Command::new(bald_executable())
+        let output = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
-            .args(["--personality=lld", &format!("--icf={mode}"), "--print-icf-sections", "-o"])
+            .args(["-flavor", "ld.lld", &format!("--icf={mode}"), "--print-icf-sections", "-o"])
             .arg(t.path("out"))
             .arg(&object)
             .output()

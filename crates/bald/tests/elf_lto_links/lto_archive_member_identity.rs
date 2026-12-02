@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -35,7 +35,7 @@ fn link(dir: &Path, args: &[&str], bald: bool) -> Output {
 }
 fn drivers(dir: &Path) {
     std::fs::create_dir(dir.join("bin")).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bin/ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), dir.join("bin/ld")).unwrap();
 }
 
 #[test]

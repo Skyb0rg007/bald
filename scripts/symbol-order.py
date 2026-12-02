@@ -97,10 +97,13 @@ def main() -> None:
 
         def sample(name: str, command: list[str], cwd: Path, comm: str) -> None:
             for personality in ("lld", "gnu"):
-                environment = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY=personality)
+                environment = dict(os.environ, BALD_CACHE="0")
+                driver = "ld.lld" if personality == "lld" else "ld.bfd"
+                selected = ([command[0], "-flavor", driver, *command[1:]]
+                            if command[0] == str(bald) else [*command, f"-fuse-ld={personality if personality == 'lld' else 'bfd'}"])
                 for _ in range(args.runs):
                     subprocess.run([perf, "record", "-q", "-b", "-e", "cycles:u", "-c", "3000",
-                                    "-o", str(data), "--", *command],
+                                    "-o", str(data), "--", *selected],
                                    cwd=cwd, env=environment, check=True,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     script = subprocess.run([perf, "script", "-i", str(data), "--comm", comm,
@@ -121,7 +124,8 @@ def main() -> None:
         # The compiler drivers find bald as `ld` in the -B directory.
         tools = scratch / "tools"
         tools.mkdir()
-        (tools / "ld").symlink_to(bald)
+        for driver in ("ld.bfd", "ld.lld"):
+            (tools / driver).symlink_to(bald)
         for source, driver in (("hello.c", "gcc"), ("hello.cc", "g++")):
             (scratch / source).write_text(PROGRAMS[source])
             subprocess.run([driver, "-O2", "-c", source], cwd=scratch, check=True)

@@ -20,13 +20,13 @@ fn malformed_globs_fail_the_link() {
         "--compress-sections=[=zlib",
         "--why-live=[",
     ] {
-        let (_, output) = t.link(&["--personality=lld", option]);
+        let (_, output) = t.link(&["-flavor", "ld.lld", option]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{option}");
         assert!(stderr.contains("invalid glob pattern, unmatched '['"), "{option}: {stderr}");
     }
-    let (_, output) = t.link(&["--personality=lld", "--compress-sections=.debug_*=zlib:x"]);
+    let (_, output) = t.link(&["-flavor", "ld.lld", "--compress-sections=.debug_*=zlib:x"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("non-negative integer compression level"));
-    t.link_ok(&["--personality=lld", "--shuffle-sections=.text*=1", "--why-live=[a-z]*"]);
+    t.link_ok(&["-flavor", "ld.lld", "--shuffle-sections=.text*=1", "--why-live=[a-z]*"]);
 }

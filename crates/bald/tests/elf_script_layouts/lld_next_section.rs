@@ -2,7 +2,7 @@
 //! `ALIGNOF(NEXT_SECTION)` is GNU ld's, and its default scripts use it.
 //! LLD 23 rejects it ("undefined section NEXT_SECTION"); bald's ld.lld
 //! personality evaluates it as its GNU one does.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::sym_addr;
 use std::process::Command;
@@ -22,7 +22,7 @@ fn both_personalities_align_dot_to_the_next_section() {
     .unwrap();
     for personality in ["ld", "ld.lld"] {
         let driver = t.path(personality);
-        std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &driver).unwrap();
         let image = t.path(&format!("{personality}.out"));
         output_ok(
             Command::new(&driver).env("BALD_CACHE", "0").arg("-T").arg(&script).arg(&object).arg("-o").arg(&image),

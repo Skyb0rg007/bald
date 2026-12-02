@@ -6,7 +6,7 @@ use bald_test_support_verdict::Verdict;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::fs::make_file_link;
@@ -31,7 +31,7 @@ struct Elf {
     shape: Shape,
     dialect: Dialect,
     flags: &'static [&'static str],
-    /// Whose behaviour the links take: GNU ld's or LLD's (`BALD_PERSONALITY`).
+    /// Whose behaviour the links take: GNU ld's or LLD's.
     lld: bool,
     /// Whether every link is `--incremental`.
     incremental: bool,
@@ -155,7 +155,7 @@ impl Elf {
     fn driver(&self, spec: &Spec, cache: bool) -> Command {
         let mut command = self.gcc();
         command.arg(format!("-B{}/", spec.aux.display()));
-        command.env("BALD_PERSONALITY", if self.lld { "lld" } else { "gnu" });
+        command.arg(if self.lld { "-fuse-ld=lld" } else { "-fuse-ld=bfd" });
         command.args(["-Wl,--no-fork", "-Wl,--stats"]);
         // Not the option no link is re-placed with, where every link is to
         // be one that may be: the other sessions have it.
@@ -195,7 +195,8 @@ impl Format for Elf {
     }
 
     fn setup(&self, dir: &Path) -> Result<(), String> {
-        make_file_link(bald_executable(), dir.join("aux/ld")).map_err(|e| e.to_string())?;
+        let name = if self.lld { "ld.lld" } else { "ld.bfd" };
+        make_file_link(bald_bfd_executable(), dir.join("aux").join(name)).map_err(|e| e.to_string())?;
         if self.shape == Shape::Shared {
             std::fs::write(dir.join("aux/main.c"), MAIN).map_err(|e| e.to_string())?;
             self.compile(&dir.join("aux/main.c"), &dir.join("aux/main.o"), &["-O1"])?;

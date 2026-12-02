@@ -9,7 +9,7 @@ fn run(command: &mut Command) -> Output {
 }
 fn ld(dir: &TestDir) -> std::path::PathBuf {
     let path = dir.path("ld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &path).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &path).unwrap();
     path
 }
 fn contiguous_relocations(image: &Path, plt_alignment: u64) {

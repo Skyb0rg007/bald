@@ -83,7 +83,7 @@ fn gnu_partial_links_keep_discarded_comdat_local_debug_relocations() {
                 .count()
         };
         assert_eq!(targets(&rows(&t, &a)), 1, "{arch}");
-        t.link_to_ok(&t.bald("bald"), "partial.o", &["-r", &a, &b], false);
+        t.link_to_ok(&t.bald("ld.bfd"), "partial.o", &["-r", &a, &b], false);
         let partial = rows(&t, "partial.o");
         let count = |kind: &str| partial.iter().filter(|row| row.get(2).map(String::as_str) == Some(kind)).count();
         assert_eq!(count(&format!("R_{prefix}_NONE")), 0, "{arch}: {partial:?}");

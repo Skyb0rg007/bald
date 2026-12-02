@@ -2,7 +2,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use crate::support::host;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
@@ -32,8 +32,8 @@ fn forward_aliases_follow_replaced_input_definitions() {
         &[],
     );
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
-    for linker in [bald_executable(), lld] {
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
+    for linker in [bald_bfd_executable(), lld] {
         for threads in ["--threads=1", "--threads=8"] {
             for partial in [false, true] {
                 let flags = [
@@ -76,7 +76,7 @@ fn size_relocations_use_the_alias_size_instead_of_its_body_size() {
         for mode in ["-static", "-pie"] {
             let output = t.path("out");
             link(
-                &bald_executable(),
+                &bald_bfd_executable(),
                 &output,
                 &t.objects,
                 &[mode, "--no-dynamic-linker", "--gc-sections", "--defsym=alias=target", threads],
@@ -125,7 +125,7 @@ fn aliases_of_unique_objects_are_global_and_stay_local_to_dlopen_groups() {
                 );
                 let library = t.path(&format!("unique{index}.so"));
                 link(
-                    &bald_executable(),
+                    &bald_bfd_executable(),
                     &library,
                     &[object],
                     &[if partial { "-r" } else { "-shared" }, &format!("--defsym=alias={target}"), threads],
@@ -133,7 +133,7 @@ fn aliases_of_unique_objects_are_global_and_stay_local_to_dlopen_groups() {
                 if partial {
                     let object = t.path(&format!("partial{index}.o"));
                     std::fs::rename(&library, &object).unwrap();
-                    link(&bald_executable(), &library, &[object], &["-shared", threads]);
+                    link(&bald_bfd_executable(), &library, &[object], &["-shared", threads]);
                 }
                 libraries.push((library, target));
             }
@@ -171,13 +171,13 @@ fn seeded_alias_cycles_keep_gnu_assignment_order_and_unseeded_cycles_fail() {
     for threads in ["--threads=1", "--threads=8"] {
         let output = t.path("out");
         link(
-            &bald_executable(),
+            &bald_bfd_executable(),
             &output,
             &t.objects,
             &["--defsym=alias=middle", "--defsym=middle=target", "--defsym=target=middle", threads],
         );
         assert_eq!(run(&output).status.code(), Some(23));
-        let result = Command::new(bald_executable())
+        let result = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args([
                 "--no-fork",

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -119,7 +119,7 @@ fn i386_gnu_shared_go_tls_gotie_with_stacked_gotpc_links() {
         return;
     }
     let lib = dir.join("libgotls.so");
-    let link = Command::new(bald_executable())
+    let link = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .args(["-m", "elf_i386", "-shared"])
         .arg(&obj)

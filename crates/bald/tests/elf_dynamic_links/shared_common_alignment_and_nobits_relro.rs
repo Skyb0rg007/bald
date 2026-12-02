@@ -32,7 +32,7 @@ fn a_common_takes_the_alignment_and_size_of_its_shared_definition() {
             );
             for mode in [&[][..], &["-pie"], &["-shared"]] {
                 for needed in [&[][..], &["--as-needed"]] {
-                    for linker in [gnu_ld(), t.bald("bald")] {
+                    for linker in [gnu_ld(), t.bald("ld.bfd")] {
                         let what = format!("{align} {section} {mode:?} {needed:?} {}", linker.display());
                         let args = [mode, &[&common], needed, &[&library, "-rpath", root, "-dynamic-linker", LOADER]];
                         t.link_ok(&linker, &args.concat());

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
     link_to(t, lld, "image", inputs, flags)
 }
 fn link_to(t: &TestDir, lld: bool, output: &str, inputs: &[&Path], flags: &[&str]) -> Output {
-    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_bfd_executable() };
     Command::new(program)
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "-o"])
@@ -171,18 +171,18 @@ fn absolute_tls_offsets_stay_the_same_in_both_symbol_tables() {
          .globl slot\n.type slot,@tls_object\n.set slot,4\n\
          .type local_slot,@tls_object\n.set local_slot,5\n",
     );
-    for personality in ["--personality=gnu", "--personality=lld"] {
-        success(&link(&t, false, &[&input], &["-shared", personality]));
+    for (lld, driver) in [(false, "ld.bfd"), (true, "ld.lld")] {
+        success(&link(&t, lld, &[&input], &["-shared"]));
         for (flag, expected) in [("--dyn-syms", &[("slot", 4)][..]), ("--syms", &[("slot", 4), ("local_slot", 5)])] {
             let output = Command::new("readelf").args([flag, "-W"]).arg(t.path("image")).output().unwrap();
             success(&output);
             let table = String::from_utf8_lossy(&output.stdout);
             for &(name, value) in expected {
                 let rows: Vec<_> = table.lines().filter(|line| line.split_whitespace().last() == Some(name)).collect();
-                assert!(!rows.is_empty(), "{personality}: missing {name}\n{table}");
+                assert!(!rows.is_empty(), "{driver}: missing {name}\n{table}");
                 for row in rows {
                     let columns: Vec<_> = row.split_whitespace().collect();
-                    assert_eq!(u64::from_str_radix(columns[1], 16).unwrap(), value, "{personality}: {row}");
+                    assert_eq!(u64::from_str_radix(columns[1], 16).unwrap(), value, "{driver}: {row}");
                     assert_eq!((columns[3], columns[6]), ("TLS", "ABS"), "{row}");
                 }
             }

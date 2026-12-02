@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 
@@ -14,7 +14,7 @@ fn positional_synthetic_names_preserve_runtime_tables() {
         "#include <stdio.h>\nlong tag __attribute__((section(\".tag\")))=7; int main(){printf(\"%ld\\n\",tag);}",
     )
     .unwrap();
-    std::os::unix::fs::symlink(bald_executable(), t.path("ld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), t.path("ld")).unwrap();
     for mode in ["-no-pie", "-pie", "-static"] {
         for name in [".got", ".got.plt", ".dynamic", ".eh_frame", ".interp", ".rela.dyn"] {
             if mode == "-static" && name == ".interp" {
@@ -50,7 +50,7 @@ fn unclaimed_copy_storage_is_inside_script_bss() {
         ".text\n.globl _start\n_start: mov copied(%rip),%edi\nmov $60,%eax\nsyscall\n.bss\n.balign 8\n.space 8\n",
         &[],
     );
-    std::os::unix::fs::symlink(bald_executable(), t.path("ld.lld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), t.path("ld.lld")).unwrap();
     let out =
         Command::new(t.path("ld.lld")).arg("-shared").arg(library).arg("-o").arg(t.path("lib.so")).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -85,7 +85,7 @@ fn insert_around_empty_lld_synthetic_sections() {
     }
     let mut t = TestDir::new();
     let object = t.obj("empty.s", ".text\n.globl _start\n_start: ret\n", &[]);
-    std::os::unix::fs::symlink(bald_executable(), t.path("ld.lld")).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), t.path("ld.lld")).unwrap();
     for anchor in [".bss.rel.ro", ".gnu.version", ".gnu.version_r"] {
         for position in ["BEFORE", "AFTER"] {
             std::fs::write(t.path("s.ld"), format!("SECTIONS {{ .tag : {{ LONG(7) }} }} INSERT {position} {anchor};"))

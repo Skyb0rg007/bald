@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::{
-    bald_executable,
+    bald_bfd_executable,
     elf_core::TestDir,
     elf_tools::{read_at_va, readelf_stdout},
 };
@@ -38,7 +38,7 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
     {
         std::fs::write(&script, format!("ENTRY(_start) SECTIONS {{ . = 0x10000; .text : {{ *(.text*) }} {body} }}"))
             .unwrap();
-        for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+        for linker in [std::path::PathBuf::from("ld"), bald_bfd_executable()] {
             for cache in ["0", "cache"] {
                 for _ in 0..2 {
                     let image = t.path("out");
@@ -82,7 +82,7 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
         "ENTRY(_start) SECTIONS { . = 0x10000; .text : { *(.text*) } .eh_frame : { *(.eh_frame) } }",
     )
     .unwrap();
-    for linker in [std::path::PathBuf::from("ld"), bald_executable()] {
+    for linker in [std::path::PathBuf::from("ld"), bald_bfd_executable()] {
         let image = t.path("rooted");
         let out = Command::new(linker)
             .env("BALD_CACHE", "0")
@@ -109,7 +109,7 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
         vec!["--gc-sections", "-T", insert_arg],
     ] {
         let image = t.path("retained");
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .env("BALD_CACHE", "0")
             .args(&flags)
             .arg("--eh-frame-hdr")
@@ -127,7 +127,7 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
         "ENTRY(_start) MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH = 0x10 } SECTIONS { .text : { *(.text*) } > rom }",
     )
     .unwrap();
-    let out = Command::new(bald_executable())
+    let out = Command::new(bald_bfd_executable())
         .args(["--gc-sections", "-T"])
         .arg(&script)
         .arg(&object)

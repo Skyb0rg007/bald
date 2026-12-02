@@ -3,7 +3,7 @@
 // helpers here go unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_host_tools::{gnu_ld, ok};
 use std::path::Path;
@@ -64,9 +64,9 @@ impl GnuCase {
         for sub in ["bald", "ref"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        bald_test_support_base::fs::make_file_link(bald_executable(), dir.join("bald").join("ld")).unwrap();
+        bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("bald").join("ld")).unwrap();
         if gnu_ld().is_file() {
-            bald_test_support_base::fs::make_file_link(gnu_ld(), dir.join("ref").join("ld")).unwrap();
+            bald_test_support_lld::stage_elf_linker(gnu_ld(), dir.join("ref").join("ld")).unwrap();
         }
         Self { _tmp: tmp, dir, cflags }
     }

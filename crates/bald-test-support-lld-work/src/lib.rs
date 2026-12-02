@@ -86,7 +86,7 @@ impl Work {
         self.ok("llvm-mc", &["-triple=x86_64-linux-gnu", "-filetype=obj", &src, "-o", name]);
     }
 
-    /// A directory holding a symlink to bald under the personality name `name`,
+    /// A directory holding a symlink to bald under the driver name `name`,
     /// for `gcc -B<dir>/` (`ld`).
     pub fn bald_dir(&self, name: &str) -> PathBuf {
         let dir = self.path("bald-bin");

@@ -2,7 +2,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use crate::support::host;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
@@ -70,8 +70,8 @@ fn marker_shaped_aliases_keep_the_target_section_in_dynsym() {
     );
     let loader = loader(&t);
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
-    for linker in [bald_executable(), lld] {
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
+    for linker in [bald_bfd_executable(), lld] {
         for threads in ["--threads=1", "--threads=8"] {
             for alias in ["__start_other", "__stop_other"] {
                 let library = t.path("markers.so");
@@ -120,8 +120,8 @@ fn aliases_of_absolute_script_symbols_stay_absolute() {
     let script_flag = script.to_str().unwrap();
     let loader = loader(&t);
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
-    for linker in [bald_executable(), lld] {
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
+    for linker in [bald_bfd_executable(), lld] {
         for threads in ["--threads=1", "--threads=8"] {
             // One address lies inside .text; its numerical coincidence must
             // not turn the absolute alias into a section-relative symbol.
@@ -168,8 +168,8 @@ fn implicit_script_expressions_can_read_defsym_alias_chains() {
     let script = t.path("read.ld");
     let loader = loader(&t);
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
-    for linker in [bald_executable(), lld] {
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
+    for linker in [bald_bfd_executable(), lld] {
         for threads in ["--threads=1", "--threads=8"] {
             for target in ["0x12345", "data", "data - data + 0x12345"] {
                 // The read precedes the assignment. Neither an alias nor a
@@ -233,7 +233,7 @@ fn implicit_script_alias_dependencies_settle_before_the_layout_pass_limit() {
         }
         let mut flags = vec!["-Bsymbolic", script.to_str().unwrap()];
         flags.extend(aliases.iter().map(String::as_str));
-        link(&t, &bald_executable(), &library, &flags);
+        link(&t, &bald_bfd_executable(), &library, &flags);
         output_ok(
             Command::new(&loader).arg(&library).args(["fixed", "through"]),
             "load long implicit-script alias dependency",
@@ -258,8 +258,8 @@ fn an_implicit_script_can_override_an_alias_with_a_relative_assignment() {
     std::fs::write(&script, "alias = data; fixed = 0x12345;\n").unwrap();
     let loader = loader(&t);
     let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
-    for linker in [bald_executable(), lld] {
+    make_file_link(bald_bfd_executable(), &lld).unwrap();
+    for linker in [bald_bfd_executable(), lld] {
         let library = t.path("override.so");
         link(&t, &linker, &library, &["-Bsymbolic", "--defsym=alias=fixed", script.to_str().unwrap()]);
         output_ok(Command::new(&loader).arg(&library).args(["data", "alias"]), "load script override of alias");

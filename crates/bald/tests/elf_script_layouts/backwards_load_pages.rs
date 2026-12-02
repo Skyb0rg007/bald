@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::path::Path;
 use std::process::Command;
@@ -100,7 +100,7 @@ fn backwards_script_outputs_have_consistent_file_pages_and_permissions() {
         (550261, "0x400000", "0x100"),
     ] {
         std::fs::write(t.path("t.ld"), script(text, back)).unwrap();
-        link(&t, &bald_executable(), &["--no-fork", "--personality=lld"]);
+        link(&t, &bald_bfd_executable(), &["-flavor", "ld.lld", "--no-fork"]);
         assert!(std::fs::metadata(t.path("out")).unwrap().len() < 0x10000, "seed {seed}");
     }
 }
@@ -121,7 +121,7 @@ fn backwards_same_page_code_and_data_run_after_both_data_regions_are_written() {
         link(&t, Path::new(&gnu), &[]);
         assert_eq!(Command::new(t.path("out")).status().unwrap().code(), Some(42));
     }
-    link(&t, &bald_executable(), &["--no-fork", "--personality=lld"]);
+    link(&t, &bald_bfd_executable(), &["-flavor", "ld.lld", "--no-fork"]);
     assert_eq!(Command::new(t.path("out")).status().unwrap().code(), Some(42));
 }
 
@@ -146,7 +146,7 @@ fn a_backwards_group_inside_an_earlier_loads_gap_keeps_the_later_member_in_the_f
         .d 0x405000 : { *(.d) } .e 0x404000 : { *(.e) } }\n",
     )
     .unwrap();
-    link(&t, &bald_executable(), &["--no-fork", "--personality=lld"]);
+    link(&t, &bald_bfd_executable(), &["-flavor", "ld.lld", "--no-fork"]);
     assert_eq!(Command::new(t.path("out")).status().unwrap().code(), Some(42));
 }
 
@@ -170,7 +170,7 @@ fn a_sparse_backwards_data_page_preserves_the_headers_mapped_in_its_prefix() {
         .data 0x4008d8 : { *(.data) } }\n",
     )
     .unwrap();
-    link(&t, &bald_executable(), &["--no-fork", "--personality=lld"]);
+    link(&t, &bald_bfd_executable(), &["-flavor", "ld.lld", "--no-fork"]);
     assert_eq!(Command::new(t.path("out")).status().unwrap().code(), Some(42));
 }
 
@@ -300,9 +300,9 @@ fn fixed_backwards_sections_match_gnu_and_have_complete_load_coverage() {
          /DISCARD/ : { *(.note.GNU-stack) } }\n",
     )
     .unwrap();
-    link(&t, &bald_executable(), &["--no-fork", "--personality=gnu", "-z", "max-page-size=4096"]);
+    link(&t, &bald_bfd_executable(), &["-flavor", "ld.bfd", "--no-fork", "-z", "max-page-size=4096"]);
     let gnu_mode = fixed_backwards_sections(&t.path("out"));
-    link(&t, &bald_executable(), &["--no-fork", "--personality=lld", "-z", "max-page-size=4096"]);
+    link(&t, &bald_bfd_executable(), &["-flavor", "ld.lld", "--no-fork", "-z", "max-page-size=4096"]);
     assert_eq!(fixed_backwards_sections(&t.path("out")), gnu_mode);
     let gnu = std::env::var_os("BALD_REFERENCE_GNU_LD").unwrap_or_else(|| "ld.bfd".into());
     let Ok(version) = Command::new(&gnu).arg("--version").output() else {

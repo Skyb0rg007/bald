@@ -1,5 +1,5 @@
 //! Big-endian ELFv2 uses direct entries like ppc64le and big-endian fields.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -70,7 +70,7 @@ long entry(void) { return pointer(second)==helper(second) ? pointer(second) : 1;
 "#,
                 flags,
             );
-            for linker in [bald_executable(), reference_lld_path(Flavor::LdLld)] {
+            for linker in [bald_bfd_executable(), reference_lld_path(Flavor::LdLld)] {
                 let partial = t.path("partial.o");
                 output_ok(
                     Command::new(&linker).args(["-r", "-o"]).arg(&partial).args([&main, &library]),
@@ -107,7 +107,7 @@ fn abi_unspecified_inputs_do_not_override_an_explicit_elfv2_input() {
     std::fs::write(&start, data).unwrap();
     let main = compile(&t, "powerpc64-linux-gnu-gcc", "main.c", "long entry(void){return 42;}", &[]);
     let image = t.path("abi-zero");
-    output_ok(Command::new(bald_executable()).arg("-o").arg(&image).args([start, main]), "ABI-zero then ELFv2");
+    output_ok(Command::new(bald_bfd_executable()).arg("-o").arg(&image).args([start, main]), "ABI-zero then ELFv2");
     assert!(readelf_stdout(&["-h"], &image).contains("abiv2"));
     run(&image);
 }
@@ -143,7 +143,7 @@ __attribute__((noinline)) int shared_function(void) { return in_dso+shared_data+
         );
         let shared = t.path("libpayload.so");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .args(["-shared", "-soname", "libpayload.so", "-o"])
                 .arg(&shared)
                 .arg(&library),
@@ -168,7 +168,7 @@ int main(void) { pthread_t thread; void *result; if(pthread_create(&thread,0,wor
         for mode in ["static", "static-pie", "dynamic"] {
             let dynamic = mode == "dynamic";
             let image = t.path("musl-program");
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command
                 .arg("-o")
                 .arg(&image)
@@ -230,7 +230,7 @@ long entry(void) {
         );
         let image = t.path("ifunc");
         output_ok(
-            Command::new(bald_executable()).args(["-static", "-o"]).arg(&image).args([&start, &object]),
+            Command::new(bald_bfd_executable()).args(["-static", "-o"]).arg(&image).args([&start, &object]),
             "ELFv2 IFUNC link",
         );
         assert!(readelf_stdout(&["-r"], &image).contains("R_PPC64_IRELATIVE"));
@@ -256,7 +256,7 @@ fn llvm_lto_generates_big_endian_elfv2_objects() {
         );
         let image = t.path("lto");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .arg("-plugin")
                 .arg(lib.with_file_name("LLVMgold.so"))
                 .arg("-o")

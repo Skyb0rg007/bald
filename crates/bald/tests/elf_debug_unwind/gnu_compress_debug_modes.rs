@@ -12,7 +12,7 @@ fn gnu_compression_modes_ignore_case() {
     t.compile("m.c", "int main(void) { return 0; }\n", &["-g"]);
     for mode in ["ZLIB", "Zstd", "zlib-gnu"] {
         let option = format!("--compress-debug-sections={mode}");
-        let (_, output) = t.link(&["--personality=gnu", "-e", "main", &option]);
+        let (_, output) = t.link(&["-flavor", "ld.bfd", "-e", "main", &option]);
         assert!(output.status.success(), "{mode}: {}", String::from_utf8_lossy(&output.stderr));
     }
 }

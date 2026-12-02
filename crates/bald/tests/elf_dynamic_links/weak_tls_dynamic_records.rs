@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout};
 use bald_test_support_base::fs::make_file_link;
@@ -46,7 +46,7 @@ fn executable_weak_tls_relaxations_preserve_loader_binding() {
     let library = provider(&t);
     let driver = t.path("driver");
     std::fs::create_dir(&driver).unwrap();
-    make_file_link(bald_executable(), driver.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), driver.join("ld")).unwrap();
     let main = t.obj(
         "main.c",
         r#"
@@ -139,12 +139,12 @@ int main(int argc, char **argv) {
         let mut flags = vec!["-O1", "-fPIC"];
         flags.extend(options);
         let object = t.obj(&format!("{name}.c"), GETTER, &flags);
-        for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
+        for linker in [Path::new("ld").to_path_buf(), bald_bfd_executable()] {
             for report_all in [false, true] {
                 let consumer = t.path("consumer.so");
                 let mut command = Command::new(&linker);
                 command.env("BALD_CACHE", "0").arg("-shared");
-                if linker == bald_executable() {
+                if linker == bald_bfd_executable() {
                     command.args(["--no-fork", "--threads=4"]);
                 }
                 if report_all {
@@ -197,7 +197,7 @@ fn cross_target_weak_tls_slots_name_the_runtime_symbol() {
         output_ok(&mut compile, &format!("compile {target}/{model}"));
         let image = t.path("image");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .args([
                     "--no-fork",
@@ -231,7 +231,7 @@ fn locally_resolved_weak_tls_does_not_gain_dynamic_records() {
             let object = t.obj("weak.c", &source, &["-O1", "-fPIC", &format!("-ftls-model={model}")]);
             for loader in [false, true] {
                 let image = t.path("image");
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command.env("BALD_CACHE", "0").args(["--no-fork", "-pie", "-e", "get"]);
                 if loader {
                     command.args(["--dynamic-linker=/runtime/loader", "-z", "nodynamic-undefined-weak"]);
@@ -275,12 +275,12 @@ fn imported_tls_index_without_interpreter_keeps_both_records_and_the_plt() {
         Command::new(&reference).arg("-shared").arg(&objects[0]).arg("-o").arg(&provider),
         "link RISC-V provider",
     );
-    for linker in [reference, bald_executable()] {
+    for linker in [reference, bald_bfd_executable()] {
         for interpreter in [false, true] {
             let image = t.path("consumer");
             let mut command = Command::new(&linker);
             command.env("BALD_CACHE", "0").args(["-pie", "-e", "get"]);
-            if linker == bald_executable() {
+            if linker == bald_bfd_executable() {
                 command.arg("--no-fork");
             }
             command.arg(if interpreter { "--dynamic-linker=/runtime/loader" } else { "--no-dynamic-linker" });

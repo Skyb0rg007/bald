@@ -35,7 +35,7 @@ fn linker(t: &AsmLinks, lld: bool, reference: bool) -> PathBuf {
         (true, true) => reference_lld_path(Flavor::LdLld),
         (true, false) => gnu_ld(),
         (false, true) => t.bald("ld.lld"),
-        (false, false) => t.bald("bald"),
+        (false, false) => t.bald("ld.bfd"),
     }
 }
 
@@ -217,7 +217,7 @@ fn empty_and_input_initialized_descriptions_keep_gnu_classes() {
                 let objects = ["start.o", "payload.o", "from.o"];
                 link(&t, &gnu_ld(), &script, &[], &objects);
                 let expected = payload(&t);
-                link(&t, &t.bald("bald"), &script, &[], &objects);
+                link(&t, &t.bald("ld.bfd"), &script, &[], &objects);
                 assert_eq!(payload(&t), expected, "{flags:?} {attr} {pattern}");
             }
         }
@@ -360,7 +360,7 @@ fn empty_x86_backend_sections_propagate_the_lma() {
                 let why = format!("{target} memory={memory} fixed={fixed:?}");
                 link(&t, &gnu_ld(), &script, emulation, &["code.o", "data.o"]);
                 let (expected, bytes) = (lmas(&t), raw_binary(&t));
-                link(&t, &t.bald("bald"), &script, emulation, &["code.o", "data.o"]);
+                link(&t, &t.bald("ld.bfd"), &script, emulation, &["code.o", "data.o"]);
                 assert_eq!(lmas(&t), expected, "{why}");
                 assert!(raw_binary(&t) == bytes, "{why}: raw image differs");
             }
@@ -383,7 +383,7 @@ fn empty_got_load_cursor_transitions_across_cached_relinks() {
         t.obj("code", &format!(".text\n.globl _start\n_start: {body}"));
         t.link_ok(&gnu_ld(), &args);
         let (expected, bytes) = (lmas(&t), raw_binary(&t));
-        t.link_to_ok(&t.bald("bald"), "out", &args, true);
+        t.link_to_ok(&t.bald("ld.bfd"), "out", &args, true);
         assert_eq!(lmas(&t), expected, "used={used}");
         assert!(raw_binary(&t) == bytes, "used={used}: raw image differs");
     }

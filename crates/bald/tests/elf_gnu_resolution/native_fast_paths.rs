@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
 use std::path::PathBuf;
 use std::process::Command;
@@ -19,9 +19,9 @@ impl Case {
         for sub in ["bald", "ref"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join("ld")).unwrap();
+        bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), dir.join("bald").join("ld")).unwrap();
         if gnu_ld().is_file() {
-            std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join("ld")).unwrap();
+            bald_test_support_lld::stage_elf_linker(gnu_ld(), dir.join("ref").join("ld")).unwrap();
         }
         Self { _tmp: tmp, dir }
     }

@@ -107,7 +107,7 @@ fn ordinary_numeric_links_keep_direct_definitions() {
 #[test]
 fn gnu_final_default_bound_policy_stays_on_its_existing_path() {
     let options = ["script.ld", "--defsym=__bss_start=0x5678", "a.o"];
-    let mut args = parsed("ld", &options);
+    let mut args = parsed("ld.bfd", &options);
     bald_args_script::apply_implicit_scripts(
         &mut args.common,
         &mut args.elf,
@@ -183,7 +183,7 @@ fn explicit_output_replay_uses_original_command_slices() {
 #[test]
 fn positional_providers_bind_final_ids_across_interleaved_layouts() {
     let options = ["first.ld", "last.ld", "layout.ld", "second-layout.ld", "a.o"];
-    let mut args = parsed("ld", &options);
+    let mut args = parsed("ld.bfd", &options);
     let mut first = script(0, b"PROVIDE(p = 1); q = 9; PROVIDE(p = 2);");
     first.load_position = 3;
     let mut last = script(1, b"PROVIDE(p = 5);");
@@ -242,7 +242,7 @@ fn lld_providers_do_not_create_gnu_opening_observations() {
 #[test]
 fn cli_provide_wrappers_keep_unique_ids_and_conditional_flags() {
     let options = ["--defsym", "HIDDEN(b=2)", "--defsym", "PROVIDE(c=3)", "--defsym", "PROVIDE_HIDDEN(d=4)", "input.o"];
-    let mut args = parsed("ld", &options);
+    let mut args = parsed("ld.bfd", &options);
     bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, vec![]).unwrap();
     let sections = args.elf.script.script_sections.as_ref().unwrap();
     let groups: Vec<_> = sections.insert_groups().map(|(_, range)| range).collect();
@@ -260,7 +260,7 @@ fn cli_provide_wrappers_keep_unique_ids_and_conditional_flags() {
 fn explicit_layout_replays_late_cli_aliases_without_an_implicit_script() {
     let path = std::env::temp_dir().join(format!("bald-f1239-{}.ld", std::process::id()));
     std::fs::write(&path, "SECTIONS { chosen = DEFINED(option) ? 3 : 1; .text : { *(.text) } }").unwrap();
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for before in [false, true] {
             let options = if before {
                 vec!["--defsym=option=target", "-T", path.to_str().unwrap(), "entry.o"]
@@ -294,7 +294,7 @@ fn gnu_positional_layout_keeps_default_with_interleaved_assignments() {
         ["--defsym=zz=.", "pm.ld", "a.ld"],
         ["--defsym=zz=.", "a.ld", "pm.ld"],
     ] {
-        let mut args = parsed("ld", &options);
+        let mut args = parsed("ld.bfd", &options);
         let mut scripts: Vec<_> = options
             .iter()
             .filter(|arg| !arg.starts_with('-'))

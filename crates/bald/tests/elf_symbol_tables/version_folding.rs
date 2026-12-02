@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_script::system_ld;
@@ -9,7 +9,9 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn link(t: &TestDir, inputs: &[&Path], flags: &[&str]) -> Output {
-    Command::new(bald_executable())
+    let mut command = Command::new(bald_bfd_executable());
+    let flags = bald_test_support_lld::take_elf_flavor(&mut command, flags);
+    command
         .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=2"])
         .args(flags)
@@ -98,7 +100,7 @@ fn matching_tls_versions_still_link() {
                 let out = link(
                     &t,
                     &[&reference, &provider],
-                    &["-shared", &script, if lld { "--personality=lld" } else { "--personality=gnu" }],
+                    &["-flavor", if lld { "ld.lld" } else { "ld.bfd" }, "-shared", &script],
                 );
                 assert!(out.status.success(), "{out:?}");
                 let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
@@ -125,8 +127,7 @@ fn default_tls_version_self_alias_follows_the_linker_dialect() {
         &[],
     );
     for lld in [false, true] {
-        let out =
-            link(&t, &[&object], &["-shared", &script, if lld { "--personality=lld" } else { "--personality=gnu" }]);
+        let out = link(&t, &[&object], &["-flavor", if lld { "ld.lld" } else { "ld.bfd" }, "-shared", &script]);
         assert_eq!(out.status.success(), lld, "{out:?}");
         if !lld {
             assert!(String::from_utf8_lossy(&out.stderr).contains("multiple definition"), "{out:?}");

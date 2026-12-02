@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::reference_lld_dir;
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ impl Case {
     fn link(&self, linker: &Path, lld: bool, label: &str, args: &[&str]) -> (String, String, String) {
         let bin = self.dir.join(format!("bin-{label}"));
         std::fs::create_dir(&bin).unwrap();
-        std::os::unix::fs::symlink(linker, bin.join(if lld { "ld.lld" } else { "ld" })).unwrap();
+        bald_test_support_lld::stage_elf_linker(linker, bin.join(if lld { "ld.lld" } else { "ld" })).unwrap();
         let output = self.dir.join(label);
         let mut cmd = Command::new("gcc");
         cmd.env("BALD_CACHE", "0").arg(format!("-B{}/", bin.display()));
@@ -95,9 +95,10 @@ fn gnu_dependency_exports_follow_the_undefined_check_policy() {
     {
         let flags = format!("-Wl,{needed},{check}");
         let args = ["main.o", &flags, "-ll2", "-lun"];
-        for (arm, linker) in
-            [("reference", PathBuf::from(system_ld().expect("GNU reference required"))), ("bald", bald_executable())]
-        {
+        for (arm, linker) in [
+            ("reference", PathBuf::from(system_ld().expect("GNU reference required"))),
+            ("bald", bald_bfd_executable()),
+        ] {
             let (out, syms, _) = t.link(&linker, false, &format!("{arm}-{i}"), &args);
             assert_eq!(out, expected);
             assert_eq!(has_symbol(&syms, "counter"), expected == "1\n");
@@ -121,9 +122,10 @@ fn gnu_copied_weak_and_strong_references_keep_distinct_dependencies() {
     {
         let flags = format!("-Wl,{copy},--allow-shlib-undefined");
         let args = ["-O2", "-fno-pic", "-no-pie", source, &flags, "-ll2"];
-        for (arm, linker) in
-            [("reference", PathBuf::from(system_ld().expect("GNU reference required"))), ("bald", bald_executable())]
-        {
+        for (arm, linker) in [
+            ("reference", PathBuf::from(system_ld().expect("GNU reference required"))),
+            ("bald", bald_bfd_executable()),
+        ] {
             let (out, _, dynamic) = t.link(&linker, false, &format!("{arm}-{i}"), &args);
             assert_eq!(out, expected);
             assert_eq!(dynamic.contains("Shared library: [libun.so]"), direct);
@@ -152,7 +154,7 @@ fn lld_first_shared_weak_and_strong_reference_order_is_preserved() {
             } else {
                 vec!["main.o", first, second, "libhook.a", "-Wl,--allow-shlib-undefined"]
             };
-            for (arm, linker) in [("reference", reference.clone()), ("bald", bald_executable())] {
+            for (arm, linker) in [("reference", reference.clone()), ("bald", bald_bfd_executable())] {
                 let (out, _, _) = t.link(&linker, true, &format!("{arm}-{i}-{archive_first}"), &args);
                 assert_eq!(out, if archive_first { "member linked\n2 2\n" } else { expected });
             }
@@ -176,9 +178,10 @@ fn a_late_needed_group_library_publishes_its_archive_reference() {
     .into_iter()
     .enumerate()
     {
-        for (arm, linker) in
-            [("reference", PathBuf::from(system_ld().expect("GNU reference required"))), ("bald", bald_executable())]
-        {
+        for (arm, linker) in [
+            ("reference", PathBuf::from(system_ld().expect("GNU reference required"))),
+            ("bald", bald_bfd_executable()),
+        ] {
             let (out, _, _) = t.link(&linker, false, &format!("{arm}-{i}"), &args);
             assert_eq!(out, "b linked\n9\n");
         }
@@ -198,7 +201,7 @@ fn gnu_earlier_archive_definition_prevents_later_dso_activation() {
     );
     t.shared("d", "int f1(void){return 2;}int f3(void){return 2;}", &[]);
     for (arm, linker) in
-        [("reference", PathBuf::from(system_ld().expect("GNU reference required"))), ("bald", bald_executable())]
+        [("reference", PathBuf::from(system_ld().expect("GNU reference required"))), ("bald", bald_bfd_executable())]
     {
         let (out, _, dynamic) =
             t.link(&linker, false, arm, &["early.o", "libearly.a", "main.o", "-Wl,--as-needed", "-ld", "late.o"]);

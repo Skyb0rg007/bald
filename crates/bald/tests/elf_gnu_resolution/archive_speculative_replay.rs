@@ -1,7 +1,7 @@
 //! A cancelled speculative batch must replay every live reference in GNU order.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::available;
 use std::collections::HashSet;
@@ -67,8 +67,8 @@ fn contested_large_batch_replays_late_references_and_keeps_the_eager_weak_winner
     for eager_heavy in [false, true] {
         for (name, program, workers) in [
             ("gnu", std::path::PathBuf::from("ld"), None),
-            ("one", bald_executable(), Some("1")),
-            ("four", bald_executable(), Some("4")),
+            ("one", bald_bfd_executable(), Some("1")),
+            ("four", bald_bfd_executable(), Some("4")),
         ] {
             let image = t.path(name);
             let why = t.path(&format!("{name}.tsv"));

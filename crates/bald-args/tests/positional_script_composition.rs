@@ -9,7 +9,7 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         for partial in [false, true] {
             for first in [
                 "SECTIONS {}",
@@ -87,7 +87,7 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
 
 #[test]
 fn explicit_and_positional_insert_groups_keep_independent_source_ranges() {
-    for program in ["ld", "ld.lld"] {
+    for program in ["ld.bfd", "ld.lld"] {
         let path = std::env::temp_dir().join(format!(
             "bald-compose-inserts-{}-{}.ld",
             std::process::id(),

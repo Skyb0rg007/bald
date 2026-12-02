@@ -138,7 +138,7 @@ impl Case {
     }
 
     fn bald(&self) -> PathBuf {
-        self.t.bald("bald")
+        self.t.bald("ld.bfd")
     }
 
     /// Link with `--gdb-index` into `output`; bald also runs incrementally

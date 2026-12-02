@@ -18,7 +18,7 @@ fn an_orphan_after_a_region_section_starts_no_load() {
     let script = t.path("t.lds");
     let hdr = |text: &str| {
         std::fs::write(&script, text).unwrap();
-        let exe = t.link_ok(&["--personality=lld", "-T", script.to_str().unwrap()]);
+        let exe = t.link_ok(&["-flavor", "ld.lld", "-T", script.to_str().unwrap()]);
         let symbols = readelf_stdout(&["-sW"], &exe);
         let line = symbols.lines().find(|line| line.ends_with(" hdr")).unwrap().to_owned();
         u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap()

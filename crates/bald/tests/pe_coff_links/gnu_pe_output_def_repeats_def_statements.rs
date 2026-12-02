@@ -24,7 +24,7 @@ fn gnu_pe_output_def_repeats_def_statements() {
     let output = Command::new(bald_test_support_base::bald_executable())
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())
-        .args(["--no-fork", "--personality=gnu", "-m", "i386pep", "--shared", "e.o", "e.def"])
+        .args(["-flavor", "ld.bfd", "--no-fork", "-m", "i386pep", "--shared", "e.o", "e.def"])
         .args(["-o", "e.dll", "--output-def", "out.def"])
         .output()
         .unwrap();

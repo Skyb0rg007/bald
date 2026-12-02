@@ -53,7 +53,7 @@ fn compare(t: &AsmLinks, script: &str, threads: &[&str], warm: bool) {
     let args = ["-T", "script.ld", "in.o"];
     t.link_ok(&gnu_ld(), &args);
     let expected = layout(t);
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     for &threads in threads {
         t.link_ok(&bald, &[&[threads][..], &args].concat());
         assert_eq!(layout(t), expected, "{threads} {script}");

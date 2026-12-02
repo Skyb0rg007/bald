@@ -2,7 +2,7 @@
 //! GNU ld names a veneer `__<target>_veneer` and LLD
 //! `__AArch64AbsLongThunk_<target>` after the branch's target whatever its
 //! type.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use std::process::Command;
@@ -27,15 +27,15 @@ fn veneers_to_untyped_targets_carry_their_names() {
     .unwrap();
     output_ok(Command::new("aarch64-linux-gnu-as").current_dir(t.dir.path()).args(["v.s", "-o", "v.o"]), "as");
     for (personality, names) in [
-        ("--personality=gnu", ["__notype_veneer", "__obj_veneer"]),
-        ("--personality=lld", ["__AArch64AbsLongThunk_notype", "__AArch64AbsLongThunk_obj"]),
+        ("ld.bfd", ["__notype_veneer", "__obj_veneer"]),
+        ("ld.lld", ["__AArch64AbsLongThunk_notype", "__AArch64AbsLongThunk_obj"]),
     ] {
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .current_dir(t.dir.path())
-                .args([personality, "-static", "-T", "far.ld", "v.o", "-o"])
+                .args(["-flavor", personality, "-static", "-T", "far.ld", "v.o", "-o"])
                 .arg(&exe),
             "bald",
         );

@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_elf::elf_cache::sym_addrs;
 use bald_test_support_elf::elf_harness::x86_64_host;
@@ -78,7 +78,7 @@ fn retained_candidates_observe_current_dynamic_binding_policy() {
     let output = t.path("libwrappers.so");
     let cache = t.path("cache");
     let link = |fresh| {
-        let mut command = Command::new(bald_executable());
+        let mut command = Command::new(bald_bfd_executable());
         command
             .current_dir(t.dir.path())
             .args([
@@ -133,7 +133,7 @@ fn shared_wrappers_keep_independently_interposable_targets() {
         std::fs::write(t.path("dynamic.list"), "{ foo; };").unwrap();
         let lib = t.path("libwrappers.so");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .current_dir(t.dir.path())
                 .args(["--no-fork", "-shared", "--icf=all", "-o"])
                 .arg(&lib)
@@ -198,7 +198,7 @@ g: mov .Lg_size(%rip),%eax; ret
     );
     let lib = t.path("libsizes.so");
     output_ok(
-        Command::new(bald_executable())
+        Command::new(bald_bfd_executable())
             .args(["--no-fork", "-shared", "--icf=all", "--ignore-data-address-equality", "-o"])
             .arg(&lib)
             .args(&t.objects),

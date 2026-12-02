@@ -38,9 +38,9 @@ fn got_and_symbolic_words_preserve_an_absolute_library_address_at_runtime() {
                          mov $60,%eax\nsyscall\n.data\npointer:.quad absv\n{STACK}"
                     ),
                 );
-                let personality = format!("--personality={mode}");
-                let flags = [&personality, pie, "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-rpath", root];
-                t.incremental_pair(&t.bald("bald"), &[&flags[..], &[&object, &abs]].concat(), true);
+                let personality = bald_test_support_drivers::elf_flavor(mode);
+                let flags = ["-flavor", &personality, pie, "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-rpath", root];
+                t.incremental_pair(&t.bald("ld.bfd"), &[&flags[..], &[&object, &abs]].concat(), true);
                 assert!(!t.readelf("-rW").contains("R_X86_64_COPY"), "{mode} {pie} {address}");
                 assert_eq!(t.exit_code("out"), Some(0), "{mode} {pie} {address}");
             }
@@ -77,7 +77,7 @@ fn protected_data_copies_fail_while_ordinary_copies_and_symbolic_words_link() {
         let readonly = t.obj_for("readonly", target, &[], &format!(".text\n.globl _start\n_start:\n{word} pv\n"));
         for flavor in ["bald", "ld.lld"] {
             let bald = t.bald(flavor);
-            let flags: &[&str] = if flavor == "bald" { &["-no-pie", "--personality=gnu"] } else { &["-no-pie"] };
+            let flags: &[&str] = if flavor == "bald" { &["-flavor", "ld.bfd", "-no-pie"] } else { &["-no-pie"] };
             let link = |objects: &[&str], extra: &[&str], success: bool| {
                 t.incremental_pair(&bald, &[flags, extra, objects].concat(), success);
             };
@@ -151,9 +151,13 @@ fn protected_function_address_taking_fails_while_symbolic_words_and_calls_link()
             t.obj_for("pointer", target, &[], &format!(".text\n.globl _start\n_start:\n{ret}\n.data\n{word} pf\n"));
         let data = t.obj_for("data", target, &[], &format!(".data\n{word} pf\n"));
         let caller = t.obj_for("caller", target, &[], &format!(".text\n.globl _start\n_start:\n{call}\n{ret}\n"));
-        for personality in ["--personality=gnu", "--personality=lld"] {
+        for personality in ["ld.bfd", "ld.lld"] {
             let link = |objects: &[&str], success: bool| {
-                t.incremental_pair(&t.bald("bald"), &[&[personality, "-no-pie"][..], objects].concat(), success);
+                t.incremental_pair(
+                    &t.bald("ld.bfd"),
+                    &[&["-flavor", personality, "-no-pie"][..], objects].concat(),
+                    success,
+                );
             };
             link(&[&unsafe_address, &library], false);
             link(&[&pointer, &library], true);
@@ -176,8 +180,8 @@ fn s390x_explicit_plt_address_of_a_protected_function_keeps_an_ordinary_entry() 
     let library = function_library(&t, "s390x-linux-gnu", "br %r14");
     let object =
         t.obj_for("explicit_plt", "s390x-linux-gnu", &[], ".text\n.globl _start\n_start:larl %r1,pf@PLT\nbr %r14\n");
-    for personality in ["--personality=gnu", "--personality=lld"] {
-        t.incremental_pair(&t.bald("bald"), &[personality, "-no-pie", &object, &library], true);
+    for personality in ["ld.bfd", "ld.lld"] {
+        t.incremental_pair(&t.bald("ld.bfd"), &["-flavor", personality, "-no-pie", &object, &library], true);
         assert_eq!(dynamic_value(&t, "pf"), 0, "{personality}");
         assert!(t.readelf("-rW").contains("R_390_JMP_SLOT"), "{personality}");
     }

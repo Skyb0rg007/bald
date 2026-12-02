@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::{dynamic_list_probe, glibc_static_available};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -132,7 +132,7 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
     for workers in [1, 8] {
         let exe = t.path(&format!("cycle-{workers}"));
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .arg(format!("--threads={workers}"))
@@ -148,7 +148,7 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
         }
         prior = Some(bytes);
     }
-    let duplicate = Command::new(bald_executable())
+    let duplicate = Command::new(bald_bfd_executable())
         .env("BALD_CACHE", "0")
         .arg("--no-fork")
         .arg("-o")
@@ -728,7 +728,7 @@ fn copy_assignment_at_bulk_boundary() {
             let exe = t.path("copy.out");
             let links = if flags.contains(&"--incremental") { 2 } else { 1 };
             for _ in 0..links {
-                let linked = Command::new(bald_executable())
+                let linked = Command::new(bald_bfd_executable())
                     .args(["--no-fork", "-dynamic-linker"])
                     .arg(interpreter)
                     .args(flags)
@@ -784,7 +784,7 @@ _start:
 
     let link = |output: &str, inputs: &[&str]| {
         output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald"))
+            Command::new(bald_test_support_base::bald_bfd_executable())
                 .current_dir(t.dir.path())
                 .args(["-o", output, "-e", "_start", "-dynamic-linker"])
                 .arg(interpreter)
@@ -1192,7 +1192,7 @@ fn check_defsym_order(options: &[&str], expected: i32, partial: bool) {
         ".text\n.globl _start\n_start: mov $result,%edi\n mov $60,%eax\n syscall\n.globl target\n.set target,3\n",
         &[],
     );
-    for linker in ["ld".as_ref(), bald_executable().as_os_str()] {
+    for linker in ["ld".as_ref(), bald_bfd_executable().as_os_str()] {
         let output = t.path("ordered.out");
         let input = if partial {
             let input = t.path("ordered-partial.o");
@@ -2142,7 +2142,7 @@ fn lld_warn_backrefs_skips_names_a_later_archive_defines() {
     t.archive("lib3.a", &[&last], "rcs");
     t.obj("main.s", ".text\n.globl _start\n_start:\n call foo\n mov %eax, %edi\n mov $60, %eax\n syscall\n", &[]);
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     let link = |linker: &Path, inputs: &[&str]| {
         let exe = t.path("out");
         let out = Command::new(linker)
@@ -2356,7 +2356,7 @@ fn common_after_an_archive_in_the_same_group_takes_the_member_definition() {
     );
     let link = |args: &[&OsStr]| {
         let exe = t.path("out");
-        output_ok(Command::new(bald_executable()).arg("-static").arg("-o").arg(&exe).args(args), "bald");
+        output_ok(Command::new(bald_bfd_executable()).arg("-static").arg("-o").arg(&exe).args(args), "bald");
         run(&exe).status.code()
     };
     let (archive, late) = (archive.as_os_str(), late.as_os_str());
@@ -2426,7 +2426,7 @@ fn script_group_upgrades_a_common_like_start_group() {
         std::fs::write(t.path("s.ld"), script).unwrap();
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .current_dir(t.path(""))
                 .args(["-static", "-Ttext=0x401000", "-Tdata=0x402000", "-Tbss=0x403000", "-e", "_start", "-o"])
                 .arg(&exe)
@@ -2475,7 +2475,7 @@ fn common_takes_the_definition_of_an_archive_read_again_after_it() {
     let link = |args: &[&str]| {
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable())
+            Command::new(bald_bfd_executable())
                 .current_dir(t.path(""))
                 .args(["-static", "-Ttext=0x401000", "-Tdata=0x402000", "-Tbss=0x403000", "-e", "_start", "-o"])
                 .arg(&exe)
@@ -2539,7 +2539,7 @@ fn common_upgrade_follows_every_entry_of_a_long_or_nested_script() {
         (&["late.o", "lib.ld"], 9),
         (&["--start-group", "lib.ld", "late.o", "--end-group"], 9),
     ];
-    let mut linkers = vec![bald_executable()];
+    let mut linkers = vec![bald_bfd_executable()];
     if Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(PathBuf::from("ld.bfd"));
     }
@@ -2582,7 +2582,7 @@ fn archives_after_a_claimed_file_upgrade_a_later_common() {
     );
     let bin = t.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), bin.join("ld")).unwrap();
+    bald_test_support_base::stage_bfd_linker(bald_bfd_executable(), bin.join("ld")).unwrap();
     let cases: [(&[&str], i32); 5] = [
         (&["ir.o", "a.o", "lib.a", "late.o"], 9),
         (&["lib.a", "ir.o", "a.o", "late.o"], 0),
@@ -2614,7 +2614,7 @@ fn archives_after_a_claimed_file_upgrade_a_later_common() {
         Command::new("clang").current_dir(t.path("")).args(["-flto", "-O2", "-c", "-o", "ir.o", "ir.c"]),
         "clang -flto",
     );
-    let mut linkers = vec![bald_executable()];
+    let mut linkers = vec![bald_bfd_executable()];
     if Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(PathBuf::from("ld.bfd"));
     }
@@ -2668,7 +2668,7 @@ fn defsym_aliases_have_size_zero_like_gnu_ld() {
     };
     for mode in [&[][..], &["-shared"], &["-pie", "--export-dynamic"], &["-r"]] {
         let mut outputs = Vec::new();
-        for (name, linker) in [("bald", bald_executable()), ("bfd", PathBuf::from("ld.bfd"))] {
+        for (name, linker) in [("bald", bald_bfd_executable()), ("bfd", PathBuf::from("ld.bfd"))] {
             let output = t.path(&format!("sizes-{name}"));
             output_ok(Command::new(linker).args(mode).args(aliases).arg(&object).arg("-o").arg(&output), name);
             outputs.push(sizes(&output));
@@ -2728,9 +2728,9 @@ fn script_assignments_are_typed_and_placed_like_the_reference_linker() {
         placed
     };
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
     let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
-    for (bald, other) in [(bald_executable(), PathBuf::from("ld.bfd")), (lld, reference)] {
+    for (bald, other) in [(bald_bfd_executable(), PathBuf::from("ld.bfd")), (lld, reference)] {
         for mode in [&[][..], &["-pie", "--export-dynamic"], &["-shared"]] {
             let mut outputs = Vec::new();
             for (name, linker) in [("bald", &bald), ("reference", &other)] {
@@ -2749,7 +2749,7 @@ fn script_assignments_are_typed_and_placed_like_the_reference_linker() {
 /// Link each case with bald and, where it is installed, ld.bfd, and check
 /// the program's exit status (`None`: the link fails).
 fn exits_as_in_gnu_ld(t: &TestDir, cases: &[(&[&str], Option<i32>)]) {
-    let mut linkers = vec![bald_executable()];
+    let mut linkers = vec![bald_bfd_executable()];
     if Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(PathBuf::from("ld.bfd"));
     }
@@ -3006,7 +3006,7 @@ fn ld_lld_extracts_the_first_provider_on_the_command_line() {
     t.archive("lib3.a", &[&last], "rcs");
     t.obj("main.s", ".text\n.globl _start\n_start:\n call g\n mov %eax, %edi\n mov $60, %eax\n syscall\n", &[]);
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     let inputs = ["main.o", "lib1.a", "lib2.a", "lib3.a"];
     let link = |linker: &Path, args: &[&str]| {
         let exe = t.path("out");
@@ -3019,7 +3019,7 @@ fn ld_lld_extracts_the_first_provider_on_the_command_line() {
         assert_eq!(link(&linker, &grouped), Some(3), "{}", linker.display());
     }
     // GNU ld has passed lib1.a when lib2.a's member calls foo.
-    assert_eq!(link(&bald_executable(), &inputs), Some(3));
+    assert_eq!(link(&bald_bfd_executable(), &inputs), Some(3));
 }
 
 /// lld settles each reference as it reads it, depth first: an extracted
@@ -3058,7 +3058,7 @@ fn ld_lld_extracts_depth_first() {
     t.obj("mz.s", &main("z"), &[]);
     t.obj("ml.s", &main("l"), &[]);
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     let link = |linker: &Path, args: &[&str]| {
         let exe = t.path("out");
         let _ = std::fs::remove_file(&exe);
@@ -3146,7 +3146,7 @@ fn ld_lld_upgrades_commons_only_with_fortran_common() {
     t.obj("late.s", &format!(".text\n.globl _start\n_start:\n mov x(%rip), %edi\n{EXIT}.comm x,4,4\n"), &[]);
     t.obj("main.s", &format!(".text\n.globl _start\n_start:\n call f\n mov %eax, %edi\n{EXIT}"), &[]);
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     let link = |linker: &Path, option: Option<&str>, args: &[&str]| {
         let exe = t.path("out");
         output_ok(
@@ -3165,7 +3165,7 @@ fn ld_lld_upgrades_commons_only_with_fortran_common() {
             let plain = Some("--no-fortran-common");
             assert_eq!(link(&linker, plain, args), Some(0), "{name} {args:?}");
         }
-        let gnu = bald_executable();
+        let gnu = bald_bfd_executable();
         assert_eq!(link(&gnu, None, args), Some(9), "{args:?}");
         assert_eq!(link(&gnu, Some("--no-fortran-common"), args), Some(0));
     }
@@ -3198,7 +3198,7 @@ fn ld_lld_lto_keeps_the_ir_provider_lld_extracts() {
         output_ok(Command::new("ar").arg("rcs").arg(t.path(archive)).arg(&member), "ar");
     }
     let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
         let exe = t.path("lto.out");
         output_ok(
@@ -3240,7 +3240,7 @@ fn equal_absolute_redefinitions_are_not_duplicates() {
     let lib7 = t.archive("lib7.a", &[&m7], "rcs");
     let y1 = t.obj("y.s", ".globl y\n.set y, 1\n", &[]);
     let ld_lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &ld_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &ld_lld).unwrap();
     let p = |path: &PathBuf| path.to_str().unwrap().to_owned();
     // (inputs, GNU ld links, lld links, the value of x)
     let cases: [(Vec<String>, bool, bool, u64); 7] = [
@@ -3254,7 +3254,7 @@ fn equal_absolute_redefinitions_are_not_duplicates() {
     ];
     for (inputs, gnu_links, lld_links, value) in cases {
         let mut linkers: Vec<(&str, Command, bool, &str)> = vec![
-            ("bald", Command::new(bald_executable()), gnu_links, "duplicate symbol: x"),
+            ("bald", Command::new(bald_bfd_executable()), gnu_links, "duplicate symbol: x"),
             ("bald as ld.lld", Command::new(&ld_lld), lld_links, "duplicate symbol: x"),
             ("LLD 23", Command::new(reference_lld_path(Flavor::LdLld)), lld_links, "duplicate symbol: x"),
         ];
@@ -3314,9 +3314,9 @@ fn script_assignments_of_thread_locals_and_commons_are_typed_as_them() {
         symbols
     };
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &lld).unwrap();
     let reference = bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld);
-    for (bald, other) in [(bald_executable(), PathBuf::from("ld.bfd")), (lld, reference)] {
+    for (bald, other) in [(bald_bfd_executable(), PathBuf::from("ld.bfd")), (lld, reference)] {
         let mut outputs = Vec::new();
         for (name, linker) in [("bald", &bald), ("reference", &other)] {
             let output = t.path(&format!("tls-{name}.so"));
@@ -3377,7 +3377,7 @@ fn linked_images_list_undefined_globals_in_symtab_like_lld() {
     let keep = t.path("keep.txt");
     for lld in [false, true] {
         let bald = t.path(if lld { "ld.lld" } else { "ld.bfd" });
-        std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+        bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald).unwrap();
         let reference = if lld {
             Some(reference_lld_path(Flavor::LdLld))
         } else {
@@ -3483,7 +3483,7 @@ fn ld_lld_weak_archive_definitions_follow_reference_extraction() {
     );
     t.archive("weak.a", &[&helper, &reader], "rcs");
     let bald_lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
     for (calls, expected) in [("call reader", 3), ("call reader\n call helper\n call reader", 42)] {
         let main = t.obj(
             "start.s",
@@ -3541,8 +3541,9 @@ fn ld_lld_ignores_undefined_symbols_named_only_by_r_none() {
     let none = t.obj("none.s", start, &[]);
     let abs = t.obj("abs.s", &format!("{start}.reloc ., R_X86_64_64, nosuch\n"), &[]);
     let bald_lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
-    for (linker, object, ok) in [(&bald_lld, &none, true), (&bald_lld, &abs, false), (&bald_executable(), &none, false)]
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
+    for (linker, object, ok) in
+        [(&bald_lld, &none, true), (&bald_lld, &abs, false), (&bald_bfd_executable(), &none, false)]
     {
         let out = Command::new(linker).args(["-static", "-o"]).arg(t.path("out")).arg(object).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -3575,10 +3576,10 @@ fn as_needed_libraries_answer_a_common_only_with_strong_data() {
     ] {
         let object = t.obj(&format!("{name}.s"), source, &[]);
         let library = t.path(name);
-        output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&library).arg(&object), name);
+        output_ok(Command::new(bald_bfd_executable()).args(["-shared", "-o"]).arg(&library).arg(&object), name);
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable()).arg("-o").arg(&exe).arg(&start).arg("--as-needed").arg(&library),
+            Command::new(bald_bfd_executable()).arg("-o").arg(&exe).arg(&start).arg("--as-needed").arg(&library),
             &format!("link with {name}"),
         );
         let dynamic = readelf_stdout(&["-dW"], &exe);

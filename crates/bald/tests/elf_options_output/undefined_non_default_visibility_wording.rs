@@ -3,7 +3,7 @@
 //! "undefined hidden symbol: p" and names the referrer; GNU ld says
 //! "hidden symbol `p' isn't defined".
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use std::process::Command;
 
 #[test]
@@ -14,17 +14,17 @@ fn undefined_non_default_visibility_is_worded_per_personality() {
     std::fs::write(dir.join("p.s"), ".globl _start\n_start: call p@PLT\n.protected p\n").unwrap();
     assert!(Command::new("as").current_dir(&dir).args(["p.s", "-o", "p.o"]).status().unwrap().success());
     let stderr = |personality: &str| {
-        let out = Command::new(bald_executable())
+        let out = Command::new(bald_bfd_executable())
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
-            .args([personality, "-shared", "p.o", "-o", "out.so"])
+            .args(["-flavor", personality, "-shared", "p.o", "-o", "out.so"])
             .output()
             .unwrap();
         assert!(!out.status.success());
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
-    let lld = stderr("--personality=lld");
+    let lld = stderr("ld.lld");
     assert!(lld.contains("undefined protected symbol: p\n>>> referenced by p.o"), "{lld}");
-    let gnu = stderr("--personality=gnu");
+    let gnu = stderr("ld.bfd");
     assert!(gnu.contains("protected symbol `p' isn't defined"), "{gnu}");
 }

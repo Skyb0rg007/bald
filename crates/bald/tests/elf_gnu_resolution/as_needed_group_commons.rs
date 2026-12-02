@@ -34,7 +34,7 @@ impl Group {
     fn exits(&self, inputs: &[&str], expected: i32) {
         let rpath = self.t.path("").display().to_string();
         let args = [&["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-rpath", &rpath][..], inputs].concat();
-        for linker in [gnu_ld(), self.t.bald("bald")] {
+        for linker in [gnu_ld(), self.t.bald("ld.bfd")] {
             self.t.link_ok(&linker, &args);
             assert_eq!(self.t.exit_code("out"), Some(expected), "{inputs:?} {}", linker.display());
         }

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_debug::relr_places;
@@ -58,7 +58,7 @@ fn check_legacy_slots(count: u64) {
             );
             for packed in [false, true] {
                 for threads in ["--threads=1", "--threads=4"] {
-                    for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
+                    for linker in [Path::new("ld").to_path_buf(), bald_bfd_executable()] {
                         let image = t.path("hooks");
                         let mut command = Command::new(&linker);
                         command.env("BALD_CACHE", "0").args([
@@ -66,7 +66,7 @@ fn check_legacy_slots(count: u64) {
                             "--dynamic-linker",
                             "/lib64/ld-linux-x86-64.so.2",
                         ]);
-                        if linker == bald_executable() {
+                        if linker == bald_bfd_executable() {
                             command.args(["--no-fork", threads]);
                         }
                         if packed {
@@ -122,7 +122,7 @@ fn check_subalign(count: u64) {
         for deferred in [false, true] {
             for threads in ["--threads=1", "--threads=4"] {
                 let image = t.path("subalign");
-                let mut command = Command::new(bald_executable());
+                let mut command = Command::new(bald_bfd_executable());
                 command
                     .env("BALD_CACHE", "0")
                     .args([
@@ -211,7 +211,7 @@ fn check_deferred(count: usize) {
                         }
                         for threads in ["--threads=1", "--threads=4"] {
                             let image = t.path("relaxed");
-                            let mut command = Command::new(bald_executable());
+                            let mut command = Command::new(bald_bfd_executable());
                             command.env("BALD_CACHE", "0").args([
                                 "--no-fork",
                                 threads,

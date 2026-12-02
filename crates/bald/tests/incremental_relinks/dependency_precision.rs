@@ -570,7 +570,7 @@ fn elfv1_normalization_preserves_original_file_identity() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
-    let args = ["--no-fork", "--stats", "--incremental", "--no-relax", "-e", "edit", "input.o"];
+    let args = ["-flavor", "ld.bfd", "--no-fork", "--stats", "--incremental", "--no-relax", "-e", "edit", "input.o"];
     for (i, value) in [7, 7, 9, 9].into_iter().enumerate() {
         if i == 0 || i == 2 {
             std::fs::write(dir.join("input.c"), format!("int edit(void){{return {value};}}")).unwrap();

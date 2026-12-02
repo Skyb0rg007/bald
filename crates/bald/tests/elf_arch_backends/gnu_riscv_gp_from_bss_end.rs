@@ -21,8 +21,8 @@ fn gp_is_measured_from_the_aligned_bss_end() {
     std::fs::write(path("gp.s"), ".globl _start\n_start: ret\n.data\n.space 5001\n").unwrap();
     let status = Command::new("riscv64-linux-gnu-as").arg(path("gp.s")).arg("-o").arg(path("gp.o")).status().unwrap();
     assert!(status.success());
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args(["--personality=gnu"])
+    let output = Command::new(bald_test_support_base::bald_bfd_executable())
+        .args(["-flavor", "ld.bfd"])
         .arg(path("gp.o"))
         .arg("-o")
         .arg(path("gp"))

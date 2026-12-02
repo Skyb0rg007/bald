@@ -12,7 +12,7 @@ fn symlinked_input_named_as_output_survives_the_refusal() {
         return;
     }
     let t = AsmLinks::new();
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     for (target, flags) in
         [("x86_64-linux-gnu", &[][..]), ("x86_64-w64-windows-gnu", &["-m", "i386pep", "--entry=_start"][..])]
     {

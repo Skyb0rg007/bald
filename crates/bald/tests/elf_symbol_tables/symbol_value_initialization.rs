@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use std::process::Command;
 
@@ -51,7 +51,7 @@ dead_local: .quad 42
     for threads in ["1", "4"] {
         for discard in [false, true] {
             let output = t.path(&format!("out-{threads}-{discard}"));
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command
                 .args(["--no-fork", "--gc-sections", "--build-id=none", "-e", "_start"])
                 .arg(format!("--threads={threads}"))

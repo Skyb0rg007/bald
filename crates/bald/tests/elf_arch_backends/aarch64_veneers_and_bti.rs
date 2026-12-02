@@ -192,10 +192,10 @@ fn aarch64_gnu_bti_shared_library_plt_entries_match_gnu_ld() {
     );
     bald_ok(
         dir,
-        "aarch64-linux-gnu-ld",
+        "aarch64-linux-gnu-ld.bfd",
         &["-shared", "-soname", "libdep.so", dep.to_str().unwrap(), "-o", "libdep.so"],
     );
-    bald_ok(dir, "aarch64-linux-gnu-ld", &["-shared", user.to_str().unwrap(), "libdep.so", "-o", "libuser.so"]);
+    bald_ok(dir, "aarch64-linux-gnu-ld.bfd", &["-shared", user.to_str().unwrap(), "libdep.so", "-o", "libuser.so"]);
     let mut tagged = vec![dir.join("libuser.so")];
     if available("aarch64-linux-gnu-ld") {
         let reference = dir.join("libuser-gnu.so");

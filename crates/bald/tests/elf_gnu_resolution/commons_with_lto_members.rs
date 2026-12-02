@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_host_tools::ok;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -37,7 +37,7 @@ fn link_and_run(dir: &Path, linker: &Path, tag: &str, args: &[&str]) -> String {
     std::fs::create_dir_all(&bin).unwrap();
     let ld = bin.join("ld");
     if !ld.exists() {
-        std::os::unix::fs::symlink(linker, &ld).unwrap();
+        bald_test_support_lld::stage_elf_linker(linker, &ld).unwrap();
     }
     let exe = dir.join(format!("{tag}.out"));
     ok(
@@ -91,7 +91,7 @@ fn gnu_gcc_ir_common_or_weak_probe_contributes_code() {
             ["ctor member\n0 3\n", "0 -1\n"].contains(&expected.as_str()),
             "GNU probe behavior changed ({kind}): {expected:?}"
         );
-        let bald = link_and_run(dir, &bald_executable(), &format!("bald-{kind}"), &args);
+        let bald = link_and_run(dir, &bald_bfd_executable(), &format!("bald-{kind}"), &args);
         assert_eq!(bald, expected, "the {kind} GCC IR probe follows the installed plugin's GNU behavior");
         cc(
             dir,
@@ -101,7 +101,7 @@ fn gnu_gcc_ir_common_or_weak_probe_contributes_code() {
         );
         let args = ["-flto", "strong.o", "common.o", "lib.a"];
         for (linker, tag) in
-            [(&reference, format!("ref-strong-{kind}")), (&bald_executable(), format!("bald-strong-{kind}"))]
+            [(&reference, format!("ref-strong-{kind}")), (&bald_bfd_executable(), format!("bald-strong-{kind}"))]
         {
             assert_eq!(
                 link_and_run(dir, linker, &tag, &args),
@@ -152,7 +152,7 @@ fn lld_fortran_common_upgrades_a_common_after_a_shared_definition() {
     let bald_dir = dir.join("bald-bin");
     std::fs::create_dir_all(&bald_dir).unwrap();
     let bald = bald_dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+    bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald).unwrap();
     let mut results = Vec::new();
     for (linker, tag) in [(reference, "ref"), (bald, "bald")] {
         ok(

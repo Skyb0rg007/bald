@@ -73,7 +73,7 @@ fn put_u64(data: &mut [u8], at: usize, value: u64) {
 /// Link `inputs` into `out_name`: bald must refuse cleanly, saying `diagnostic`.
 #[track_caller]
 fn assert_rejected(t: &TestDir, label: &str, out_name: &str, inputs: &[&Path], diagnostic: &str) {
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .args(["--no-fork", "-o"])
         .arg(t.path(out_name))
         .args(inputs)
@@ -447,7 +447,7 @@ fn cyclic_response_files_are_rejected_without_crashing() {
     std::fs::write(&first, format!("\"@{}\"\n", second.display())).unwrap();
     std::fs::write(&second, format!("\"@{}\"\n", first.display())).unwrap();
 
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .arg("--no-fork")
         .arg("-o")
         .arg(t.path("out"))
@@ -480,7 +480,7 @@ fn nested_response_files_honor_mid_token_escapes() {
     std::fs::write(&top, format!("@{}\n", escape_spaces(&leaf))).unwrap();
 
     let exe = t.path("response.out");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .arg("--no-fork")
         .arg("-o")
         .arg(&exe)
@@ -510,7 +510,7 @@ fn response_files_honor_mid_token_quotes_and_gnu_whitespace() {
         format!("{}\"{}\"{}", &text[..first], &text[first..=last], &text[last + 1..])
     };
     let quote_with_escapes =
-        |path: &Path| format!("'{}'", path.display().to_string().replace('\\', "\\\\").replace('\'', "\\'"));
+        |path: &Path| format!("\"{}\"", path.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
     // GNU's response grammar permits escapes of ordinary bytes and quote
     // spans concatenated with bare text. Vertical tab is C `isspace`, even
     // though Rust intentionally omits it from `is_ascii_whitespace`.
@@ -518,7 +518,7 @@ fn response_files_honor_mid_token_quotes_and_gnu_whitespace() {
     std::fs::write(&top, format!("@{}\n", quote_middle(&leaf))).unwrap();
 
     let exe = t.path("response-grammar.out");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_test_support_base::bald_bfd_executable())
         .arg("--no-fork")
         .arg("-o")
         .arg(&exe)
@@ -559,7 +559,7 @@ fn malformed_objects_are_rejected_without_crashing() {
         // -shared tolerates the undefined symbols, carrying the corruption on
         // into layout and write.
         for extra in [&[][..], &["-shared"][..]] {
-            let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            let out = Command::new(bald_test_support_base::bald_bfd_executable())
                 .arg("-o")
                 .arg(t.path(&format!("m{i}.out")))
                 .args(extra)
@@ -605,7 +605,7 @@ fn bad_relocation_offsets_targets_and_alignments_are_rejected() {
     );
     let good = std::fs::read(&obj).unwrap();
     let link = |input: &Path, out: &str| {
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-shared", "-o"])
             .arg(t.path(out))
             .arg(input)
@@ -656,7 +656,7 @@ fn huge_section_size_is_rejected_without_crashing() {
     let obj = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/malformed_huge_section.o");
     let t = TestDir::new();
     for extra in [&[][..], &["-shared"][..]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .arg("-o")
             .arg(t.path("huge.out"))
             .args(extra)
@@ -703,7 +703,7 @@ fn malformed_shared_object_is_rejected_without_crashing() {
     for (i, v) in variants.iter().enumerate() {
         let p = t.path(&format!("bad{i}.so"));
         std::fs::write(&p, v).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(t.path(&format!("bad{i}.out")))
             .arg(&uobj)
@@ -804,7 +804,7 @@ fn elf_table_contract_violations_are_rejected() {
     variants.push(("dynsym name offset", bad, "dynsym name offset"));
 
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(t.path("table-contract-good.out"))
             .arg(&consumer)
@@ -979,7 +979,7 @@ fn elf_version_graph_contract_violations_are_rejected() {
     variants.push(("out-of-range version name", bad, "verdef name offset"));
 
     output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
+        Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-o"])
             .arg(t.path("version-graph-good.out"))
             .arg(&consumer)
@@ -1068,7 +1068,7 @@ merge_roots:
         // A prior no-GC parse must not hide named roots when the same cache
         // is used for GC. Remove each output to require materialization.
         output_ok(
-            Command::new(env!("CARGO_BIN_EXE_bald"))
+            Command::new(bald_test_support_base::bald_bfd_executable())
                 .args(["-flavor", "gnu", "--no-fork", "--incremental", "--stats", "--build-id=none", "--gc-sections"])
                 .args(&t.objects)
                 .arg("-o")
@@ -1079,7 +1079,7 @@ merge_roots:
         let fresh_gc = std::fs::read(&exe).unwrap();
         for gc in [false, false, true, true, false, true] {
             std::fs::remove_file(&exe).unwrap();
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
             command
                 .args(["-flavor", "gnu", "--no-fork", "--incremental", "--stats", "--build-id=none"])
                 .args(&t.objects)

@@ -28,7 +28,7 @@ fn lld_sizes_a_missing_section_zero_where_gnu_refuses() {
         assert_eq!(t.symbols()["result"], 0, "{}", linker.display());
         assert!(!t.link(&linker, &["entry.o", "--defsym=result=ADDR(.absent)"]).status.success());
     }
-    assert!(!t.link(&t.bald("bald"), &["entry.o", "--defsym=result=SIZEOF(.absent)"]).status.success());
+    assert!(!t.link(&t.bald("ld.bfd"), &["entry.o", "--defsym=result=SIZEOF(.absent)"]).status.success());
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn defsym_leading_zeros_are_decimal_to_lld_and_octal_to_gnu() {
             }
         }
     }
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_ok(&linker, &["entry.o", "--defsym=value=010"]);
         assert_eq!(t.symbols()["value"], 8, "{}", linker.display());
     }
@@ -82,7 +82,7 @@ fn lld_script_literals_take_decimal_and_suffixed_forms() {
             assert!(!t.link(&linker, &["entry.o", "-T", "s.ld"]).status.success(), "{} {literal}", linker.display());
         }
     }
-    t.link_ok(&t.bald("bald"), &["entry.o", "--defsym=value=010+1"]);
+    t.link_ok(&t.bald("ld.bfd"), &["entry.o", "--defsym=value=010+1"]);
     assert_eq!(t.symbols()["value"], 9);
 }
 
@@ -90,7 +90,7 @@ fn lld_script_literals_take_decimal_and_suffixed_forms() {
 fn a_script_only_tbss_is_a_tls_section() {
     let Some(t) = AsmLinks::ready(&["clang", "readelf"], true) else { return };
     t.write("s.ld", "SECTIONS { . = 0x400000; .text : { *(.text) } .tbss : { . += 0x20; } }");
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_ok(&linker, &["entry.o", "-T", "s.ld"]);
         let headers = t.readelf("-SW");
         let tbss = headers.lines().find(|line| line.contains(".tbss") && line.contains("NOBITS")).unwrap();
@@ -103,7 +103,7 @@ fn hidden_script_symbols_are_local() {
     let Some(t) = AsmLinks::ready(&["clang", "readelf"], true) else { return };
     t.write("s.ld", "HIDDEN(hidden_value = 7); PROVIDE_HIDDEN(provided_value = 9);");
     let user = t.obj("uses", ".data\n.quad provided_value\n");
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_ok(&linker, &["entry.o", &user, "-T", "s.ld"]);
         for name in ["hidden_value", "provided_value"] {
             assert_eq!(t.symbol(name)[4..], ["LOCAL", "DEFAULT", "ABS", name], "{}", linker.display());
@@ -117,7 +117,7 @@ fn nobits_placed_in_code_is_written_as_zeros() {
     let obj = t.obj("zeros", ".text\n.globl _start\n_start: ret\n.bss\n.zero 16\n");
     t.write("s.ld", "SECTIONS { .text : { *(.text) *(.bss) } }");
     let expected = [&[0xc3][..], &[0; 16]].concat();
-    for linker in [gnu_ld(), t.bald("bald")] {
+    for linker in [gnu_ld(), t.bald("ld.bfd")] {
         t.link_ok(&linker, &[&obj, "-T", "s.ld", "--oformat=binary"]);
         assert_eq!(std::fs::read(t.path("out")).unwrap(), expected, "{}", linker.display());
         for options in [&[][..], &["-r"]] {
@@ -125,7 +125,7 @@ fn nobits_placed_in_code_is_written_as_zeros() {
             assert_eq!(t.dump(".text"), expected, "{} {options:?}", linker.display());
         }
     }
-    let bald = t.bald("bald");
+    let bald = t.bald("ld.bfd");
     for count in [1, 2] {
         t.obj("zeros", &format!(".text\n.globl _start\n_start:\n.rept {count}\nnop\n.endr\nret\n.bss\n.zero 16\n"));
         t.link_to_ok(&bald, "out", &["--incremental", &obj, "-T", "s.ld"], true);

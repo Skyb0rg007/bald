@@ -536,7 +536,7 @@ fn addr30_is_pc_relative_and_keeps_the_low_bits() {
     assert!(status.success());
     for flags in [&["-e", "_start"][..], &["-shared"]] {
         let image = dir.path().join("out");
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_test_support_base::bald_bfd_executable())
             .args(["--no-fork", "-m", "elf32ppc"])
             .args(flags)
             .arg(&object)

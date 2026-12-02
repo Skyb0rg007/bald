@@ -30,7 +30,7 @@ fn maybe_partial(t: &AsmLinks, partial: bool, inputs: &[&str], name: &str) -> Ve
     if !partial {
         return inputs.iter().map(|input| (*input).to_owned()).collect();
     }
-    t.link_to_ok(&t.bald("bald"), name, &[&["-r"], inputs].concat(), false);
+    t.link_to_ok(&t.bald("ld.bfd"), name, &[&["-r"], inputs].concat(), false);
     vec![name.to_owned()]
 }
 

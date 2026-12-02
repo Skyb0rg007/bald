@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -139,9 +139,9 @@ fn check(target: &str) {
                 for threads in ["--threads=1", "--threads=4"] {
                     let image = t.path("image");
                     output_ok(
-                        Command::new(bald_executable())
+                        Command::new(bald_bfd_executable())
                             .env("BALD_CACHE", "0")
-                            .env("BALD_PERSONALITY", personality)
+                            .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
                             .args([
                                 "--no-fork",
                                 "--no-relax",
@@ -181,14 +181,11 @@ fn check(target: &str) {
             // SPARC relaxes a local GD sequence to LE instead.
             for policy in ["-z", "--no-dynamic-linker"] {
                 let image = t.path("local");
-                let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "0").env("BALD_PERSONALITY", personality).args([
-                    "--no-fork",
-                    "-pie",
-                    "--no-relax",
-                    "-e",
-                    "get",
-                ]);
+                let mut command = Command::new(bald_bfd_executable());
+                command
+                    .env("BALD_CACHE", "0")
+                    .args(["-flavor", bald_test_support_drivers::elf_flavor(personality)])
+                    .args(["--no-fork", "-pie", "--no-relax", "-e", "get"]);
                 if policy == "-z" {
                     command.args(["-z", "nodynamic-undefined-weak"]);
                 } else {

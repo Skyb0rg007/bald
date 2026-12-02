@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -16,7 +16,7 @@ fn missing_file_symbols_are_synthesized_without_shifting_relocation_targets() {
         let object = t.obj("assembly.s", &format!("{}\n.text\n.globl _start\n_start: ret\n.data\n.type local,@object\nlocal: .quad 7\n.globl pointer\npointer: .reloc .,R_X86_64_64,local\n.quad 0\n", if file { ".file \"provided.c\"" } else { "" }), &[]);
         for unique in [false, true] {
             let image = t.path("image");
-            let mut command = Command::new(bald_executable());
+            let mut command = Command::new(bald_bfd_executable());
             command.env("BALD_CACHE", "0").args(["--no-fork", "--emit-relocs"]);
             if unique {
                 command.args(["-z", "unique-symbol"]);
@@ -60,8 +60,8 @@ fn retained_got_relocations_describe_the_relaxed_instruction_and_addend() {
                     let mut command = if reference {
                         if lld { reference_lld(Flavor::LdLld) } else { Command::new("ld.bfd") }
                     } else {
-                        let mut command = Command::new(bald_executable());
-                        command.arg(if lld { "--personality=lld" } else { "--personality=gnu" });
+                        let mut command = Command::new(bald_bfd_executable());
+                        command.args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }]);
                         command.arg("--no-fork");
                         command
                     };

@@ -13,15 +13,15 @@ fn ordering_warnings_name_their_files() {
     let lib =
         t.obj("sh.s", ".globl shfn\n.type shfn,@function\nshfn: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let library = t.path("libsh.so");
-    t.link_ok(&["--personality=lld", "-shared", lib.to_str().unwrap(), "-o", library.to_str().unwrap()]);
+    t.link_ok(&["-flavor", "ld.lld", "-shared", lib.to_str().unwrap(), "-o", library.to_str().unwrap()]);
     let main =
         t.obj("o.s", ".globl _start\n_start: call undef_fn@PLT\nret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let absolute = t.obj("abs.s", ".globl absy\nabsy = 0x1234\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let order = t.path("order.txt");
     std::fs::write(&order, "undef_fn\nabsy\nshfn\n").unwrap();
-    let output = std::process::Command::new(bald_test_support_base::bald_executable())
+    let output = std::process::Command::new(bald_test_support_base::bald_bfd_executable())
         .current_dir(t.path("x").parent().unwrap())
-        .args(["--personality=lld", "-o", "out", "--unresolved-symbols=ignore-all"])
+        .args(["-flavor", "ld.lld", "-o", "out", "--unresolved-symbols=ignore-all"])
         .args([main.as_path(), absolute.as_path(), library.as_path()])
         .arg(format!("--symbol-ordering-file={}", order.display()))
         .output()

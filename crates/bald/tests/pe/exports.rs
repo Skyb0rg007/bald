@@ -770,16 +770,9 @@ fn module_definition_exports_match_lld_and_bind_at_runtime() {
     .unwrap();
     let dll = t.path("definition_export_physical.dll");
     let implib = t.path("definition_export_import.lib");
-    run(bald_dll(&dll)
-        .args([
-            "--image-base=0x180000000",
-            "--stack=0x500000,0xa000",
-            "--heap=0x600000,0xb000",
-            "--major-image-version=2",
-            "--minor-image-version=3",
-            "--out-implib",
-        ])
-        .arg(&implib)
+    run(bald_lld_dll(&t, &dll)
+        .args(["/base:0x180000000", "/stack:0x500000,0xa000", "/heap:0x600000,0xb000", "/version:2.3"])
+        .arg(format!("/implib:{}", implib.display()))
         .arg(format!("/DeF:{}", definition.display()))
         .arg(&library));
 

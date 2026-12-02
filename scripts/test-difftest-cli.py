@@ -61,7 +61,7 @@ if '--help' in args or '--version' in args:
     print('info that should have been an operand')
     sys.exit(0)
 if '--personality=invalid' in args:
-    sys.stderr.write("unknown --personality 'invalid'\\n")
+    sys.stderr.write("--personality was removed\\n")
     sys.exit(1)
 if '-mwasm32' in args:
     sys.stderr.write('unsupported WebAssembly option\\n')
@@ -77,15 +77,14 @@ sys.exit(1)
                 path = root / name
                 path.write_text(source)
                 path.chmod(0o755)
-            driver = SimpleNamespace(name="elf-lld", package="bald-elf", flavor="gnu",
-                                     personality="lld", flags=())
+            driver = SimpleNamespace(name="elf-lld", package="bald-elf", flavor="ld.lld", flags=())
             audit = cli.Audit(root, root, 5)
             audit.current = driver
             with mock.patch.object(cli, "operand_options", return_value=[("-o", 1)]):
                 audit.operands(driver, root)
             self.assertEqual(audit.invocations, 24)
             for contract in ["operand-does-not-change-color", "operand-does-not-exit-successfully",
-                             "operand-does-not-print-info", "operand-does-not-select-personality",
+                             "operand-does-not-print-info", "operand-is-not-a-removed-switch",
                              "operand-does-not-select-wasm"]:
                 findings = [f for f in audit.findings if f["contract"] == contract]
                 self.assertTrue(findings, contract)
