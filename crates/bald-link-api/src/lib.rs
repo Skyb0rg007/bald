@@ -15,6 +15,8 @@ impl LinkOptions {
     /// Run this invocation in a dedicated Bald executable. Required for GNU
     /// LTO plugins, whose fatal callbacks and runtime globals are process-owned.
     /// Supply the appropriate standalone frontend, or the universal `bald`.
+    /// When setting a worker ceiling, use an executable that supports the
+    /// isolated link requests sent by this library version.
     #[must_use]
     pub fn with_isolated_linker(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         self.isolated_linker = Some(path.into());

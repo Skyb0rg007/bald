@@ -2,24 +2,24 @@ use crate::{
     ElfOutput, Error, ErrorKind, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOutput, MachoPlatform,
     PeEntry, PeOutput, PeSubsystem, Result, WasmAddressWidth, WasmEntry, WasmOutput,
 };
-use bald_args_spelling::program::Flavor;
+use bald_env::isolated::Target;
 use std::ffi::OsString;
 use std::path::Path;
 
-pub(super) fn flavor(target: &LinkTarget) -> Flavor {
+pub(super) fn target(target: &LinkTarget) -> Target {
     match target {
-        LinkTarget::Elf(_) => Flavor::Elf,
-        LinkTarget::Macho(_) => Flavor::Macho,
-        LinkTarget::Pe(_) => Flavor::Coff,
-        LinkTarget::Wasm(_) => Flavor::Wasm,
+        LinkTarget::Elf(_) => Target::Elf,
+        LinkTarget::Macho(_) => Target::Macho,
+        LinkTarget::Pe(_) => Target::Coff,
+        LinkTarget::Wasm(_) => Target::Wasm,
     }
 }
 
-pub(super) fn arguments(request: &LinkRequest, flavor: Flavor, program: &str) -> Result<Vec<OsString>> {
-    let mut argv = vec!["-flavor".into(), program.into()];
+pub(super) fn arguments(request: &LinkRequest, target: Target) -> Result<Vec<OsString>> {
+    let mut argv = Vec::new();
     let output = text_path(&request.output)?;
     let output = if output == "-" { "./-" } else { output };
-    if flavor == Flavor::Coff {
+    if target == Target::Coff {
         argv.push(format!("/out:{output}").into());
     } else {
         // Protect a name starting with `@` from response-file expansion.
@@ -28,8 +28,8 @@ pub(super) fn arguments(request: &LinkRequest, flavor: Flavor, program: &str) ->
     target_arguments(&mut argv, &request.target)?;
     for dir in &request.library_paths {
         let dir = text_path(dir)?;
-        let prefix = if flavor == Flavor::Coff { "/libpath:" } else { "-L" };
-        if flavor == Flavor::Elf
+        let prefix = if target == Target::Coff { "/libpath:" } else { "-L" };
+        if target == Target::Elf
             && (dir.starts_with('=') || dir.starts_with("$SYSROOT") || dir.starts_with("${SYSROOT}"))
         {
             argv.push(format!("{prefix}./{dir}").into());
@@ -42,22 +42,22 @@ pub(super) fn arguments(request: &LinkRequest, flavor: Flavor, program: &str) ->
             LinkInput::File(path) => argv.push(literal_path(path)?),
             LinkInput::Library(name) => {
                 validate(name.as_bytes(), "library name")?;
-                if flavor == Flavor::Coff {
+                if target == Target::Coff {
                     let library = format!("{name}.lib");
                     argv.push(literal_path(Path::new(&library))?);
                 } else {
                     argv.push(format!("-l{name}").into());
                 }
             }
-            LinkInput::WholeArchive(path) => match flavor {
-                Flavor::Elf | Flavor::Wasm => {
+            LinkInput::WholeArchive(path) => match target {
+                Target::Elf | Target::Wasm => {
                     argv.extend(["--whole-archive".into(), literal_path(path)?, "--no-whole-archive".into()]);
                 }
-                Flavor::Macho => {
+                Target::Macho => {
                     text_path(path)?;
                     argv.extend(["-force_load".into(), literal_path(path)?]);
                 }
-                Flavor::Coff => argv.push(format!("/wholearchive:{}", text_path(path)?).into()),
+                Target::Coff => argv.push(format!("/wholearchive:{}", text_path(path)?).into()),
             },
         }
     }

@@ -131,6 +131,9 @@ fn exec() -> Result<()> {
     let arguments = ARGUMENTS.get().context("retaining original linker arguments")?;
     let snapshot = snapshot(arguments)?;
     let mut command = std::process::Command::new(&host);
+    if let Some(request) = arguments.isolated() {
+        request.send(&mut command);
+    }
     command.arg(format!("{REPLAY_OPTION}{}", snapshot.as_raw_fd()));
     // Plugin hosts use mimalloc. Set the default before its constructors can
     // reserve arenas; setting it in main is too late for the first arena.

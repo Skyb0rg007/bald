@@ -127,11 +127,13 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
     }
     // Keep the process dispatch prefixes where their existing readers expect
     // them. take_flavor removes its two words before the native args parser.
-    let at = match result.first().map(String::as_str) {
-        Some("--flavor" | "-flavor") => result.len().min(2),
-        Some("-run" | "--run") => 1,
-        _ => 0,
-    };
+    let start = usize::from(result.first().is_some_and(|arg| arg == bald_env::isolated::HEADER));
+    let at = start
+        + match result.get(start).map(String::as_str) {
+            Some("--flavor" | "-flavor") => (result.len() - start).min(2),
+            Some("-run" | "--run") => 1,
+            _ => 0,
+        };
     result.insert(at, HEADER.to_owned());
     Ok(result)
 }

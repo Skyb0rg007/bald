@@ -258,6 +258,7 @@ def main():
         version = run([binary(directory, name), "--version"]).stdout
         if name in {"bald", "bald-elf"}:
             assert "--flavor NAME" in summary and "--flavor NAME" in detailed
+            assert version.startswith("bald LLD ") and "(compatible with GNU linkers)" in version, version
         title = summary.splitlines()[0]
         assert title.startswith(f"{name} "), title
         if name != "bald-wasm":
@@ -266,6 +267,7 @@ def main():
             assert "no input files" in failure.stderr, failure.stderr
         if name == "bald-wasm":
             assert detailed == summary, "bald-wasm --help-all differs from --help"
+            assert version.startswith("bald LLD ") and "compatible with GNU linkers" not in version, version
         if name in ["bald-macho", "bald-pe"]:
             option = "-platform_version" if name == "bald-macho" else "/machine:"
             assert option in summary and option in detailed, f"{name}: missing {option} in help"
@@ -333,6 +335,7 @@ def main():
     for flavor in ["darwin", "link", "wasm"]:
         version = run([binary(directory, "bald"), "--flavor", flavor, "--version"]).stdout
         assert "LLD" in version, f"{flavor}: missing compatibility version: {version}"
+        assert "compatible with GNU linkers" not in version, version
         failure = run([binary(directory, "bald"), "-flavor", flavor,
                        "--color-diagnostics=always", "--obviously-invalid"], success=False)
         assert "\x1b[1;31merror[" in failure.stderr, failure.stderr

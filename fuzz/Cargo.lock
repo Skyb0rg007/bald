@@ -633,9 +633,6 @@ dependencies = [
 [[package]]
 name = "bald-args-spelling"
 version = "1.0.0"
-dependencies = [
- "bald-env",
-]
 
 [[package]]
 name = "bald-args-startup"
@@ -1027,6 +1024,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-args-spelling",
  "bald-args-types",
  "bald-chroot",
  "bald-env",
@@ -3019,6 +3017,7 @@ dependencies = [
 name = "bald-native-argv"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-input-file-name",
 ]
 
@@ -3837,6 +3836,7 @@ dependencies = [
 name = "bald-script-parse-expr"
 version = "1.0.0"
 dependencies = [
+ "bald-args-spelling",
  "bald-script-clause-policy",
  "bald-script-expr",
  "bald-script-file-match",
@@ -5412,6 +5412,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-spelling",
  "bald-cache-path-policy",
  "bald-driver-reports",
  "bald-env",

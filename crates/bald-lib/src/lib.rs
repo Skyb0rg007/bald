@@ -38,7 +38,8 @@ pub struct LinkOptions {
 }
 
 impl LinkOptions {
-    /// Run this link in a universal or matching format-specific Bald executable.
+    /// Run this link in a universal or matching format-specific Bald executable
+    /// that supports this library's isolated link requests.
     #[must_use]
     pub fn with_isolated_linker(mut self, path: impl Into<PathBuf>) -> Self {
         self.host = self.host.with_isolated_linker(path);
@@ -49,7 +50,7 @@ impl LinkOptions {
         self.host.isolated_linker()
     }
 
-    /// Limit the number of workers this link may use.
+    /// Limit the worker count chosen for this link.
     #[must_use]
     pub fn with_max_threads(mut self, maximum: NonZeroUsize) -> Self {
         self.host = self.host.with_max_threads(maximum);
@@ -74,22 +75,20 @@ impl LinkOptions {
 /// named by [`LinkInput::WholeArchive`] in Mach-O and PE requests. On Unix,
 /// [`LinkInput::File`] accepts non-UTF-8 paths.
 pub fn link(request: &LinkRequest, options: &LinkOptions) -> Result<()> {
-    use bald_args_spelling::program::{Flavor, request_program};
-    let flavor = request::flavor(&request.target);
-    let program = request_program(flavor);
+    use bald_env::isolated::Target;
+    let target = request::target(&request.target);
+    let program = target.driver();
     let options = &options.host;
-    let argv = request::arguments(request, flavor, program)?;
-    if flavor == Flavor::Wasm && options.isolated_linker().is_none() {
-        return bald_wasm_lib::link(&argv[2..], options);
+    let argv = request::arguments(request, target)?;
+    if target == Target::Wasm && options.isolated_linker().is_none() {
+        return bald_wasm_lib::link(&argv, options);
     }
     let argv = argv.iter().map(std::ffi::OsString::as_os_str).collect::<Vec<_>>();
-    // The COFF CLI prepends switches from these variables. An embedded
-    // request goes straight to the parser and skips that CLI startup.
-    let removed_env: &[&str] = if flavor == Flavor::Coff { &["LINK", "_LINK_"] } else { &[] };
-    bald_link_isolate::run_without_env(&argv, options, removed_env, |argv| {
+    bald_link_isolate::run_typed(&argv, options, target, |argv| {
         let invocation = bald_native_types::Invocation::embedded()
             .with_program(Some(std::ffi::OsStr::new(program)))
+            .with_target(Some(target))
             .with_max_threads(options.max_threads());
-        bald_native_dispatch::link(&argv[2..], invocation).map(|_| ()).map_err(|e| e.into_error())
+        bald_native_dispatch::link(argv, invocation).map(|_| ()).map_err(|e| e.into_error())
     })
 }

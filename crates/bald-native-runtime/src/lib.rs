@@ -18,6 +18,15 @@ pub fn link(
     target: Option<InputFormat>,
     backend: &impl NativeBackend,
 ) -> Result<Completion, CliFailure> {
+    if let (Some(frontend), Some(requested)) = (target, invocation.target())
+        && frontend != requested
+    {
+        return Err(CliFailure::new(bald_error::message(
+            ErrorKind::InvalidInvocation,
+            "isolated linker does not support the requested output format",
+        )));
+    }
+    let target = target.or(invocation.target());
     let _scope = if invocation.is_one_shot() {
         None
     } else {

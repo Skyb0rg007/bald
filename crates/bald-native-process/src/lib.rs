@@ -89,6 +89,10 @@ fn run(
         );
         Ok(())
     })?;
+    let isolated = arguments.isolated();
+    if let Some(maximum) = isolated.and_then(|request| request.maximum) {
+        bald_execution::set_process_maximum(maximum);
+    }
     let argv: Vec<&str> = arguments.iter().collect();
     if let Some(result) = bald_lto_index::maybe_run_worker(&argv) {
         if let Err(error) = result {
@@ -117,7 +121,10 @@ fn run(
     // Unlink this process's working files if it is interrupted. Installed
     // before the link forks: its child inherits it.
     bald_output_stage::cleanup::remove_working_files_on_interrupt();
-    let result = link(&argv, Invocation::one_shot_process(timing_start).with_program(arguments.program()));
+    let invocation = Invocation::one_shot_process(timing_start)
+        .with_program(arguments.program())
+        .with_target(isolated.and_then(|request| request.target));
+    let result = link(&argv, invocation);
     // An interrupted worker may still be unlinking staged outputs. Do not
     // report completion or discard its cleanup paths before it terminates us.
     bald_output_stage::cleanup::wait_for_active_interrupt();

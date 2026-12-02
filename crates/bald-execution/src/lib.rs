@@ -1,11 +1,12 @@
-//! Scoped host policy for embedded links. CLI processes use the default policy.
+//! Worker limits and scoped host policy for library links.
 
 use std::cell::RefCell;
 use std::io;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+static PROCESS_MAXIMUM: AtomicUsize = AtomicUsize::new(0);
 
 pub mod threads;
 
@@ -64,8 +65,17 @@ pub fn embedded() -> bool {
     CURRENT.with(|slot| slot.borrow().is_some())
 }
 
+/// Set the ceiling for a one-shot library child before starting any workers.
+pub fn set_process_maximum(maximum: NonZeroUsize) {
+    PROCESS_MAXIMUM.store(maximum.get(), Ordering::Relaxed);
+}
+
+fn process_maximum() -> Option<NonZeroUsize> {
+    NonZeroUsize::new(PROCESS_MAXIMUM.load(Ordering::Relaxed))
+}
+
 pub fn maximum() -> Option<NonZeroUsize> {
-    CURRENT.with(|slot| slot.borrow().as_ref().and_then(|state| state.maximum))
+    CURRENT.with(|slot| slot.borrow().as_ref().map_or_else(process_maximum, |state| state.maximum))
 }
 
 pub fn limit(workers: usize) -> usize {
@@ -79,11 +89,15 @@ pub fn mask() -> Option<u32> {
 /// Propagate the scope to dedicated workers; never register the host thread
 /// in Rayon. A ticket also makes pool teardown observable at call completion.
 pub fn builder(builder: rayon::ThreadPoolBuilder) -> rayon::ThreadPoolBuilder {
-    if !embedded() {
-        return builder;
+    capped_builder(builder, maximum())
+}
+
+fn capped_builder(builder: rayon::ThreadPoolBuilder, maximum: Option<NonZeroUsize>) -> rayon::ThreadPoolBuilder {
+    if let Some(maximum) = maximum {
+        let workers = builder.get_num_threads();
+        return builder.num_threads(workers.min(maximum.get()));
     }
-    let count = limit(builder.get_num_threads());
-    builder.num_threads(count)
+    builder
 }
 
 /// Even early input probes run inside a private pool, so incidental parallel
@@ -103,7 +117,7 @@ where
 pub fn build(builder: rayon::ThreadPoolBuilder) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let state = CURRENT.with(|slot| slot.borrow().clone());
     let Some(state) = state else {
-        return builder.build();
+        return capped_builder(builder, process_maximum()).build();
     };
     let count = limit(builder.get_num_threads());
     builder

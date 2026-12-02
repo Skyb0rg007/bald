@@ -79,7 +79,14 @@ fn printed(args: &[&str]) -> String {
 /// token of `--version`; every LLD-named program must print it.
 #[test]
 fn lld_named_programs_report_lld() {
-    for program in ["ld.lld", "lld-link", "ld64.lld", "/usr/bin/lld-link.exe"] {
+    for (program, gnu_compatible) in [
+        ("bald", true),
+        ("bald-elf", true),
+        ("ld.lld", true),
+        ("lld-link", false),
+        ("ld64.lld", false),
+        ("/usr/bin/lld-link.exe", false),
+    ] {
         let outcome = bald_args::parse_with_diagnostics_and_program(
             &Default::default(),
             ["--version"].into_iter(),
@@ -89,7 +96,7 @@ fn lld_named_programs_report_lld() {
         let ControlFlow::Break(text) = outcome else {
             panic!("{program} --version linked");
         };
-        assert_eq!(text, bald_args_gnu_defaults::version(true), "{program}");
+        assert_eq!(text, bald_args_gnu_defaults::lld_version(gnu_compatible), "{program}");
     }
 }
 

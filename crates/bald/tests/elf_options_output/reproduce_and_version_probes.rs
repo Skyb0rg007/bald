@@ -18,7 +18,7 @@ fn lld_link_version_probe_with_logo_prints_the_version() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let first = stdout.lines().next().unwrap_or("");
     assert!(
-        out.status.success() && first.contains("LLD"),
+        out.status.success() && first.contains("LLD") && !first.contains("compatible with GNU linkers"),
         "`lld-link /logo --version` must print the LLD version line and exit 0, as lld-link 23 does; got {:?}:\n{}",
         out.status.code(),
         show(&out)

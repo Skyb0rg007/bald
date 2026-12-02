@@ -59,6 +59,7 @@ enum Program {
 #[derive(Default)]
 pub struct Arguments {
     program: Option<Program>,
+    isolated: Option<bald_env::isolated::Request>,
     native_argv: bool,
     buffers: Vec<String>,
     decoded: Vec<u8>,
@@ -134,6 +135,11 @@ impl Arguments {
             }
             arguments.push_environment_args()?
         };
+        if unexpanded.first().is_some_and(|&span| arguments.text(span) == bald_env::isolated::HEADER) {
+            arguments.isolated =
+                Some(bald_env::isolated::Request::receive().context("missing or invalid isolated linker request")?);
+            unexpanded.remove(0);
+        }
         let explicit_flavor = arguments.take_flavor(&mut unexpanded)?;
         let flavor = bald_args_spelling::program::flavor(arguments.program());
         let program_is_link = flavor == Some(bald_args_spelling::program::Flavor::Coff);
@@ -222,18 +228,22 @@ impl Arguments {
     /// A leading `--flavor NAME` or lld's `-flavor NAME` selects the program
     /// name used for response quoting, option parsing and replay.
     fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) -> Result<bool> {
-        let Some(&flag) = unexpanded.first() else {
-            return Ok(false);
-        };
-        let flag = self.text(flag);
-        if !matches!(flag, "--flavor" | "-flavor") {
-            return Ok(false);
-        }
-        let Some(&name) = unexpanded.get(1) else {
-            bail!("{flag} requires a linker name");
-        };
-        let Some(program) = flavor_program(self.text(name)) else {
-            bail!("unknown {flag} {:?}; expected ld.bfd, ld.lld, ld64.lld, lld-link or wasm-ld", self.text(name));
+        let (program, selector) = if let Some(target) = self.isolated.and_then(|request| request.target) {
+            (target.driver(), None)
+        } else {
+            let Some(flag) = unexpanded.first().map(|&span| self.text(span)) else {
+                return Ok(false);
+            };
+            if !matches!(flag, "--flavor" | "-flavor") {
+                return Ok(false);
+            }
+            let Some(name) = unexpanded.get(1).map(|&span| self.text(span)) else {
+                bail!("{flag} requires a linker name");
+            };
+            let Some(program) = flavor_program(name) else {
+                bail!("unknown {flag} {name:?}; expected ld.bfd, ld.lld, ld64.lld, lld-link or wasm-ld");
+            };
+            (program, Some((flag, name)))
         };
         use bald_args_spelling::program::{Flavor, flavor};
         let selected = flavor(Some(std::ffi::OsStr::new(program)));
@@ -246,20 +256,29 @@ impl Arguments {
             _ => true,
         };
         if !allowed {
-            bail!(
-                "{} cannot use {flag} {}; use bald to select another format",
-                bald_args_spelling::program::name(self.program()).unwrap(),
-                self.text(name)
-            );
+            if let Some((flag, name)) = selector {
+                bail!(
+                    "{} cannot use {flag} {name}; use bald to select another format",
+                    bald_args_spelling::program::name(self.program()).unwrap()
+                );
+            }
+            bail!("isolated linker does not support the requested output format");
         }
+        let consume_selector = selector.is_some();
         self.program = Some(Program::Environment(program.into()));
-        unexpanded.drain(..2);
+        if consume_selector {
+            unexpanded.drain(..2);
+        }
         Ok(true)
     }
 
     /// Expanded arguments, excluding argv[0].
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &str> {
         self.expanded.iter().map(|&span| self.text(span))
+    }
+
+    pub fn isolated(&self) -> Option<bald_env::isolated::Request> {
+        self.isolated
     }
 
     /// Original argv[0], retained without copying the process command line again.
@@ -614,10 +633,6 @@ impl Arguments {
 
 /// The program name for `--flavor NAME`. Accepts lld's spellings, ignoring case.
 pub fn flavor_program(name: &str) -> Option<&'static str> {
-    use bald_args_spelling::program::{request_flavor, request_program};
-    if let Some(flavor) = request_flavor(Some(std::ffi::OsStr::new(name))) {
-        return Some(request_program(flavor));
-    }
     let is = |n: &str| name.eq_ignore_ascii_case(n);
     if is("gnu") || is("ld") || is("ld.lld") {
         Some("ld.lld")
@@ -723,6 +738,9 @@ mod tests {
         assert_eq!(later.iter().count(), 3);
         for name in ["ld.bfd", "ld.lld", "ld64.lld", "lld-link", "wasm-ld"] {
             assert_eq!(flavor_program(name), Some(name));
+        }
+        for name in ["lld-gnu-bald-elf", "ld64.lld-bald-macho", "lld-link-bald-pe", "wasm-ld-bald-wasm"] {
+            assert_eq!(flavor_program(name), None);
         }
         assert!(Arguments::from_strings(&["-flavor"]).is_err());
         assert!(Arguments::from_strings(&["-flavor", "bogus"]).is_err());

@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-env.workspace = true
 bald-input-file-name.workspace = true
 
 [lints]

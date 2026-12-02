@@ -15,7 +15,7 @@ lto = ["bald-wasm-lib/lto", "bald-lto/lto"]
 [dependencies]
 bald-error.workspace = true
 bald-error-core.workspace = true
-bald-args-spelling.workspace = true
+bald-env.workspace = true
 bald-lto = { path = "../bald-lto", version = "1.0.0", default-features = false }
 bald-wasm-lib = { path = "../bald-wasm-lib", version = "1.0.0", default-features = false }
 bald-link-isolate.workspace = true

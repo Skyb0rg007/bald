@@ -83,9 +83,16 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         }
     };
     // All LLD-named frontends expose their compatibility level to build tools.
-    let lld_version = syntax || program.is_some_and(names_lld_link_or_ld64);
-    let version =
-        || bald_driver_options::info::version(program).unwrap_or_else(|| bald_args_gnu_defaults::version(lld_version));
+    let version = || {
+        bald_driver_options::info::version(program).unwrap_or_else(|| {
+            if program.is_some_and(names_lld_link_or_ld64) {
+                bald_args_gnu_defaults::lld_version(false)
+            } else {
+                use bald_args_spelling::program::name;
+                bald_args_gnu_defaults::version(syntax || matches!(name(program), Some("bald" | "bald-elf")))
+            }
+        })
+    };
     let render = |request| {
         if matches!(request, PrintRequest::Help | PrintRequest::DetailedHelp)
             && let Some(help) =
@@ -130,7 +137,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .next()
                     .is_some()
             {
-                return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(true)));
+                return Ok(ControlFlow::Break(version()));
             }
             return Err(error);
         }

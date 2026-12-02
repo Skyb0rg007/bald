@@ -118,6 +118,26 @@ fn typed_requests_link_all_formats_in_process_and_in_isolation() {
 }
 
 #[test]
+fn isolated_worker_ceiling_can_exceed_the_cli_thread_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "elf") else { return };
+    let maximum = NonZeroUsize::new(bald_env::MAX_THREADS + 1).unwrap();
+    let options = RequestOptions::default().with_max_threads(maximum).with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    let mut elf = ElfOptions::default();
+    elf.entry = Some("entry".into());
+    let output = root.join("typed");
+    let request = LinkRequest::new(&output, LinkTarget::Elf(elf), [LinkInput::File(input.clone())]);
+    bald_lib::link(&request, &options).unwrap();
+    assert!(std::fs::read(&output).unwrap().starts_with(b"\x7fELF"));
+
+    let options = LinkOptions::default().with_max_threads(maximum).with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    let output = root.join("raw");
+    run(bald_elf_lib::link, &arguments(&input, "elf", &output), &options).unwrap();
+    assert!(std::fs::read(output).unwrap().starts_with(b"\x7fELF"));
+}
+
+#[test]
 fn typed_pe_output_and_entry_choices() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

@@ -107,12 +107,18 @@ pub fn search_dirs(arch: Arch) -> Vec<PathBuf> {
 }
 
 pub fn version(lld: bool) -> String {
-    let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
     if lld {
-        format!("bald LLD 23.1.1 compatible (bald-{version}) (compatible with GNU linkers)\n")
+        lld_version(true)
     } else {
+        let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
         format!("GNU ld (bald-{version}; GNU Binutils compatible) 2.44\n")
     }
+}
+
+pub fn lld_version(gnu_compatible: bool) -> String {
+    let version = bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION"));
+    let gnu = if gnu_compatible { " (compatible with GNU linkers)" } else { "" };
+    format!("bald LLD 23.1.1 compatible (bald-{version}){gnu}\n")
 }
 
 /// Replace only the first percent, preserving native paths on every platform.

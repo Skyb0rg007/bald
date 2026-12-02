@@ -291,7 +291,7 @@ fn compile_thin(
 ) -> Result<Vec<Vec<u8>>> {
     if bald_execution::maximum().is_some() {
         return Err(bald_error::unsupported(
-            "libLTO's ThinLTO C API cannot enforce an embedded thread limit; use a matching LLVM helper or LinkOptions::with_isolated_linker",
+            "libLTO's ThinLTO C API cannot enforce a library thread limit; use a matching LLVM helper",
         ));
     }
     let pruning = cache_policy.map(pruning).transpose()?.unwrap_or_default();

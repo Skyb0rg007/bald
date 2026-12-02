@@ -304,10 +304,7 @@ pub fn chroot_args<'a, 'arg>(program: Option<&OsStr>, args: &'a [&'arg str]) -> 
 
 #[inline]
 pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
-    use bald_args_spelling::program::{Flavor, flavor, request_flavor};
-    if let Some(flavor) = request_flavor(program) {
-        return flavor == Flavor::Wasm;
-    }
+    use bald_args_spelling::program::{Flavor, flavor};
     if let Some(flavor) = flavor(program) {
         return flavor == Flavor::Wasm;
     }

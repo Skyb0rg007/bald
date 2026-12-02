@@ -8048,7 +8048,7 @@ dependencies = [
 name = "bald-lib"
 version = "1.0.0"
 dependencies = [
- "bald-args-spelling",
+ "bald-env",
  "bald-error",
  "bald-error-core",
  "bald-link-api",
@@ -8067,6 +8067,7 @@ version = "1.0.0"
 name = "bald-link-isolate"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-error",
  "bald-error-core",
  "bald-link-api",
@@ -10720,6 +10721,7 @@ dependencies = [
 name = "bald-native-argv"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-input-file-name",
 ]
 
@@ -10756,6 +10758,7 @@ dependencies = [
  "bald-env",
  "bald-error",
  "bald-error-core",
+ "bald-execution",
  "bald-gcc-lto-route",
  "bald-lto-index",
  "bald-memory-advice",
@@ -18492,6 +18495,7 @@ dependencies = [
  "bald-env",
  "bald-error",
  "bald-error-core",
+ "bald-execution",
  "bald-loader-host",
  "bald-lto-build-lib",
  "bald-lto-built",

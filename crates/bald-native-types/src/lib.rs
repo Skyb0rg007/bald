@@ -82,6 +82,7 @@ pub struct Invocation<'program> {
     maximum: Option<std::num::NonZeroUsize>,
     start: std::time::Instant,
     program: Option<&'program std::ffi::OsStr>,
+    target: Option<InputFormat>,
 }
 
 impl<'program> Invocation<'program> {
@@ -102,6 +103,21 @@ impl<'program> Invocation<'program> {
         self.maximum
     }
 
+    pub fn with_target(self, target: Option<bald_env::isolated::Target>) -> Self {
+        use bald_env::isolated::Target;
+        let target = target.map(|format| match format {
+            Target::Elf => InputFormat::Elf,
+            Target::Macho => InputFormat::Macho,
+            Target::Coff => InputFormat::Coff,
+            Target::Wasm => InputFormat::Wasm,
+        });
+        Self { target, ..self }
+    }
+
+    pub fn target(self) -> Option<InputFormat> {
+        self.target
+    }
+
     pub fn is_one_shot(self) -> bool {
         self.one_shot
     }
@@ -115,7 +131,7 @@ impl<'program> Invocation<'program> {
     /// and CPU placement policy, leave its storage and worker pools to
     /// process exit, and end with a quick exit (`Completion`).
     pub fn one_shot_process(start: std::time::Instant) -> Self {
-        Self { one_shot: true, maximum: None, start, program: None }
+        Self { one_shot: true, maximum: None, start, program: None, target: None }
     }
 
     /// One of any number of links in this process, concurrent or in turn:
@@ -123,7 +139,7 @@ impl<'program> Invocation<'program> {
     /// and releases link-owned resources before returning. LLVM runtime images
     /// and their immutable backend-option registries may remain process-owned.
     pub fn embedded() -> Self {
-        Self { one_shot: false, maximum: None, start: std::time::Instant::now(), program: None }
+        Self { one_shot: false, maximum: None, start: std::time::Instant::now(), program: None, target: None }
     }
 }
 

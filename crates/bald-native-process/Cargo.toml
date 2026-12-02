@@ -16,6 +16,7 @@ bald-args-diagnostics.workspace = true
 bald-lto-index.workspace = true
 bald-native-types.workspace = true
 bald-env.workspace = true
+bald-execution.workspace = true
 bald-error.workspace = true
 bald-bumpalloc.workspace = true
 bald-dynamic-library.workspace = true

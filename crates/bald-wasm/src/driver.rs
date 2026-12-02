@@ -10,6 +10,15 @@ pub fn run(replay: bool) {
     let result = (|| -> anyhow::Result<()> {
         bald_env::check()?;
         let args = bald_response::Arguments::load()?;
+        if let Some(request) = args.isolated() {
+            anyhow::ensure!(
+                request.target.is_none_or(|target| target == bald_env::isolated::Target::Wasm),
+                "isolated linker does not support the requested output format"
+            );
+            if let Some(maximum) = request.maximum {
+                bald_execution::set_process_maximum(maximum);
+            }
+        }
         #[cfg(target_os = "linux")]
         let mut arguments = Some(if replay {
             // SAFETY: the companion entry point owns the inherited private

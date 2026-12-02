@@ -207,10 +207,10 @@ reference linkers and known limitations.
 - Every option in GNU ld's, gold's and lld's `--help` is implemented,
   accepted as a no-op, or refused by name with a reason (MRI scripts,
   `--split-by-reloc`, options for architectures bald does not target).
-- `--version` prints `GNU ld (bald-<version>; GNU Binutils compatible) 2.44`
-  or `bald LLD 23.1.1 compatible (bald-<version>) (compatible with GNU
-  linkers)`, recognised by Linux's `ld-version.sh`, GCC configure, Meson,
-  libtool and CMake. `-v` and `-V` continue linking.
+- `bald`, `bald-elf` and `ld.lld` report Bald's version and LLD compatibility
+  for build-tool probes. The `ld` and `ld.bfd` names retain the GNU ld probe
+  banner. The Mach-O, MSVC and WebAssembly LLD drivers report LLD compatibility
+  without the GNU linker marker. `-v` and `-V` continue linking.
 - One-dash spellings ld.lld and ld read differently
   (`-export-dynamic-symbol=x`, `-undefined-version`, `-library=b`, ...) are
   refused.

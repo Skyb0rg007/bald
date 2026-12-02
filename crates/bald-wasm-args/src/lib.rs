@@ -540,7 +540,7 @@ fn parse_with(
                 }
                 "--version" => {
                     if probe.is_none() {
-                        print!("{}", bald_args_gnu_defaults::version(true));
+                        print!("{}", bald_args_gnu_defaults::lld_version(false));
                     }
                     return Ok(true);
                 }
@@ -767,7 +767,7 @@ fn parse_with(
         return Err(message(format!("--thinlto-jobs: invalid job count: {value}")));
     }
     if print_version {
-        let version = bald_args_gnu_defaults::version(true);
+        let version = bald_args_gnu_defaults::lld_version(false);
         if bald_wasm_options::names_stdout(&opts.output) {
             eprint!("{version}");
         } else {

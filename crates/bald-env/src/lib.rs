@@ -4,6 +4,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+pub mod isolated;
+
 macro_rules! vars {
     ($($(#[doc = $doc:literal])+ $variant:ident = $name:literal,)+) => {
         /// An environment variable the linker reads. Reads go through
@@ -74,6 +76,8 @@ vars! {
     InternalVerifyOutput = "BALD_INTERNAL_VERIFY_OUTPUT",
 
     // Handshakes between Bald processes.
+    /// Control data accompanying the library's isolated link request.
+    InternalLinkRequest = "BALD_INTERNAL_LINK_REQUEST",
     /// Set by Bald's GCC LTO wrapper for its MAKE helper.
     InternalGccMakeRoute = "BALD_INTERNAL_GCC_MAKE_ROUTE",
     /// Windows: the handle a link worker reports completion on.

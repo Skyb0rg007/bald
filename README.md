@@ -130,7 +130,7 @@ Below is a table of env vars and command line options read by Bald:
 | `BALD_LTO_ADAPTER` | `--lto-adapter=PATH` | The LLVM LTO helper; see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides). |
 | `BALD_LARGE_PAGES` | none | `0` turns off large pages on Windows. |
 
-Variables named `BALD_INTERNAL_*` are for Bald's own tests and may change in
+Variables named `BALD_INTERNAL_*` are reserved for Bald and may change in
 any release.
 
 ## Supported formats
