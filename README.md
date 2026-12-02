@@ -122,6 +122,9 @@ For example, `bald --flavor lld-link --help` lists the Windows options. LLD's
 own form also works: `-flavor` with one dash, and the names `gnu`, `darwin`,
 `link` and `wasm`. As in LLD, `gnu` means `ld.lld`, not GNU ld.
 
+MSVC-style commands read default options from `_LINK_` and `LINK` before
+the command-line arguments, including when a response file selects MSVC.
+
 Links with debug information are incremental by default, except optimized
 ones, such as those using `-O1` or LTO. To choose, pass `--incremental` or
 `--no-incremental`. With `--cache=0`, Bald reuses nothing from earlier

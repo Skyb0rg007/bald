@@ -114,6 +114,38 @@ def check_bfd_response(directory, name, obj, root):
     assert output.read_bytes() == expected, f"{name}: -flavor ld.bfd changed GNU response quoting"
 
 
+def check_msvc_environment(directory, obj, root):
+    env = {**ENVIRONMENT, "LINK": "/DLL", "_LINK_": "/NOENTRY"}
+    for name in ("bald", "bald-pe"):
+        command = [binary(directory, name)]
+        for rsp in (False, True):
+            output = root / f"{name}-{rsp}-environment.exe"
+            args = ["/entry:entry", "/nodefaultlib", f"/out:{output}", str(obj)]
+            if rsp:
+                response = output.with_suffix(".rsp")
+                response.write_text("\n".join(f'"{arg}"' for arg in args))
+                args = ["@" + str(response)]
+            run([*command, *args], env=env)
+            image = output.read_bytes()
+            pe = int.from_bytes(image[60:64], "little")
+            assert int.from_bytes(image[pe + 22:pe + 24], "little") & 0x2000, (name, rsp)
+            assert int.from_bytes(image[pe + 40:pe + 44], "little") == 0, (name, rsp)
+
+
+def check_quoting_operand(directory, obj, root):
+    if os.name == "nt":
+        return
+    spaced = root / "input with spaces.o"
+    shutil.copyfile(obj, spaced)
+    rsp = root / "posix-inputs.rsp"
+    rsp.write_text(f"'{spaced.name}'\n")
+    for name in ("bald", "bald-elf"):
+        output = "--rsp-quoting=windows"
+        run([binary(directory, name), "-e", "entry", "-o", output, "@" + rsp.name], cwd=root)
+        assert (root / output).read_bytes().startswith(b"\x7fELF")
+        (root / output).unlink()
+
+
 def check_time_trace(directory, name, objects, flags, output):
     default = Path(str(output) + ".time-trace.json")
     first, chosen = output.with_name("first-trace.json"), output.with_name("chosen-trace.json")
@@ -425,6 +457,8 @@ def main():
                     assert output.read_bytes() == previous, f"{name}: valid relink changed the output"
                 print(f"PASS: {package} rejects ELF selectors and preserves cached outputs", flush=True)
         check_diagnostic_contracts(directory, objects, root)
+        check_msvc_environment(directory, objects["bald-pe"], root)
+        check_quoting_operand(directory, objects["bald-elf"], root)
         check_native_compatibility_operands(directory, objects["bald-elf"], root)
         check_gnu_pe_operands(directory, objects["bald-pe"], root)
         for flavor in ["ld.bfd", "gnu", "link", "darwin"]:

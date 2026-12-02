@@ -56,14 +56,14 @@ pub struct PluginSetup<'link> {
     pub resolution_file: Option<tempfile::NamedTempFile>,
     pub gcc_wrapper: Option<GccLtoWrapper>,
 }
-/// Assembly-only links stop before the native linker even when no IR survived
-/// archive selection. This path never registers a compiler exit callback.
+/// Finish an assembly-only link when no IR survived archive selection.
 pub fn finish_empty_assembly(arguments: &[String]) -> Result<()> {
     if arguments.iter().any(|option| Control::is(option, &[Kind::EmitAsm])) {
         anyhow::ensure!(
             !bald_execution::embedded(),
             "LTO assembly output requires LinkOptions::with_isolated_linker for embedded linking"
         );
+        bald_env::isolated::complete()?;
         std::process::exit(0);
     }
     Ok(())
@@ -217,6 +217,7 @@ fn load_plugin<'link>(
     let assembly_output = index.as_mut().map(|plan| plan.prepare_assembly()).transpose()?.flatten();
     let output = assembly_output.as_deref().unwrap_or(output.as_ref());
     let fd_policy = if gcc { InputFdPolicy::ReleaseAfterClaim } else { InputFdPolicy::RetainThroughFinish };
+    let completes_on_exit = !gcc && index.is_none() && bald_lto_index::reports_on_exit(&options);
     let loaded = if index.as_ref().is_some_and(|plan| plan.compilation) {
         Host::isolated(&plugin_path, &options, &output.display().to_string(), config.kind.plugin_type(), wrap, session)
     } else {
@@ -229,7 +230,7 @@ fn load_plugin<'link>(
             wrap,
             Some(session),
         )
-        .map(|plugin| Host::local(&plugin_path, plugin))
+        .map(|plugin| Host::local(&plugin_path, plugin, completes_on_exit))
     };
     let mut plugin = match loaded {
         Ok(plugin) => plugin,
@@ -243,8 +244,7 @@ fn load_plugin<'link>(
     }
     Ok(Some(PluginSetup { plugin, index, gcc, resolution_file, gcc_wrapper }))
 }
-/// A regular single-task assembly link can retain LLVMgold's direct exit path.
-/// Other tasks need a host that can publish each module's distinct name.
+/// Single-task assembly can use LLVMgold's direct exit path.
 fn direct_assembly_output<'a>(
     options: &mut Vec<String>,
     raw: &[RawInput<'_>],

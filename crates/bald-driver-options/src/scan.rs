@@ -93,6 +93,8 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
             | "-chroot"
             | "--lto-adapter"
             | "--lto-library"
+            | "--rsp-quoting"
+            | "-rsp-quoting"
             | "--threads"
             | "--dependency-file"
             | "--reproduce"
@@ -151,6 +153,72 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
         return bald_args_spelling::scan::gnu_operands(arg).unwrap_or(0);
     }
     0
+}
+
+#[derive(Default)]
+pub struct ResponseOptions {
+    pub windows_quoting: Option<bool>,
+    pub msvc: bool,
+}
+
+pub fn names_lld_link_output(bytes: &[u8]) -> bool {
+    bytes.get(..5).is_some_and(|head| head.eq_ignore_ascii_case(b"/out:") || head.eq_ignore_ascii_case(b"-out:"))
+}
+
+/// Read startup controls before expanding response files. Scan only through
+/// the last candidate, and use the argument grammar for its actual position.
+pub fn response_options<'a>(
+    mut args: impl ExactSizeIterator<Item = &'a str> + DoubleEndedIterator + Clone,
+    program: Option<&OsStr>,
+    automatic: bool,
+    link_defaults: bool,
+) -> ResponseOptions {
+    let msvc = |arg: &str| {
+        automatic
+            && (names_lld_link_output(arg.as_bytes())
+                || link_defaults && arg.starts_with('/') && super::matched(Driver::Coff, arg).is_some())
+    };
+    let quoting = |arg: &str| match arg {
+        "--rsp-quoting" | "-rsp-quoting" => Some(None),
+        "--rsp-quoting=posix" | "-rsp-quoting=posix" => Some(Some(false)),
+        "--rsp-quoting=windows" | "-rsp-quoting=windows" => Some(Some(true)),
+        _ => None,
+    };
+    let mut result = ResponseOptions::default();
+    let Some(last) = args.clone().rposition(|arg| quoting(arg).is_some() || msvc(arg)) else { return result };
+    let flavor = bald_args_spelling::program::flavor(program);
+    let base = Driver::for_program(program, false, program.is_some_and(bald_args_spelling::names_ld_lld));
+    let driver = if matches!(base, Driver::Native | Driver::Gnu | Driver::Elf)
+        && args.clone().any(|arg| pe_emulation(arg) || arg.strip_prefix("-m").is_some_and(pe_emulation))
+    {
+        driver(program, &args.clone().collect::<Vec<_>>())
+    } else {
+        base
+    };
+    let mut options = args.by_ref().take(last + 2).peekable();
+    while let Some(arg) = options.next() {
+        if arg == "--" {
+            break;
+        }
+        result.msvc |= driver == Driver::Native && msvc(arg);
+        let count = if flavor == Some(bald_args_spelling::program::Flavor::Wasm) {
+            usize::from(bald_args_spelling::wasm::separate_value(arg))
+        } else {
+            operands(driver, arg, options.peek().copied())
+        };
+        if let Some(mode) = quoting(arg) {
+            let mode = mode.or_else(|| match options.peek().copied() {
+                Some("posix") => Some(false),
+                Some("windows") => Some(true),
+                _ => None,
+            });
+            result.windows_quoting = mode.or(result.windows_quoting);
+        }
+        for _ in 0..count {
+            options.next();
+        }
+    }
+    result
 }
 
 pub struct Options<'a, 'arg> {
@@ -245,6 +313,10 @@ pub fn warning_controls(args: &[&str], driver: Driver, lld: bool) -> (Option<boo
     (fatal, silent && !(driver == Driver::Macho && fatal == Some(true)))
 }
 
+fn pe_emulation(name: &str) -> bool {
+    matches!(name, "i386pep" | "i386pe" | "arm64pe" | "thumb2pe")
+}
+
 fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {
     let driver = Driver::for_program(program, false, program.is_some_and(bald_args_spelling::names_ld_lld));
     if driver == Driver::Gnu && macho_options(args) {
@@ -253,10 +325,9 @@ fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {
     if !matches!(driver, Driver::Native | Driver::Gnu | Driver::Elf) {
         return driver;
     }
-    let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe" | "thumb2pe");
     let default = bald_args_spelling::program::target(program)
         .is_some_and(|name| name.contains("mingw32") || name.contains("cygwin"));
-    if !default && !args.iter().any(|arg| pe(arg) || arg.strip_prefix("-m").is_some_and(pe)) {
+    if !default && !args.iter().any(|arg| pe_emulation(arg) || arg.strip_prefix("-m").is_some_and(pe_emulation)) {
         return driver;
     }
     let mut selected = None;
@@ -275,9 +346,9 @@ fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {
         } else {
             continue;
         }
-        options.set_driver(Driver::for_program(program, selected.map_or(default, pe), false));
+        options.set_driver(Driver::for_program(program, selected.map_or(default, pe_emulation), false));
     }
-    Driver::for_program(program, selected.map_or(default, pe), driver == Driver::Elf)
+    Driver::for_program(program, selected.map_or(default, pe_emulation), driver == Driver::Elf)
 }
 
 pub fn macho_options(args: &[&str]) -> bool {

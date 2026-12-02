@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-env.workspace = true
 bald-lld-common-owners.workspace = true
 bald-lto-assembly.workspace = true
 bald-link-lto-select.workspace = true

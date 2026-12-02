@@ -13,7 +13,9 @@ impl std::error::Error for Conflict {}
 pub(crate) fn error(path: &Path, kind: &str) -> anyhow::Error {
     // A context preserves the marker even at boundaries that skip the outer
     // display frame when exposing their source chain.
-    anyhow::Error::new(Conflict).context(format!("BALD_CACHE namespace conflicts with {kind} {}", path.display()))
+    let error =
+        anyhow::Error::new(Conflict).context(format!("BALD_CACHE namespace conflicts with {kind} {}", path.display()));
+    bald_error_core::mark(bald_error_core::ErrorKind::InvalidInvocation, error).into_anyhow()
 }
 
 #[cold]

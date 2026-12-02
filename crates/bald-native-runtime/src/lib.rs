@@ -239,7 +239,11 @@ fn run(
                 .map(|metadata| metadata.len())
                 .sum::<u64>()
                 >= 256 << 20;
-    let done_fd = if parsed.common.fork { subprocess::early_exit(&parsed.common.output, worth) } else { None };
+    let done_fd = if parsed.common.fork && !bald_env::isolated::active() {
+        subprocess::early_exit(&parsed.common.output, worth)
+    } else {
+        None
+    };
     if done_fd.is_some() {
         bald_input_cache_io::output_digest::note_forked();
     }

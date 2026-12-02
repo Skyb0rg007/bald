@@ -736,6 +736,7 @@ pub fn run<'link: 'options, 'options>(
             && index.emit(&values)?
             && index.only
         {
+            bald_env::isolated::complete()?;
             std::process::exit(0);
         }
         let shape = BackendShape { claimed_units: values.len(), claimed_bytes, has_regular };
@@ -743,6 +744,7 @@ pub fn run<'link: 'options, 'options>(
         if let Some(index) = &setup.index
             && index.finish_direct_output()?
         {
+            bald_env::isolated::complete()?;
             std::process::exit(0);
         }
         if options.plugin.lld

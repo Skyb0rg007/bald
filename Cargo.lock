@@ -1150,6 +1150,7 @@ dependencies = [
  "bald-args-types",
  "bald-chroot",
  "bald-env",
+ "bald-error-core",
  "bald-input-cache-io",
  "bald-input-io",
  "bald-input-name",
@@ -3933,6 +3934,7 @@ name = "bald-error"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-env",
  "bald-error-core",
  "bald-input-file-name",
 ]
@@ -8073,6 +8075,7 @@ dependencies = [
  "bald-error-core",
  "bald-link-api",
  "bald-native-argv",
+ "tempfile",
 ]
 
 [[package]]
@@ -8084,6 +8087,7 @@ dependencies = [
  "bald-binary-read",
  "bald-dynamic",
  "bald-elf-reports",
+ "bald-env",
  "bald-error",
  "bald-gcc-lto-discovery",
  "bald-input-file-name",
@@ -8495,6 +8499,7 @@ name = "bald-lto-assembly"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-env",
  "bald-error",
  "bald-lto-control",
  "libc",
@@ -8600,6 +8605,7 @@ name = "bald-lto-index"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-env",
  "bald-error",
  "bald-input-file-name",
  "bald-llvm-irsymtab",
@@ -17136,6 +17142,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-spelling",
+ "bald-driver-options",
  "bald-env",
  "bald-error",
  "bald-error-core",

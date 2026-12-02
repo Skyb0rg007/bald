@@ -33,7 +33,11 @@ pub fn main(link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>
     {
         verify::link_then_verify(&verifier);
     }
-    let completion = match checked.and_then(|()| run(link, wasm)) {
+    let result = checked.and_then(|()| run(link, wasm)).and_then(|completion| {
+        bald_env::isolated::complete().map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
+        Ok(completion)
+    });
+    let completion = match result {
         Ok(completion) => completion,
         Err(failure) => {
             let program = std::env::args_os().next();

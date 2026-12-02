@@ -33,7 +33,8 @@ pub fn run(replay: bool) {
         let argv: Vec<_> = args.iter().collect();
         bald_wasm_frontend::run_one_shot(&argv).inspect_err(|_| {
             color = bald_args_diagnostics::color_with_operands(&argv, bald_args_spelling::wasm::separate_value);
-        })
+        })?;
+        Ok(bald_env::isolated::complete()?)
     })();
     if let Err(error) = result {
         let error = bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, error);

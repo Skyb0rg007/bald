@@ -18,6 +18,7 @@ bald-response-bytes.workspace = true
 bald-native-argv.workspace = true
 anyhow.workspace = true
 bald-args-spelling.workspace = true
+bald-driver-options.workspace = true
 bald-error.workspace = true
 libc.workspace = true
 

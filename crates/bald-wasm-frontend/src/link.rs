@@ -1,4 +1,6 @@
 use anyhow::Result;
+use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_wasm_features::features;
 use bald_wasm_options::Options;
 use bald_wasm_output::output::Linked;
@@ -8,9 +10,6 @@ use bald_wasm_resolution::link::signature_mismatch;
 use bald_wasm_select::select::{make_signature_stub, normalize_import_signatures, recover_signature_mismatches};
 use bald_wasm_wrap::wrap;
 use hashbrown::HashSet;
-
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
 
 pub fn link(
     opts: &Options,
@@ -23,7 +22,7 @@ pub fn link(
     if let Some(seed) = bald_input_storage::CompactArenaSeed::reserve(storage.clone(), 1) {
         seed.install_worker(0);
     }
-    let cache_paths = report_files::explicit_cache(opts)?;
+    let cache_paths = report_files::explicit_cache(opts).with_kind(ErrorKind::InvalidInvocation)?;
     let session = crate::relink::open(&storage, opts, argv);
     let cache = bald_input_cache_state::CacheHandles::new(session.as_ref());
     let report_files = report_files::has_files(opts);
@@ -33,7 +32,7 @@ pub fn link(
         bald_input_load::InputContext::new(&storage, cache.recorder(), record_dependencies, opts.verbose, None)
             .with_read_cutoff(None, Some(1))
             .with_cache_paths(cache_paths);
-    report_files::check_outputs(opts, cache.commit().cache_path(), &context)?;
+    report_files::check_outputs(opts, cache.commit().cache_path(), &context).with_kind(ErrorKind::InvalidInvocation)?;
     let mut timer = bald_timing::Timer::new(
         opts.time || opts.stats,
         opts.time_trace.is_some(),

@@ -5,6 +5,7 @@ mod relink;
 
 use anyhow::Result;
 use bald_error::ResultExt as _;
+use bald_error_core::ErrorKind;
 use bald_input_cache_io::output_digest::OutputDigests;
 
 /// Parser entry points used by the separate cargo-fuzz workspace.
@@ -23,8 +24,7 @@ pub fn fuzz_input(bytes: &[u8]) {
     let _ = bald_wasm_dso::dso::Library::parse(std::path::Path::new("fuzz.so"), bytes);
 }
 
-/// Link once in a command-line process that will exit after this call.
-/// Process exit reclaims LLVM graphs and caller-participating worker pools.
+/// Link once, leaving LLVM graphs and worker pools to process exit.
 pub fn run_one_shot(args: &[&str]) -> Result<()> {
     run_impl(args, true, None)
 }
@@ -34,30 +34,30 @@ pub fn run_impl(
     process: bool,
     parsed: Option<(bald_wasm_options::Options, bald_args_diagnostics::Diagnostics)>,
 ) -> Result<()> {
-    bald_env::check_always().with_kind(bald_error_core::ErrorKind::InvalidInvocation)?;
+    bald_env::check_always().with_kind(ErrorKind::InvalidInvocation)?;
     let parsed = match parsed {
         Some(parsed) => Some(parsed),
-        None => bald_wasm_args::parse_link(args, process)
-            .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, e))?,
+        None => bald_wasm_args::parse_link(args, process).with_kind(ErrorKind::InvalidInvocation)?,
     };
     let Some((mut opts, diagnostics)) = parsed else { return Ok(()) };
     let workers =
         bald_env::link_workers(opts.cache.is_some(), opts.threads.is_some(), opts.lto_adapter.helper.is_some())
-            .with_kind(bald_error_core::ErrorKind::InvalidInvocation)?;
+            .with_kind(ErrorKind::InvalidInvocation)?;
     if opts.lto_adapter.save_temps {
         opts.saved_lto = Some(std::sync::Arc::new(bald_wasm_options::saved::Saved::new(&opts.output)?));
     }
     opts.record_patch = relink::records_patches(&opts);
     opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty()).then(|| std::sync::Arc::new(Default::default()));
     let recording = process && opts.record_patch && opts.output.as_os_str() != "-";
-    // Wait for the previous link's cache even when recording synchronously.
     let _recording = recording.then(|| recording_lock(&opts.output)).flatten();
-    let done = (recording && opts.fork).then(|| bald_subprocess::fork_early_exit(&opts.output)).flatten();
+    let done = (recording && opts.fork && !bald_env::isolated::active())
+        .then(|| bald_subprocess::fork_early_exit(&opts.output))
+        .flatten();
     let result = link::link(&opts, &diagnostics, args, workers, done);
     if let Some(trace) = &opts.input_trace {
         trace.flush();
     }
-    result
+    result.with_kind(ErrorKind::InvalidInput).map_err(Into::into)
 }
 
 /// Block until no other link of `output` is recording its cache, then hold

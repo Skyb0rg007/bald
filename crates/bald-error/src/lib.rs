@@ -146,6 +146,13 @@ pub fn display_bytes(error: &Error) -> Option<Vec<u8>> {
 #[cold]
 pub fn report_as(name: &str, color: bool, error: &Error) {
     use std::io::Write;
+    bald_env::isolated::recover_for_error();
+    if bald_env::isolated::active() {
+        let bytes = display_bytes(error).unwrap_or_else(|| format!("{error:#}").into_bytes());
+        if bald_env::isolated::record(error.kind().code(), &bald_input_file_name::restore(&bytes)).is_ok() {
+            return;
+        }
+    }
     if already_reported(error) {
         return;
     }

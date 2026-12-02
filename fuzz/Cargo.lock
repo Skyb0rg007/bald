@@ -806,6 +806,7 @@ dependencies = [
  "bald-args-types",
  "bald-chroot",
  "bald-env",
+ "bald-error-core",
  "bald-input-cache-io",
  "bald-input-io",
  "bald-input-name",
@@ -1401,6 +1402,7 @@ name = "bald-error"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-env",
  "bald-error-core",
  "bald-input-file-name",
 ]
@@ -2749,6 +2751,7 @@ name = "bald-lto-assembly"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-env",
  "bald-error",
  "bald-lto-control",
  "libc",
@@ -3569,6 +3572,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-spelling",
+ "bald-driver-options",
  "bald-env",
  "bald-error",
  "bald-error-core",

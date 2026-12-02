@@ -80,6 +80,8 @@ vars! {
     InternalLinkRequest = "BALD_INTERNAL_LINK_REQUEST",
     /// The program name supplied by an argument-based library caller.
     InternalLinkProgram = "BALD_INTERNAL_LINK_PROGRAM",
+    /// Private result destination for an isolated library request.
+    InternalLinkResult = "BALD_INTERNAL_LINK_RESULT",
     /// Set by Bald's GCC LTO wrapper for its MAKE helper.
     InternalGccMakeRoute = "BALD_INTERNAL_GCC_MAKE_ROUTE",
     /// Windows: the handle a link worker reports completion on.

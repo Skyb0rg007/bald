@@ -159,6 +159,34 @@ fn isolated_elf_library_keeps_its_output_format() {
 }
 
 #[test]
+fn malformed_wasm_has_the_same_error_kind_in_process_and_in_isolation() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("malformed.o");
+    let output = directory.path().join("output.wasm");
+    std::fs::write(&input, b"not a WebAssembly object").unwrap();
+    let args = ["--no-entry", "-o", output.to_str().unwrap(), input.to_str().unwrap()];
+    let embedded = LinkOptions::default();
+    let isolated = embedded.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    for options in [embedded, isolated] {
+        let error = bald_wasm_lib::link(args, &options).unwrap_err();
+        assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInput, "{error:#}");
+        assert!(!output.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_subprocess_that_returns_success_must_report_link_completion() {
+    let Some(program) = ["/bin/true", "/usr/bin/true"].into_iter().find(|path| Path::new(path).is_file()) else {
+        return;
+    };
+    let options = LinkOptions::default().with_isolated_linker(program);
+    let error = bald_elf_lib::link(["-o", "missing-output", "input.o"], &options).unwrap_err();
+    assert_eq!(error.kind(), bald_error_core::ErrorKind::Environment);
+    assert!(error.to_string().contains("without a valid result"), "{error:#}");
+}
+
+#[test]
 fn typed_pe_output_and_entry_choices() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -474,6 +502,46 @@ fn embedded_output_creation_preserves_the_hosts_umask() {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn isolated_elf_lto_reports_completion_after_publishing_side_outputs() {
+    use bald_test_support_lto::{llvm_config_program, llvm_toolchain};
+    if llvm_config_program().is_none() {
+        return;
+    }
+    let (bin, library) = llvm_toolchain();
+    let plugin = library.with_file_name("LLVMgold.so");
+    if !plugin.is_file() || !bin.join("clang").is_file() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let source = root.join("entry.c");
+    std::fs::write(&source, "int entry(void) { return 7; }\n").unwrap();
+    let options = LinkOptions::default().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    for (mode, flag, artifact) in [
+        ("-flto=thin", "--thinlto-index-only", "side-input.o.thinlto.bc"),
+        ("-flto=thin", "--lto-emit-asm", "side-output.lto.side-input.s"),
+        ("-flto", "--lto-emit-asm", "side-output.lto.s"),
+        ("-flto", "--lto-emit-llvm", "side-output"),
+    ] {
+        let input = root.join("side-input.o");
+        let compiled = Command::new(bin.join("clang"))
+            .args(["-target", "x86_64-unknown-linux-gnu", mode, "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{compiled:?}");
+        let mut args = arguments(&input, "elf", &root.join("side-output"));
+        args.extend([flag.to_owned(), format!("--plugin={}", plugin.display())]);
+        run(bald_elf_lib::link::<Vec<String>, String>, &args, &options)
+            .unwrap_or_else(|error| panic!("{flag}: {error:#}"));
+        assert!(root.join(artifact).metadata().unwrap().len() > 0);
+    }
 }
 
 #[test]

@@ -46,17 +46,31 @@ fn host_side(option: &str) -> bool {
     )
 }
 
+fn index_only(option: &str) -> bool {
+    option == "thinlto-index-only" || option.starts_with("thinlto-index-only=")
+}
+
+fn raw_output(option: &str) -> bool {
+    matches!(option, "emit-asm" | "emit-llvm")
+}
+
+pub fn reports_on_exit(options: &[String]) -> bool {
+    bald_lto_assembly::STATUS_HOOK
+        && bald_env::isolated::active()
+        && options.iter().any(|option| index_only(option) || raw_output(option))
+}
+
 impl<'link> Plan<'link> {
     /// Separate host-side options from the arguments LLVMgold understands.
     pub fn take(plugin: &str, options: &mut Vec<String>, output: &Path, kind: c_int, wrap: &[String]) -> Option<Self> {
         let emit = options.iter().any(|s| Control::is(s, &[bald_lto_control::ControlKind::EmitIndexFiles]));
-        let only = options.iter().any(|s| s == "thinlto-index-only" || s.starts_with("thinlto-index-only="));
+        let only = options.iter().any(|s| index_only(s));
         let llvm = !only && options.iter().any(|s| Control::is(s, &[bald_lto_control::ControlKind::EmitLlvm]));
         let assembly =
             llvm || !only && options.iter().any(|s| Control::is(s, &[bald_lto_control::ControlKind::EmitAsm]));
-        // LLVMgold ends its host process when publishing these direct outputs.
-        // They cannot use the ordinary session's finish-response protocol.
-        if !assembly && options.iter().any(|s| matches!(s.as_str(), "emit-asm" | "emit-llvm")) {
+        let needs_worker = !bald_lto_assembly::STATUS_HOOK && bald_env::isolated::active();
+        let direct = !assembly && options.iter().any(|s| raw_output(s));
+        if direct && !needs_worker {
             options.retain(|s| !host_side(s));
             return None;
         }
@@ -74,11 +88,8 @@ impl<'link> Plan<'link> {
                 (!native.is_empty()).then(|| (new.to_owned(), native.to_owned()))
             });
         options.retain(|s| !host_side(s));
-        let compilation = !emit && !only && !assembly;
-        // Keep existing index-only links on the plugin's direct exit path.
-        // A separate host is needed only to rewrite a native-prefix file list
-        // or to continue linking after the index backend exits.
-        if only && !assembly && (native.is_none() || list.is_none()) {
+        let compilation = !emit && !only && !assembly && !direct;
+        if only && !needs_worker && (native.is_none() || list.is_none()) {
             return None;
         }
         let mut worker_options = options.clone();
@@ -91,17 +102,17 @@ impl<'link> Plan<'link> {
             if !llvm {
                 options.push("emit-asm".to_owned());
             }
-        } else if !only && !compilation {
+        } else if emit && !only && !direct {
             worker_options.push("thinlto-index-only".to_owned());
         }
-        options.retain(|s| s != "thinlto-index-only" && !s.starts_with("thinlto-index-only="));
+        options.retain(|s| !index_only(s));
         Some(Self {
             plugin: plugin.to_owned(),
             options: worker_options,
             output: output.display().to_string(),
             kind,
             wrap: wrap.to_vec(),
-            only: only || assembly,
+            only: only || assembly || direct,
             compilation,
             assembly,
             llvm,
@@ -321,7 +332,7 @@ fn worker(path: &Path) -> Result<()> {
     }
     // LLVMgold can return after emission when saving ThinLTO temporaries.
     // The parent validates and publishes these outputs before reporting success.
-    if options.iter().any(|option| matches!(option.as_str(), "emit-asm" | "emit-llvm")) {
+    if options.iter().any(|option| raw_output(option)) {
         return Ok(());
     }
     bail!("ThinLTO index backend returned without completing its index-only run")

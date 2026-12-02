@@ -3,7 +3,6 @@ use bald_error::ResultExt as _;
 use bald_error_core::{ErrorKind, Result};
 use bald_link_api::LinkOptions;
 use std::ffi::OsStr;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 mod child;
@@ -20,11 +19,7 @@ pub fn run(
 ) -> Result<()> {
     if let Some(path) = options.isolated_linker() {
         let program = options.program().map(OsStr::to_owned).or_else(|| std::env::args_os().next());
-        return link(
-            argv,
-            path,
-            Request { target, maximum: options.max_threads(), program: Some(program.unwrap_or_default()) },
-        );
+        return link(argv, path, target, options, Some(program.unwrap_or_default()));
     }
     in_process(argv, embedded)
 }
@@ -37,7 +32,7 @@ pub fn run_typed(
     embedded: impl FnOnce(&[&str]) -> Result<()>,
 ) -> Result<()> {
     if let Some(path) = options.isolated_linker() {
-        return link(argv, path, Request { target, maximum: options.max_threads(), program: None });
+        return link(argv, path, target, options, None);
     }
     in_process(argv, embedded)
 }
@@ -56,13 +51,18 @@ fn native(argv: &[&OsStr], embedded: impl FnOnce(&[&str]) -> Result<()>) -> Resu
     embedded(&text.iter().map(String::as_str).collect::<Vec<&str>>())
 }
 
-fn link(args: &[&OsStr], path: &std::path::Path, request: Request) -> Result<()> {
+fn link(
+    args: &[&OsStr],
+    path: &std::path::Path,
+    target: Target,
+    options: &LinkOptions,
+    program: Option<std::ffi::OsString>,
+) -> Result<()> {
+    let directory = tempfile::tempdir().with_kind(ErrorKind::Environment)?;
+    let result = std::path::absolute(directory.path().join("result")).with_kind(ErrorKind::Environment)?;
+    let request = Request { target, maximum: options.max_threads(), program, result };
     let mut command = Command::new(path);
     request.send(&mut command);
-    let output =
-        command.args(args).stdin(Stdio::null()).stdout(Stdio::inherit()).output().with_kind(ErrorKind::Environment)?;
-    if !output.status.success() {
-        return Err(child::failure(path, output.status, &output.stderr));
-    }
-    std::io::stderr().lock().write_all(&output.stderr).with_kind(ErrorKind::Environment)
+    let status = command.args(args).stdin(Stdio::null()).status().with_kind(ErrorKind::Environment)?;
+    child::result(path, status, &request.result)
 }

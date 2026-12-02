@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-env.workspace = true
 bald-lto-control.workspace = true
 bald-error.workspace = true
 anyhow.workspace = true

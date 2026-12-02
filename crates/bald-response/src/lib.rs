@@ -145,90 +145,120 @@ impl Arguments {
             arguments.expanded = unexpanded;
             return Ok(arguments);
         }
-        let explicit_flavor = arguments.take_flavor(&mut unexpanded)?;
-        let flavor = bald_args_spelling::program::flavor(arguments.program());
-        let program_is_link = flavor == Some(bald_args_spelling::program::Flavor::Coff);
-        if program_is_link {
-            // lld-link runs llvm-lib for a first `/lib`, which Bald lacks.
-            if let Some(&first) = unexpanded.first()
-                && ["/lib", "-lib"].iter().any(|lib| arguments.text(first).eq_ignore_ascii_case(lib))
-            {
-                bail!("lld-link /lib (llvm-lib's librarian mode) is not supported; use llvm-lib");
-            }
-            if arguments.isolated.is_none() {
-                arguments.add_link_environment(&mut unexpanded)?;
-            }
-        }
-        let windows_quoting = cfg!(windows)
-            || program_is_link
-            || (!explicit_flavor
-                && unexpanded.iter().any(|&span| names_lld_link_output(arguments.text(span).as_bytes())));
-        arguments.quoting = if windows_quoting {
-            Quoting::Windows
-        } else if explicit_flavor {
-            Quoting::Posix
-        } else {
-            Quoting::Undecided
-        };
-        arguments.gnu_response = !windows_quoting
-            && flavor.is_none()
-            && if explicit_flavor {
-                bald_args_spelling::program::name(arguments.program()) == Some("ld.bfd")
-            } else {
-                bald_args_spelling::program::name(arguments.program()) != Some("bald-macho")
-            };
-        arguments.take_quoting(&unexpanded);
-        arguments.expand_all(unexpanded, 0)?;
+        arguments.expand_cli(unexpanded)?;
         Ok(arguments)
+    }
+
+    fn expand_cli(&mut self, mut spans: Vec<Span>) -> Result<()> {
+        use bald_args_spelling::program::{Flavor, flavor, name};
+        let explicit = self.take_flavor(&mut spans)?;
+        let program = self.program();
+        let flavor = flavor(program);
+        let named = flavor == Some(Flavor::Coff);
+        let automatic = !explicit
+            && flavor.is_none()
+            && bald_driver_options::Driver::for_program(program, false, false) == bald_driver_options::Driver::Native;
+        let gnu = flavor.is_none()
+            && if explicit { name(program) == Some("ld.bfd") } else { name(program) != Some("bald-macho") };
+        let mut settings = if self.isolated.is_none() && (named || automatic) {
+            [bald_env::get(bald_env::Var::UnderscoreLink), bald_env::get(bald_env::Var::Link)]
+        } else {
+            [None, None]
+        };
+        let has_defaults = settings.iter().flatten().any(|value| !value.is_empty());
+        let options = self.response_options(&spans, automatic, has_defaults);
+        let msvc = named || options.msvc;
+        let quoting = if msvc {
+            self.add_link_environment(&mut spans, std::mem::take(&mut settings))?;
+            if has_defaults {
+                self.response_options(&spans, false, false).windows_quoting
+            } else {
+                options.windows_quoting
+            }
+        } else {
+            options.windows_quoting
+        };
+        let discovery =
+            (automatic && !msvc && has_defaults && spans.iter().any(|&span| self.text(span).starts_with('@')))
+                .then(|| (spans.clone(), self.buffers.len(), self.decoded.len(), self.native_argv));
+        self.set_quoting(msvc, explicit, gnu, quoting);
+        self.expand_all(spans, 0)?;
+        if let Some((mut spans, buffers, decoded, native)) = discovery
+            && self.response_options(&self.expanded, true, true).msvc
+        {
+            // The response file selected MSVC. Apply its defaults before the
+            // original command line, including their response quoting.
+            self.expanded.clear();
+            self.buffers.truncate(buffers);
+            self.decoded.truncate(decoded);
+            self.native_argv = native;
+            self.add_link_environment(&mut spans, settings)?;
+            let quoting = self.response_options(&spans, false, false).windows_quoting;
+            self.set_quoting(true, explicit, gnu, quoting);
+            return self.expand_all(spans, 0);
+        }
+        Ok(())
     }
 
     /// Expand MinGW's forwarded arguments as lld-link does, without rereading argv or LINK.
     #[cold]
     pub fn from_lld_link_options(options: &[impl AsRef<str>]) -> bald_error_core::Result<Self> {
         (|| -> Result<Self> {
-            let mut arguments = Self { quoting: Quoting::Windows, ..Self::default() };
+            let mut arguments = Self { program: Some(Program::Environment("lld-link".into())), ..Self::default() };
             let spans = arguments.push_joined(options);
-            arguments.take_quoting(&spans);
+            let quoting = arguments.response_options(&spans, false, false).windows_quoting;
+            arguments.set_quoting(true, true, false, quoting);
             arguments.expand_all(spans, 0)?;
             Ok(arguments)
         })()
         .with_kind(ErrorKind::InvalidInvocation)
     }
 
-    #[inline]
-    fn take_quoting(&mut self, unexpanded: &[Span]) {
-        let mut options = unexpanded.iter();
-        while let Some(&span) = options.next() {
-            let mode = match self.text(span) {
-                "--rsp-quoting=windows" | "-rsp-quoting=windows" => Some("windows"),
-                "--rsp-quoting=posix" | "-rsp-quoting=posix" => Some("posix"),
-                "--rsp-quoting" | "-rsp-quoting" => options.next().map(|&s| self.text(s)),
-                _ => None,
-            };
-            match mode {
-                Some("windows") => self.quoting = Quoting::Windows,
-                Some("posix") => self.quoting = Quoting::Posix,
-                _ => continue,
-            }
-        }
-        self.gnu_response &= self.quoting != Quoting::Windows;
+    fn response_options(
+        &self,
+        spans: &[Span],
+        automatic: bool,
+        defaults: bool,
+    ) -> bald_driver_options::scan::ResponseOptions {
+        bald_driver_options::scan::response_options(
+            spans.iter().map(|&span| self.text(span)),
+            self.program(),
+            automatic,
+            defaults,
+        )
     }
 
-    /// lld-link's `LINK` and `_LINK_` environment variables: options,
-    /// split as Windows splits a command line, in `_LINK_ LINK argv` order.
-    fn add_link_environment(&mut self, unexpanded: &mut Vec<Span>) -> Result<()> {
-        for var in [bald_env::Var::Link, bald_env::Var::UnderscoreLink] {
-            let variable = var.name();
-            let Some(value) = bald_env::get(var) else {
-                continue;
-            };
-            let value =
-                (value.into_string()).map_err(|_| anyhow::anyhow!("non-UTF-8 {variable} environment variable"))?;
+    fn set_quoting(&mut self, msvc: bool, explicit: bool, gnu: bool, quoting: Option<bool>) {
+        let windows = cfg!(windows) || msvc;
+        self.quoting = match quoting {
+            Some(true) => Quoting::Windows,
+            Some(false) => Quoting::Posix,
+            None if windows => Quoting::Windows,
+            None if explicit => Quoting::Posix,
+            None => Quoting::Undecided,
+        };
+        self.gnu_response = gnu && !windows && self.quoting != Quoting::Windows;
+    }
+
+    /// Prepend lld-link's Windows-quoted defaults in `_LINK_ LINK argv` order.
+    fn add_link_environment(&mut self, spans: &mut Vec<Span>, settings: [Option<std::ffi::OsString>; 2]) -> Result<()> {
+        if let Some(&first) = spans.first()
+            && ["/lib", "-lib"].iter().any(|lib| self.text(first).eq_ignore_ascii_case(lib))
+        {
+            bail!("lld-link /lib (llvm-lib's librarian mode) is not supported; use llvm-lib");
+        }
+        let mut defaults = Vec::new();
+        for (variable, value) in [bald_env::Var::UnderscoreLink, bald_env::Var::Link].into_iter().zip(settings) {
+            let Some(value) = value else { continue };
+            let value = value
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("non-UTF-8 {} environment variable", variable.name()))?;
             let buffer = self.buffers.len();
             self.buffers.push(value);
-            let spans = self.tokenize_windows_response(buffer)?;
-            unexpanded.splice(..0, spans);
+            defaults.extend(self.tokenize_windows_response(buffer)?);
         }
+        let at = usize::from(spans.first().is_some_and(|&span| self.text(span) == bald_native_argv::HEADER));
+        spans.splice(at..at, defaults);
         Ok(())
     }
 
@@ -414,7 +444,7 @@ impl Arguments {
             self.quoting = Quoting::Posix;
             let decoded = self.decoded.len();
             let spans = self.tokenize_windows_response(buffer)?;
-            if (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes())) {
+            if self.response_options(&spans, true, false).msvc {
                 self.quoting = Quoting::Windows;
                 anyhow::ensure!(!truncated, "non-UTF-8 argument in response file");
                 self.gnu_response = false;
@@ -433,9 +463,14 @@ impl Arguments {
     fn expand_native_response(&mut self, bytes: &[u8], depth: usize) -> Result<()> {
         if self.quoting == Quoting::Undecided {
             self.quoting = Quoting::Posix;
-            if bald_response_bytes::tokens(bytes, true, self.gnu_response)?
-                .iter()
-                .any(|arg| names_lld_link_output(arg.as_bytes()))
+            let tokens = bald_response_bytes::tokens(bytes, true, self.gnu_response)?;
+            if bald_driver_options::scan::response_options(
+                tokens.iter().map(String::as_str),
+                self.program(),
+                true,
+                false,
+            )
+            .msvc
             {
                 self.quoting = Quoting::Windows;
                 self.gnu_response = false;
@@ -660,7 +695,7 @@ pub fn flavor_program(name: &str) -> Option<&'static str> {
 /// line all in a response file is read with Windows quoting when it holds
 /// one, so a writer of such files quotes by the same test.
 pub fn names_lld_link_output(text: &[u8]) -> bool {
-    text.len() >= 5 && (text[..5].eq_ignore_ascii_case(b"/out:") || text[..5].eq_ignore_ascii_case(b"-out:"))
+    bald_driver_options::scan::names_lld_link_output(text)
 }
 
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {

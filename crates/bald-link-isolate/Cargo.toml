@@ -14,6 +14,7 @@ bald-error-core.workspace = true
 bald-link-api.workspace = true
 bald-error.workspace = true
 bald-native-argv.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

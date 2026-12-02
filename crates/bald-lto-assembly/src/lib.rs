@@ -140,34 +140,45 @@ impl Publication {
     }
 }
 
-/// glibc's status-aware hook is only used immediately before a one-shot
-/// LLVMgold assembly finish. There is no global state and no second compiler.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+/// Publish staged files before reporting a successful one-shot LLVMgold exit.
 pub fn register(publication: Publication) -> Result<Option<Registration>> {
+    register_exit(Some(publication))
+}
+
+/// Report a successful one-shot LLVMgold exit that publishes its own files.
+pub fn register_completion() -> Result<Option<Registration>> {
+    register_exit(None)
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn register_exit(publication: Option<Publication>) -> Result<Option<Registration>> {
     use std::ffi::{c_int, c_void};
     unsafe extern "C" {
         fn on_exit(callback: unsafe extern "C" fn(c_int, *mut c_void), argument: *mut c_void) -> c_int;
     }
     struct Completion {
-        publication: Publication,
+        publication: Option<Publication>,
         active: Arc<AtomicBool>,
     }
     unsafe extern "C" fn complete(status: c_int, argument: *mut c_void) {
         let result = std::panic::catch_unwind(|| {
             // SAFETY: registration transfers this sole owned Box to the hook.
             let completion = unsafe { Box::from_raw(argument.cast::<Completion>()) };
-            let result = if status == 0 && completion.active.load(Ordering::Relaxed) {
-                completion.publication.publish()
-            } else {
-                Ok(())
-            };
-            let _ = std::fs::remove_dir_all(&completion.publication.directory);
-            result
+            let finished = status == 0 && completion.active.load(Ordering::Relaxed);
+            if let Some(publication) = &completion.publication {
+                let result = if finished { publication.publish() } else { Ok(()) };
+                let _ = std::fs::remove_dir_all(&publication.directory);
+                result?;
+            }
+            if finished {
+                bald_env::isolated::complete()?;
+            }
+            Ok::<_, anyhow::Error>(())
         });
         if !matches!(result, Ok(Ok(()))) {
             let message = match result {
-                Ok(Err(error)) => format!("bald: cannot publish LTO assembly: {error:#}\n"),
-                Err(_) => "bald: panic while publishing LTO assembly\n".to_owned(),
+                Ok(Err(error)) => format!("bald: cannot finish LTO output: {error:#}\n"),
+                Err(_) => "bald: panic while finishing LTO output\n".to_owned(),
                 Ok(Ok(())) => unreachable!(),
             };
             // SAFETY: stderr accepts these live bytes; no Rust unwinding or
@@ -187,15 +198,14 @@ pub fn register(publication: Publication) -> Result<Option<Registration>> {
         unsafe {
             drop(Box::from_raw(argument));
         }
-        return Err(std::io::Error::last_os_error())
-            .map_err(|error| io_lit(error, "registering LLVMgold assembly completion"));
+        return Err(std::io::Error::last_os_error()).map_err(|error| io_lit(error, "registering LLVMgold completion"));
     }
     Ok(Some(Registration(active)))
 }
 
 /// Other hosts retain the isolated worker compatibility path.
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-pub fn register(_publication: Publication) -> Result<Option<Registration>> {
+fn register_exit(_publication: Option<Publication>) -> Result<Option<Registration>> {
     Ok(None)
 }
 
@@ -207,6 +217,7 @@ pub fn direct_output<'a>(
     full_lto: impl FnOnce() -> bool,
 ) -> std::borrow::Cow<'a, std::path::Path> {
     if options.iter().any(|option| Control::is(option, &[bald_lto_control::ControlKind::EmitAsm]))
+        && (STATUS_HOOK || !bald_env::isolated::active())
         && !save_temps
         && !options.iter().any(|option| {
             option.starts_with("thinlto-index-only")
