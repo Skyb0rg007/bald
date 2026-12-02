@@ -106,12 +106,12 @@ The following section describes how to use Bald directly from the command line, 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
 common options or `bald --help-all` for detailed help. Pass `--stats` to print link timings.
 
-Bald detects the target automatically. A leading `-flavor` selects a
+Bald detects the target automatically. A leading `--flavor` selects a
 specific linker driver. The supported names are `ld.bfd` (GNU ld),
 `ld.lld` (LLVM ELF or MinGW), `ld64.lld` (Darwin), `lld-link` (MSVC), and
-`wasm-ld` (WebAssembly). For example, `bald -flavor lld-link --help` lists the
-Windows options. Toolchain spellings such as `-flavor gnu` (LLVM ELF or MinGW)
-also work.
+`wasm-ld` (WebAssembly). For example, `bald --flavor lld-link --help` lists the
+Windows options. The single-dash `-flavor` spelling also works, including
+toolchain invocations such as `-flavor gnu` (LLVM ELF or MinGW).
 
 Links with debug information are incremental by default, except optimized
 ones, such as those using `-O1` or LTO. To choose, pass `--incremental` or

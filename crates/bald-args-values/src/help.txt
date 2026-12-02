@@ -106,7 +106,7 @@ OPTIONS:
     --incremental, --no-incremental  Enable or disable layout for patch relinks
     --cache=0|<path>  Disable the relink cache or set its path
     --threads=<n>   Set the worker limit (1 to 4096)
-    -flavor NAME           Select a linker driver as the first option
+    --flavor NAME          Select a linker driver as the first option
                            (ld.bfd, ld.lld, ld64.lld, lld-link, wasm-ld)
     --stats, --perf Print per-phase timing to stderr
     --time-trace[=<file>]  Write JSON to <output>.time-trace.json by default

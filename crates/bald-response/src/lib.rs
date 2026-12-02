@@ -219,22 +219,21 @@ impl Arguments {
         Ok(())
     }
 
-    /// lld's `-flavor NAME` as the first two arguments (as rustc runs
-    /// `rust-lld -flavor gnu` and `lld-link -flavor link`): drop both and
-    /// take the selected driver's program name instead of argv[0], so every
-    /// later reader (response quoting, option parsing, replay) sees it.
+    /// A leading `--flavor NAME` or lld's `-flavor NAME` selects the program
+    /// name used for response quoting, option parsing and replay.
     fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) -> Result<bool> {
         let Some(&flag) = unexpanded.first() else {
             return Ok(false);
         };
-        if self.text(flag) != "-flavor" {
+        let flag = self.text(flag);
+        if !matches!(flag, "--flavor" | "-flavor") {
             return Ok(false);
         }
         let Some(&name) = unexpanded.get(1) else {
-            bail!("-flavor requires a linker name");
+            bail!("{flag} requires a linker name");
         };
         let Some(program) = flavor_program(self.text(name)) else {
-            bail!("unknown -flavor {:?}; expected ld.bfd, ld.lld, ld64.lld, lld-link or wasm-ld", self.text(name));
+            bail!("unknown {flag} {:?}; expected ld.bfd, ld.lld, ld64.lld, lld-link or wasm-ld", self.text(name));
         };
         use bald_args_spelling::program::{Flavor, flavor};
         let selected = flavor(Some(std::ffi::OsStr::new(program)));
@@ -248,7 +247,7 @@ impl Arguments {
         };
         if !allowed {
             bail!(
-                "{} cannot use -flavor {}; use bald to select another format",
+                "{} cannot use {flag} {}; use bald to select another format",
                 bald_args_spelling::program::name(self.program()).unwrap(),
                 self.text(name)
             );
@@ -613,7 +612,7 @@ impl Arguments {
     }
 }
 
-/// The program name for `-flavor NAME`. Accepts lld's spellings, ignoring case.
+/// The program name for `--flavor NAME`. Accepts lld's spellings, ignoring case.
 pub fn flavor_program(name: &str) -> Option<&'static str> {
     use bald_args_spelling::program::{request_flavor, request_program};
     if let Some(flavor) = request_flavor(Some(std::ffi::OsStr::new(name))) {

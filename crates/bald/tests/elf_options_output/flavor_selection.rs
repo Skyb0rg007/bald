@@ -64,7 +64,9 @@ fn named_flavors_and_aliases_pick_the_drivers_rules() {
     let Some(t) = two_providers() else { return };
     for (name, uses_lld) in [("ld.bfd", false), ("ld.lld", true)] {
         assert_eq!(behaves_as_lld(&t, &link(&t, &alias(&t, name), &[])), uses_lld);
-        assert_eq!(behaves_as_lld(&t, &link(&t, &bald_executable(), &["-flavor", name])), uses_lld);
+        for flag in ["--flavor", "-flavor"] {
+            assert_eq!(behaves_as_lld(&t, &link(&t, &bald_executable(), &[flag, name])), uses_lld);
+        }
     }
     assert!(behaves_as_lld(&t, &link(&t, &bald_executable(), &["-flavor", "gnu"])));
     assert!(!behaves_as_lld(&t, &link(&t, &alias(&t, "x86_64-linux-gnu-ld.bfd"), &[])));
@@ -76,6 +78,10 @@ fn removed_and_conflicting_selectors_are_errors() {
     for (args, expected) in [
         (&["--personality=gnu"][..], "--personality was removed"),
         (&["-flavor", "ld.bfd", "-flavor", "ld.lld"], "may only be specified once"),
+        (&["--flavor", "ld.bfd", "-flavor", "ld.lld"], "may only be specified once"),
+        (&["-flavor", "ld.bfd", "--flavor", "ld.lld"], "may only be specified once"),
+        (&["--no-fork", "--flavor", "ld.bfd"], "must be the first option"),
+        (&["--flavor", "gold"], "unknown --flavor"),
         (&["-flavor", "gold"], "unknown -flavor"),
     ] {
         let output = link(&t, &bald_executable(), args);

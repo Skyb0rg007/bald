@@ -103,6 +103,7 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
             | "--section-align"
             | "--section-order"
             | "--print-symbol-counts"
+            | "--flavor"
             | "-flavor"
     ) {
         return 1;
@@ -318,12 +319,16 @@ fn wasm_options(args: &[&str], program: Option<&OsStr>) -> bool {
     if !args.iter().any(|&arg| {
         let pair = (previous, arg);
         previous = arg;
-        matches!(arg, "-mwasm32" | "-mwasm64") || matches!(pair, ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm"))
+        matches!(arg, "-mwasm32" | "-mwasm64")
+            || matches!(pair, ("-m", "wasm32" | "wasm64") | ("--flavor" | "-flavor", "wasm"))
     }) {
         return false;
     }
     Options::new(args, driver(program, args)).any(|(arg, values)| {
         matches!(arg, "-mwasm32" | "-mwasm64")
-            || matches!((arg, values.first().copied()), ("-m", Some("wasm32" | "wasm64")) | ("-flavor", Some("wasm")))
+            || matches!(
+                (arg, values.first().copied()),
+                ("-m", Some("wasm32" | "wasm64")) | ("--flavor" | "-flavor", Some("wasm"))
+            )
     })
 }

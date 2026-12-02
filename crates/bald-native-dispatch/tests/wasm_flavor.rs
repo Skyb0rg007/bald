@@ -7,6 +7,7 @@ fn option_operands_do_not_select_wasm() {
         vec!["--output", "-mwasm64", "native.o"],
         vec!["-o", "-m", "wasm32"],
         vec!["-o", "-flavor", "wasm"],
+        vec!["-o", "--flavor", "wasm"],
         vec!["-e", "-mwasm32", "native.o"],
         vec!["-Map", "-mwasm64", "native.o"],
         vec!["-rpath", "-mwasm32", "native.o"],
@@ -25,6 +26,7 @@ fn flavor_flags_respect_the_positional_boundary() {
         vec!["-m", "wasm32"],
         vec!["-m", "wasm64"],
         vec!["-flavor", "wasm"],
+        vec!["--flavor", "wasm"],
         vec!["input.o", "-m", "wasm32", "--"],
     ] {
         assert!(is_wasm_invocation(&arguments, None), "{arguments:?}");
@@ -37,6 +39,7 @@ fn flavor_flags_respect_the_positional_boundary() {
         vec!["--", "--wasm"],
         vec!["-m", "--", "wasm32"],
         vec!["-flavor", "--", "wasm"],
+        vec!["--flavor", "--", "wasm"],
         vec!["-m", "wasm"],
         vec!["-flavor", "wasm32"],
     ] {

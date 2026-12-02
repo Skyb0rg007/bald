@@ -26,6 +26,14 @@ fn native_inputs_and_literal_decoys_survive_utf8_handoffs() {
 }
 
 #[test]
+fn flavor_prefixes_stay_ahead_of_the_native_transport_header() {
+    for flavor in ["--flavor", "-flavor"] {
+        let args = transport(vec![flavor.into(), "ld.bfd".into(), raw(b"raw\xff.o")]).unwrap();
+        assert_eq!(args, [flavor, "ld.bfd", HEADER, "--bald-internal-native-file=726177ff2e6f"]);
+    }
+}
+
+#[test]
 fn option_operands_cannot_silently_become_surrogate_paths() {
     let args = transport(vec!["-e".into(), raw(b"raw\xff"), "entry.o".into()]).unwrap();
     let mut argv: Vec<_> = args.iter().map(String::as_str).collect();

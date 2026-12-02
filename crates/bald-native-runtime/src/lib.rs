@@ -301,7 +301,7 @@ fn run(
                 return Err(CliFailure::categorized(
                     ErrorKind::InvalidInvocation,
                     anyhow::anyhow!(
-                        "cannot infer the target object format of raw LLVM bitcode {}; select a format-specific binary, pass -flavor ld.lld|ld64.lld|lld-link|wasm-ld, or specify the target backend's plugin or architecture option",
+                        "cannot infer the target object format of raw LLVM bitcode {}; select a format-specific binary, pass --flavor ld.lld|ld64.lld|lld-link|wasm-ld, or specify the target backend's plugin or architecture option",
                         path.display()
                     ),
                     1,

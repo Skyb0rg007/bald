@@ -256,6 +256,8 @@ def main():
         summary = run([binary(directory, name), "--help"]).stdout
         detailed = run([binary(directory, name), "--help-all"]).stdout
         version = run([binary(directory, name), "--version"]).stdout
+        if name in {"bald", "bald-elf"}:
+            assert "--flavor NAME" in summary and "--flavor NAME" in detailed
         title = summary.splitlines()[0]
         assert title.startswith(f"{name} "), title
         if name != "bald-wasm":
@@ -315,19 +317,21 @@ def main():
             "bald-wasm": {"wasm", "wasm-ld"},
         }
         if name in allowed:
-            for flavor in ["ld.bfd", "ld.lld", "ld64.lld", "lld-link", "wasm-ld", "gnu", "darwin", "link", "wasm"]:
-                if flavor in allowed[name]:
-                    run([binary(directory, name), "-flavor", flavor, "--help"])
-                else:
-                    failure = run([binary(directory, name), "-flavor", flavor, "--help"], success=False)
-                    assert "cannot use -flavor" in failure.stderr, failure.stderr
+            for flag in ["--flavor", "-flavor"]:
+                for flavor in ["ld.bfd", "ld.lld", "ld64.lld", "lld-link", "wasm-ld", "gnu", "darwin", "link", "wasm"]:
+                    if flavor in allowed[name]:
+                        run([binary(directory, name), flag, flavor, "--help"])
+                    else:
+                        failure = run([binary(directory, name), flag, flavor, "--help"], success=False)
+                        assert f"cannot use {flag}" in failure.stderr, failure.stderr
     for flavor in ["ld.bfd", "ld.lld", "ld64.lld", "lld-link", "wasm-ld"]:
-        failure = run([binary(directory, "bald"), "-flavor", flavor, "-flavor", "ld.bfd"], success=False)
-        assert "-flavor" in failure.stderr, failure.stderr
+        for first, second in [("--flavor", "-flavor"), ("-flavor", "--flavor")]:
+            failure = run([binary(directory, "bald"), first, flavor, second, "ld.bfd"], success=False)
+            assert second in failure.stderr, failure.stderr
         failure = run([binary(directory, "bald"), "-flavor", flavor, "--personality=gnu"], success=False)
         assert "--personality=gnu" in failure.stderr or "--personality was removed" in failure.stderr, failure.stderr
     for flavor in ["darwin", "link", "wasm"]:
-        version = run([binary(directory, "bald"), "-flavor", flavor, "--version"]).stdout
+        version = run([binary(directory, "bald"), "--flavor", flavor, "--version"]).stdout
         assert "LLD" in version, f"{flavor}: missing compatibility version: {version}"
         failure = run([binary(directory, "bald"), "-flavor", flavor,
                        "--color-diagnostics=always", "--obviously-invalid"], success=False)
@@ -335,7 +339,7 @@ def main():
         assert failure.stderr.count("error[") == 1, failure.stderr
         assert "\x1b[1;31merror:" not in failure.stderr, failure.stderr
         for flag in ["--help", "--help-all"]:
-            help_text = run([binary(directory, "bald"), "-flavor", flavor, flag]).stdout
+            help_text = run([binary(directory, "bald"), "--flavor", flavor, flag]).stdout
             option = {"darwin": "-platform_version", "link": "/machine:", "wasm": "--no-entry"}[flavor]
             assert option in help_text, f"{flavor} {flag}: missing {option}"
             assert "elf64-x86-64" not in help_text, f"{flavor} {flag}: ELF help leaked"

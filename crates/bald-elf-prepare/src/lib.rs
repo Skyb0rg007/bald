@@ -564,7 +564,7 @@ fn resume_output_preparation<'link>(
         }
         if refuse_split_stack && object.section_features.has_split_stack() {
             return Err(bald_error::unsupported(format!(
-                "{}: ld.lld mode does not support split-stack objects; start with -flavor ld.bfd (or run as ld.bfd)",
+                "{}: ld.lld mode does not support split-stack objects; start with --flavor ld.bfd (or run as ld.bfd)",
                 object.name
             )));
         }

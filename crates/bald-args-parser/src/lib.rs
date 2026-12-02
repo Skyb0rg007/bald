@@ -84,11 +84,11 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         }
         let normalized = (driver == Driver::Coff).then(|| bald_driver_options::normalize_coff(arg)).flatten();
         let arg = normalized.as_deref().unwrap_or(arg);
-        if arg == "-flavor" {
-            bail!("-flavor must be the first option and may only be specified once");
+        if matches!(arg, "--flavor" | "-flavor") {
+            bail!("{arg} must be the first option and may only be specified once");
         }
         if arg == "--personality" || arg.starts_with("--personality=") {
-            bail!("--personality was removed; start with -flavor ld.bfd or -flavor ld.lld");
+            bail!("--personality was removed; start with --flavor ld.bfd or --flavor ld.lld");
         }
         let Some(option) = bald_driver_options::validate(driver, arg) else {
             if driver == Driver::Coff {

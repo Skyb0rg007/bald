@@ -128,7 +128,7 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
     // Keep the process dispatch prefixes where their existing readers expect
     // them. take_flavor removes its two words before the native args parser.
     let at = match result.first().map(String::as_str) {
-        Some("-flavor") => result.len().min(2),
+        Some("--flavor" | "-flavor") => result.len().min(2),
         Some("-run" | "--run") => 1,
         _ => 0,
     };

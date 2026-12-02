@@ -10,7 +10,7 @@ Linux given target objects and SDK libraries.
 ## Shared CLI controls
 
 - The universal model is format detection from inputs, with an explicit
-  driver selectable by executable name or `-flavor`. Output switches such
+  driver selectable by executable name or `--flavor`. Output switches such
   as `--dll`, `-dylib`, and `-bundle` apply to their own formats.
 - Use `--threads=N` and `--no-threads` across drivers. The CLI overrides
   `BALD_THREADS`, and the last worker limit takes effect. Bare
@@ -30,7 +30,7 @@ adds what differs on it.
 ### GNU ld and LLD behaviour
 
 ELF links follow LLD 23 unless GNU ld's behaviour is requested with
-`-flavor ld.bfd` or by running Bald as `ld.bfd` (see the
+`--flavor ld.bfd` or by running Bald as `ld.bfd` (see the
 [README](../README.md)). This document lists differences from the
 reference linkers and known limitations.
 
@@ -652,7 +652,7 @@ limitations.
 ## ppc64 ELF (big-endian, ELFv1)
 
 Big-endian ELFCLASS64 with e_flags ABI 1 or 0 (`-m elf64ppc`). Select GNU
-compatibility with `-flavor ld.bfd` or an `ld.bfd` alias. Shares
+compatibility with `--flavor ld.bfd` or an `ld.bfd` alias. Shares
 ppc64le's relocation, TLS and thunk rules, plus ELFv1 specifics following
 mold's `arch-ppc64v1.cc` and GNU ld.
 

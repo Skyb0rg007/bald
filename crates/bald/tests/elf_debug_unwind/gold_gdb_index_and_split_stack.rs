@@ -92,7 +92,7 @@ fn split_stack_objects_link_in_gnu_mode_and_are_rejected_by_lld_final_links() {
                     assert!(!output.status.success(), "ld.lld {flags:?} accepted split-stack input");
                     assert!(stderr.contains("error[unsupported-feature]"), "{stderr}");
                     assert!(
-                        stderr.contains("does not support split-stack objects; start with -flavor ld.bfd"),
+                        stderr.contains("does not support split-stack objects; start with --flavor ld.bfd"),
                         "{stderr}"
                     );
                     assert!(!image.exists(), "unsupported link published an output");
