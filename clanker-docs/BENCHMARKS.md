@@ -138,10 +138,8 @@ captured-application corpus and the large-C++ corpus together.
 
 ## Current results
 
-Dated snapshots, not promises about an arbitrary checkout or host. The
-PE/COFF, Mach-O and WebAssembly results predate the current contract (median
-bootstraps, no practical margin, no multiple-comparison adjustment) and are
-provisional.
+These snapshots identify the measured workloads and hosts. The PE/COFF,
+Mach-O and WebAssembly results use the measurement methods in their sections.
 
 ### ELF canonical scorecard
 
@@ -255,31 +253,46 @@ See the [Windows runbook](../scripts/windows-perf.md).
 
 ### Mach-O
 
-Apple M4 (4P+6E, APFS), output unlinked before every sample, cache off,
-default fork mode, medians of 11 rounds, rival/Bald with 95% bootstrap
-intervals:
+2026-12-03, Apple M4 (4P+6E, APFS), macOS 26.1 with SDK 26.1. Bald is the
+published npm 1.0.0 binary (`01f3bf2b3e`). The other linkers are Apple
+`ld` 1230.1 and Homebrew `ld64.lld` 23.1.0. Each row used identical inputs
+and link arguments across linkers, with `-O2` for the LLVM links. We removed
+the output before each sample, disabled Bald's cache and incremental layout,
+and used its default fork mode. Times are medians of 11 rounds with rotating
+linker order. Ratios divide the other linker's median by Bald's and include
+95% paired bootstrap intervals. The README's Mach-O figures are geometric
+means across these 14 rows.
 
-| Program | Bald | Apple `ld` | `ld64.lld` 23.1 |
+| Program | Bald | Apple `ld` | `ld64.lld` 23.1.0 |
 |---|---:|---:|---:|
-| clang 21, RelWithDebInfo | 136 ms | 1.63 [1.59, 1.65] | 3.13 [3.10, 3.20] |
-| lld 21 | 83 ms | 1.59 [1.56, 1.62] | 3.19 [3.16, 3.23] |
-| opt 21 | 75 ms | 1.62 [1.60, 1.62] | 3.22 [3.17, 3.27] |
-| libLLVM.dylib 21 | 97 ms | 1.38 [1.35, 1.39] | 3.17 [3.13, 3.20] |
-| swift-format, release (SwiftPM) | 71 ms | 1.65 [1.65, 1.67] | 2.44 [2.40, 2.52] |
-| ruff, debug | 162 ms | 1.78 [1.77, 1.81] | 3.29 [3.27, 3.31] |
-| ruff, release (ThinLTO) | 61 ms | 1.83 [1.81, 1.85] | 2.78 [2.75, 2.81] |
-| typst, debug | 104 ms | 1.81 [1.79, 1.82] | 3.03 [3.01, 3.05] |
-| typst, release (ThinLTO) | 36 ms | 1.87 [1.83, 1.89] | 2.53 [2.49, 2.56] |
-| Bald, debug | 228 ms | 1.75 [1.71, 1.76] | 3.15 [3.08, 3.18] |
-| rust-analyzer, debug | 225 ms | 1.74 [1.73, 1.76] | 3.43 [3.38, 3.45] |
-| rust-analyzer, release | 65 ms | 1.88 [1.85, 1.90] | 2.92 [2.87, 2.94] |
-| ripgrep, debug | 26 ms | 2.17 [2.14, 2.26] | 3.13 [3.13, 3.18] |
-| ripgrep, release | 14 ms | 2.55 [2.52, 2.59] | 2.95 [2.94, 2.99] |
+| clang 21 | 185 ms | 1.16 [1.10, 1.30] | 1.56 [1.48, 1.59] |
+| lld 21 | 113 ms | 1.09 [1.02, 1.12] | 1.55 [1.45, 1.63] |
+| opt 21 | 96 ms | 1.15 [1.14, 1.20] | 1.65 [1.63, 1.66] |
+| libLLVM.dylib 21 | 115 ms | 1.07 [1.06, 1.08] | 1.72 [1.71, 1.74] |
+| swift-format, release (SwiftPM) | 103 ms | 1.13 [1.09, 1.14] | 1.69 [1.63, 1.70] |
+| ruff, debug | 111 ms | 1.30 [1.29, 1.32] | 2.24 [2.22, 2.26] |
+| ruff, release (ThinLTO) | 68 ms | 1.53 [1.34, 1.55] | 2.21 [1.94, 2.24] |
+| typst, debug | 165 ms | 1.43 [1.31, 1.49] | 2.41 [2.21, 2.47] |
+| typst, release (ThinLTO) | 56 ms | 1.42 [1.38, 1.64] | 2.03 [1.96, 2.06] |
+| Bald (September 2026 source), debug | 323 ms | 1.32 [1.31, 1.33] | 2.39 [2.38, 2.44] |
+| rust-analyzer, debug | 293 ms | 1.29 [1.28, 1.33] | 2.59 [2.57, 2.66] |
+| rust-analyzer, release | 79 ms | 1.52 [1.46, 1.54] | 2.39 [2.32, 2.44] |
+| ripgrep, debug | 32 ms | 1.62 [1.59, 1.67] | 2.49 [2.46, 2.51] |
+| ripgrep, release | 17 ms | 1.91 [1.89, 1.94] | 2.45 [2.43, 2.48] |
 
-The LLVM links pass `-O2`, so both linkers fold identical functions; Bald's
-`__text` is within 1% of Apple `ld`'s. Every output ran. The synthetic
-`scripts/bench-macho.py` corpus did not predict real Rust links. Mac source
-comparisons use a 0.5% cumulative slowdown budget per workload.
+The LLVM 21.1.0, rust-analyzer (`3332931`), and ripgrep 15.2.0 rows use
+October captures. We rebuilt the other inputs from SwiftFormat 602.0.0
+with Swift 6.2.1, Ruff 0.16.9 and Typst 0.14.2 with Rust 1.99.0, and
+Bald `b205f7ac01` with Rust 1.97.1. Ruff and Typst release inputs use
+ThinLTO. Each linker's output passed the same smoke check for its row.
+The [September scorecard](https://github.com/kevinheavey/bald/blob/b205f7ac010535733b947e83be2f33cad8d6e56c/BENCHMARKS.md#real-programs)
+has different input captures and cannot be used to calculate a
+release-to-release speedup.
+
+A separate smoke check on the larger Bald 1.0.0 debug build hit the
+120-second timeout in Bald's Mach-O thunk planner. Apple `ld` and
+`ld64.lld` both finished and their outputs ran. This workload is additional
+to the September-era Bald debug build in the table.
 
 ### ELF cross-links on macOS
 
