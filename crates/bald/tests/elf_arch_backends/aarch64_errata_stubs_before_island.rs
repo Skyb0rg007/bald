@@ -2,9 +2,9 @@
 //! Under a linker script whose input sections a gap separates, an erratum
 //! workaround's stubs go after the input section holding the site, and the
 //! veneer island at that section's end must go past them.
-use bald_test_support_base::{bald_bfd_executable, bald_executable};
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::{bald_bfd_executable, bald_executable};
 use std::process::Command;
 
 #[test]

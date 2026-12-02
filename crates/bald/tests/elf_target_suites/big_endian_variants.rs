@@ -531,7 +531,9 @@ impl T {
     fn bald(&self, big: bool, args: &[&str], objs: &[PathBuf], out: &str) -> Output {
         let mut command = Command::new(bald_test_support_base::bald_bfd_executable());
         let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
-        command.arg("--no-fork").args(if big { self.v.args } else { &[] })
+        command
+            .arg("--no-fork")
+            .args(if big { self.v.args } else { &[] })
             .args(args)
             .args(objs)
             .arg("-o")

@@ -406,7 +406,8 @@ fn subsystem_selection() {
     // A version with more after it is GNU ld's warning, not an error.
     for (value, version) in [("windows:6.1.2", ("6", "1")), ("console:6.x", ("6", "0"))] {
         let exe = t.path("warn.exe");
-        let output = output_ok(bald("entry", &exe).args(["--subsystem", value]).args(["-m", "i386pep"]).arg(&o), "bald");
+        let output =
+            output_ok(bald("entry", &exe).args(["--subsystem", value]).args(["-m", "i386pep"]).arg(&o), "bald");
         assert!(
             stderr(&output).contains("warning: bad version number in -subsystem option"),
             "{value}: {}",
@@ -417,7 +418,8 @@ fn subsystem_selection() {
     }
     // lld-link's names are not GNU ld's.
     for value in ["bogus", "70000", "gui", "efi_application", "Console"] {
-        let error = run_err(bald("entry", &t.path("bad.exe")).args(["--subsystem", value]).args(["-m", "i386pep"]).arg(&o));
+        let error =
+            run_err(bald("entry", &t.path("bad.exe")).args(["--subsystem", value]).args(["-m", "i386pep"]).arg(&o));
         assert!(error.contains(&format!("invalid subsystem type {value}")), "{error}");
     }
     // Without -e, `native` and `posix` take GNU ld's startup names. As in
@@ -471,7 +473,8 @@ fn optional_header_controls_reach_pe_image() {
             "--major-image-version=3",
             "--minor-image-version=4",
         ])
-        .args(["-m", "i386pep"]).arg(&o));
+        .args(["-m", "i386pep"])
+        .arg(&o));
     for (field, expected) in [
         ("SectionAlignment", "8192"),
         ("FileAlignment", "1024"),
@@ -606,7 +609,8 @@ fn pe_large_address_aware_can_be_disabled() {
         let image = t.path("i386.exe");
         run(bald("_entry", &image)
             .arg(if enabled { "--large-address-aware" } else { "--disable-large-address-aware" })
-            .args(["-m", "i386pe"]).arg(&i386));
+            .args(["-m", "i386pe"])
+            .arg(&i386));
         assert_eq!(laa(&image), enabled);
         // MSVC exposes the 64-bit toggle as /LARGEADDRESSAWARE[:NO].
         let option = if enabled { "/largeaddressaware" } else { "/largeaddressaware:no" };

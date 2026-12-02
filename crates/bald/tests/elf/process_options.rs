@@ -205,7 +205,9 @@ fn repro_response_quoting_matches_the_replay() {
     let unpacked = dir.join("unpacked");
     untar(&tar, &unpacked);
     let replay = unpacked.join("q");
-    assert_success(&Command::new(BALD).current_dir(&replay).args(["@response.txt", "-o", "again.so"]).output().unwrap());
+    assert_success(
+        &Command::new(BALD).current_dir(&replay).args(["@response.txt", "-o", "again.so"]).output().unwrap(),
+    );
     assert_eq!(
         std::fs::read(dir.join("first.so")).unwrap(),
         std::fs::read(replay.join("again.so")).unwrap(),

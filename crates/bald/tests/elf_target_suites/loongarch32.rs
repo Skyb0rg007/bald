@@ -115,13 +115,7 @@ impl T {
         let o = self.path(out);
         let mut command = Command::new(linker);
         let args = bald_test_support_lld::take_elf_flavor(&mut command, args);
-        let r = command.args(["-m", "elf32loongarch"])
-            .args(&args)
-            .args(objs)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap();
+        let r = command.args(["-m", "elf32loongarch"]).args(&args).args(objs).arg("-o").arg(&o).output().unwrap();
         assert!(r.status.success(), "{} {args:?}: {}", linker.display(), String::from_utf8_lossy(&r.stderr));
         o
     }

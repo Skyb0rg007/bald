@@ -558,12 +558,7 @@ fn gnu_conditional_library_callbacks_follow_the_original_ir_read_order() {
                     command.arg(argument);
                 }
             }
-            let out = command
-                .arg("-Wl,--no-as-needed")
-                .env("BALD_CACHE", "0")
-                .current_dir(&case.dir)
-                .output()
-                .unwrap();
+            let out = command.arg("-Wl,--no-as-needed").env("BALD_CACHE", "0").current_dir(&case.dir).output().unwrap();
             let Some(needed) = needed else {
                 assert!(!out.status.success(), "{name}/{linker}: nondefault definition answered unversioned demand");
                 let missing = if name == "same_module_early" { "f6" } else { "f1" };
