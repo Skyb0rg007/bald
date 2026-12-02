@@ -197,10 +197,10 @@ mod tests {
 
     #[test]
     fn option_separator_prevents_file_names_from_selecting_an_emulation() {
-        assert!(!emulation(None, &["--", "-mi386pep"]));
-        assert!(!emulation(None, &["--", "-m", "i386pe"]));
-        assert!(emulation(None, &["-m", "i386pep", "--", "file.o"]));
-        assert!(emulation(Some("x86_64-w64-mingw32-ld".as_ref()), &["--", "a.o"]));
+        assert!(!emulation(None, &["--", "-mi386pep"], false, None));
+        assert!(!emulation(None, &["--", "-m", "i386pe"], false, None));
+        assert!(emulation(None, &["-m", "i386pep", "--", "file.o"], false, None));
+        assert!(emulation(Some("x86_64-w64-mingw32-ld".as_ref()), &["--", "a.o"], false, None));
     }
 
     #[test]
@@ -221,10 +221,10 @@ mod tests {
         assert_eq!(long_option("--heap"), None);
         assert_eq!(long_option("-hfoo"), None);
         assert_eq!(long_option("-o"), None);
-        assert!(emulation(None, &["-m", "i386pep", "a.o"]));
-        assert!(emulation(None, &["-mi386pe", "a.o"]));
-        assert!(emulation(Some("x86_64-w64-mingw32-ld".as_ref()), &["a.o"]));
-        assert!(!emulation(Some("ld".as_ref()), &["-m", "elf_x86_64", "-m"]));
+        assert!(emulation(None, &["-m", "i386pep", "a.o"], false, None));
+        assert!(emulation(None, &["-mi386pe", "a.o"], false, None));
+        assert!(emulation(Some("x86_64-w64-mingw32-ld".as_ref()), &["a.o"], false, None));
+        assert!(!emulation(Some("ld".as_ref()), &["-m", "elf_x86_64", "-m"], false, None));
     }
 
     #[test]

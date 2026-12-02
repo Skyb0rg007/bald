@@ -1006,7 +1006,7 @@ fn shared_libraries_and_their_users_match_reference_linkers() {
             );
             // GNU ARM and AArch64 use a lazy descriptor resolver; mold uses
             // its eager scheme. Validate both backends before normalizing it.
-            let gnu_tlsdesc = (v.is("aarch64_be") || (v.is("armeb") && arm_gcc()));
+            let gnu_tlsdesc = v.is("aarch64_be") || (v.is("armeb") && arm_gcc());
             if gnu_tlsdesc {
                 assert_gnu_tlsdesc_tags(&ours, true);
                 assert_gnu_tlsdesc_tags(&theirs, gnu_reference);

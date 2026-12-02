@@ -40,7 +40,7 @@ fn got_and_symbolic_words_preserve_an_absolute_library_address_at_runtime() {
                 );
                 let personality = bald_test_support_drivers::elf_flavor(mode);
                 let flags =
-                    ["-flavor", &personality, pie, "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-rpath", root];
+                    ["-flavor", personality, pie, "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-rpath", root];
                 t.incremental_pair(&t.bald("ld.bfd"), &[&flags[..], &[&object, &abs]].concat(), true);
                 assert!(!t.readelf("-rW").contains("R_X86_64_COPY"), "{mode} {pie} {address}");
                 assert_eq!(t.exit_code("out"), Some(0), "{mode} {pie} {address}");

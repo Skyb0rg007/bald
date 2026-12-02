@@ -162,7 +162,7 @@ fn a_later_tls_contributor_still_gets_a_tls_template() {
         let mode = bald_test_support_drivers::elf_flavor(personality);
         for objects in [[&plain, &tls], [&tls, &plain]] {
             t.objects = objects.into_iter().cloned().collect();
-            let (_, out) = t.link(&["-flavor", &mode, "-shared"]);
+            let (_, out) = t.link(&["-flavor", mode, "-shared"]);
             assert!(!out.status.success(), "{mode}: mixed TLS storage was accepted");
             assert!(String::from_utf8_lossy(&out.stderr).contains("incompatible section flags"), "{out:?}");
         }
@@ -173,7 +173,7 @@ fn a_later_tls_contributor_still_gets_a_tls_template() {
     let exe = t.path("client");
     for personality in ["gnu", "lld"] {
         let mode = bald_test_support_drivers::elf_flavor(personality);
-        let lib = t.link_ok(&["-flavor", &mode, "-shared"]);
+        let lib = t.link_ok(&["-flavor", mode, "-shared"]);
         output_ok(Command::new("cc").arg(&client).arg(lib).arg("-o").arg(&exe), "TLS client");
         assert_eq!(run(&exe).status.code(), Some(0), "{mode}: later TLS contributor");
     }

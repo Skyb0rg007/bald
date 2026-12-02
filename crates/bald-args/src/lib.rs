@@ -230,9 +230,8 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .and_then(|emulation| emulation.pe_machine)
                     .or_else(|| bald_args_pe_gnu::program_machine(program));
             }
-            match state.common.deferred_print.take() {
-                Some(request) => return Ok(ControlFlow::Break(render(request))),
-                None => {}
+            if let Some(request) = state.common.deferred_print.take() {
+                return Ok(ControlFlow::Break(render(request)));
             }
             if state.input.default_dirlist.is_some() {
                 state.common.information.no_standard_libraries = true;

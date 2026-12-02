@@ -335,7 +335,7 @@ fn just_symbols_collide_with_the_links_definitions_as_in_gnu_ld() {
     bald_test_support_lld::stage_elf_linker(bald_test_support_base::bald_bfd_executable(), &lld).unwrap();
     let link = |object: &Path, symbols: &Path, as_lld: bool| {
         let out = t.path("out");
-        let linker = if as_lld { lld.clone() } else { bald_test_support_base::bald_bfd_executable().into() };
+        let linker = if as_lld { lld.clone() } else { bald_test_support_base::bald_bfd_executable() };
         let output =
             Command::new(linker).arg("-o").arg(&out).arg(&start).arg(object).arg("-R").arg(symbols).output().unwrap();
         (output, out)

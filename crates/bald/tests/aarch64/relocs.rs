@@ -56,7 +56,7 @@ int main(void) {
 /// loader-less weak references.
 #[test]
 fn undefined_weak_thread_local_is_at_the_thread_pointer() {
-    let Some(mut t) = aarch64_glibc() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
 
