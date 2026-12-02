@@ -4,15 +4,13 @@ mod link;
 mod relink;
 
 use anyhow::Result;
+use bald_error::ResultExt as _;
 use bald_input_cache_io::output_digest::OutputDigests;
-
-#[cfg(feature = "fuzzing")]
-use bald_wasm_parse::parse;
 
 /// Parser entry points used by the separate cargo-fuzz workspace.
 #[cfg(feature = "fuzzing")]
 pub fn fuzz_input(bytes: &[u8]) {
-    if let Ok(object) = crate::parse::parse("fuzz.o".into(), bytes) {
+    if let Ok(object) = bald_wasm_parse::parse::parse("fuzz.o".into(), bytes) {
         for (index, symbol) in object.symbols.iter().enumerate() {
             let _ = object.is_called_directly(index);
             let _ = object.discarded(symbol);
@@ -36,13 +34,16 @@ pub fn run_impl(
     process: bool,
     parsed: Option<(bald_wasm_options::Options, bald_args_diagnostics::Diagnostics)>,
 ) -> Result<()> {
-    bald_env::check()?;
+    bald_env::check_always().with_kind(bald_error_core::ErrorKind::InvalidInvocation)?;
     let parsed = match parsed {
         Some(parsed) => Some(parsed),
         None => bald_wasm_args::parse_link(args, process)
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::InvalidInvocation, e))?,
     };
     let Some((mut opts, diagnostics)) = parsed else { return Ok(()) };
+    let workers =
+        bald_env::link_workers(opts.cache.is_some(), opts.threads.is_some(), opts.lto_adapter.helper.is_some())
+            .with_kind(bald_error_core::ErrorKind::InvalidInvocation)?;
     if opts.lto_adapter.save_temps {
         opts.saved_lto = Some(std::sync::Arc::new(bald_wasm_options::saved::Saved::new(&opts.output)?));
     }
@@ -52,7 +53,7 @@ pub fn run_impl(
     // Wait for the previous link's cache even when recording synchronously.
     let _recording = recording.then(|| recording_lock(&opts.output)).flatten();
     let done = (recording && opts.fork).then(|| bald_subprocess::fork_early_exit(&opts.output)).flatten();
-    let result = link::link(&opts, &diagnostics, args, done);
+    let result = link::link(&opts, &diagnostics, args, workers, done);
     if let Some(trace) = &opts.input_trace {
         trace.flush();
     }

@@ -85,6 +85,16 @@ def check_equivalence(directory, package, objects, flags, output):
     response.write_text("\n".join(json.dumps(str(argument)) for argument in arguments) + "\n")
     run([binary(directory, package), "@" + str(response)])
     assert output.read_bytes() == expected, f"{package}: response-file output differs"
+    overrides = ["--cache=0", "--threads=2", "--no-incremental"]
+    invalid_defaults = {**ENVIRONMENT, "BALD_CACHE": "on", "BALD_THREADS": "4097", "BALD_INCREMENTAL": "bad"}
+    for name in ("bald", package):
+        executable = binary(directory, name)
+        run([executable, *overrides, *arguments], env=invalid_defaults)
+        response.write_text("\n".join(json.dumps(str(argument)) for argument in [*overrides, *arguments]) + "\n")
+        run([executable, "@" + str(response)], env=invalid_defaults)
+        bad_operand = run([executable, *flags, *objects, "-o", "--threads=2"], success=False,
+                          env={**ENVIRONMENT, "BALD_THREADS": "4097"}, cwd=output.parent)
+        assert "BALD_THREADS" in bad_operand.stderr, bad_operand.stderr
     print(f"PASS: {package} direct and response-file output", flush=True)
 
 

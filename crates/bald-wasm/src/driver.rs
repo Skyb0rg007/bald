@@ -8,11 +8,10 @@ pub fn run(replay: bool) {
     bald_bumpalloc::prefer_huge_pages();
     let mut color = false;
     let result = (|| -> anyhow::Result<()> {
-        bald_env::check()?;
         let args = bald_response::Arguments::load()?;
         if let Some(request) = args.isolated() {
             anyhow::ensure!(
-                request.target.is_none_or(|target| target == bald_env::isolated::Target::Wasm),
+                request.target == bald_env::isolated::Target::Wasm,
                 "isolated linker does not support the requested output format"
             );
             if let Some(maximum) = request.maximum {

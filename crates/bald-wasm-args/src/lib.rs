@@ -534,12 +534,14 @@ fn parse_with(
                 }
                 "--help" | "--help-all" | "--help-hidden" | "-h" => {
                     if probe.is_none() {
+                        bald_env::check()?;
                         print!("{HELP}");
                     }
                     return Ok(true);
                 }
                 "--version" => {
                     if probe.is_none() {
+                        bald_env::check()?;
                         print!("{}", bald_args_gnu_defaults::lld_version(false));
                     }
                     return Ok(true);
@@ -782,10 +784,9 @@ fn parse_with(
         opts.lazy_inputs.extend(start..inputs.len());
     }
     opts.gc = explicit_gc.unwrap_or(!relocatable);
-    // On unless the link looks like a release build: wasm-ld's own default
-    // is -O1, and rustc passes -O2 and above for release profiles; an LTO
-    // level of 1 and above counts too. clang passes wasm-ld no level, so
-    // otherwise its objects decide, as for ELF: on with debug information.
+    if debug_info.is_some() {
+        bald_env::check_incremental(explicit_incremental.is_some())?;
+    }
     let release = opts.strip_all || opts.optimize >= 2 || opts.lto_optimization.is_some_and(|level| level > 0);
     opts.incremental = explicit_incremental.unwrap_or_else(|| {
         default_incremental

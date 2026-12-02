@@ -302,15 +302,19 @@ pub fn serve_file(channel: File) -> Result<()> {
             output.flush()?;
         }
     })();
-    if let Err(error) = &result {
-        let _ = if let Some(error) = error.downcast_ref::<bald_lto_abi::OnloadFailed>() {
+    if let Err(error) = result {
+        let reply = if let Some(error) = error.downcast_ref::<bald_lto_abi::OnloadFailed>() {
             number(&mut output, 2)
                 .and_then(|()| bytes(&mut output, error.path.as_bytes()))
                 .and_then(|()| wide(&mut output, error.status as u32 as u64))
         } else {
             number(&mut output, 1).and_then(|()| bytes(&mut output, error.to_string().as_bytes()))
         };
-        let _ = output.flush();
+        // The parent reports an error delivered over the socket. Printing it
+        // here too can interleave with the parent's structured diagnostic.
+        if reply.is_err() || output.flush().is_err() {
+            return Err(error);
+        }
     }
-    result
+    Ok(())
 }

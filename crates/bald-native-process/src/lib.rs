@@ -24,8 +24,8 @@ pub fn main_with_version(
 mod verify;
 
 pub fn main(link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>, wasm: Option<WasmLink>) {
-    // Refuse a malformed variable before anything reads one.
-    let checked = bald_env::check()
+    // Defaults with CLI equivalents are checked after parsing.
+    let checked = bald_env::check_always()
         .map_err(|error| CliFailure::new(bald_error::message(ErrorKind::InvalidInvocation, error.to_string())));
     #[cfg(unix)]
     if checked.is_ok()
@@ -94,7 +94,9 @@ fn run(
         bald_execution::set_process_maximum(maximum);
     }
     let argv: Vec<&str> = arguments.iter().collect();
-    if let Some(result) = bald_lto_index::maybe_run_worker(&argv) {
+    if isolated.is_none()
+        && let Some(result) = bald_lto_index::maybe_run_worker(&argv)
+    {
         if let Err(error) = result {
             eprintln!("bald: ThinLTO index backend: {error:#}");
             std::process::exit(1);
@@ -102,7 +104,11 @@ fn run(
         std::process::exit(0);
     }
 
-    if bald_driver_options::scan::is_wasm_invocation(&argv, arguments.program()) {
+    use bald_env::isolated::Target;
+    if isolated.map_or_else(
+        || bald_driver_options::scan::is_wasm_invocation(&argv, arguments.program()),
+        |request| request.target == Target::Wasm,
+    ) {
         bald_memory_advice::process_heap::advise();
         bald_bumpalloc::prefer_huge_pages();
         let wasm = wasm.ok_or_else(|| {
@@ -123,7 +129,7 @@ fn run(
     bald_output_stage::cleanup::remove_working_files_on_interrupt();
     let invocation = Invocation::one_shot_process(timing_start)
         .with_program(arguments.program())
-        .with_target(isolated.and_then(|request| request.target));
+        .with_target(isolated.map(|request| request.target));
     let result = link(&argv, invocation);
     // An interrupted worker may still be unlinking staged outputs. Do not
     // report completion or discard its cleanup paths before it terminates us.

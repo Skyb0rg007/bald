@@ -31,7 +31,7 @@ where
 {
     let argv: Vec<S> = argv.into_iter().collect();
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(AsRef::as_ref).collect();
-    bald_link_isolate::run(&argv, options, |argv| {
+    bald_link_isolate::run(&argv, options, bald_env::isolated::Target::Wasm, |argv| {
         let _scope = bald_execution::Scope::enter(options.max_threads())
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e))?;
         bald_execution::install(|| bald_wasm_frontend::run_impl(argv, false, None))

@@ -16,6 +16,7 @@ pub fn link(
     opts: &Options,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     argv: &[&str],
+    environment: bald_env::WorkerConfig,
     done: Option<i32>,
 ) -> Result<()> {
     let storage = bald_input_storage::LinkStorage::new();
@@ -53,7 +54,7 @@ pub fn link(
         Ok(relinked)
     };
     let few = if session.is_some() {
-        let workers = opts.threads.or_else(|| bald_env::workers().threads()).unwrap_or(8).min(8);
+        let workers = opts.threads.or(environment.threads()).unwrap_or(8).min(8);
         bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(workers)).ok()
     } else {
         None
@@ -82,8 +83,10 @@ pub fn link(
     planned_opts.thin_outputs = thin_outputs.then(|| bald_wasm_options::thin_outputs::new(cache.commit().cache_path()));
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
+    let inputs =
+        bald_wasm_load::load::LoadedInputs { context: &context, opts: &planned_opts, storage: &storage, environment };
     let linked = crate::relink::note_side_inputs(&context, &planned_opts)
-        .and_then(|()| link_impl(&planned_opts, diagnostics, &storage, &context, &mut timer, &mut files));
+        .and_then(|()| link_impl(inputs, diagnostics, &mut timer, &mut files));
     let transaction = planned_opts
         .report_transaction
         .take()
@@ -169,13 +172,12 @@ pub fn link(
 }
 
 fn link_impl<'a>(
-    opts: &Options,
+    inputs: bald_wasm_load::load::LoadedInputs<'_, 'a>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
-    storage: &'a bald_input_storage::LinkStorage,
-    context: &bald_input_load::InputContext<'a>,
     timer: &mut bald_timing::Timer,
     files: &mut Vec<bald_wasm_incr_snapshot::record::InputFile<'a>>,
 ) -> Result<Linked> {
+    let (opts, storage, context) = (inputs.opts, inputs.storage, inputs.context);
     let bald_wasm_load::load::Loaded {
         archive_pool,
         environment,
@@ -191,7 +193,7 @@ fn link_impl<'a>(
         stubs,
         files: input_files,
         skipped_members,
-    } = bald_wasm_load::load::run(bald_wasm_load::load::LoadedInputs { context, opts, storage })?;
+    } = bald_wasm_load::load::run(inputs)?;
     for member in skipped_members {
         diagnostics.warn(format_args!("archive member '{member}' is neither Wasm object file nor LLVM bitcode"));
     }

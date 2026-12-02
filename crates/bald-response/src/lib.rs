@@ -140,6 +140,11 @@ impl Arguments {
                 Some(bald_env::isolated::Request::receive().context("missing or invalid isolated linker request")?);
             unexpanded.remove(0);
         }
+        if let Some(program) = arguments.isolated.as_ref().and_then(|request| request.program.clone()) {
+            arguments.program = Some(Program::Environment(program));
+            arguments.expanded = unexpanded;
+            return Ok(arguments);
+        }
         let explicit_flavor = arguments.take_flavor(&mut unexpanded)?;
         let flavor = bald_args_spelling::program::flavor(arguments.program());
         let program_is_link = flavor == Some(bald_args_spelling::program::Flavor::Coff);
@@ -150,7 +155,9 @@ impl Arguments {
             {
                 bail!("lld-link /lib (llvm-lib's librarian mode) is not supported; use llvm-lib");
             }
-            arguments.add_link_environment(&mut unexpanded)?;
+            if arguments.isolated.is_none() {
+                arguments.add_link_environment(&mut unexpanded)?;
+            }
         }
         let windows_quoting = cfg!(windows)
             || program_is_link
@@ -228,8 +235,8 @@ impl Arguments {
     /// A leading `--flavor NAME` or lld's `-flavor NAME` selects the program
     /// name used for response quoting, option parsing and replay.
     fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) -> Result<bool> {
-        let (program, selector) = if let Some(target) = self.isolated.and_then(|request| request.target) {
-            (target.driver(), None)
+        let (program, selector) = if let Some(request) = &self.isolated {
+            (request.target.driver(), None)
         } else {
             let Some(flag) = unexpanded.first().map(|&span| self.text(span)) else {
                 return Ok(false);
@@ -277,8 +284,8 @@ impl Arguments {
         self.expanded.iter().map(|&span| self.text(span))
     }
 
-    pub fn isolated(&self) -> Option<bald_env::isolated::Request> {
-        self.isolated
+    pub fn isolated(&self) -> Option<&bald_env::isolated::Request> {
+        self.isolated.as_ref()
     }
 
     /// Original argv[0], retained without copying the process command line again.

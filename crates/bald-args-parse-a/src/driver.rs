@@ -19,6 +19,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     let macho = state.common.cross_driver_options || state.macho.ld64_syntax;
     match arg {
+        // LLD parses this tuning option on all targets. Bald has no MIPS
+        // backend, but the operand still takes precedence over joined -m.
+        s if state.common.llvm_grammar
+            && (matches!(s, "-mips-got-size" | "--mips-got-size")
+                || s.starts_with("-mips-got-size=")
+                || s.starts_with("--mips-got-size=")) =>
+        {
+            let value = match s.split_once('=') {
+                Some((_, value)) => value,
+                None => next(s)?,
+            };
+            if bald_args_spelling::numbers::llvm_signed(value, 10).is_none() {
+                bail!("{s}: number expected, but got '{value}'");
+            }
+        }
         "-o" | "--output" => {
             let output = next("-o")?;
             let path = if output.is_empty() && state.common.lld { "a.out" } else { output };

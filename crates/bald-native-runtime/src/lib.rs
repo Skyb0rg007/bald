@@ -30,6 +30,7 @@ pub fn link(
     let _scope = if invocation.is_one_shot() {
         None
     } else {
+        bald_env::check_always().map_err(invalid_environment)?;
         Some(
             bald_execution::Scope::enter(invocation.max_threads())
                 .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?,
@@ -60,6 +61,7 @@ fn run(
     let mut parsed = match parsed {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
+            bald_env::check().map_err(invalid_environment)?;
             return bald_native_types::print_reply(text, target, backend.wasm_help(invocation));
         }
         Err(error) if target.is_none() => {
@@ -102,8 +104,13 @@ fn run(
     if one_shot {
         bald_alloc_pages::system_heap::limit_native_arenas();
     }
-    // --verbose names each file the link opens, in the order it opens them,
-    // as GNU ld does; parallel input loading would interleave the lines.
+    let worker_environment = bald_env::link_workers(
+        parsed.common.cache.is_some(),
+        parsed.common.threads.is_some(),
+        parsed.macho.lto_adapter.is_some(),
+    )
+    .map_err(invalid_environment)?;
+    // --verbose preserves GNU ld's file-open order.
     if parsed.elf.linking.verbose {
         parsed.common.threads = Some(1);
     }
@@ -159,8 +166,7 @@ fn run(
     let follow = !parsed.pe.lld_link && !parsed.elf.linking.ld_lld;
     let redirect = bald_special_output::redirect(&mut parsed.common.output, follow)
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
-    bald_env::check().map_err(invalid_environment)?;
-    let (worker_environment, threads) = pool::resolve_request(bald_env::workers(), parsed.common.threads);
+    let (worker_environment, threads) = pool::resolve_request(worker_environment, parsed.common.threads);
     parsed.common.threads = threads;
     // --verbose: the banner first, then every open the link attempts.
     if parsed.elf.linking.verbose {

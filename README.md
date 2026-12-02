@@ -129,7 +129,8 @@ links, not even the output of an unchanged one. See the
 [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
 for details.
 
-Below is a table of env vars and command line options read by Bald:
+An explicit command-line setting takes precedence over its environment
+default when linking.
 
 | Variable | Option | Effect |
 |---|---|---|

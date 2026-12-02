@@ -176,6 +176,7 @@ long lto-whole-program-visibility
 long map-whole-files
 long max-cache-size
 long merge-exidx-entries
+long mips-got-size
 long mllvm
 long mmap-output-file
 long mri-script
@@ -662,6 +663,7 @@ single mcpu
 single minor-image-version
 single minor-os-version
 single minor-subsystem-version
+single mips-got-size
 single mllvm
 single multiply_defined
 single multiply_defined_unused

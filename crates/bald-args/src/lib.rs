@@ -222,6 +222,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             {
                 return Ok(ControlFlow::Break(text));
             }
+            if defer_version {
+                bald_env::check_incremental(state.elf_link.incremental_explicit)?;
+            }
             let mut args = finish_parse(diagnostics, state, pe_gnu, incremental)?;
             args.common.version_banner = version_banner;
             if lld {

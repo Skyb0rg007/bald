@@ -2504,6 +2504,7 @@ name = "bald-elf-lib"
 version = "1.0.0"
 dependencies = [
  "bald-elf-frontend",
+ "bald-env",
  "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
@@ -9906,6 +9907,7 @@ dependencies = [
 name = "bald-macho-lib"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
@@ -14775,6 +14777,7 @@ dependencies = [
 name = "bald-pe-lib"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-error-core",
  "bald-link-api",
  "bald-link-isolate",
@@ -19201,6 +19204,7 @@ dependencies = [
 name = "bald-wasm-lib"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-error",
  "bald-error-core",
  "bald-execution",

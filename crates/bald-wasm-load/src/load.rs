@@ -9,6 +9,7 @@ pub struct LoadedInputs<'ctx, 'a> {
     pub context: &'ctx bald_input_load::InputContext<'a>,
     pub opts: &'ctx Options,
     pub storage: &'a bald_input_storage::LinkStorage,
+    pub environment: bald_env::WorkerConfig,
 }
 pub struct Loaded<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
@@ -36,7 +37,7 @@ pub struct Loaded<'ctx, 'a> {
 }
 
 pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> {
-    let LoadedInputs { context, opts, storage } = input;
+    let LoadedInputs { context, opts, storage, environment } = input;
     let mut objects = Vec::new();
     let mut eager = EagerInputs::default();
     let mut lazy = Vec::new();
@@ -49,8 +50,6 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     // Lookup-only maps: input/library order decides winners, not iteration.
     let mut shared_definitions = HashMap::new();
     let mut stubs = HashMap::<String, Vec<String>>::new();
-    bald_env::check()?;
-    let environment = bald_env::workers();
     let mut preloaded = crate::heap::preload(context, opts, environment);
     let mut archive_pool = None;
     let mut archive_work = 0usize;

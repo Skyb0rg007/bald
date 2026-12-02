@@ -15,8 +15,7 @@ impl LinkOptions {
     /// Run this invocation in a dedicated Bald executable. Required for GNU
     /// LTO plugins, whose fatal callbacks and runtime globals are process-owned.
     /// Supply the appropriate standalone frontend, or the universal `bald`.
-    /// When setting a worker ceiling, use an executable that supports the
-    /// isolated link requests sent by this library version.
+    /// Use an executable that supports this library's isolated link requests.
     #[must_use]
     pub fn with_isolated_linker(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         self.isolated_linker = Some(path.into());
@@ -34,10 +33,6 @@ impl LinkOptions {
     /// also selects one, as in `aarch64-linux-gnu-ld.lld` or
     /// `x86_64-apple-darwin-ld`. A name with no convention of its own keeps
     /// the frontend's normal ones.
-    ///
-    /// Outside Unix an isolated link cannot set `argv[0]`, so the name must be
-    /// the isolated linker's own file name; otherwise the link fails with
-    /// `ErrorKind::UnsupportedFeature`.
     #[must_use]
     pub fn with_program(mut self, program: impl Into<OsString>) -> Self {
         self.program = Some(program.into());

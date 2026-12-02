@@ -12,9 +12,19 @@ mod child;
 /// for one, otherwise `embedded`, given `argv` as the command line passes it.
 /// Arguments that are not UTF-8 use the command line's typed transport;
 /// ordinary arguments are borrowed as they are.
-pub fn run(argv: &[&OsStr], options: &LinkOptions, embedded: impl FnOnce(&[&str]) -> Result<()>) -> Result<()> {
-    if options.isolated_linker().is_some() {
-        return link(argv, options, None);
+pub fn run(
+    argv: &[&OsStr],
+    options: &LinkOptions,
+    target: Target,
+    embedded: impl FnOnce(&[&str]) -> Result<()>,
+) -> Result<()> {
+    if let Some(path) = options.isolated_linker() {
+        let program = options.program().map(OsStr::to_owned).or_else(|| std::env::args_os().next());
+        return link(
+            argv,
+            path,
+            Request { target, maximum: options.max_threads(), program: Some(program.unwrap_or_default()) },
+        );
     }
     in_process(argv, embedded)
 }
@@ -26,8 +36,8 @@ pub fn run_typed(
     target: Target,
     embedded: impl FnOnce(&[&str]) -> Result<()>,
 ) -> Result<()> {
-    if options.isolated_linker().is_some() {
-        return link(argv, options, Some(target));
+    if let Some(path) = options.isolated_linker() {
+        return link(argv, path, Request { target, maximum: options.max_threads(), program: None });
     }
     in_process(argv, embedded)
 }
@@ -46,33 +56,9 @@ fn native(argv: &[&OsStr], embedded: impl FnOnce(&[&str]) -> Result<()>) -> Resu
     embedded(&text.iter().map(String::as_str).collect::<Vec<&str>>())
 }
 
-fn link(args: &[&OsStr], options: &LinkOptions, target: Option<Target>) -> Result<()> {
-    let path = options.isolated_linker().ok_or_else(|| {
-        bald_error::message(ErrorKind::UnsupportedFeature, "isolated linking needs a Bald executable")
-    })?;
+fn link(args: &[&OsStr], path: &std::path::Path, request: Request) -> Result<()> {
     let mut command = Command::new(path);
-    if target == Some(Target::Coff) {
-        // The variables inject command-line switches, not library search paths.
-        command.env_remove(bald_env::Var::Link.name()).env_remove(bald_env::Var::UnderscoreLink.name());
-    }
-    if let Some(program) = options.program() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.arg0(program);
-        }
-        #[cfg(not(unix))]
-        if std::path::Path::new(program).file_name() != path.file_name() {
-            return Err(bald_error::message(
-                ErrorKind::UnsupportedFeature,
-                "isolated linker program conventions must match its executable name on this platform",
-            ));
-        }
-    }
-    let maximum = options.max_threads();
-    if target.is_some() || maximum.is_some() {
-        Request { target, maximum }.send(&mut command);
-    }
+    request.send(&mut command);
     let output =
         command.args(args).stdin(Stdio::null()).stdout(Stdio::inherit()).output().with_kind(ErrorKind::Environment)?;
     if !output.status.success() {

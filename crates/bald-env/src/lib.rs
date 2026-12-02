@@ -78,6 +78,8 @@ vars! {
     // Handshakes between Bald processes.
     /// Control data accompanying the library's isolated link request.
     InternalLinkRequest = "BALD_INTERNAL_LINK_REQUEST",
+    /// The program name supplied by an argument-based library caller.
+    InternalLinkProgram = "BALD_INTERNAL_LINK_PROGRAM",
     /// Set by Bald's GCC LTO wrapper for its MAKE helper.
     InternalGccMakeRoute = "BALD_INTERNAL_GCC_MAKE_ROUTE",
     /// Windows: the handle a link worker reports completion on.
@@ -210,10 +212,13 @@ type Parsed<T> = Result<T, EnvError>;
 /// the readers below can trust what they find; Bald's own handshakes between
 /// its processes are left to the code that writes them.
 pub fn check() -> Result<(), EnvError> {
-    cache_mode_value(Var::Cache, get(Var::Cache))?;
-    worker_config_value(get(Var::Threads))?;
-    switch(Var::Incremental)?;
-    lto_adapter_value(get(Var::LtoAdapter))?;
+    link_workers(false, false, false)?;
+    check_incremental(false)?;
+    check_always()
+}
+
+/// Validate settings that have no command-line override.
+pub fn check_always() -> Result<(), EnvError> {
     switch(Var::LargePages)?;
     ctf_limits_value()?;
     replace_spacing_value()?;
@@ -400,7 +405,8 @@ pub fn default_cache_path(output: &Path) -> Option<PathBuf> {
 
 /// `BALD_LTO_ADAPTER`: the LLVM LTO helper's path.
 pub fn lto_adapter() -> Option<PathBuf> {
-    checked(lto_adapter_value(get(Var::LtoAdapter)))
+    // A validated explicit helper can leave a malformed fallback unused.
+    lto_adapter_value(get(Var::LtoAdapter)).ok().flatten()
 }
 
 fn lto_adapter_value(value: Option<OsString>) -> Parsed<Option<PathBuf>> {
@@ -437,6 +443,18 @@ impl WorkerConfig {
 
 pub fn workers() -> WorkerConfig {
     checked(worker_config_value(get(Var::Threads)))
+}
+
+/// Validate defaults only when the parsed command leaves them in effect.
+pub fn link_workers(cache: bool, threads: bool, lto_adapter: bool) -> Result<WorkerConfig, EnvError> {
+    if !cache {
+        cache_mode_value(Var::Cache, get(Var::Cache))?;
+    }
+    let workers = if threads { WorkerConfig::default() } else { worker_config_value(get(Var::Threads))? };
+    if !lto_adapter {
+        lto_adapter_value(get(Var::LtoAdapter))?;
+    }
+    Ok(workers)
 }
 
 fn worker_config_value(value: Option<OsString>) -> Parsed<WorkerConfig> {
@@ -534,7 +552,15 @@ pub const MAX_INCREMENTAL_CODE_LEVEL: u8 = 3;
 /// `--incremental` and `--no-incremental` ask, for a link whose command line
 /// gives neither; `None` leaves it to the link's defaults.
 pub fn incremental() -> Option<bool> {
-    checked(switch(Var::Incremental))
+    // Parsing has yet to determine whether the command overrides the default.
+    switch(Var::Incremental).ok().flatten()
+}
+
+pub fn check_incremental(explicit: bool) -> Result<(), EnvError> {
+    if !explicit {
+        switch(Var::Incremental)?;
+    }
+    Ok(())
 }
 
 /// Whether a link without `--[no-]incremental` may take the incremental

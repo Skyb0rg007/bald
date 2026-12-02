@@ -138,6 +138,27 @@ fn isolated_worker_ceiling_can_exceed_the_cli_thread_limit() {
 }
 
 #[test]
+fn isolated_elf_library_keeps_its_output_format() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "pe") else { return };
+    let output = root.join("unexpected.exe");
+    let mut args = vec!["-m", "i386pep", "-e", "entry", "--subsystem", "console", "-o"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    args.extend([output.display().to_string(), input.display().to_string()]);
+    let embedded = LinkOptions::default();
+    let isolated = embedded.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    for options in [embedded, isolated] {
+        let error = run(bald_elf_lib::link, &args, &options).unwrap_err();
+        assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInvocation);
+        assert!(error.to_string().contains("links Elf inputs; detected Coff"), "{error:#}");
+        assert!(!output.exists());
+    }
+}
+
+#[test]
 fn typed_pe_output_and_entry_choices() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -209,6 +230,20 @@ fn typed_pe_uses_library_search_without_cli_environment_options() {
     for (name, options) in [("embedded.exe", embedded), ("isolated.exe", isolated)] {
         let request = LinkRequest::new(name, LinkTarget::Pe(pe.clone()), [LinkInput::Library(library.into())]);
         bald_lib::link(&request, &options).unwrap();
+        let (dll, entry_rva) = pe_image_fields(Path::new(name));
+        assert!(!dll && entry_rva != 0, "{name}");
+    }
+    let embedded = LinkOptions::default().with_program("lld-link");
+    let isolated = embedded.clone().with_isolated_linker(linker);
+    for (name, options) in [("raw-embedded.exe", embedded), ("raw-isolated.exe", isolated)] {
+        let args = [
+            "/entry:entry".to_owned(),
+            "/subsystem:console".to_owned(),
+            "/nodefaultlib".to_owned(),
+            format!("/out:{name}"),
+            format!("{library}.lib"),
+        ];
+        bald_pe_lib::link(args, &options).unwrap();
         let (dll, entry_rva) = pe_image_fields(Path::new(name));
         assert!(!dll && entry_rva != 0, "{name}");
     }
@@ -372,10 +407,12 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     assert!(compiled.success());
     *args.last_mut().unwrap() = bitcode.display().to_string();
     args.splice(0..0, ["-plugin".to_owned(), root.join("missing-plugin.so").display().to_string()]);
-    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &LinkOptions::default()).unwrap_err();
+    let gnu = LinkOptions::default().with_program("ld.bfd");
+    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &gnu).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     assert!(format!("{error:#}").contains("with_isolated_linker"));
-    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &options).unwrap_err();
+    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &options.with_program("ld.bfd")).unwrap_err();
+    assert!(format!("{error:#}").contains("missing-plugin.so"), "{error:#}");
     assert!(!format!("{error:#}").contains("isolated linker"), "{error:#}");
     // A failed plugin load must not poison the next ordinary in-process link.
     args.drain(..2);

@@ -32,7 +32,7 @@ where
 {
     let argv: Vec<S> = argv.into_iter().collect();
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(AsRef::as_ref).collect();
-    bald_link_isolate::run(&argv, options, |argv| {
+    bald_link_isolate::run(&argv, options, bald_env::isolated::Target::Elf, |argv| {
         let invocation = bald_native_types::Invocation::embedded()
             .with_program(options.program())
             .with_max_threads(options.max_threads());
