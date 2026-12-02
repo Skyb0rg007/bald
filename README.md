@@ -75,9 +75,10 @@ For a single-format build, replace the Cargo package name `bald` with
 | Clang targeting MSVC | Use `-fuse-ld=lld -B<dir>`, with `lld-link` in that directory pointing to `bald-pe` or `bald`. |
 | GCC targeting ELF | Use `-B<dir>`, with `ld` in that directory pointing to `bald-elf` or `bald`. |
 
-For ELF, Bald follows LLD's behavior by default. The name `ld.bfd` selects
-GNU ld behavior. GCC finds that alias in the `-B` directory with
-`-fuse-ld=bfd`. Clang takes the alias path through `--ld-path`.
+For ELF, Bald behaves like LLD by default. To make it behave like GNU ld,
+run it under the name `ld.bfd`. With GCC, put a link named `ld.bfd` that
+points to Bald in the `-B` directory and pass `-fuse-ld=bfd`. With Clang,
+pass `--ld-path=/path/to/ld.bfd`.
 
 ### Cargo
 
