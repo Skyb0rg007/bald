@@ -170,7 +170,7 @@ fn both_size_widths_and_signed_addends_survive_provider_extent_edits() {
                 &format!(".text\n.globl foo\n.type foo,@function\nfoo: ret\n.space 63\n.size foo,{size}\n"),
                 false,
             );
-            let gnu = Command::new(bald_test_support_base::bald_executable())
+            let gnu = Command::new(bald_test_support_base::bald_bfd_executable())
                 .current_dir(dir)
                 .args(args)
                 .args(["-o", "gnu-out"])

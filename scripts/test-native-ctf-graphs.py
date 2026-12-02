@@ -645,7 +645,7 @@ def legacy_cases(api, oracle, work, driver, env):
             base.run(["objcopy", "--add-section", f".ctf={raw}", work / "empty.o", obj])
             reference, native = directory / "reference.ctf", directory / "native.o"
             api.link_files([reference_input, reference_input], reference)
-            base.run([snapshot, "--no-fork", "--threads=1", "-r", obj, obj, "-o", native], env=env)
+            base.run([driver, "--no-fork", "--threads=1", "-r", obj, obj, "-o", native], env=env)
             base.compare(oracle, reference, native, directory / "merge")
             passed.append({"seed": label, "stage": "merge", "comparison": comparison})
     return passed
@@ -664,7 +664,7 @@ def duplicate_cu_case(api, oracle, work, driver, env):
         objects.append(obj)
     reference, native = directory / "reference.ctf", directory / "native.o"
     api.link_files(raws, reference)
-    base.run([snapshot, "--no-fork", "--threads=1", "-r", *objects, "-o", native], env=env)
+    base.run([driver, "--no-fork", "--threads=1", "-r", *objects, "-o", native], env=env)
     # Every private child retains the same original CU metadata but receives a
     # unique archive member identity, and its bindings must stay in that scope.
     source_closure_proof(api, oracle, raws, native, directory / "proof")
@@ -785,8 +785,8 @@ def main():
             print(f"checked seed {seed}; {len(passed)} passes; {len(failures)} failures", flush=True)
     if not failures:
         try:
-            passed.append(duplicate_cu_case(api, oracle, work, driver, env))
-            passed.extend(legacy_cases(api, oracle, work, driver, env))
+            passed.append(duplicate_cu_case(api, oracle, work, snapshot, env))
+            passed.extend(legacy_cases(api, oracle, work, snapshot, env))
         except (AssertionError, OSError) as error:
             failures.append({"seed": "duplicate-CU-conflicts", "error": str(error)})
     report = {

@@ -102,13 +102,23 @@ impl<'a, 'link> FileSymbolContext<'a, 'link, '_> {
 /// Whether `.symtab` leaves out an assembler temporary placed so: GNU ld's
 /// default keeps those outside SHF_MERGE sections, except on RISC-V and
 /// LoongArch, whose relaxation labels its backends never keep.
+/// LLD drops them in SHF_MERGE inputs even when `-O0` disables merging.
 #[cold]
-fn drops_temporary(temporaries: Temporaries, lld: bool, machine: u16, placed: Option<(SectionId, &Placement)>) -> bool {
+fn drops_temporary(
+    temporaries: Temporaries,
+    lld: bool,
+    object: FileRef<'_>,
+    placed: Option<(SectionId, &Placement)>,
+) -> bool {
     match temporaries {
         Temporaries::None => true,
         Temporaries::All => false,
         Temporaries::OutsideMerge => {
-            !lld && relaxing_machine(machine) || placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC)
+            !lld && relaxing_machine(object.e_machine)
+                || placed.is_some_and(|(section, placement)| {
+                    placement.out_sec == MERGE_SEC
+                        || lld && object.sections[section.index()].sh_flags & bald_elf_types::SHF_MERGE != 0
+                })
         }
     }
 }
@@ -402,7 +412,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     if name_tail.first().copied().unwrap_or(0) == 0
         || assembler_local(name_tail, context.prep.lld)
             && !anchors.contains(&index)
-            && drops_temporary(context.temporaries, context.prep.lld, object.e_machine, placed)
+            && drops_temporary(context.temporaries, context.prep.lld, object, placed)
     {
         return None;
     }
@@ -734,7 +744,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
                                         context.temporaries
                                     },
                                     context.prep.lld,
-                                    object.e_machine,
+                                    object,
                                     None,
                                 ))
                     })

@@ -23,7 +23,7 @@ fn image_flags(flavor: &str, base: u64) -> Vec<String> {
         "lld-link" => ["/entry:entry", "/subsystem:console", "/nodefaultlib", "/opt:noref"].map(String::from).to_vec(),
         _ => ["-m", "i386pep", "-e", "entry", "--subsystem", "console"].map(String::from).to_vec(),
     };
-    [flags, personality(flavor, base)].concat()
+    [flags, image_base(flavor, base)].concat()
 }
 
 /// A DLL based at `base` exporting `symbol` through `exports.def`.
@@ -35,14 +35,13 @@ fn dll_flags(t: &AsmLinks, flavor: &str, base: u64, symbol: &str) -> Vec<String>
             .map(String::from)
             .to_vec(),
     };
-    [flags, personality(flavor, base)].concat()
+    [flags, image_base(flavor, base)].concat()
 }
 
-/// The base option, and bald's GNU personality as `bald`.
-fn personality(flavor: &str, base: u64) -> Vec<String> {
+/// The image-base option for this driver.
+fn image_base(flavor: &str, base: u64) -> Vec<String> {
     match flavor {
         "lld-link" => vec![format!("/base:{base:#x}")],
-        "bald" => vec![format!("--image-base={base:#x}"), "ld.bfd".to_owned()],
         _ => vec![format!("--image-base={base:#x}")],
     }
 }

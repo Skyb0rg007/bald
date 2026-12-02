@@ -36,7 +36,7 @@ fn single_dash_elf_options_reach_the_same_handlers() {
 #[test]
 fn save_temps_keeps_macho_lto_diagnostic() {
     for argv in [["-arch", "arm64", "-save-temps", "a.o"], ["-save-temps", "-arch", "arm64", "a.o"]] {
-        let error = parse(argv.into_iter()).err().unwrap().to_string();
+        let error = bald_args::parse(argv.into_iter()).err().unwrap().to_string();
         assert!(error.contains("Mach-O LTO keeps no intermediate files"), "{error}");
     }
 }

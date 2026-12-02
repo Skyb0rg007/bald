@@ -229,7 +229,7 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
         let link = |scratch| {
             cached_link(
                 dir,
-                &["--no-fork", "--stats", "--incremental", "--no-relax", "-T", "script", "fixed.o", "edit.o"],
+                &["-flavor", "ld.bfd", "--no-fork", "--stats", "--incremental", "--no-relax", "-T", "script", "fixed.o", "edit.o"],
                 if scratch { "scratch/out" } else { "out" },
                 scratch,
             )
@@ -820,6 +820,8 @@ fn elf_v1_descriptor_changes_and_unrelated_bodies_match_fresh_links() {
         cached_link(
             dir,
             &[
+                "-flavor",
+                "ld.bfd",
                 "--no-fork",
                 "--incremental",
                 "--stats",

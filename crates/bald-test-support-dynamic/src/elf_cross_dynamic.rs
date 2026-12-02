@@ -337,10 +337,15 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
     );
     let libs = lib_args(dir, "plib");
     let libs = libs.each_ref().map(String::as_str);
+    // GCC passes GNU ld's single-dash -relax for SPARC by default.
+    let lld_sparc = |driver: &str| {
+        (prefix.starts_with("sparc64") && driver == "-fuse-ld=lld").then_some("-mno-relax")
+    };
     for flags in [["-O2", "-no-pie", "-fno-pie"], ["-O2", "-pie", "-fPIE"]] {
         for personality in ["-fuse-ld=bfd", "-fuse-ld=lld"] {
             let mut options = flags.to_vec();
             options.push(personality);
+            options.extend(lld_sparc(personality));
             let exe = cross_build(&t, &cc, &bdir, ("pmain.c", &main), "pmain.out", &options, &libs);
             let symbols = readelf_stdout(&["--dyn-syms", "-W"], &exe);
             assert!(
@@ -394,6 +399,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         for source in [&ro, &code] {
             let refused = Command::new(&cc)
                 .arg(format!("-B{}", bdir.display()))
+                .args(lld_sparc(personality))
                 .args(["-O0", "-no-pie", "-fno-pie", "-Wl,-z,text", personality, "-o"])
                 .arg(t.path("refused.out"))
                 .arg(source)
