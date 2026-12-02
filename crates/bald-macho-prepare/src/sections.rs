@@ -68,15 +68,7 @@ fn merge_impl<const ROUTED: bool>(
     if profiled {
         super::call_graph::order(objects, folds, live, &mut visit, prefix)?;
     }
-    if order_file.is_none() {
-        visit.sort_by_key(|atom| {
-            let section = &objects[atom.object().index()].sections[atom.section().index()];
-            section.is_zerofill() && section.size >= 1 << 30
-        });
-    }
-    // Hashing each atom's section names is most of the cost here, and there
-    // are only a few distinct pairs. Key every kept atom in parallel; the
-    // serial layout below then numbers output sections by first use.
+    // Key atoms in parallel, then number output sections by first use.
     let keys: Vec<(&str, &str)> = objects
         .par_iter()
         .fold(rustc_hash::FxHashSet::default, |mut keys, object| {
@@ -97,9 +89,7 @@ fn merge_impl<const ROUTED: bool>(
         .into_iter()
         .collect();
     let key_ids: FxHashMap<(&str, &str), usize> = keys.iter().enumerate().map(|(id, &key)| (key, id)).collect();
-    // With what layout reads, so the serial pass need not stream every
-    // section record again.
-    let kept: Vec<Kept> = visit
+    let mut kept: Vec<Kept> = visit
         .par_iter()
         .map_init(
             || None,
@@ -129,24 +119,35 @@ fn merge_impl<const ROUTED: bool>(
         )
         .filter_map(std::convert::identity)
         .collect();
+    let large_zerofill = |kept: &Kept| {
+        use bald_macho_types::{S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL, SECTION_TYPE};
+        kept.size >= 1 << 30 && matches!(kept.flags & SECTION_TYPE, S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL)
+    };
+    if order_file.is_none() && kept.iter().any(large_zerofill) {
+        kept.sort_by_key(large_zerofill);
+    }
     // DWARF frames get slack only while they stay small enough for compact
     // unwind to name, which the recorded state decides the same way.
-    let frames: u64 = (kept.iter())
-        .filter(|kept| {
-            let section = &objects[kept.atom.object().index()].sections[kept.atom.section().index()];
-            section.in_segment(bald_macho_types::Segment::Text)
-                && section.is_section(bald_macho_types::SectionKind::EhFrame)
-        })
-        .map(|kept| kept.size)
-        .sum();
-    // Code takes the roomiest slots that keep it within a branch's reach.
-    let code: Vec<u64> = (kept.iter().filter(|kept| kept.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0))
-        .map(|kept| kept.size)
-        .collect();
-    let arm64 = objects.first().is_some_and(|object| object.cputype == bald_macho_types::CPU_TYPE_ARM64);
-    let slack = bald_input_types::IncrementalSlack {
-        frames: bald_macho_core::eh_frame_slack(frames),
-        code: if incremental { bald_input_types::incremental_code_level(&code, arm64) } else { 0 },
+    let slack = if incremental {
+        let frames: u64 = (kept.iter())
+            .filter(|kept| {
+                let section = &objects[kept.atom.object().index()].sections[kept.atom.section().index()];
+                section.in_segment(bald_macho_types::Segment::Text)
+                    && section.is_section(bald_macho_types::SectionKind::EhFrame)
+            })
+            .map(|kept| kept.size)
+            .sum();
+        // Code takes the roomiest slots that keep it within a branch's reach.
+        let code: Vec<u64> = (kept.iter().filter(|kept| kept.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0))
+            .map(|kept| kept.size)
+            .collect();
+        let arm64 = objects.first().is_some_and(|object| object.cputype == bald_macho_types::CPU_TYPE_ARM64);
+        bald_input_types::IncrementalSlack {
+            frames: bald_macho_core::eh_frame_slack(frames),
+            code: bald_input_types::incremental_code_level(&code, arm64),
+        }
+    } else {
+        bald_input_types::IncrementalSlack::default()
     };
     let mut output = Vec::new();
     let mut output_of_key: Vec<Option<usize>> = vec![None; keys.len()];

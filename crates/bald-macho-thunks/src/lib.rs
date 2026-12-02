@@ -154,6 +154,29 @@ pub fn plan(
     out_secs: &mut [OutSec],
     placements: &mut MachoPlacements,
 ) -> Result<BranchThunks> {
+    // Bound the space needed before collecting sites. Each relocation can
+    // create at most one thunk in the exact span check below.
+    let span = out_secs.iter().fold(0u64, |span, section| {
+        let alignment = 1u64.checked_shl(section.align_pow2).unwrap_or(u64::MAX);
+        span.saturating_add(section.size).saturating_add(alignment.max(1 << 14))
+    });
+    if span < REACH {
+        let mut remaining = (REACH - 1 - span) / (THUNK_SIZE * 2);
+        let fits = out_secs.iter().filter(|section| !section.zerofill).all(|section| {
+            section.parts.iter().all(|&(atom, _)| {
+                let input = &objects[atom.object().index()].sections[atom.section().index()];
+                let count = input.relocs.len() as u64;
+                if count > remaining {
+                    return false;
+                }
+                remaining -= count;
+                true
+            })
+        });
+        if fits {
+            return Ok(BranchThunks::default());
+        }
+    }
     let mut by_section: Vec<Vec<(u64, AtomId, Vec<Site>)>> = Vec::new();
     let mut site_count = 0u64;
     for section in out_secs.iter() {
@@ -172,10 +195,7 @@ pub fn plan(
     }
     // Every two addresses a branch joins lie within this span, segment
     // padding and the thunks themselves included.
-    let span = (out_secs.iter()).fold(site_count * THUNK_SIZE * 2, |span, section| {
-        let alignment = 1u64.checked_shl(section.align_pow2).unwrap_or(u64::MAX);
-        (span.saturating_add(section.size)).saturating_add(alignment.max(1 << 14))
-    });
+    let span = span.saturating_add(site_count.saturating_mul(THUNK_SIZE * 2));
     let mut thunks = BranchThunks::default();
     if span < REACH {
         return Ok(thunks);

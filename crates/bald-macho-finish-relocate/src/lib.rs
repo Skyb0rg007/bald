@@ -273,34 +273,21 @@ fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<Fde> {
     if starts.first() != Some(&0) {
         starts.insert(0, 0);
     }
-    let runs: Vec<Vec<(Fde, usize)>> = (0..starts.len())
+    let mut all: Vec<Fde> = (0..starts.len())
         .into_par_iter()
-        .map(|run| {
+        .flat_map_iter(|run| {
             let start = starts[run];
             let end = starts.get(run + 1).copied().unwrap_or(bytes.len());
             bald_macho_unwind::fde_offsets(&bytes[start..end], section.addr + start as u64)
                 .into_iter()
-                .enumerate()
-                .map(|(index, fde)| {
-                    let offset = fde.offset + start as u32;
-                    (Fde { offset, ..fde }, index)
-                })
-                .collect()
+                .map(move |fde| Fde { offset: fde.offset + start as u32, ..fde })
         })
         .collect();
-    let mut all: Vec<(Fde, usize, usize)> = (runs.into_iter().enumerate())
-        .flat_map(|(run, entries)| entries.into_iter().map(move |(fde, index)| (fde, run, index)))
-        .collect();
-    // By address, then section order, keeping each address's last FDE.
-    all.par_sort_unstable_by_key(|&(fde, run, index)| (fde.address, run, index));
-    let mut out: Vec<Fde> = Vec::with_capacity(all.len());
-    for (fde, _, _) in all {
-        match out.last_mut() {
-            Some(last) if last.address == fde.address => *last = fde,
-            _ => out.push(fde),
-        }
-    }
-    out
+    // A larger offset is later in section order. Sort it first at equal
+    // addresses so deduplication keeps each address's last FDE.
+    all.par_sort_unstable_by_key(|fde| (fde.address, std::cmp::Reverse(fde.offset)));
+    all.dedup_by_key(|fde| fde.address);
+    all
 }
 
 pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {

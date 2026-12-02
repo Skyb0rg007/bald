@@ -158,14 +158,27 @@ fn complete_entries(
     mut entries: Vec<UnwindEntry>,
     mut end_off: u32,
 ) -> Result<(Vec<UnwindEntry>, u32)> {
-    let mut covered: Vec<u32> = (entries.iter()).filter(|entry| !is_empty(entry)).map(|entry| entry.func_off).collect();
-    covered.sort_unstable();
-    add_dwarf_entries(inputs, &mut entries, &mut end_off, |func_off| covered.binary_search(&func_off).is_ok());
     // A function's own entry wins over the end of the one before it.
     // Folded functions share an address and each kept its own record; the
     // encoder needs strictly increasing offsets, and equivalent code has
     // equivalent unwind, so keep the first.
     sort_entries(&mut entries);
+    if !inputs.fde_offsets.is_empty() {
+        let mut remaining = entries.as_slice();
+        let mut added = Vec::new();
+        add_dwarf_entries(inputs, &mut added, &mut end_off, |func_off| {
+            while let Some((entry, rest)) = remaining.split_first() {
+                if entry.func_off >= func_off {
+                    return entry.func_off == func_off && !is_empty(entry);
+                }
+                remaining = rest;
+            }
+            false
+        });
+        if !added.is_empty() {
+            entries = merge(entries, added);
+        }
+    }
     Ok(finish(entries, end_off))
 }
 
@@ -211,7 +224,7 @@ fn add_dwarf_entries(
     inputs: &UnwindInfoInputs<'_>,
     entries: &mut Vec<UnwindEntry>,
     end_off: &mut u32,
-    covered: impl Fn(u32) -> bool,
+    mut covered: impl FnMut(u32) -> bool,
 ) {
     let &UnwindInfoInputs { arch, out_secs, fde_offsets, base, .. } = inputs;
     let code = |address: u64| {
