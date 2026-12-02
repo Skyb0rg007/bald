@@ -42,7 +42,7 @@ fn guarded_reads_freeze_only_preceding_unconditional_script_definitions() {
             let ControlFlow::Continue(mut args) = parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 ["a.o"].into_iter(),
-                Some(OsStr::new("ld")),
+                Some(OsStr::new("ld.bfd")),
             )
             .unwrap() else {
                 panic!("informational parse")

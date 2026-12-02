@@ -106,6 +106,7 @@ long fix-cortex-a8
 long fix-stm32l4xx-629360
 long fix-v4bx
 long fix-v4bx-interworking
+long flavor
 long flto-partition
 long force-group-allocation
 long forceinteg
@@ -311,6 +312,7 @@ long pack-dyn-relocs
 long package-metadata
 long pcrel-optimize
 long perf
+long personality
 long physical-image-base
 long pic-executable
 long pic-veneer
@@ -600,6 +602,7 @@ single final_output
 single fini
 single fixup_chains
 single flat_namespace
+single flavor
 single flto
 single flto-partition
 single force-exe-suffix

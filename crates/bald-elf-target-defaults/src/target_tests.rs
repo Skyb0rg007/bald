@@ -4,7 +4,12 @@ use bald_elf_types::Arch;
 
 #[test]
 fn inferred_abi_loaders_and_explicit_overrides() {
-    let std::ops::ControlFlow::Continue(parsed) = bald_args::parse(["input.o"].into_iter()).unwrap() else {
+    let std::ops::ControlFlow::Continue(parsed) = bald_args::parse_with_diagnostics_and_program(
+        &Default::default(),
+        ["input.o"].into_iter(),
+        Some(std::ffi::OsStr::new("ld.bfd")),
+    )
+    .unwrap() else {
         panic!("expected link arguments")
     };
     let common = parsed.common;

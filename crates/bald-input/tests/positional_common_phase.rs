@@ -30,7 +30,7 @@ fn gnu_partial_positional_common_can_follow_a_description_before_allocation() {
             let args = match parse_with_diagnostics_and_program(
                 &Diagnostics::default(),
                 options.iter().map(String::as_str),
-                Some(OsStr::new("ld")),
+                Some(OsStr::new("ld.bfd")),
             )
             .unwrap()
             {

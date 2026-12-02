@@ -1,8 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -210,6 +210,7 @@ two: .string "xyz"
 fn copied_relro_data_stays_protected_after_input_transcoding() {
     use bald_test_support_lld::{Flavor, reference_lld_path};
     let t = TestDir::new();
+    let linkers = [bald_as(t.dir.path(), "ld.bfd"), bald_as(t.dir.path(), "ld.lld")];
     for (target, code) in [
         ("i386-linux-gnu", "mov ro,%eax\nret"),
         (
@@ -235,11 +236,12 @@ fn copied_relro_data_stays_protected_after_input_transcoding() {
             Command::new("clang").arg(format!("--target={target}")).arg("-c").arg(&source).arg("-o").arg(&object),
             "assemble cross consumer",
         );
-        for lld in [false, true] {
+        for linker in &linkers {
             let image = t.path("cross-image");
             let flags: &[&str] = if target.starts_with("armeb") { &["--be8"] } else { &[] };
             output_ok(
-                Command::new(driver(&t, lld).join("ld"))
+                Command::new(linker)
+                    .args(["--no-fork", "--threads=1"])
                     .args(flags)
                     .env("BALD_CACHE", "0")
                     .arg(&object)

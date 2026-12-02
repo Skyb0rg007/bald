@@ -55,8 +55,8 @@ LOG=$(mktemp) || exit 1
 
 workspace_tests() {
     echo "== test suite =="
-    # Finish every target, then report failed tests and skipped test bodies.
-    cargo test --profile ci-test --locked --no-fail-fast "$@" -- --nocapture 2>&1 | tee "$LOG" \
+    # Capture output per test so failures keep their diagnostics and successes feed the skip census.
+    cargo test --profile ci-test --locked --no-fail-fast "$@" -- --show-output 2>&1 | tee "$LOG" \
         | grep --line-buffered -aE '^(test result|running [0-9]+ tests|error|test .* FAILED|thread .* panicked at|test .* has been running for)'
     local suite_rc=${PIPESTATUS[0]}
 
@@ -70,7 +70,12 @@ workspace_tests() {
     if [ "$suite_rc" -ne 0 ]; then
         echo
         echo "SUITE FAILED (exit $suite_rc)"
-        awk '/^---- .* stdout ----$/ { show = 1 } /^failures:$/ { show = 0 } show' "$LOG"
+        awk '
+            /^failures:$/ { failed = 1; show = 0; next }
+            /^successes:$/ || /^test result:/ { failed = 0; show = 0 }
+            /^---- .* stdout ----$/ { show = failed }
+            show
+        ' "$LOG"
     fi
     return "$suite_rc"
 }

@@ -307,7 +307,7 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
     let gnu = if pinned.is_file() { pinned.to_path_buf() } else { PathBuf::from("riscv64-linux-gnu-ld") };
     for (name, linker, lld) in [
         ("gnu-reference", gnu, false),
-        ("gnu", bald_as(dir, "ld"), false),
+        ("gnu", bald_as(dir, "ld.bfd"), false),
         ("lld-reference", reference_lld_path(Flavor::LdLld), true),
         ("lld", bald_as(dir, "ld.lld"), true),
     ] {
@@ -326,13 +326,8 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
         for cache in [PathBuf::from("0"), dir.join(format!("{name}-cache"))] {
             for _ in 0..2 {
                 let run = |args: &[&str]| {
-                    let out = Command::new(&linker)
-                        .current_dir(dir)
-                        .args(["-flavor", if lld { "ld.lld" } else { "ld.bfd" }])
-                        .env("BALD_CACHE", &cache)
-                        .args(args)
-                        .output()
-                        .unwrap();
+                    let out =
+                        Command::new(&linker).current_dir(dir).env("BALD_CACHE", &cache).args(args).output().unwrap();
                     assert!(out.status.success(), "{name} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
                 };
                 if lld {
