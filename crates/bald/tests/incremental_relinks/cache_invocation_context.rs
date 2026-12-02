@@ -9,15 +9,22 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn invoke(binary: &Path, cwd: &Path, output: &Path, cache: &Path, args: &[&str]) -> Output {
-    Command::new(binary)
-        .current_dir(cwd)
-        .args(["--no-fork", "--threads=1", "--stats"])
-        .args(args)
-        .arg("-o")
-        .arg(output)
-        .env("BALD_CACHE", cache)
-        .output()
-        .unwrap()
+    let mut command = Command::new(binary);
+    command.current_dir(cwd).args(["--no-fork", "--threads=1", "--stats"]).args(args).arg("-o").arg(output);
+    command.env("BALD_CACHE", cache);
+    // These tests run copies of the linker they have just written. Another
+    // test thread's child holds such a copy open for writing from its fork
+    // until its exec, and executing the copy meanwhile fails with ETXTBSY.
+    let mut attempts = 0;
+    loop {
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 50 => {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => break result.unwrap(),
+        }
+    }
 }
 
 #[test]

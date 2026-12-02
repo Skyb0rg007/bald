@@ -276,7 +276,7 @@ fn macho_u_option_makes_a_weak_import_strong() {
         "ld64.lld 23 loads libhook strongly for -u"
     );
     assert_eq!(
-        load_kinds(&bald_bfd_executable(), "bald"),
+        load_kinds(&bald_test_support_base::bald_executable(), "bald"),
         [LC_LOAD_DYLIB],
         "-u _hook is a strong reference, so libhook.dylib must not be weakly linked"
     );
