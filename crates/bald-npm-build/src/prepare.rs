@@ -112,7 +112,7 @@ fn stage(
             fs::write(
                 directory.join("README.md"),
                 format!(
-                    "# {package}\n\nThis package installs the native {name} command for {key} without lifecycle scripts. See the [installation guide](https://github.com/kevinheavey/bald#installing) for LTO runtime requirements.\n"
+                    "# {package}\n\nThis package installs the native `{name}` command for `{key}`.\n\n[LTO requirements](https://github.com/kevinheavey/bald/blob/main/crates/bald-wasm/LTO.md#build-time-and-runtime-requirements)\n"
                 ),
             )?;
             dependencies.insert(package, json!(version));
@@ -130,7 +130,12 @@ fn stage(
         )?;
         fs::write(directory.join("install.cjs"), include_bytes!("../../../npm/install.cjs"))?;
         fs::write(directory.join("platforms.json"), PLATFORM_DATA)?;
-        fs::write(directory.join("README.md"), include_str!("../../../npm/INSTALL.md").replace("@bald-linker", scope))?;
+        let install_spec = if version.contains('-') { format!("{installer}@{version}") } else { installer.clone() };
+        let readme = include_str!("../../../npm/INSTALL.md")
+            .replace("# Bald\n", &format!("# {name}\n"))
+            .replace("=@bald-linker/bald @bald-linker/bald", &format!("={installer} {install_spec}"))
+            .replace("bald --version", &format!("{name} --version"));
+        fs::write(directory.join("README.md"), readme)?;
     }
     Ok(())
 }

@@ -62,6 +62,8 @@ test('stages exact platform dependencies, Windows executables, libraries and not
     assert.deepEqual(manifest.bin, { [frontend]: `native/bin/${frontend}.exe` });
     assert.deepEqual(manifest.scripts, { preinstall: 'node install.cjs' });
     assert.deepEqual(manifest.optionalDependencies, Object.fromEntries(input.selected.map(key => [`@bald-linker/${frontend}-${key}`, input.version])));
+    const readme = fs.readFileSync(path.join(input.output, frontend, 'README.md'), 'utf8');
+    assert.ok(readme.includes(`npm install -g --allow-scripts=@bald-linker/${frontend} @bald-linker/${frontend}@${input.version}\n`));
     for (const key of input.selected) {
       const bin = path.join(input.output, `${frontend}-${key}`, 'bin');
       const expected = binaries(frontend, key).map(command => command + (platforms[key].os === 'win32' ? '.exe' : ''));
@@ -124,14 +126,16 @@ test('rejects invalid releases and incomplete inputs before writing output', t =
 });
 
 test('a standalone native release needs only its own binary and accepts a custom scope', t => {
-  const input = fixture(t, ['linux-x64-gnu'], ['bald-elf']);
+  const input = { ...fixture(t, ['linux-x64-gnu'], ['bald-elf']), version: '1.0.0' };
   release('prepare', `--version=${input.version}`, '--scope=@example', '--artifacts', input.artifacts,
     '--output', input.output, '--platform=linux-x64-gnu', '--package=bald-elf');
   assert.deepEqual(fs.readdirSync(input.output).sort(), ['bald-elf', 'bald-elf-linux-x64-gnu']);
   const manifest = JSON.parse(fs.readFileSync(path.join(input.output, 'bald-elf/package.json')));
   assert.equal(manifest.name, '@example/bald-elf');
   assert.deepEqual(manifest.optionalDependencies, { '@example/bald-elf-linux-x64-gnu': input.version });
-  assert.ok(fs.readFileSync(path.join(input.output, 'bald-elf/README.md'), 'utf8').includes('@example/bald'));
+  const readme = fs.readFileSync(path.join(input.output, 'bald-elf/README.md'), 'utf8');
+  assert.ok(readme.includes('npm install -g --allow-scripts=@example/bald-elf @example/bald-elf\n'));
+  assert.ok(readme.includes('\nbald-elf --version\n'));
 });
 
 test('rejects an unrelated linker in a frontend artifact tree', t => {
