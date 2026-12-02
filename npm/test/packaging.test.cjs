@@ -59,10 +59,12 @@ test('stages exact platform dependencies, Windows executables, libraries and not
   for (const frontend of commands) {
     const manifest = JSON.parse(fs.readFileSync(path.join(input.output, frontend, 'package.json')));
     assert.equal(manifest.name, `@bald-linker/${frontend}`);
+    assert.equal(manifest.description, "The world's fastest linker");
     assert.deepEqual(manifest.bin, { [frontend]: `native/bin/${frontend}.exe` });
     assert.deepEqual(manifest.scripts, { preinstall: 'node install.cjs' });
     assert.deepEqual(manifest.optionalDependencies, Object.fromEntries(input.selected.map(key => [`@bald-linker/${frontend}-${key}`, input.version])));
     const readme = fs.readFileSync(path.join(input.output, frontend, 'README.md'), 'utf8');
+    assert.ok(readme.includes(`[Install \`@bald-linker/${frontend}\` with npm](#npm).`));
     assert.ok(readme.includes(`npm install -g --allow-scripts=@bald-linker/${frontend} @bald-linker/${frontend}@${input.version}\n`));
     for (const key of input.selected) {
       const bin = path.join(input.output, `${frontend}-${key}`, 'bin');
@@ -73,6 +75,7 @@ test('stages exact platform dependencies, Windows executables, libraries and not
       assert.deepEqual(payload.bin, { [frontend]: `bin/${frontend}${platforms[key].os === 'win32' ? '.exe' : ''}` });
       assert.deepEqual(payload.os, [platforms[key].os]);
       assert.deepEqual(payload.cpu, [platforms[key].cpu]);
+      assert.equal(payload.description, "The world's fastest linker");
       assert.equal(payload.scripts, undefined);
       if (key.startsWith('linux-')) {
         assert.deepEqual(payload.libc, [key.endsWith('-musl') ? 'musl' : 'glibc']);
@@ -135,7 +138,13 @@ test('a standalone native release needs only its own binary and accepts a custom
   assert.deepEqual(manifest.optionalDependencies, { '@example/bald-elf-linux-x64-gnu': input.version });
   const readme = fs.readFileSync(path.join(input.output, 'bald-elf/README.md'), 'utf8');
   assert.ok(readme.includes('npm install -g --allow-scripts=@example/bald-elf @example/bald-elf\n'));
-  assert.ok(readme.includes('\nbald-elf --version\n'));
+  assert.ok(readme.includes('## Cold link benchmarks'));
+  assert.ok(readme.includes('https://github.com/kevinheavey/bald/blob/main/clanker-docs/BENCHMARKS.md'));
+  assert.ok(readme.includes('https://raw.githubusercontent.com/kevinheavey/bald/main/assets/bald-logo.jpg'));
+  const platformReadme = fs.readFileSync(path.join(input.output, 'bald-elf-linux-x64-gnu/README.md'), 'utf8');
+  assert.ok(platformReadme.includes('`@example/bald-elf-linux-x64-gnu` contains the native binary for `linux-x64-gnu`.'));
+  assert.ok(platformReadme.includes('npm install -g --ignore-scripts @example/bald-elf-linux-x64-gnu\n'));
+  assert.ok(platformReadme.includes('## Cold link benchmarks'));
 });
 
 test('rejects an unrelated linker in a frontend artifact tree', t => {

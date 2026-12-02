@@ -5,8 +5,8 @@ This directory prepares npm packages from prebuilt release artifacts for
 same scope, with `@bald-linker` as the default. Set the repository variable
 `NPM_SCOPE` or pass `--scope @your-scope` to use another scope. Install the
 default package with `npm install -g @bald-linker/bald` when npm permits its
-install script. See the [install guide](INSTALL.md) for script approval and
-direct platform installs.
+install script. See the [installation instructions](../README.md#npm) for
+script approval. Install the matching platform package directly to use `--ignore-scripts`.
 
 Each frontend has its own installer package and payloads for each selected host:
 

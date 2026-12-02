@@ -64,6 +64,7 @@ fn validate_binary_tree(source: &Path, platform: &Platform, frontend: &Frontend)
 
 fn write_package(directory: &Path, version: &str, mut manifest: Value) -> Result<()> {
     manifest["version"] = json!(version);
+    manifest["description"] = json!("The world's fastest linker");
     manifest["license"] = json!("MIT");
     manifest["repository"] = json!({ "type": "git", "url": "https://github.com/kevinheavey/bald.git" });
     manifest["publishConfig"] = json!({ "access": "public" });
@@ -71,6 +72,37 @@ fn write_package(directory: &Path, version: &str, mut manifest: Value) -> Result
     fs::create_dir(directory)?;
     write_json(&directory.join("package.json"), &manifest)?;
     fs::write(directory.join("LICENSE"), include_bytes!("../../../LICENSE"))?;
+    Ok(())
+}
+
+fn write_readme(
+    directory: &Path,
+    package: &str,
+    scope: &str,
+    version: &str,
+    platform: Option<&Platform>,
+) -> Result<()> {
+    let spec = if version.contains('-') { format!("{package}@{version}") } else { package.to_owned() };
+    let (intro, install) = match platform {
+        Some(platform) => (
+            format!("`{package}` contains the native binary for `{}`.", platform.key),
+            format!("npm install -g --ignore-scripts {spec}"),
+        ),
+        None => (
+            format!("[Install `{package}` with npm](#npm)."),
+            format!("npm install -g --allow-scripts={package} {spec}"),
+        ),
+    };
+    let mut readme = include_str!("../../../README.md")
+        .replace("# Bald\n", &format!("# Bald\n\n{intro}\n"))
+        .replace("npm install -g --allow-scripts=@bald-linker/bald @bald-linker/bald", &install)
+        .replace("| `@bald-linker/", &format!("| `{scope}/"))
+        .replace("src=\"assets/", "src=\"https://raw.githubusercontent.com/kevinheavey/bald/main/assets/");
+    for path in ["clanker-docs/", "crates/", "npm/", "scripts/"] {
+        readme =
+            readme.replace(&format!("]({path}"), &format!("](https://github.com/kevinheavey/bald/blob/main/{path}"));
+    }
+    fs::write(directory.join("README.md"), readme)?;
     Ok(())
 }
 
@@ -90,7 +122,7 @@ fn stage(
             let package = format!("{installer}-{key}");
             let directory = output.join(format!("{name}-{key}"));
             let mut manifest = json!({
-                "name": package, "description": format!("Prebuilt {name} for {key}"),
+                "name": package,
                 "os": [&platform.os], "cpu": [&platform.cpu],
                 "bin": { name: format!("bin/{}", platform.executable(name)) },
                 "files": ["bin/", "lib/", "licenses/", "NOTICE"],
@@ -109,12 +141,7 @@ fn stage(
                     copy_tree(&source.join(entry), &directory.join(entry))?;
                 }
             }
-            fs::write(
-                directory.join("README.md"),
-                format!(
-                    "# {package}\n\nThis package installs the native `{name}` command for `{key}`.\n\n[LTO requirements](https://github.com/kevinheavey/bald/blob/main/crates/bald-wasm/LTO.md#build-time-and-runtime-requirements)\n"
-                ),
-            )?;
+            write_readme(&directory, &package, scope, version, Some(platform))?;
             dependencies.insert(package, json!(version));
         }
         let directory = output.join(name);
@@ -122,7 +149,7 @@ fn stage(
             &directory,
             version,
             json!({
-                "name": installer, "description": format!("Prebuilt {name} linker with LTO support"),
+                "name": installer,
                 "bin": { name: format!("native/bin/{name}.exe") },
                 "scripts": { "preinstall": "node install.cjs" },
                 "files": ["install.cjs", "platforms.json"], "optionalDependencies": dependencies,
@@ -130,12 +157,7 @@ fn stage(
         )?;
         fs::write(directory.join("install.cjs"), include_bytes!("../../../npm/install.cjs"))?;
         fs::write(directory.join("platforms.json"), PLATFORM_DATA)?;
-        let install_spec = if version.contains('-') { format!("{installer}@{version}") } else { installer.clone() };
-        let readme = include_str!("../../../npm/INSTALL.md")
-            .replace("# Bald\n", &format!("# {name}\n"))
-            .replace("=@bald-linker/bald @bald-linker/bald", &format!("={installer} {install_spec}"))
-            .replace("bald --version", &format!("{name} --version"));
-        fs::write(directory.join("README.md"), readme)?;
+        write_readme(&directory, &installer, scope, version, None)?;
     }
     Ok(())
 }
