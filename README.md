@@ -58,7 +58,7 @@ shared LLVM development SDK and a compatible C++17 compiler (if you don't want L
 | macOS | Run `brew install llvm`. |
 | Windows | Install the MSYS2 CLANG64 packages `mingw-w64-clang-x86_64-clang` and `mingw-w64-clang-x86_64-llvm`. Set `LLVM_CONFIG` to the SDK's `llvm-config.exe` when running Cargo. |
 
-See [LTO build and runtime requirements](crates/bald-wasm/LTO.md#build-time-and-runtime-requirements)
+See [LTO build and runtime requirements](clanker-docs/LTO.md)
 for details.
 
 For a single-format build, replace the Cargo package name `bald` with

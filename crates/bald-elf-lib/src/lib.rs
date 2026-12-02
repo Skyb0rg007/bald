@@ -15,7 +15,7 @@
 //! built. That needs an LLVM development SDK and a C++17 compiler, found
 //! through `LLVM_CONFIG` or `llvm-config` on `PATH`; links that use LTO then
 //! load that SDK's `libLTO` at run time. See the
-//! [LTO requirements](https://github.com/kevinheavey/bald/blob/main/crates/bald-wasm/LTO.md#build-time-and-runtime-requirements).
+//! [LTO requirements](https://github.com/kevinheavey/bald/blob/main/clanker-docs/LTO.md).
 //! With `default-features = false`, no LLVM is needed, and a link that needs
 //! LTO fails.
 #![expect(clippy::pub_use, reason = "re-export the types `link` names so users need only this crate")]

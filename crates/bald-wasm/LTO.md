@@ -17,23 +17,7 @@ Native LTO uses the same helper with different fallbacks; see
 
 ## Build-time and runtime requirements
 
-The SDK used to build Bald and the runtime used for a link are separate
-selections. Building against LLVM A does not restrict LTO to LLVM A.
-
-| Phase | Requirement |
-| --- | --- |
-| Source build with the default LTO feature | A shared LLVM development SDK and compatible C++ compiler build the embedded helper. LLVM itself remains external. |
-| Native-object linking | No LLVM runtime, headers, compiler, or helper cache is needed. |
-| LTO with a matching embedded, installed, or cached helper | A compatible LLVM runtime. Headers and a C++ compiler are not needed for each link. The embedded helper needs usable private storage to be extracted. |
-| LTO with another runtime and no matching helper | A matching shared development SDK and compiler can build and cache a helper once. Discovery checks both the selected libLTO wrapper and the loaded LLVM core library's SDK locations. |
-| Runtime-only PE/Wasm installation without a matching helper | Insufficient for LTO. Supply a matching prebuilt helper or install the matching development SDK. A runtime version number alone does not guarantee helper ABI compatibility. |
-
-Ordinary Mach-O LTO can use libLTO's C API when no helper is available,
-including when the embedded helper cannot be extracted into its cache.
-Controls that require a helper still fail; explicit helper overrides remain
-strict. A prebuilt helper installed beside the runtime or linker can be used
-without a writable extraction/build cache. `--verbose` reports helper failures
-and the Mach-O C API fallback.
+See the [shared LTO requirements](../../clanker-docs/LTO.md#mach-o-pecoff-and-webassembly).
 
 ## Backend selection
 
