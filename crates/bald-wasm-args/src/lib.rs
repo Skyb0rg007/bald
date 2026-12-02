@@ -481,7 +481,7 @@ fn parse_with(
                 "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
                 "--lto-O" => opts.lto_optimization = Some(lto_level(value()?)?),
                 "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
-                "--cache" => opts.cache = Some(bald_env::check_cache_option(value()?).map_err(message)?.to_owned()),
+                "--cache" => bald_env::set_cache_option(&mut opts.cache, value()?).map_err(message)?,
                 "--lto-CGO" => opts.lto_adapter.codegen_level = Some(codegen_level(value()?)?),
                 "--lto-partitions" => {
                     let n = bald_lld_lto_options::lto_partitions(value()?)?;

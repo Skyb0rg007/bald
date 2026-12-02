@@ -98,6 +98,30 @@ def check_equivalence(directory, package, objects, flags, output):
     print(f"PASS: {package} direct and response-file output", flush=True)
 
 
+def check_cache_options(directory, package, obj, flags, output):
+    first, second = (output.parent / f"{package}-{suffix}.cache" for suffix in ("first", "second"))
+    response = output.with_suffix(".cache.rsp")
+    expected = output.read_bytes()
+    defaults = {**ENVIRONMENT, "BALD_CACHE": str(first)}
+    for name in ("bald", package):
+        command = [binary(directory, name)]
+        arguments = [*flags, obj, "-o", output]
+        run([*command, *arguments, "--cache=0", "--cache", "0"], env=defaults)
+        assert output.read_bytes() == expected and not first.exists(), name
+        for options in [
+            ["--cache=0", "--cache", first],
+            ["--cache", first, "--cache=0"],
+            [f"--cache={first}", f"--cache={second}"],
+        ]:
+            args = [*arguments, *options]
+            response.write_text("\n".join(json.dumps(str(arg)) for arg in args) + "\n")
+            for invocation in [args, [f"@{response}"]]:
+                result = run([*command, *invocation], success=False, env=defaults)
+                assert "error[invalid-invocation]: conflicting --cache values" in result.stderr, result.stderr
+                assert output.read_bytes() == expected, (name, options)
+                assert not first.exists() and not second.exists(), (name, options)
+
+
 def check_bfd_response(directory, name, obj, root):
     if os.name == "nt":
         return
@@ -442,6 +466,7 @@ def main():
             objects[package] = obj
             output = root / package
             check_equivalence(directory, package, [obj], flags, output)
+            check_cache_options(directory, package, obj, flags, output)
             for name in ["bald", package]:
                 check_time_trace(directory, name, [obj], flags, root / f"{package}.linked")
             if package in ["bald-macho", "bald-pe", "bald-wasm"]:

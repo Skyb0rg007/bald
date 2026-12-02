@@ -138,6 +138,7 @@ for details.
 
 An explicit command-line setting takes precedence over its environment
 default when linking.
+Repeated `--cache` options must give the same value.
 
 | Variable | Option | Effect |
 |---|---|---|

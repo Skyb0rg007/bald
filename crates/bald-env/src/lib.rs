@@ -358,6 +358,18 @@ pub fn check_cache_option(value: &str) -> Result<&str, String> {
     }
 }
 
+/// A link has one explicit cache setting. Its environment default is resolved later.
+pub fn set_cache_option(option: &mut Option<String>, value: &str) -> Result<(), String> {
+    if let Some(previous) = option.as_deref() {
+        if previous != value {
+            return Err(format!("conflicting --cache values {previous:?} and {value:?}"));
+        }
+    } else {
+        *option = Some(check_cache_option(value)?.to_owned());
+    }
+    Ok(())
+}
+
 fn cache_option_error(value: &OsStr) -> String {
     format!("invalid --cache={value:?}: expected {CACHE_VALUES}")
 }
