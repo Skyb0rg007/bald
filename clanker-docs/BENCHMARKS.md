@@ -163,6 +163,23 @@ Equal-workload geomeans with 95% intervals. On a 32-vCPU Neoverse-N1 host
 (2026-10-11, plain builds) Bald won 27 of 28, losing 2.9% to Wild on `w8-gc`.
 Bald's peak memory is above Wild's on most rows and below Mold's on every row.
 
+### ELF Linux application links
+
+On 2026-11-20, `scripts/bench-large-cpp.py` compared Bald `0139d252a2` with
+Mold on seven workloads from the Mold README corpus. Each workload used 12
+paired rounds with fresh outputs on ext4, warm inputs, fork mode, and Bald's
+cache disabled. The equal-workload geometric mean speedup was **1.53×**.
+
+| Workload | Mold/Bald |
+| --- | ---: |
+| Clang debug | 1.47× |
+| Clang release | 1.73× |
+| ClickHouse release | 1.56× |
+| Firefox debug | 1.52× |
+| Firefox release | 1.52× |
+| Godot release | 1.70× |
+| Chrome x86-64 release | 1.27× |
+
 ### Captured applications
 
 144 final links from 133 projects (135 non-LTO, nine full-LTO), primarily an
