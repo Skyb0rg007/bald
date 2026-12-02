@@ -1,6 +1,8 @@
-# Bald
+<p align="center">
+  <img src="assets/bald-logo.jpg" alt="Bald logo" width="200">
+</p>
 
-<img src="assets/bald-logo.jpg" alt="Bald logo" width="200">
+# Bald
 
 Bald is the world's fastest linker for ELF, Mach-O, PE/COFF, and WebAssembly. It achieves superior performance by:
 
