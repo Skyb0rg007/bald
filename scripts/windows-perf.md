@@ -3,7 +3,7 @@
 Native Windows application benchmarks against the RAD Linker and LLD. Host
 setup is in [Native Windows bootstrap](README.md#native-windows-bootstrap).
 
-Results are in [BENCHMARKS.md](../BENCHMARKS.md#pecoff-windows). They are
+Results are in [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#pecoff-windows). They are
 fresh full links with warm caches and say nothing about cold-disk performance.
 
 ## Targets

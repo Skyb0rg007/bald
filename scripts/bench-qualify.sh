@@ -2,8 +2,8 @@
 # A qualification run on one host: the Mold README suite, then the canonical
 # scorecard. A routine run is one session per host; a run whose results are
 # published adds a second suite session on the reference host (SESSIONS=2;
-# see BENCHMARKS.md). Each step waits until no cargo or rustc has run for a
-# minute, and a suite whose workloads were discarded for compiler
+# see clanker-docs/BENCHMARKS.md). Each step waits until no cargo or rustc has
+# run for a minute, and a suite whose workloads were discarded for compiler
 # interference is resumed, up to eight attempts.
 #
 #   scripts/bench-qualify.sh OUT_DIR BALD MOLD INPUTS REFERENCE [suite options...]

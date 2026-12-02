@@ -2,7 +2,7 @@
 
 Rejected or bounded experiments, kept so they are not retried blindly. The
 numbers are historical; measurement rules are in
-[BENCHMARKS.md](../BENCHMARKS.md).
+[BENCHMARKS.md](BENCHMARKS.md).
 
 ## Relocation and output copying
 

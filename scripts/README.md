@@ -46,7 +46,7 @@ Each script's `--help` (or docstring) has its options.
 | Mach-O unwind workload | `scripts/generate-macho-unwind-corpus.py OUTPUT` | |
 | Captured-app corpus | `scripts/bench-captured-apps.py` | |
 | Complete application corpus | `scripts/bench-corpus.py` | |
-| Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../BENCHMARKS.md#large-c-corpus). |
+| Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#large-c-corpus). |
 | ARM64 smoke runtime | `scripts/fetch-arm64-runtime.sh DIR` | For `bench-large-cpp.py --arm64-runtime DIR`. |
 | Qualify a build on one host | `scripts/bench-qualify.sh OUT BALD MOLD INPUTS REFERENCE` | |
 | Diagnose a candidate on large C++ | `scripts/bench-article.py` | |

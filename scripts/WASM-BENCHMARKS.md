@@ -189,7 +189,7 @@ that linker.
 ## Measurement
 
 Uses the ELF harness's helpers and its
-[measurement contract](../BENCHMARKS.md#measurement-contract) for ordering,
+[measurement contract](../clanker-docs/BENCHMARKS.md#measurement-contract) for ordering,
 timing boundary and provenance. Counters run separately and must cover at
 least 99% of the interval. Include runtime-check tools in `input_sha256` and
 backend executables in `fingerprint_files`. CPU is GNU time's user+system at

@@ -6,7 +6,7 @@ the wall and --stats times of it and of the BALD_CACHE=0 scratch link that
 ran right after it on the same inputs. Steps are grouped by format and
 verdict; a ratio above 1 means the relink was slower than linking from
 scratch. These are single unpaired samples on small generated programs, a
-screen for losing routes, not a benchmark (see BENCHMARKS.md).
+screen for losing routes, not a benchmark (see clanker-docs/BENCHMARKS.md).
 """
 import argparse
 import json

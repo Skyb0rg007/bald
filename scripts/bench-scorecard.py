@@ -60,7 +60,7 @@ MOLD = MOLD_REPO / "target" / "release" / "mold"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 BALD_STAMP = ROOT / "target" / "release" / "bald.release-stamp"
 # Outputs go to the checkout's own disk, as a build's would; tmpfs would hide
-# the filesystem work linkers differ on (see BENCHMARKS.md).
+# the filesystem work linkers differ on (see clanker-docs/BENCHMARKS.md).
 OUTD = ROOT / "target" / "bench-scorecard-output"
 RESULT_JSON = Path("/tmp/bald-scorecard.json")
 HEADLINE_THREADS = 4

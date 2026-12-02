@@ -3,7 +3,7 @@
 How Bald is measured, and the current results. Raw benchmark evidence stays
 outside Git.
 
-Run the canonical scorecard with:
+From the repository root, run the canonical scorecard with:
 
 ```sh
 uv run --script scripts/bench-scorecard.py
@@ -62,7 +62,7 @@ and determinism checks.
 ## Measurement contract
 
 This covers ELF qualification; other runners' methods are in their runbooks
-under [scripts/](scripts/README.md).
+under [scripts/](../scripts/README.md).
 
 - Invoke each linker directly through a small ready/go launcher prepared
   before the clock starts (`bench_exec.launch`). Replacing an inherited Python
@@ -149,7 +149,7 @@ Every linker runs at four threads over 14 workloads: six PGO-trained and eight
 held out. Every row is a cold full link to a fresh output on the checkout's
 disk, `BALD_CACHE=0`, warm inputs. There is no incremental comparison because
 no rival has a compatible incremental mode. `w6-nogc` and `w8-gc` link
-[`perf/workloads/llvm-driver.cpp`](perf/workloads/llvm-driver.cpp) against
+[`perf/workloads/llvm-driver.cpp`](../perf/workloads/llvm-driver.cpp) against
 LLVM's static libraries.
 
 EPYC 9V74 cloud host (five visible CPUs, four-CPU quota, 16 GiB, disk-backed
@@ -251,7 +251,7 @@ members again, which costs most of a full load. A fresh `/INCREMENTAL` link
 costs about 0.13 s more than a plain one: it also lays out objects for
 patching and builds the relink cache the patches use.
 
-See the [Windows runbook](scripts/windows-perf.md).
+See the [Windows runbook](../scripts/windows-perf.md).
 
 ### Mach-O
 
@@ -301,8 +301,8 @@ pass measured these geometric mean speedups across comparable workloads.
 Wild failed the link or output checks on the other 14 workloads. Full LTO
 and ThinLTO were close to parity with LLD at eight threads.
 
-The [WebAssembly benchmark guide](scripts/WASM-BENCHMARKS.md) defines the
-49-workload Wasm scorecard; the [many-core scorecards](scripts/bench-many-core.md)
+The [WebAssembly benchmark guide](../scripts/WASM-BENCHMARKS.md) defines the
+49-workload Wasm scorecard; the [many-core scorecards](../scripts/bench-many-core.md)
 cover Wasm and RISC-V scaling.
 
 ## How to read the results
@@ -314,7 +314,7 @@ cover Wasm and RISC-V scaling.
 - LTO measurements include work the linker orchestrates.
 - "Lower latency" is `1 - Bald/Wild`; speedup is `Wild/Bald`.
 
-Rejected experiments are in [clanker-docs/performance-notes.md](clanker-docs/performance-notes.md).
+Rejected experiments are in [clanker-docs/performance-notes.md](performance-notes.md).
 
 ## Large-C++ corpus
 
@@ -323,7 +323,7 @@ The 21 workloads in
 Blender, Chromium, Clang, ClickHouse, Firefox, Godot, LibreOffice, PyTorch
 and TensorFlow in debug and release, plus Chromium debug/release ARM64 and
 Firefox debug ARM64. PGO selection trains on some of them
-([pgo/README.md](pgo/README.md)).
+([pgo/README.md](../pgo/README.md)).
 
 Inputs are pinned to [Zenodo record 21882261](https://zenodo.org/records/21882261)
 (archive MD5 `b0f80c0367464bc93df37dee8582ef9c`, 27,026,675,752 bytes;
@@ -389,7 +389,7 @@ Things the runner does that are easy to get wrong by hand:
 - `scripts/bench-ab.py`: focused interleaved A/B comparisons.
 - `scripts/bench-setup.sh`: local benchmark corpus setup.
 
-[scripts/README.md](scripts/README.md) catalogs the rest.
+[scripts/README.md](../scripts/README.md) catalogs the rest.
 
 ## Incremental coverage and cold setup costs
 
@@ -418,4 +418,4 @@ newly patchable cases, warm benefit, profile); there is no blanket allowance.
 The relink fuzzers double as a latency screen:
 `BALD_RELINK_FUZZ_TIMING=FILE` records each step's cached and cache-disabled
 link, and `scripts/relink-fuzz-timing.py FILE` reports per-verdict ratios
-(see [scripts/README.md](scripts/README.md#relink-fuzzing)).
+(see [scripts/README.md](../scripts/README.md#relink-fuzzing)).
