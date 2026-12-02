@@ -129,6 +129,8 @@ jobs:
         with:
           msystem: ${{ matrix.msystem }}
           update: true
+          # paccache can fail after a successful SDK install on Windows ARM64.
+          cache: ${{ matrix.platform != 'win32-arm64' }}
           install: >-
             ${{ matrix.msys2-package-prefix }}-clang
             ${{ matrix.msys2-package-prefix }}-llvm
