@@ -118,6 +118,10 @@ linker, start the command with `--flavor` and one of these names:
 | `lld-link` | LLD for Windows (MSVC) |
 | `wasm-ld` | LLD for WebAssembly |
 
+With `ld.bfd` or `ld.lld`, `bald` uses ELF unless a PE emulation such as
+`-m i386pep` selects MinGW. `bald-pe` already selects PE/COFF, including
+when given either GNU-style driver name.
+
 For example, `bald --flavor lld-link --help` lists the Windows options. LLD's
 own form also works: `-flavor` with one dash, and the names `gnu`, `darwin`,
 `link` and `wasm`. As in LLD, `gnu` means `ld.lld`, not GNU ld.

@@ -201,13 +201,13 @@ pub trait NativeBackend: Sync {
 
 /// `--help` names the executable, says which formats it links and whose
 /// options it takes besides the GNU ld options it lists.
-pub fn help_for(text: String, target: Option<InputFormat>) -> String {
+pub fn help_for(text: String, target: Option<InputFormat>, name: Option<&str>) -> String {
     let Some(rest) = text.strip_prefix("bald — a fast ELF linker\n\nUSAGE: bald ") else {
         return text;
     };
     let (name, title) = match target {
         None => ("bald", "a fast linker for ELF, Mach-O, PE/COFF and WebAssembly"),
-        Some(InputFormat::Elf) => ("bald-elf", "a fast ELF linker"),
+        Some(InputFormat::Elf) => (name.unwrap_or("bald-elf"), "a fast ELF linker"),
         Some(InputFormat::Macho) => ("bald-macho", "a fast Mach-O linker"),
         Some(InputFormat::Coff) => ("bald-pe", "a fast PE/COFF linker"),
         Some(InputFormat::Wasm) => ("bald-wasm", "a fast WebAssembly linker"),
@@ -231,9 +231,10 @@ pub fn print_reply(
     text: String,
     target: Option<InputFormat>,
     wasm_help: Option<&str>,
+    name: Option<&str>,
 ) -> Result<Completion, CliFailure> {
     let detailed = text.contains("\nOPTIONS:\n");
-    let text = help_for(text, target);
+    let text = help_for(text, target, name);
     let mut stdout = std::io::stdout().lock();
     use std::io::Write as _;
     let mut write = || -> std::io::Result<()> {

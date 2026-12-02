@@ -50,7 +50,6 @@ bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-wasm-lib = { path = "../bald-wasm-lib", default-features = false }
-bald-link-api = { path = "../bald-link-api" }
 bald-pe-lib = { path = "../bald-pe-lib", default-features = false }
 bald-macho-lib = { path = "../bald-macho-lib", default-features = false }
 bald-elf-lib = { path = "../bald-elf-lib", default-features = false }

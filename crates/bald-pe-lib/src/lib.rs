@@ -32,9 +32,10 @@ where
 {
     let argv: Vec<S> = argv.into_iter().collect();
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(AsRef::as_ref).collect();
-    bald_link_isolate::run(&argv, options, bald_env::isolated::Target::Coff, |argv| {
+    let program = options.program().unwrap_or_else(|| std::ffi::OsStr::new("bald-pe"));
+    bald_link_isolate::run(&argv, options.host(), bald_env::isolated::Target::Coff, program, |argv| {
         let invocation = bald_native_types::Invocation::embedded()
-            .with_program(options.program())
+            .with_program(Some(program))
             .with_max_threads(options.max_threads());
         bald_pe_frontend::link(argv, invocation).map(|_| ()).map_err(|e| e.into_error())
     })

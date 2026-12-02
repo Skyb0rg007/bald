@@ -1,9 +1,9 @@
+use bald_elf_lib::LinkOptions;
 use bald_lib::{
     ElfOptions, LinkInput, LinkOptions as RequestOptions, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions,
     MachoOutput, MachoPlatform, MachoPlatformVersion, PeEntry, PeOptions, PeOutput, PeSubsystem, WasmEntry,
     WasmOptions,
 };
-use bald_link_api::LinkOptions;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -55,6 +55,10 @@ fn arguments(input: &Path, format: &str, output: &Path) -> Vec<String> {
 
 fn run(link: Link, args: &[String], options: &LinkOptions) -> bald_error_core::Result<()> {
     link(args.to_vec(), options)
+}
+
+fn wasm_link(args: Vec<String>, options: &LinkOptions) -> bald_error_core::Result<()> {
+    bald_wasm_lib::link(args, options.host())
 }
 
 fn pe_image_fields(output: &Path) -> (bool, u32) {
@@ -165,12 +169,43 @@ fn malformed_wasm_has_the_same_error_kind_in_process_and_in_isolation() {
     let output = directory.path().join("output.wasm");
     std::fs::write(&input, b"not a WebAssembly object").unwrap();
     let args = ["--no-entry", "-o", output.to_str().unwrap(), input.to_str().unwrap()];
-    let embedded = LinkOptions::default();
+    let embedded = bald_wasm_lib::LinkOptions::default();
     let isolated = embedded.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
     for options in [embedded, isolated] {
         let error = bald_wasm_lib::link(args, &options).unwrap_err();
         assert_eq!(error.kind(), bald_error_core::ErrorKind::InvalidInput, "{error:#}");
         assert!(!output.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn argument_based_elf_links_ignore_the_embedding_executables_name() {
+    use std::os::unix::process::CommandExt as _;
+    const CHILD: &str = "BALD_TEST_EMBEDDED_PROGRAM_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .arg0("embedder-link")
+            .args([
+                "--exact",
+                concat!(module_path!(), "::argument_based_elf_links_ignore_the_embedding_executables_name"),
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "elf") else { return };
+    let embedded = LinkOptions::default();
+    let isolated = embedded.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    for (name, options) in [("embedded", embedded), ("isolated", isolated)] {
+        let output = root.join(name);
+        let args = arguments(&input, "elf", &output);
+        run(bald_elf_lib::link, &args, &options).unwrap();
+        assert!(std::fs::read(output).unwrap().starts_with(b"\x7fELF"));
     }
 }
 
@@ -352,7 +387,7 @@ fn all_frontends_support_repetition_concurrency_nested_pools_and_failure_recover
         ("riscv", bald_elf_lib::link::<Vec<String>, String>),
         ("macho", bald_macho_lib::link::<Vec<String>, String>),
         ("pe", bald_pe_lib::link::<Vec<String>, String>),
-        ("wasm", bald_wasm_lib::link::<Vec<String>, String>),
+        ("wasm", wasm_link),
     ] {
         let Some(input) = object(root, format) else {
             continue;
@@ -558,7 +593,7 @@ fn llvm_lto_sessions_are_repeatable_and_reject_process_owned_option_parsing() {
     for (format, target, link) in [
         ("macho", "arm64-apple-macos13", bald_macho_lib::link::<Vec<String>, String> as Link),
         ("pe", "x86_64-pc-windows-msvc", bald_pe_lib::link::<Vec<String>, String>),
-        ("wasm", "wasm32-unknown-unknown", bald_wasm_lib::link::<Vec<String>, String>),
+        ("wasm", "wasm32-unknown-unknown", wasm_link),
     ] {
         for mode in ["-flto", "-flto=thin"] {
             let input = root.join(format!("{format}.bc"));

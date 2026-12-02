@@ -34,7 +34,7 @@ pub use request_types::{
 /// Host controls for a typed link request. The request chooses the driver.
 #[derive(Clone, Debug, Default)]
 pub struct LinkOptions {
-    host: bald_link_api::LinkOptions,
+    host: bald_link_api::ProcessLinkOptions,
 }
 
 impl LinkOptions {

@@ -32,7 +32,7 @@ pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> bald_error_core::Result<ParseOutcome<'arg>> {
-    parse_with_diagnostics_inner(diagnostics, argv, program, Default::default(), false)
+    parse_with_diagnostics_inner(diagnostics, argv, program, Default::default(), false, false)
         .with_kind(ErrorKind::InvalidInvocation)
 }
 
@@ -44,10 +44,12 @@ pub fn parse_link<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
     incremental: bald_args_incremental::Hints,
+    default_pe: bool,
 ) -> bald_error_core::Result<ParseOutcome<'arg>> {
     let process = program.is_none().then(|| std::env::args_os().next()).flatten();
     let program = program.or(process.as_deref());
-    parse_with_diagnostics_inner(diagnostics, argv, program, incremental, true).with_kind(ErrorKind::InvalidInvocation)
+    parse_with_diagnostics_inner(diagnostics, argv, program, incremental, true, default_pe)
+        .with_kind(ErrorKind::InvalidInvocation)
 }
 
 fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
@@ -56,26 +58,33 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     program: Option<&std::ffi::OsStr>,
     incremental: bald_args_incremental::Hints,
     defer_version: bool,
+    default_pe: bool,
 ) -> Result<ParseOutcome<'arg>> {
-    // `--chroot` applies to every parser read, wherever the option appears.
     let mut argv: Vec<&'arg str> = argv.collect();
     let native_argv = bald_native_argv::Parse::prepare(&mut argv);
-    let chroot = bald_chroot::prescan(scan::chroot_args(program, &argv));
-    let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
+    let bfd = program.is_some_and(names_ld_bfd);
+    let gnu_emulation = bfd.then(|| bald_env::get_string(bald_env::Var::LdEmulation)).flatten();
+    let gnu_emulation = gnu_emulation.as_deref().map(|name| name.strip_prefix("gld").unwrap_or(name));
+    let pe_gnu = bald_args_pe_gnu::emulation(program, &argv, default_pe, gnu_emulation);
+    if default_pe && !pe_gnu {
+        bail!("this PE/COFF driver requires a PE emulation");
+    }
     // The program name picks the option grammar; ld.lld's is LLVM's.
     let syntax = program.is_some_and(names_ld_lld);
-    let script_remap = if syntax { remap::option_files(&mut argv, chroot.as_deref())? } else { None };
     let driver = bald_driver_options::Driver::for_program(program, pe_gnu, syntax);
-    let driver = if driver == bald_driver_options::Driver::Gnu && scan::macho_options(&argv) {
+    let driver = if driver == bald_driver_options::Driver::Gnu && !bfd && scan::macho_options(&argv) {
         bald_driver_options::Driver::Macho
     } else {
         driver
     };
+    // `--chroot` applies to every parser read, wherever the option appears.
+    let chroot = bald_chroot::prescan(scan::chroot_args_with_driver(&argv, driver));
+    let script_remap = if syntax { remap::option_files(&mut argv, chroot.as_deref())? } else { None };
     // ELF links behave as LLD unless the caller asks for GNU ld; other
     // formats and GNU-style PE keep their own drivers' behaviour.
     let lld = match driver {
         bald_driver_options::Driver::Native | bald_driver_options::Driver::Gnu | bald_driver_options::Driver::Elf => {
-            !program.is_some_and(names_ld_bfd)
+            !bfd
         }
         bald_driver_options::Driver::Mingw => true,
         bald_driver_options::Driver::GnuPe | bald_driver_options::Driver::Macho | bald_driver_options::Driver::Coff => {
@@ -109,7 +118,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         print_text(request)
     };
     if !lld && matches!(driver, bald_driver_options::Driver::Native | bald_driver_options::Driver::Gnu) {
-        gnu_emulation_prescan(&argv)?;
+        gnu_emulation_prescan(&argv, gnu_emulation)?;
     }
     // lld reads its whole command line before warning: a later /WX or
     // --fatal-warnings still makes an option's warning an error.
@@ -175,14 +184,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 && state.optimization.emulation.is_none()
                 && state.optimization.emulation_error.is_none()
             {
-                let name = (!lld)
-                    .then(|| bald_env::get_string(bald_env::Var::LdEmulation))
-                    .flatten()
-                    .or_else(|| bald_args_gnu_defaults::program_emulation(program));
+                let program_default = bald_args_gnu_defaults::program_emulation(program);
+                let name = gnu_emulation.or(program_default.as_deref());
                 if let Some(name) = name {
-                    state.optimization.emulation_default = bald_env::get(bald_env::Var::LdEmulation).is_none();
-                    let name = if lld { name } else { name.strip_prefix("gld").map_or(name.clone(), str::to_owned) };
-                    let selected = bald_args_values::emulation(&name)?;
+                    state.optimization.emulation_default = gnu_emulation.is_none();
+                    let selected = bald_args_values::emulation(name)?;
                     state.optimization.emulation = selected
                         .target
                         .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
@@ -197,7 +203,10 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
             }
             if pe_gnu && state.pe.machine.is_none() {
-                state.pe.machine = bald_args_pe_gnu::program_machine(program);
+                let selected = gnu_emulation.map(bald_args_values::emulation).transpose()?;
+                state.pe.machine = selected
+                    .and_then(|emulation| emulation.pe_machine)
+                    .or_else(|| bald_args_pe_gnu::program_machine(program));
             }
             match state.common.deferred_print.take() {
                 Some(PrintRequest::Version) => {
@@ -246,19 +255,18 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
 /// GNU ld picks its emulation from `-m` (or LDEMULATION) before it parses
 /// anything else (`get_emulation`), so an unknown one fails even a
 /// `--version` probe. `ldemul_choose_mode` drops a leading "gld".
-fn gnu_emulation_prescan(argv: &[&str]) -> Result<()> {
-    let mut chosen = bald_env::get_string(bald_env::Var::LdEmulation);
+fn gnu_emulation_prescan<'a>(argv: &[&'a str], mut chosen: Option<&'a str>) -> Result<()> {
     // Only the separate spelling: bald's own grammar takes ld64 and PE
     // options that also begin with -m (-map, -major-os-version=...).
     if argv.contains(&"-m") {
         for (arg, values) in scan::Options::new(argv, bald_driver_options::Driver::Gnu) {
             if arg == "-m" {
-                chosen = values.first().map(|name| (*name).to_owned());
+                chosen = values.first().copied();
             }
         }
     }
     match chosen {
-        Some(name) => bald_args_values::check_emulation(name.strip_prefix("gld").unwrap_or(&name)).map(drop),
+        Some(name) => bald_args_values::check_emulation(name.strip_prefix("gld").unwrap_or(name)).map(drop),
         None => Ok(()),
     }
 }
@@ -767,7 +775,7 @@ fn finish_parse<'arg>(
     if elf.linking.cmse_implib || !elf.linking.ld_lld {
         elf.linking.out_implib = pe.out_implib.clone();
     }
-    Ok(Args { relink_ignored_args, common, macho, pe, elf })
+    Ok(Args { gnu_pe: pe_gnu, relink_ignored_args, common, macho, pe, elf })
 }
 
 // Wrapped command definitions use the same persistent provenance as scripts.

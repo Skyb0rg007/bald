@@ -319,7 +319,7 @@ fn pe_emulation(name: &str) -> bool {
 
 fn driver(program: Option<&OsStr>, args: &[&str]) -> Driver {
     let driver = Driver::for_program(program, false, program.is_some_and(bald_args_spelling::names_ld_lld));
-    if driver == Driver::Gnu && macho_options(args) {
+    if driver == Driver::Gnu && !program.is_some_and(bald_args_spelling::names_ld_bfd) && macho_options(args) {
         return Driver::Macho;
     }
     if !matches!(driver, Driver::Native | Driver::Gnu | Driver::Elf) {
@@ -357,14 +357,23 @@ pub fn macho_options(args: &[&str]) -> bool {
 }
 
 /// Supply only actual root controls and their operands to the root resolver.
-pub fn chroot_args<'a, 'arg>(program: Option<&OsStr>, args: &'a [&'arg str]) -> impl Iterator<Item = &'arg str> + 'a {
+pub fn chroot_args<'a, 'arg>(
+    program: Option<&OsStr>,
+    args: &'a [&'arg str],
+) -> impl Iterator<Item = &'arg str> + 'a + use<'a, 'arg> {
+    chroot_args_with_driver(args, driver(program, args))
+}
+
+pub fn chroot_args_with_driver<'a, 'arg>(
+    args: &'a [&'arg str],
+    driver: Driver,
+) -> impl Iterator<Item = &'arg str> + 'a {
     let marker = |arg: &str| {
         arg.starts_with('-')
             && (matches!(arg, "--chroot" | "-chroot") || arg.starts_with("--chroot=") || arg.starts_with("-chroot="))
     };
     let active = args.iter().any(|arg| marker(arg));
-    let selected = if active { driver(program, args) } else { Driver::Native };
-    let mut options = Options::new(args, selected);
+    let mut options = Options::new(args, driver);
     if !active {
         options.at = args.len();
     }

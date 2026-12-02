@@ -1,7 +1,7 @@
 use bald_env::isolated::{Request, Target};
 use bald_error::ResultExt as _;
 use bald_error_core::{ErrorKind, Result};
-use bald_link_api::LinkOptions;
+use bald_link_api::ProcessLinkOptions;
 use std::ffi::OsStr;
 use std::process::{Command, Stdio};
 
@@ -13,13 +13,13 @@ mod child;
 /// ordinary arguments are borrowed as they are.
 pub fn run(
     argv: &[&OsStr],
-    options: &LinkOptions,
+    options: &ProcessLinkOptions,
     target: Target,
+    program: &OsStr,
     embedded: impl FnOnce(&[&str]) -> Result<()>,
 ) -> Result<()> {
     if let Some(path) = options.isolated_linker() {
-        let program = options.program().map(OsStr::to_owned).or_else(|| std::env::args_os().next());
-        return link(argv, path, target, options, Some(program.unwrap_or_default()));
+        return link(argv, path, target, options, Some(program.to_owned()));
     }
     in_process(argv, embedded)
 }
@@ -27,7 +27,7 @@ pub fn run(
 /// Carry the typed output format through the isolated process boundary.
 pub fn run_typed(
     argv: &[&OsStr],
-    options: &LinkOptions,
+    options: &ProcessLinkOptions,
     target: Target,
     embedded: impl FnOnce(&[&str]) -> Result<()>,
 ) -> Result<()> {
@@ -55,7 +55,7 @@ fn link(
     args: &[&OsStr],
     path: &std::path::Path,
     target: Target,
-    options: &LinkOptions,
+    options: &ProcessLinkOptions,
     program: Option<std::ffi::OsString>,
 ) -> Result<()> {
     let directory = tempfile::tempdir().with_kind(ErrorKind::Environment)?;

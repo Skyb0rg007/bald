@@ -1,5 +1,5 @@
 #![cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-use bald_link_api::LinkOptions;
+use bald_elf_lib::LinkOptions;
 use std::process::Command;
 
 #[test]

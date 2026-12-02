@@ -49,7 +49,6 @@ dependencies = [
  "bald-input-cache-notes",
  "bald-input-fingerprint",
  "bald-lib",
- "bald-link-api",
  "bald-llvm-irsymtab",
  "bald-llvm-lto",
  "bald-llvm-lto-bridge",

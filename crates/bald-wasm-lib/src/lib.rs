@@ -3,8 +3,8 @@
 //! [`link`] runs one link with a command line, as the `bald-wasm` executable
 //! would. The arguments exclude the program name and must have response files
 //! already expanded. They are OS strings, so paths need not be UTF-8.
-//! [`LinkOptions`] sets the program name, a thread limit, and whether the link
-//! runs in a separate process.
+//! [`LinkOptions`] sets a thread limit and whether the link runs in a
+//! separate process.
 //!
 //! Warnings and reports go to stderr, as on the command line. Calls may run at
 //! the same time if their outputs differ.
@@ -22,7 +22,7 @@
 #[doc(inline)]
 pub use bald_error_core::{Error, ErrorKind, Result};
 #[doc(inline)]
-pub use bald_link_api::LinkOptions;
+pub use bald_link_api::ProcessLinkOptions as LinkOptions;
 
 pub fn link<I, S>(argv: I, options: &LinkOptions) -> Result<()>
 where
@@ -31,7 +31,8 @@ where
 {
     let argv: Vec<S> = argv.into_iter().collect();
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(AsRef::as_ref).collect();
-    bald_link_isolate::run(&argv, options, bald_env::isolated::Target::Wasm, |argv| {
+    let program = std::ffi::OsStr::new("bald-wasm");
+    bald_link_isolate::run(&argv, options, bald_env::isolated::Target::Wasm, program, |argv| {
         let _scope = bald_execution::Scope::enter(options.max_threads())
             .map_err(|e| bald_error::categorize(bald_error_core::ErrorKind::Environment, e))?;
         bald_execution::install(|| bald_wasm_frontend::run_impl(argv, false, None))

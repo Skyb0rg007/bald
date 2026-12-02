@@ -56,27 +56,39 @@ fn run(
     let one_shot = invocation.is_one_shot();
     let timing_start = invocation.start();
     let diagnostics = Diagnostics::default();
-    let parsed =
-        args::parse_link(&diagnostics, argv.iter().copied(), invocation.program(), bald_args_incremental::hints());
+    let program = invocation.program();
+    let llvm_elf_driver = program.is_some_and(bald_args_spelling::names_ld_lld);
+    let named_gnu_driver = llvm_elf_driver || program.is_some_and(bald_args_spelling::names_ld_bfd);
+    let parsed = args::parse_link(
+        &diagnostics,
+        argv.iter().copied(),
+        program,
+        bald_args_incremental::hints(),
+        named_gnu_driver && target == Some(InputFormat::Coff),
+    );
     let mut parsed = match parsed {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
             bald_env::check().map_err(invalid_environment)?;
-            return bald_native_types::print_reply(text, target, backend.wasm_help(invocation));
+            let help_target = target.or(named_gnu_driver.then_some(InputFormat::Elf));
+            let name = named_gnu_driver.then(|| bald_args_spelling::program::name(program)).flatten();
+            let wasm_help = help_target.is_none().then(|| backend.wasm_help(invocation)).flatten();
+            return bald_native_types::print_reply(text, help_target, wasm_help, name);
         }
         Err(error) if target.is_none() => {
             return backend.wasm(argv, invocation, true).unwrap_or_else(|| Err(error.into()));
         }
         Err(error) => return Err(error.into()),
     };
-    let target = target.or(match (parsed.macho.ld64_syntax, parsed.pe.lld_link) {
-        (true, _) => Some(InputFormat::Macho),
-        (false, true) => Some(InputFormat::Coff),
-        (false, false) => None,
+    let target = target.or(if parsed.macho.ld64_syntax {
+        Some(InputFormat::Macho)
+    } else if parsed.pe.lld_link || parsed.gnu_pe {
+        Some(InputFormat::Coff)
+    } else {
+        named_gnu_driver.then_some(InputFormat::Elf)
     });
     let input_remap = parsed.elf.optimization.input_remap();
     let detected = route::detect(&parsed, &parsed.common.inputs, input_remap.as_deref(), target.is_none());
-    let llvm_elf_driver = invocation.program().is_some_and(bald_args_spelling::names_ld_lld);
     // The automatic frontend's ELF defaults apply only to ELF. MinGW gets
     // LLVM's PE rules when the caller selected the ld.lld driver.
     if !llvm_elf_driver

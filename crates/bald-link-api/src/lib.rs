@@ -1,17 +1,15 @@
 use std::ffi::{OsStr, OsString};
 use std::num::NonZeroUsize;
 
-/// Host controls, separate from linker arguments. Defaults retain automatic
-/// worker sizing and the frontend's normal command-line conventions, and
-/// link in the calling process.
+/// Host controls shared by the linker libraries. By default, links use
+/// automatic worker sizing and run in the calling process.
 #[derive(Clone, Debug, Default)]
-pub struct LinkOptions {
-    program: Option<OsString>,
+pub struct ProcessLinkOptions {
     max_threads: Option<NonZeroUsize>,
     isolated_linker: Option<std::path::PathBuf>,
 }
 
-impl LinkOptions {
+impl ProcessLinkOptions {
     /// Run this invocation in a dedicated Bald executable. Required for GNU
     /// LTO plugins, whose fatal callbacks and runtime globals are process-owned.
     /// Supply the appropriate standalone frontend, or the universal `bald`.
@@ -26,19 +24,6 @@ impl LinkOptions {
         self.isolated_linker.as_deref()
     }
 
-    /// For an argument-based link, use this name as the linker's `argv[0]`. It
-    /// selects command-line conventions: `lld-link` takes `/`-style options,
-    /// `ld.lld` LLD's GNU grammar, `wasm-ld` wasm-ld's. Only the file name
-    /// counts, without any `.exe`, and as in LLD a dash-separated component
-    /// also selects one, as in `aarch64-linux-gnu-ld.lld` or
-    /// `x86_64-apple-darwin-ld`. A name with no convention of its own keeps
-    /// the frontend's normal ones.
-    #[must_use]
-    pub fn with_program(mut self, program: impl Into<OsString>) -> Self {
-        self.program = Some(program.into());
-        self
-    }
-
     /// Cap this call's worker widths, including explicit `--threads` choices.
     /// Concurrent calls have independent budgets; there is no global scheduler.
     #[must_use]
@@ -47,11 +32,56 @@ impl LinkOptions {
         self
     }
 
+    pub fn max_threads(&self) -> Option<NonZeroUsize> {
+        self.max_threads
+    }
+}
+
+/// Host controls for an argument-based native link. The default driver is
+/// the format's standalone Bald frontend.
+#[derive(Clone, Debug, Default)]
+pub struct LinkOptions {
+    host: ProcessLinkOptions,
+    program: Option<OsString>,
+}
+
+impl LinkOptions {
+    /// Run the link in a compatible Bald executable. GNU LTO plugins require isolation.
+    #[must_use]
+    pub fn with_isolated_linker(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.host = self.host.with_isolated_linker(path);
+        self
+    }
+
+    pub fn isolated_linker(&self) -> Option<&std::path::Path> {
+        self.host.isolated_linker()
+    }
+
+    /// Cap this link's worker count, including an explicit `--threads` choice.
+    #[must_use]
+    pub fn with_max_threads(mut self, maximum: NonZeroUsize) -> Self {
+        self.host = self.host.with_max_threads(maximum);
+        self
+    }
+
+    pub fn max_threads(&self) -> Option<NonZeroUsize> {
+        self.host.max_threads()
+    }
+
+    /// Select driver conventions by a compatible linker name, such as `ld.bfd`,
+    /// `ld.lld`, `ld64.lld`, or `lld-link`, or by a target-prefixed driver name.
+    #[must_use]
+    pub fn with_program(mut self, program: impl Into<OsString>) -> Self {
+        self.program = Some(program.into());
+        self
+    }
+
     pub fn program(&self) -> Option<&OsStr> {
         self.program.as_deref()
     }
 
-    pub fn max_threads(&self) -> Option<NonZeroUsize> {
-        self.max_threads
+    #[doc(hidden)]
+    pub fn host(&self) -> &ProcessLinkOptions {
+        &self.host
     }
 }

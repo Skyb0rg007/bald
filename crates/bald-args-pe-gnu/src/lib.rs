@@ -32,11 +32,20 @@ fn long_option_name(name: &str) -> bool {
 /// before it parses any option: `-m i386pep` (or `i386pe`, or ld.lld's
 /// `arm64pe`) anywhere, or a
 /// MinGW linker's name (`x86_64-w64-mingw32-ld`), whose default it is.
-pub fn emulation(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> bool {
+pub fn emulation(
+    program: Option<&std::ffi::OsStr>,
+    argv: &[&str],
+    default_pe: bool,
+    environment: Option<&str>,
+) -> bool {
     let pe = |name: &str| matches!(name, "i386pep" | "i386pe" | "arm64pe" | "thumb2pe");
-    let default = program_machine(program).is_some();
-    if !default && !argv.iter().any(|arg| pe(arg) || arg.strip_prefix("-m").is_some_and(pe)) {
-        return false;
+    let default = default_pe || environment.map_or_else(|| program_machine(program).is_some(), pe);
+    if !argv.iter().any(
+        |arg| {
+            if default { arg.starts_with("-m") } else { pe(arg) || arg.strip_prefix("-m").is_some_and(pe) }
+        },
+    ) {
+        return default;
     }
     let mut selected = None;
     let lld = program.is_some_and(bald_args_spelling::names_ld_lld);

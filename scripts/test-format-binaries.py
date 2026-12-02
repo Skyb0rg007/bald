@@ -132,6 +132,30 @@ def check_msvc_environment(directory, obj, root):
             assert int.from_bytes(image[pe + 40:pe + 44], "little") == 0, (name, rsp)
 
 
+def check_gnu_driver_format(directory, obj, root):
+    universal, standalone = (binary(directory, name) for name in ("bald", "bald-pe"))
+    for flavor in ("ld.bfd", "ld.lld"):
+        options = ["--flavor", flavor]
+        output = root / f"{flavor}.exe"
+        link = ["-e", "entry", "-o", output, obj]
+        failed = run([universal, *options, *link], success=False, cwd=root)
+        assert "links Elf inputs; detected Coff" in failed.stderr, failed.stderr
+        assert not output.exists()
+        run([universal, *options, "-m", "i386pep", "--subsystem=console", *link], cwd=root)
+        assert output.read_bytes().startswith(b"MZ")
+        output.unlink()
+        run([standalone, *options, "--subsystem=console", *link], cwd=root)
+        assert output.read_bytes().startswith(b"MZ")
+        assert "GNU-style PE/COFF" in run([standalone, *options, "--help"]).stdout
+        help_text = run([universal, *options, "--help"]).stdout
+        assert "a fast ELF linker" in help_text and "detected automatically" not in help_text
+    assert run([standalone, "--flavor", "ld.bfd", "--print-output-format"]).stdout.strip() == "pei-x86-64"
+    defaults = {**ENVIRONMENT, "LDEMULATION": "i386pep"}
+    configured = [universal, "--flavor", "ld.bfd"]
+    assert run([*configured, "--print-output-format"], env=defaults).stdout.strip() == "pei-x86-64"
+    assert run([*configured, "-m", "elf_x86_64", "--print-output-format"], env=defaults).stdout.strip() == "elf64-x86-64"
+
+
 def check_quoting_operand(directory, obj, root):
     if os.name == "nt":
         return
@@ -458,6 +482,7 @@ def main():
                 print(f"PASS: {package} rejects ELF selectors and preserves cached outputs", flush=True)
         check_diagnostic_contracts(directory, objects, root)
         check_msvc_environment(directory, objects["bald-pe"], root)
+        check_gnu_driver_format(directory, objects["bald-pe"], root)
         check_quoting_operand(directory, objects["bald-elf"], root)
         check_native_compatibility_operands(directory, objects["bald-elf"], root)
         check_gnu_pe_operands(directory, objects["bald-pe"], root)
