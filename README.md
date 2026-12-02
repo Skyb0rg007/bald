@@ -28,8 +28,7 @@ Headline results for a linker leave out a lot of variance across workloads. But 
 npm install -g --allow-scripts=@bald-linker/bald @bald-linker/bald
 ```
 
-Installation requires Node.js 22 or newer. The Linux x64 glibc binaries
-require glibc 2.36 or newer.
+Installation requires Node.js 22 or newer.
 
 If you are only linking a particular format (eg ELF) you can install a smaller binary:
 
