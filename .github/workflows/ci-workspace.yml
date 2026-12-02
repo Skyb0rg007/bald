@@ -1,6 +1,8 @@
 name: Workspace tests
 
 on:
+  schedule:
+    - cron: '17 23 * * *' # 03:17 in Asia/Dubai
   workflow_dispatch:
 
 permissions:
