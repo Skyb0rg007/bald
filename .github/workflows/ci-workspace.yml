@@ -71,11 +71,12 @@ jobs:
             bald-workspace-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: Workspace crates
         if: matrix.suite == 'workspace'
+        env:
+          CARGO_PROFILE_CI_TEST_OPT_LEVEL: '1'
+          CARGO_PROFILE_CI_TEST_DEBUG: '0'
         run: |
           cargo_options=()
           if [[ "$RUNNER_OS" == macOS ]]; then
-            export CARGO_PROFILE_CI_TEST_OPT_LEVEL=1
-            export CARGO_PROFILE_CI_TEST_DEBUG=0
             export SCCACHE_DIR="$RUNNER_TEMP/bald-workspace-sccache"
             export SCCACHE_CACHE_SIZE=2G
             export SCCACHE_IDLE_TIMEOUT=0
