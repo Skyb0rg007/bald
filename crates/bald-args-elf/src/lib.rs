@@ -319,9 +319,38 @@ pub struct LayoutArgs {
     /// form, and what the dynamic-relocation places hold.
     pub content: ContentOptions,
 }
+#[derive(Clone, Copy, Debug)]
+pub enum ElfOnlyOption {
+    DiscardSection,
+    NoDiscardSection,
+    SectionOrder,
+    SectionAlign,
+    PhysicalImageBase,
+    Filler,
+    SpareProgramHeaders,
+    PrintSymbolCounts,
+}
+
+impl ElfOnlyOption {
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Self::DiscardSection => "--discard-section",
+            Self::NoDiscardSection => "--no-discard-section",
+            Self::SectionOrder => "--section-order",
+            Self::SectionAlign => "--section-align",
+            Self::PhysicalImageBase => "--physical-image-base",
+            Self::Filler => "--filler",
+            Self::SpareProgramHeaders => "--spare-program-headers",
+            Self::PrintSymbolCounts => "--print-symbol-counts",
+        }
+    }
+}
+
 /// Output-content requests mold adds to the usual ld set.
 #[derive(Clone, Debug, Default)]
 pub struct ContentOptions {
+    /// An explicit ELF-only option, even if its final setting has no effect.
+    pub explicit_elf_option: Option<ElfOnlyOption>,
     /// `--zero-to-bss`: a writable data section with no relocations and
     /// nothing but zero bytes becomes NOBITS, costing file size nothing.
     pub zero_to_bss: bool,

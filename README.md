@@ -106,6 +106,8 @@ The following section describes how to use Bald directly from the command line, 
 
 For direct linking, run `bald [options] <input>...`. Use `bald --help` for
 common options or `bald --help-all` for detailed help. Pass `--stats` to print link timings.
+Pass `--repro` to write a reproducer archive. Its `replay.txt` gives the
+command to run from the extracted directory.
 
 Bald detects the target by default. To make it act like a particular
 linker, start the command with `--flavor` and one of these names:

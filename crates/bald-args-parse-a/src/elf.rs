@@ -3,6 +3,7 @@ use super::{
     UndefAction, load_dynamic_list, load_version_script, parse_orphan_handling, parse_section_address,
     parse_section_start, parse_u64, parse_unresolved,
 };
+use bald_args_elf::ElfOnlyOption;
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
     /// The `-L` directories so far, which ld searches for named scripts.
@@ -229,6 +230,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         s if s.starts_with("--spare-program-headers=") => {
             state.elf_layout.spare_program_headers =
                 Some(parse_u64(&s["--spare-program-headers=".len()..]).map_err(|_| anyhow::anyhow!("{s}: bad count"))?);
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::SpareProgramHeaders);
         }
         _ => return Ok(false),
     }

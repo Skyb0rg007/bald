@@ -79,11 +79,10 @@ fn stored_search_path(value: &str, base: &Base<'_>) -> String {
         .join(":")
 }
 
-/// Write a tar holding every file the link read and a response file that
-/// re-runs it, in lld's layout. An `elf` link's response file is rewritten
-/// as ld.lld 23 does: it starts with `--chroot .`, so absolute paths read at
-/// run time (a GROUP in libc.so) find their copies, and the reports it
-/// writes (`-o`, `-Map`, `--why-extract`, ...) keep only their file names.
+/// Write a tar holding the input files, response file, and replay command.
+/// An ELF response file starts with `--chroot .` as in ld.lld 23, so absolute
+/// paths read at run time (a GROUP in libc.so) find their copies. Output and
+/// report paths (`-o`, `-Map`, `--why-extract`, ...) keep only their file names.
 #[expect(
     clippy::too_many_arguments,
     reason = "the reproducer needs these independent inputs and streams dependencies without collecting them"
@@ -97,6 +96,7 @@ pub fn write(
     dependencies: impl IntoIterator<Item = PathBuf>,
     argv: &[&str],
     version: &str,
+    replay: &str,
     output_transaction: &bald_output_io::OutputTransaction,
     chroot: Option<&Path>,
     elf: bool,
@@ -474,6 +474,11 @@ pub fn write(
     let mut tar = Vec::new();
     tar_append(&mut tar, &format!("{stem}/response.txt"), &response_bytes);
     tar_append(&mut tar, &format!("{stem}/version.txt"), format!("bald {version}\n").as_bytes());
+    let mut replay_name = "replay.txt".to_owned();
+    while seen.iter().any(|entry| entry.starts_with(&replay_name)) {
+        replay_name.insert(0, '_');
+    }
+    tar_append(&mut tar, &format!("{stem}/{replay_name}"), replay.as_bytes());
     // Read in parallel, then append in order into one allocation: a big
     // link's inputs are hundreds of megabytes.
     let contents: Vec<std::io::Result<Vec<u8>>> =

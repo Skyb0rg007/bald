@@ -67,14 +67,15 @@ fn objects(t: &P, target: &str, ext: &str) -> Vec<String> {
 }
 
 /// The base names of the input files a `--reproduce` tarball stores, in
-/// archive order (the replay's `response.txt` and `version.txt` left out).
+/// archive order, excluding the metadata files at the archive root.
 fn tar_inputs(tar: &Path) -> Vec<String> {
     let output = Command::new("tar").arg("tf").arg(tar).output().unwrap();
     assert!(output.status.success(), "tar tf {}", tar.display());
     String::from_utf8_lossy(&output.stdout)
         .lines()
+        .map(|line| line.split_once('/').unwrap().1)
+        .filter(|name| !matches!(*name, "response.txt" | "version.txt" | "replay.txt"))
         .map(|line| line.rsplit('/').next().unwrap().to_owned())
-        .filter(|name| name != "response.txt" && name != "version.txt")
         .collect()
 }
 

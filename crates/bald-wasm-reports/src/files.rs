@@ -198,6 +198,11 @@ pub fn finish(
     }
     if let Some(path) = &opts.reproduce {
         let argv: Vec<_> = opts.command_line.iter().map(String::as_str).collect();
+        let program = std::env::args_os().next();
+        let replay = match bald_args_spelling::program::name(program.as_deref()) {
+            Some("bald-wasm" | "bald-wasm-lto") => "bald-wasm @response.txt\n",
+            _ => "bald --flavor wasm-ld @response.txt\n\nFor the standalone linker, run bald-wasm @response.txt.\n",
+        };
         bald_reproduce::write(
             path,
             &opts.output,
@@ -205,6 +210,7 @@ pub fn finish(
             dependencies.iter().cloned(),
             &argv,
             bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION")),
+            replay,
             transaction,
             None,
             false,

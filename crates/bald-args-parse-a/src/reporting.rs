@@ -2,6 +2,7 @@ use super::{
     CommonState, DiagnosticsState, ElfLayoutState, InputState, PathBuf, Result, SectionOrder, bail,
     parse_compress_rule, parse_u64, read_symbol_list,
 };
+use bald_args_elf::ElfOnlyOption;
 
 pub(super) struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,
@@ -40,10 +41,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             if !names.contains(&name) {
                 names.push(name);
             }
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::DiscardSection);
         }
         "--no-discard-section" => {
             let name = next(arg)?;
             state.elf_layout.content.discard_sections.retain(|n| n != name);
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::NoDiscardSection);
         }
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
@@ -127,9 +130,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--why-extract=") => {
             state.diagnostics.why_extract = bald_driver_options::report_path(&s["--why-extract=".len()..])
         }
-        "--print-symbol-counts" => state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?)),
+        "--print-symbol-counts" => {
+            state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?));
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::PrintSymbolCounts);
+        }
         s if s.starts_with("--print-symbol-counts=") => {
-            state.diagnostics.print_symbol_counts = Some(PathBuf::from(&s["--print-symbol-counts=".len()..]))
+            state.diagnostics.print_symbol_counts = Some(PathBuf::from(&s["--print-symbol-counts=".len()..]));
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::PrintSymbolCounts);
         }
         "--separate-debug-file" => state.diagnostics.separate_debug_on = true,
         s if s.starts_with("--separate-debug-file=") => {

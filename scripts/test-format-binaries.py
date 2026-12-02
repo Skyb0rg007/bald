@@ -8,8 +8,10 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
+import tarfile
 import tempfile
 
 
@@ -30,6 +32,20 @@ ENVIRONMENT = {
 
 def binary(directory, name):
     return directory / (name + (".exe" if os.name == "nt" else ""))
+
+
+def check_standalone_replay(directory, name, obj, flags, root):
+    root.mkdir()
+    run([binary(directory, name), *flags, obj, "-o", "image", "--reproduce=repro.tar"], cwd=root)
+    with tarfile.open(root / "repro.tar") as archive:
+        archive.extractall(root, filter="data")
+    replay = root / "repro"
+    executable, *args = shlex.split((replay / "replay.txt").read_text().splitlines()[0])
+    flavor = flags[:2] if flags[0] == "--flavor" else []
+    assert executable == name and args == [*flavor, "@response.txt"], (executable, args)
+    run([binary(directory, executable), *args], cwd=replay)
+    assert (root / "image").read_bytes() == (replay / "image").read_bytes(), name
+    print(f"PASS: {name} reproducer replays with its standalone binary", flush=True)
 
 
 def run(command, *, success=True, env=None, cwd=ROOT):
@@ -496,15 +512,31 @@ def main():
                     run(command)
                     run(command)
                     previous, cached = output.read_bytes(), cache.read_bytes()
-                    for selector in [["--oformat=binary"], ["--oformat=elf64-x86-64"], ["-m", "elf_x86_64"]]:
+                    counts = root / "symbol-counts.txt"
+                    for selector in [
+                        ["--oformat=binary"], ["--oformat=elf64-x86-64"], ["-m", "elf_x86_64"],
+                        ["--filler=A5"], ["--physical-image-base=0x40000000"],
+                        ["--section-order=.text"], ["--section-order="],
+                        ["--section-align=.text=0x1000"], ["--spare-program-headers=2"],
+                        ["--discard-section=.text"], ["--no-discard-section=.text"],
+                        [f"--print-symbol-counts={counts}"], ["--print-symbol-counts", counts],
+                    ]:
                         failure = run([command[0], *selector, *command[1:]], success=False)
-                        option = "--oformat" if selector[0].startswith("--oformat") else "ELF -m"
+                        option = "ELF -m" if selector[0] == "-m" else selector[0].split("=")[0]
                         assert option in failure.stderr and "requires ELF inputs" in failure.stderr, failure.stderr
                         assert output.read_bytes() == previous, f"{name}: invalid target changed the output"
                         assert cache.read_bytes() == cached, f"{name}: invalid target changed the cache"
+                        assert not counts.exists(), f"{name}: refused options wrote a report"
                     run(command)
                     assert output.read_bytes() == previous, f"{name}: valid relink changed the output"
                 print(f"PASS: {package} rejects ELF selectors and preserves cached outputs", flush=True)
+        check_standalone_replay(
+            directory, "bald-pe", objects["bald-pe"],
+            ["--flavor", "ld.bfd", "--no-insert-timestamp", "-e", "entry"], root / "replay-pe",
+        )
+        check_standalone_replay(
+            directory, "bald-wasm", objects["bald-wasm"], ["--no-entry", "--export=entry"], root / "replay-wasm",
+        )
         check_diagnostic_contracts(directory, objects, root)
         check_msvc_environment(directory, objects["bald-pe"], root)
         check_gnu_driver_format(directory, objects["bald-pe"], root)

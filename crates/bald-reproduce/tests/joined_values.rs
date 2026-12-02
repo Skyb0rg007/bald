@@ -26,6 +26,7 @@ fn response_mode(dir: &Path, read: &[&str], argv: &[&str], elf: bool, pe: bool) 
         std::iter::empty(),
         argv,
         "test",
+        "bald @response.txt\n",
         &transaction,
         None,
         elf,

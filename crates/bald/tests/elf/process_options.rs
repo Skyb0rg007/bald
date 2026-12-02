@@ -215,6 +215,31 @@ fn repro_response_quoting_matches_the_replay() {
     );
 }
 
+#[test]
+fn repro_records_the_explicit_gnu_driver() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let input = t.obj("bar.s", BAR, &[]);
+    let root = t.dir.path();
+    assert_success(
+        &Command::new(BALD)
+            .current_dir(root)
+            .args(["--flavor", "ld.bfd", "--no-incremental", "-e", "bar", "-o", "image", "--reproduce=run.tar"])
+            .arg(input)
+            .output()
+            .unwrap(),
+    );
+    let unpacked = root.join("unpacked");
+    untar(&root.join("run.tar"), &unpacked);
+    let replay = unpacked.join("run");
+    let command = std::fs::read_to_string(replay.join("replay.txt")).unwrap();
+    assert_eq!(command, "bald --flavor ld.bfd @response.txt\n");
+    assert_success(&Command::new(BALD).current_dir(&replay).args(command.split_whitespace().skip(1)).output().unwrap());
+    assert_eq!(std::fs::read(root.join("image")).unwrap(), std::fs::read(replay.join("image")).unwrap());
+}
+
 /// mold's `-run COMMAND` is refused by name, and the command is not run.
 #[test]
 fn run_mode_is_refused_by_name() {

@@ -2,6 +2,7 @@ use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, OptimizationState, Result,
     parse_hash_style, parse_section_address, parse_section_start, parse_unresolved,
 };
+use bald_args_elf::ElfOnlyOption;
 use bald_error::implementation::{literal, message};
 pub(super) struct State<'state> {
     pub input_position: usize,
@@ -28,16 +29,22 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
         }
         "--section-order" => {
-            state.elf_layout.control.section_order = bald_layout_control::parse_section_order(next(arg)?)?
+            state.elf_layout.control.section_order = bald_layout_control::parse_section_order(next(arg)?)?;
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::SectionOrder);
         }
         "--section-align" => {
-            state.elf_layout.control.section_align.push(bald_layout_control::parse_section_align(next(arg)?)?)
+            state.elf_layout.control.section_align.push(bald_layout_control::parse_section_align(next(arg)?)?);
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::SectionAlign);
         }
         "--physical-image-base" => {
             state.elf_layout.control.physical_image_base =
-                Some(bald_layout_control::parse_number("--physical-image-base", next(arg)?)?)
+                Some(bald_layout_control::parse_number("--physical-image-base", next(arg)?)?);
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::PhysicalImageBase);
         }
-        "--filler" => state.elf_layout.control.filler = Some(bald_layout_control::parse_filler(next(arg)?)?),
+        "--filler" => {
+            state.elf_layout.control.filler = Some(bald_layout_control::parse_filler(next(arg)?)?);
+            state.elf_layout.content.explicit_elf_option = Some(ElfOnlyOption::Filler);
+        }
         "--unique" => state.optimization.unique_orphans = true,
         "--lto" => {
             return Err(literal(

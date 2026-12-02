@@ -50,7 +50,7 @@ fn run(
     argv: &[&str],
     invocation: Invocation,
     color: bool,
-    target: Option<InputFormat>,
+    frontend: Option<InputFormat>,
     backend: &impl NativeBackend,
 ) -> Result<Completion, CliFailure> {
     let one_shot = invocation.is_one_shot();
@@ -64,23 +64,23 @@ fn run(
         argv.iter().copied(),
         program,
         bald_args_incremental::hints(),
-        named_gnu_driver && target == Some(InputFormat::Coff),
+        named_gnu_driver && frontend == Some(InputFormat::Coff),
     );
     let mut parsed = match parsed {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
             bald_env::check().map_err(invalid_environment)?;
-            let help_target = target.or(named_gnu_driver.then_some(InputFormat::Elf));
+            let help_target = frontend.or(named_gnu_driver.then_some(InputFormat::Elf));
             let name = named_gnu_driver.then(|| bald_args_spelling::program::name(program)).flatten();
             let wasm_help = help_target.is_none().then(|| backend.wasm_help(invocation)).flatten();
             return bald_native_types::print_reply(text, help_target, wasm_help, name);
         }
-        Err(error) if target.is_none() => {
+        Err(error) if frontend.is_none() => {
             return backend.wasm(argv, invocation, true).unwrap_or_else(|| Err(error.into()));
         }
         Err(error) => return Err(error.into()),
     };
-    let target = target.or(if parsed.macho.ld64_syntax {
+    let target = frontend.or(if parsed.macho.ld64_syntax {
         Some(InputFormat::Macho)
     } else if parsed.pe.lld_link || parsed.gnu_pe {
         Some(InputFormat::Coff)
@@ -728,7 +728,7 @@ fn run(
                     &output_transaction,
                     &parsed,
                     &named_output,
-                    argv,
+                    bald_driver_reports::CommandLine { program, frontend, argv },
                     &dependencies,
                     timer.samples(),
                     done_fd,
@@ -827,7 +827,7 @@ fn run(
                     &diagnostics,
                     &report_transaction,
                     &parsed,
-                    argv,
+                    bald_driver_reports::CommandLine { program, frontend, argv },
                     &dependencies,
                     timer.samples(),
                     elf_input,

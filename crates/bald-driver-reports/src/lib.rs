@@ -62,27 +62,33 @@ pub fn validate_format_options(args: &Args<'_>, input_format: InputFormat) -> ba
     {
         return Err(bald_error::message(ErrorKind::InvalidInvocation, format!("{option} requires PE/COFF inputs")));
     }
-    let options = &args.elf.optimization;
-    if input_format != InputFormat::Elf
-        && (options.emulation.is_some() || options.oformat_explicit || options.oformat.is_some())
-    {
-        let option = if options.emulation.is_some() {
-            "an ELF -m emulation"
-        } else if options.oformat_explicit {
-            "--oformat"
-        } else {
-            "OUTPUT_FORMAT"
-        };
-        let format = match input_format {
-            InputFormat::Elf => "ELF",
-            InputFormat::Macho => "Mach-O",
-            InputFormat::Coff => "PE/COFF",
-            InputFormat::Wasm => "WebAssembly",
-        };
-        return Err(bald_error::message(
-            ErrorKind::UnsupportedFeature,
-            format!("{option} requires ELF inputs; this link is {format}"),
-        ));
+    if input_format != InputFormat::Elf {
+        if let Some(option) = args.elf.layout.content.explicit_elf_option {
+            return Err(bald_error::message(
+                ErrorKind::InvalidInvocation,
+                format!("{} requires ELF inputs", option.spelling()),
+            ));
+        }
+        let options = &args.elf.optimization;
+        if options.emulation.is_some() || options.oformat_explicit || options.oformat.is_some() {
+            let option = if options.emulation.is_some() {
+                "an ELF -m emulation"
+            } else if options.oformat_explicit {
+                "--oformat"
+            } else {
+                "OUTPUT_FORMAT"
+            };
+            let format = match input_format {
+                InputFormat::Elf => "ELF",
+                InputFormat::Macho => "Mach-O",
+                InputFormat::Coff => "PE/COFF",
+                InputFormat::Wasm => "WebAssembly",
+            };
+            return Err(bald_error::message(
+                ErrorKind::UnsupportedFeature,
+                format!("{option} requires ELF inputs; this link is {format}"),
+            ));
+        }
     }
     if !args.elf.script.script_targets.is_empty() && !matches!(input_format, InputFormat::Elf | InputFormat::Coff) {
         return Err(bald_error::message(
@@ -161,11 +167,18 @@ pub fn check_stdout(args: &Args<'_>) -> bald_error_core::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub struct CommandLine<'a> {
+    pub program: Option<&'a std::ffi::OsStr>,
+    pub frontend: Option<InputFormat>,
+    pub argv: &'a [&'a str],
+}
+
 pub fn write_side_reports(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &Args<'_>,
-    argv: &[&str],
+    command: CommandLine<'_>,
     dependencies: &[std::path::PathBuf],
     phases: &[bald_timing::PhaseSample],
     elf: bool,
@@ -174,7 +187,7 @@ pub fn write_side_reports(
         bald_timing::write_time_trace(path, args.common.time_trace_granularity, phases, output_transaction)?;
     }
     if let Some(path) = &args.common.reproduce {
-        write_reproduction(diagnostics, output_transaction, args, argv, dependencies, elf, path)?;
+        write_reproduction(diagnostics, output_transaction, args, command, dependencies, elf, path)?;
     }
     Ok(())
 }
@@ -187,7 +200,7 @@ fn write_reproduction(
     diagnostics: &Diagnostics,
     output_transaction: &OutputTransaction,
     args: &Args<'_>,
-    argv: &[&str],
+    command: CommandLine<'_>,
     dependencies: &[std::path::PathBuf],
     elf: bool,
     path: &std::path::Path,
@@ -215,7 +228,7 @@ fn write_reproduction(
             | bald_args_common::InputKind::Framework(_) => None,
         })
         .collect();
-    let mut replay_args: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut replay_args: Vec<String> = command.argv.iter().map(|arg| (*arg).to_owned()).collect();
     if args.pe.lld_link {
         let mut directories = args.common.lib_dirs.clone();
         if !args.pe.lld_mingw
@@ -234,6 +247,7 @@ fn write_reproduction(
         dependencies.iter().cloned(),
         &argv,
         bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION")),
+        &replay_command(command.program, command.frontend),
         output_transaction,
         args.common.chroot.as_deref(),
         elf,
@@ -244,6 +258,41 @@ fn write_reproduction(
         },
     )?;
     Ok(())
+}
+
+fn replay_command(program: Option<&std::ffi::OsStr>, frontend: Option<InputFormat>) -> String {
+    use bald_args_spelling::program::{flavor, name, target};
+    let executable = match frontend {
+        Some(InputFormat::Elf) => "bald-elf",
+        Some(InputFormat::Macho) => "bald-macho",
+        Some(InputFormat::Coff) => "bald-pe",
+        Some(InputFormat::Wasm) => "bald-wasm",
+        None => "bald",
+    };
+    let shell_word = |word: &str| {
+        !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    // A configured cross linker can derive its default target from tooldir/bin.
+    if let Some(alias @ ("ld" | "ld.bfd" | "ld.lld" | "ld.gold" | "ld.mold")) = name(program)
+        && let Some(directory) = target(program).filter(|dir| dir.contains('-') && shell_word(dir))
+    {
+        return format!("./{directory}/bin/{alias} @response.txt\n\nUse {executable} at {directory}/bin/{alias}.\n");
+    }
+    match name(program) {
+        Some(flavor @ ("ld.bfd" | "ld.lld" | "ld64.lld" | "lld-link")) => {
+            format!("{executable} --flavor {flavor} @response.txt\n")
+        }
+        Some("link") => format!("{executable} --flavor lld-link @response.txt\n"),
+        Some("ld64") => format!("{executable} --flavor ld64.lld @response.txt\n"),
+        Some(frontend @ ("bald-elf" | "bald-macho" | "bald-pe")) => format!("{frontend} @response.txt\n"),
+        Some(alias)
+            if shell_word(alias)
+                && (flavor(program).is_some() || matches!(alias, "ld" | "ld.gold") || target(program).is_some()) =>
+        {
+            format!("{alias} @response.txt\n\nUse {executable} under the name {alias}.\n")
+        }
+        _ => format!("{executable} @response.txt\n"),
+    }
 }
 
 /// Write the `--dependency-file` make rule: the output depends on every
