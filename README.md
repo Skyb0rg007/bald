@@ -42,7 +42,7 @@ If you are only linking a particular format (eg ELF) you can install a smaller b
 | `@bald-linker/bald-wasm` | `bald-wasm` | WebAssembly |
 
 
-### Build from source
+### Building from source
 
 
 ```sh
