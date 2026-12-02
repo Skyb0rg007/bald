@@ -79,12 +79,16 @@ pub fn output_format(
     if explicit.is_some() {
         return Err("--oformat requires ELF inputs; this link selects PE/COFF");
     }
-    Ok(Some(match (machine.unwrap_or(0x8664), relocatable) {
+    Ok(Some(pe_output_format(machine.unwrap_or(0x8664), relocatable)))
+}
+
+pub fn pe_output_format(machine: u16, relocatable: bool) -> &'static str {
+    match (machine, relocatable) {
         (0x14c, false) => "pei-i386",
         (0x14c, true) => "pe-i386",
         (0xaa64, false) => "pei-aarch64-little",
         (0xaa64, true) => "pe-aarch64-little",
         (_, false) => "pei-x86-64",
         (_, true) => "pe-x86-64",
-    }))
+    }
 }

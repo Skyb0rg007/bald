@@ -64,11 +64,19 @@ fn run(
         argv.iter().copied(),
         program,
         bald_args_incremental::hints(),
+        frontend,
         named_gnu_driver && frontend == Some(InputFormat::Coff),
     );
     let mut parsed = match parsed {
-        Ok(std::ops::ControlFlow::Continue(args)) => args,
-        Ok(std::ops::ControlFlow::Break(text)) => {
+        Ok((std::ops::ControlFlow::Continue(args), _)) => args,
+        Ok((std::ops::ControlFlow::Break(text), probe_wasm)) => {
+            if probe_wasm
+                && frontend.is_none()
+                && argv.len() > 1
+                && let Some(result) = backend.wasm(argv, invocation, true)
+            {
+                return result;
+            }
             bald_env::check().map_err(invalid_environment)?;
             let help_target = frontend.or(named_gnu_driver.then_some(InputFormat::Elf));
             let name = named_gnu_driver.then(|| bald_args_spelling::program::name(program)).flatten();

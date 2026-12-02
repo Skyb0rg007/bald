@@ -37,8 +37,7 @@ pub fn handle<'a>(
         arg.strip_prefix("--lto-adapter=")
     };
     if let Some(path) = worker {
-        ensure!(!path.is_empty(), "{arg}: worker path is empty");
-        state.macho.lto_adapter = Some(path.into());
+        bald_lld_lto_options::set_adapter(&mut state.macho.lto_adapter, path)?;
         state.pe.lto_adapter = Some(path.into());
         return Ok(true);
     }

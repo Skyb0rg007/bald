@@ -167,6 +167,10 @@ impl Arguments {
         };
         let has_defaults = settings.iter().flatten().any(|value| !value.is_empty());
         let options = self.response_options(&spans, automatic, has_defaults);
+        if options.ignore_link_env {
+            settings = [None, None];
+        }
+        let has_defaults = has_defaults && !options.ignore_link_env;
         let msvc = named || options.msvc;
         let quoting = if msvc {
             self.add_link_environment(&mut spans, std::mem::take(&mut settings))?;

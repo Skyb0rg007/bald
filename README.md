@@ -130,6 +130,8 @@ own form also works: `-flavor` with one dash, and the names `gnu`, `darwin`,
 
 MSVC-style commands read default options from `_LINK_` and `LINK` before
 the command-line arguments, including when a response file selects MSVC.
+Pass `/lldignoreenv` directly on the command line to skip these defaults and
+the `LIB` search path.
 
 Links with debug information are incremental by default, except optimized
 ones, such as those using `-O1` or LTO. To choose, pass `--incremental` or
@@ -140,7 +142,7 @@ for details.
 
 An explicit command-line setting takes precedence over its environment
 default when linking.
-Repeated `--cache` options must give the same value.
+Repeated `--cache` or `--lto-adapter` options must give the same value.
 
 | Variable | Option | Effect |
 |---|---|---|

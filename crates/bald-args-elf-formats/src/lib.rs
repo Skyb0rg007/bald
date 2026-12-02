@@ -146,6 +146,15 @@ pub enum RawFormat {
 }
 
 impl RawFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Binary => "binary",
+            Self::Ihex => "ihex",
+            Self::Srec => "srec",
+            Self::Symbolsrec => "symbolsrec",
+        }
+    }
+
     /// The BFD target name, as `--oformat` and `OUTPUT_FORMAT` spell it.
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {

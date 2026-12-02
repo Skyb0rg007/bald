@@ -10,6 +10,22 @@ pub mod plugin;
 
 use anyhow::{Result, bail};
 
+/// An explicit Bald adapter overrides the environment default once per link.
+pub fn set_adapter(option: &mut Option<std::path::PathBuf>, value: &str) -> Result<()> {
+    let path = std::ffi::OsStr::new(value);
+    if path.is_empty() {
+        bail!("--lto-adapter: path is empty");
+    }
+    if let Some(previous) = option {
+        if previous.as_os_str() != path {
+            bail!("conflicting --lto-adapter values {previous:?} and {value:?}");
+        }
+    } else {
+        *option = Some(path.into());
+    }
+    Ok(())
+}
+
 // Resolve literal spans during compilation, retaining only integer records.
 const fn span(text: &str, value: &str) -> (u16, u16) {
     let (text, value) = (text.as_bytes(), value.as_bytes());

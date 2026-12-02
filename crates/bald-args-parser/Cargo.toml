@@ -25,6 +25,7 @@ bald-args-pe-options.workspace = true
 bald-args-spelling.workspace = true
 bald-args-state.workspace = true
 bald-driver-options.workspace = true
+bald-input-format.workspace = true
 bald-native-argv.workspace = true
 bald-response.workspace = true
 bald-special-output.workspace = true

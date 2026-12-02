@@ -171,6 +171,76 @@ def check_msvc_environment(directory, obj, root):
             assert int.from_bytes(image[pe + 22:pe + 24], "little") & 0x2000, (name, rsp)
             assert int.from_bytes(image[pe + 40:pe + 44], "little") == 0, (name, rsp)
 
+    for name in ("bald", "bald-pe"):
+        for flavor in ([], ["--flavor", "lld-link"]):
+            work = root / (name + ("-explicit-replay" if flavor else "-automatic-replay"))
+            work.mkdir()
+            input_var, mode_var = ("_LINK_", "LINK") if flavor else ("LINK", "_LINK_")
+            env = {**ENVIRONMENT, input_var: f'"{obj}"', mode_var: "/subsystem:console"}
+            run([
+                binary(directory, name), *flavor, "/entry:entry", "/nodefaultlib",
+                "/out:image.exe", "--reproduce=repro.tar",
+            ], cwd=work, env=env)
+            with tarfile.open(work / "repro.tar") as archive:
+                archive.extractall(work, filter="data")
+            replay = work / "repro"
+            executable, *args = shlex.split((replay / "replay.txt").read_text().splitlines()[0])
+            assert args[-2:] == ["/lldignoreenv", "@response.txt"], args
+            run([binary(directory, executable), *args], cwd=replay, env=env)
+            assert (work / "image.exe").read_bytes() == (replay / "image.exe").read_bytes()
+    print("PASS: MSVC replay uses captured LINK and _LINK_ arguments once", flush=True)
+
+
+def check_output_format_probes(directory, clang, source, objects, root):
+    probes = [
+        (objects["bald-elf"], "elf64-x86-64", ["bald", "bald-elf"]),
+        (objects["bald-pe"], "pei-x86-64", ["bald", "bald-pe"]),
+    ]
+    for triple, expected, standalone in [
+        ("i686-unknown-linux-gnu", "elf32-i386", "bald-elf"),
+        ("i686-pc-windows-msvc", "pei-i386", "bald-pe"),
+        ("aarch64-pc-windows-msvc", "pei-aarch64-little", "bald-pe"),
+    ]:
+        obj = root / (triple + ".o")
+        run([clang, "--target=" + triple, "-c", source, "-o", obj])
+        probes.append((obj, expected, ["bald", standalone]))
+    output = root / "probe-must-not-link"
+    for obj, expected, names in probes:
+        for name in names:
+            result = run([binary(directory, name), "--print-output-format", obj, "-o", output])
+            assert result.stdout == expected + "\n", (name, obj, result.stdout)
+            assert not output.exists()
+    for name in ["bald-macho", "bald-wasm"]:
+        result = run([binary(directory, "bald"), "--print-output-format", objects[name]], success=False)
+        message = "only available for ELF and PE/COFF" if name == "bald-macho" else "unsupported WebAssembly option"
+        assert message in result.stderr, result.stderr
+    llvm_ar = shutil.which("llvm-ar")
+    if llvm_ar:
+        obj, expected, names = probes[-1]
+        archive = root / "arm64-pe.lib"
+        run([llvm_ar, "rcs", archive, obj])
+        for name in names:
+            result = run([binary(directory, name), "--print-output-format", archive])
+            assert result.stdout == expected + "\n", (name, result.stdout)
+    print("PASS: native format probes follow their object inputs", flush=True)
+
+
+def check_wasm_information(directory, obj, root):
+    output = root / "information-must-not-link.wasm"
+    for request in ["--help", "--version"]:
+        for command in [[binary(directory, "bald")], [binary(directory, "bald"), "--flavor", "wasm-ld"]]:
+            expected = run([binary(directory, "bald-wasm"), request]).stdout
+            for args in [
+                [request, "--no-entry", obj], ["--no-entry", obj, request],
+                [request, obj], [request, obj, "--allow-undefined-file=missing-allowlist"],
+            ]:
+                result = run([*command, *args, "-o", output])
+                assert result.stdout == expected, (args, result.stdout)
+                assert not output.exists()
+            failed = run([*command, request, obj, "--badflag"], success=False)
+            assert failed.stdout == expected and "--badflag" in failed.stderr, failed.stderr
+    print("PASS: automatic and explicit Wasm informational options agree", flush=True)
+
 
 def check_gnu_driver_format(directory, obj, root):
     universal, standalone = (binary(directory, name) for name in ("bald", "bald-pe"))
@@ -493,6 +563,12 @@ def main():
                     for arguments in [[*override, *flags], [*flags, *override]]:
                         run([binary(directory, "bald"), *arguments, obj, "-o", output])
                         assert output.read_bytes() == expected, f"{package}: override changed the format"
+                for name in ["bald", package]:
+                    command = [binary(directory, name), *flags, obj, "-o", output, "--lto-adapter=helper"]
+                    run([*command, "--lto-adapter", "helper"], env={**ENVIRONMENT, "BALD_LTO_ADAPTER": ""})
+                    rejected = run([*command, "--lto-adapter=other-helper"], success=False)
+                    assert "conflicting --lto-adapter values" in rejected.stderr, rejected.stderr
+                    assert output.read_bytes() == expected, (name, package)
             if package != "bald-wasm":
                 dependency_file = root / f"{package}.d"
                 run([binary(directory, package), *flags, obj, "--dependency-file", dependency_file, "-o", output])
@@ -539,6 +615,8 @@ def main():
         )
         check_diagnostic_contracts(directory, objects, root)
         check_msvc_environment(directory, objects["bald-pe"], root)
+        check_output_format_probes(directory, clang, source, objects, root)
+        check_wasm_information(directory, objects["bald-wasm"], root)
         check_gnu_driver_format(directory, objects["bald-pe"], root)
         check_quoting_operand(directory, objects["bald-elf"], root)
         check_native_compatibility_operands(directory, objects["bald-elf"], root)

@@ -247,7 +247,7 @@ fn write_reproduction(
         dependencies.iter().cloned(),
         &argv,
         bald_args_spelling::program::cli_version(env!("CARGO_PKG_VERSION")),
-        &replay_command(command.program, command.frontend),
+        &replay_command(command.program, command.frontend, args.pe.lld_link && !args.pe.lld_mingw),
         output_transaction,
         args.common.chroot.as_deref(),
         elf,
@@ -260,7 +260,7 @@ fn write_reproduction(
     Ok(())
 }
 
-fn replay_command(program: Option<&std::ffi::OsStr>, frontend: Option<InputFormat>) -> String {
+fn replay_command(program: Option<&std::ffi::OsStr>, frontend: Option<InputFormat>, msvc: bool) -> String {
     use bald_args_spelling::program::{flavor, name, target};
     let executable = match frontend {
         Some(InputFormat::Elf) => "bald-elf",
@@ -269,6 +269,7 @@ fn replay_command(program: Option<&std::ffi::OsStr>, frontend: Option<InputForma
         Some(InputFormat::Wasm) => "bald-wasm",
         None => "bald",
     };
+    let response = if msvc { "/lldignoreenv @response.txt" } else { "@response.txt" };
     let shell_word = |word: &str| {
         !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     };
@@ -276,22 +277,22 @@ fn replay_command(program: Option<&std::ffi::OsStr>, frontend: Option<InputForma
     if let Some(alias @ ("ld" | "ld.bfd" | "ld.lld" | "ld.gold" | "ld.mold")) = name(program)
         && let Some(directory) = target(program).filter(|dir| dir.contains('-') && shell_word(dir))
     {
-        return format!("./{directory}/bin/{alias} @response.txt\n\nUse {executable} at {directory}/bin/{alias}.\n");
+        return format!("./{directory}/bin/{alias} {response}\n\nUse {executable} at {directory}/bin/{alias}.\n");
     }
     match name(program) {
         Some(flavor @ ("ld.bfd" | "ld.lld" | "ld64.lld" | "lld-link")) => {
-            format!("{executable} --flavor {flavor} @response.txt\n")
+            format!("{executable} --flavor {flavor} {response}\n")
         }
-        Some("link") => format!("{executable} --flavor lld-link @response.txt\n"),
-        Some("ld64") => format!("{executable} --flavor ld64.lld @response.txt\n"),
-        Some(frontend @ ("bald-elf" | "bald-macho" | "bald-pe")) => format!("{frontend} @response.txt\n"),
+        Some("link") => format!("{executable} --flavor lld-link {response}\n"),
+        Some("ld64") => format!("{executable} --flavor ld64.lld {response}\n"),
+        Some(frontend @ ("bald-elf" | "bald-macho" | "bald-pe")) => format!("{frontend} {response}\n"),
         Some(alias)
             if shell_word(alias)
                 && (flavor(program).is_some() || matches!(alias, "ld" | "ld.gold") || target(program).is_some()) =>
         {
-            format!("{alias} @response.txt\n\nUse {executable} under the name {alias}.\n")
+            format!("{alias} {response}\n\nUse {executable} under the name {alias}.\n")
         }
-        _ => format!("{executable} @response.txt\n"),
+        _ => format!("{executable} {response}\n"),
     }
 }
 

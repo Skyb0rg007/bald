@@ -12,6 +12,9 @@ Linux given target objects and SDK libraries.
 - The universal model is format detection from inputs, with an explicit
   driver selectable by executable name or `--flavor`. Output switches such
   as `--dll`, `-dylib`, and `-bundle` apply to their own formats.
+- In the native CLI, `--print-output-format` with ELF or PE/COFF inputs reports
+  their output target. Without inputs it reports the configured default.
+  GNU driver names use the configured target for this probe.
 - `--threads=N`, `--threads N`, and `--no-threads` work across drivers.
   The last worker limit overrides `BALD_THREADS`. In GNU mode, bare
   `--threads` clears an earlier command-line limit.

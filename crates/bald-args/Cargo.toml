@@ -20,6 +20,7 @@ bald-args-parser.workspace = true
 bald-driver-options.workspace = true
 bald-args-implicit-directives.workspace = true
 bald-script-targets.workspace = true
+bald-input-format.workspace = true
 bald-args-gnu-defaults.workspace = true
 bald-args-build-elf.workspace = true
 bald-args-defsym-order.workspace = true

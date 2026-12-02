@@ -1,6 +1,67 @@
 use anyhow::Result;
+use bald_args_elf::OptimizationArgs;
 use bald_args_state::ParseState;
+use bald_input_format::{Detection, InputFormat};
 use std::ffi::OsStr;
+
+/// The native CLI follows its inputs. Compatible driver names retain their
+/// configured-target report, including information requests without inputs.
+#[cold]
+pub fn infer_output_format(state: &mut ParseState<'_>, frontend: Option<InputFormat>) -> Result<String> {
+    let remap = OptimizationArgs::remap_rules(&state.optimization.remap_inputs);
+    let (detection, elf_arch, coff_machine) = bald_input_format::probe_output_target(
+        state.common.chroot.as_deref(),
+        &state.input.inputs,
+        &state.pe.definitions,
+        remap.as_deref(),
+        state.common.lld,
+    );
+    let target = frontend.or(if state.macho.ld64_syntax || state.macho.arch.is_some() {
+        Some(InputFormat::Macho)
+    } else if state.pe.lld_link || state.pe.machine.is_some() {
+        Some(InputFormat::Coff)
+    } else {
+        None
+    });
+    let format = match detection {
+        Detection::Recognized(format) => {
+            if let Some(target) = target {
+                anyhow::ensure!(target == format, "this link targets {target:?} but its input is {format:?}");
+            }
+            format
+        }
+        Detection::Unreadable(error) => {
+            let (path, error) = error.into_parts();
+            return Err(anyhow::Error::new(error).context(format!("cannot read input {}", path.display())));
+        }
+        Detection::Unknown { .. } | Detection::AmbiguousBitcode { .. } => target.unwrap_or(InputFormat::Elf),
+    };
+    let name = match format {
+        InputFormat::Elf => {
+            state.finish_output_format()?;
+            if let Some(raw) = state.optimization.oformat {
+                return Ok(format!("{}\n", raw.name()));
+            }
+            let script = state.script.script_targets.iter().find_map(|name| bald_script_targets::format_arch(name));
+            let arch = state.optimization.emulation.or(script).or(elf_arch).ok_or_else(|| {
+                anyhow::anyhow!("--print-output-format cannot determine the ELF architecture; pass -m EMULATION")
+            })?;
+            bald_script_targets::canonical_format(arch)
+        }
+        InputFormat::Coff => {
+            anyhow::ensure!(state.optimization.emulation.is_none(), "an ELF -m emulation requires ELF inputs");
+            anyhow::ensure!(!state.optimization.oformat_explicit, "--oformat requires ELF inputs");
+            let machine = state.pe.machine.or(coff_machine).ok_or_else(|| {
+                anyhow::anyhow!("--print-output-format cannot determine the PE/COFF machine; pass /machine:NAME")
+            })?;
+            bald_driver_options::info::pe_output_format(machine, state.common.relocatable)
+        }
+        InputFormat::Macho | InputFormat::Wasm => {
+            anyhow::bail!("--print-output-format is only available for ELF and PE/COFF targets");
+        }
+    };
+    Ok(format!("{name}\n"))
+}
 
 #[cold]
 pub fn finish(state: &mut ParseState<'_>, pe_gnu: bool, program: Option<&OsStr>) -> Result<Option<String>> {

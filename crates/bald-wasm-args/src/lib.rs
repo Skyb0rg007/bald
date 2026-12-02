@@ -227,6 +227,7 @@ fn parse_with(
     let (mut relocatable, mut shared, mut pie) = (false, false, false);
     let (mut shared_memory, mut cooperative_threading) = (false, false);
     let mut print_version = false;
+    let (mut help, mut version) = (false, false);
     let (mut invalid_thread_jobs, mut explicit_lto_jobs) = (None, false);
     // The -Bstatic/-Bdynamic state at each input; an argument that adds
     // inputs never changes the state.
@@ -254,7 +255,7 @@ fn parse_with(
             .into_iter()
             .find(|prefix| key.starts_with(prefix) && key.len() > prefix.len())
             .map_or((key, inline), |prefix| (prefix, Some(&arg[prefix.len()..])));
-        match (|| -> Result<bool> {
+        let parsed = (|| -> Result<()> {
             if inline.is_some()
                 && matches!(
                     key,
@@ -366,7 +367,7 @@ fn parse_with(
                 }
                 let missing = || missing_message(format!("missing value for {key}"));
                 let text = inline.or_else(|| args.next()).ok_or_else(missing)?;
-                if text.is_empty() && matches!(key, "--lto-adapter" | "--lto-library" | "--lto-backend") {
+                if text.is_empty() && matches!(key, "--lto-library" | "--lto-backend") {
                     return Err(message(format!("{key}: path is empty")));
                 }
                 Ok(text)
@@ -480,7 +481,7 @@ fn parse_with(
                 "--allow-multiple-definition" => opts.allow_multiple_definition = true,
                 "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
                 "--lto-O" => opts.lto_optimization = Some(lto_level(value()?)?),
-                "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
+                "--lto-adapter" => bald_lld_lto_options::set_adapter(&mut opts.lto_adapter.helper, value()?)?,
                 "--cache" => bald_env::set_cache_option(&mut opts.cache, value()?).map_err(message)?,
                 "--lto-CGO" => opts.lto_adapter.codegen_level = Some(codegen_level(value()?)?),
                 "--lto-partitions" => {
@@ -532,20 +533,8 @@ fn parse_with(
                     let base = integer(value()?).context("invalid global base")?;
                     opts.global_base = (base != 0).then_some(base);
                 }
-                "--help" | "--help-all" | "--help-hidden" | "-h" => {
-                    if probe.is_none() {
-                        bald_env::check()?;
-                        print!("{HELP}");
-                    }
-                    return Ok(true);
-                }
-                "--version" => {
-                    if probe.is_none() {
-                        bald_env::check()?;
-                        print!("{}", bald_args_gnu_defaults::lld_version(false));
-                    }
-                    return Ok(true);
-                }
+                "--help" | "--help-all" | "--help-hidden" | "-h" => help = true,
+                "--version" => version = true,
                 // As in wasm-ld, -v prints the version and still links; only
                 // a command line without input files stops there.
                 "-v" => {
@@ -646,17 +635,7 @@ fn parse_with(
                         return Err(message(format!("unsupported unresolved-symbol policy: {v}")));
                     }
                 },
-                "--allow-undefined-file" => {
-                    let path = value()?;
-                    opts.aux_files.push(path.into());
-                    let text = std::fs::read_to_string(path)
-                        .map_err(|error| io_context_message(error, format!("reading {path}")))?;
-                    opts.aux_hash = (text.bytes()).fold(opts.aux_hash.rotate_left(5) ^ 0xff, |h, b| {
-                        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
-                    });
-                    opts.allowed_undefined
-                        .extend(text.lines().map(trim_allowlist).filter(|s| !s.is_empty()).map(str::to_owned));
-                }
+                "--allow-undefined-file" => opts.aux_files.push(value()?.into()),
                 "--gc-sections" => explicit_gc = Some(true),
                 "--no-gc-sections" => explicit_gc = Some(false),
                 "--start-lib" => {
@@ -687,7 +666,7 @@ fn parse_with(
                     let v = value()?;
                     if v == "muldefs" {
                         allow_muldefs = true;
-                        return Ok(false);
+                        return Ok(());
                     }
                     if v == "stack-size" {
                         return Err(literal("invalid stack-size:"));
@@ -705,7 +684,7 @@ fn parse_with(
                 }
                 "--" => {
                     inputs.extend(args.by_ref().map(|a| (Named::Path(a.into()), whole)));
-                    return Ok(false);
+                    return Ok(());
                 }
                 _ if arg.starts_with("--lto-CGO") => opts.lto_adapter.codegen_level = Some(codegen_level(&arg[9..])?),
                 _ if arg.starts_with("--lto-O") => opts.lto_optimization = Some(lto_level(&arg[7..])?),
@@ -725,14 +704,10 @@ fn parse_with(
                     inputs.push((Named::Path(arg.into()), whole));
                 }
             }
-            Ok(false)
-        })() {
-            Ok(true) => return Ok(None),
-            Ok(false) => {}
-            Err(error) if probe.is_some() => {
-                option_error.get_or_insert(error);
-            }
-            Err(error) => return Err(error),
+            Ok(())
+        })();
+        if let Err(error) = parsed {
+            option_error.get_or_insert(error);
         }
     }
     input_modes.resize(inputs.len(), static_libraries);
@@ -761,9 +736,26 @@ fn parse_with(
         if !*detected {
             return Ok(None);
         }
-        if let Some(error) = option_error {
-            return Err(error);
+    }
+    if help || version {
+        bald_env::check()?;
+        if help {
+            print!("{HELP}");
+        } else {
+            print!("{}", bald_args_gnu_defaults::lld_version(false));
         }
+        return option_error.map_or(Ok(None), Err);
+    }
+    if let Some(error) = option_error {
+        return Err(error);
+    }
+    for path in &opts.aux_files {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| io_context_message(error, format!("reading {}", path.display())))?;
+        opts.aux_hash = text
+            .bytes()
+            .fold(opts.aux_hash.rotate_left(5) ^ 0xff, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3));
+        opts.allowed_undefined.extend(text.lines().map(trim_allowlist).filter(|s| !s.is_empty()).map(str::to_owned));
     }
     if let Some(value) = invalid_thread_jobs.filter(|_| !explicit_lto_jobs) {
         return Err(message(format!("--thinlto-jobs: invalid job count: {value}")));

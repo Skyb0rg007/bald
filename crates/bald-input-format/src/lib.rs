@@ -113,7 +113,7 @@ pub fn detect_paths<'a>(paths: impl Iterator<Item = &'a Path>) -> Option<InputFo
             // Inspect large archives through the loader's mapping path so a
             // library-only native link needn't read the full archive to rule out Wasm.
             let data = bald_input_load::mmap_input(&context, archive).ok()?;
-            match inspect_archive(&context, archive, data, &mut None, &mut false) {
+            match inspect_archive(&context, archive, data, &mut Metadata::<false>::default()) {
                 Detection::Recognized(format) => Some(format),
                 Detection::Unknown { .. } | Detection::Unreadable(_) | Detection::AmbiguousBitcode { .. } => None,
             }
@@ -184,15 +184,35 @@ fn elf_header_dense(data: &[u8]) -> bool {
         || (sections == 0 && data.get(offset).is_some_and(|v| v.iter().any(|&b| b != 0)))
 }
 
+#[derive(Default)]
+struct Metadata<const COFF_MACHINE: bool> {
+    elf_arch: Option<ElfArch>,
+    elf_dense: bool,
+    coff_machine: Option<u16>,
+}
+
+impl<const COFF_MACHINE: bool> Metadata<COFF_MACHINE> {
+    fn record(&mut self, data: &[u8], format: InputFormat) {
+        self.elf_arch = elf_header_arch(data);
+        self.elf_dense = elf_header_dense(data);
+        if COFF_MACHINE && format == InputFormat::Coff && !coff::is_resource(data) {
+            use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386};
+            let offset = if data.starts_with(&[0, 0, 0xff, 0xff]) { 6 } else { 0 };
+            self.coff_machine = bald_binary_read::read_u16_le(data, offset).filter(|&machine| {
+                matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64 | IMAGE_FILE_MACHINE_I386)
+            });
+        }
+    }
+}
+
 /// An ar envelope is format-neutral. Inspect members only when every concrete
 /// command-line input was an archive, so ordinary links pay only one tiny
 /// header read. Local storage keeps the archive bytes alive while the parser's
 /// borrowed member views are inspected.
-fn archive_input_format<'input>(
+fn archive_input_format<'input, const COFF_MACHINE: bool>(
     root: Option<&Path>,
     path: &'input Path,
-    elf_arch: &mut Option<ElfArch>,
-    elf_dense: &mut bool,
+    metadata: &mut Metadata<COFF_MACHINE>,
     remap: Option<InputRemap<'_>>,
     (lld, position): (bool, usize),
 ) -> Detection<'input> {
@@ -215,15 +235,14 @@ fn archive_input_format<'input>(
     )
     .with_chroot(root)
     .with_lld(lld);
-    inspect_archive(&input_context, path, data, elf_arch, elf_dense)
+    inspect_archive(&input_context, path, data, metadata)
 }
 
-fn inspect_archive<'input, 'data>(
+fn inspect_archive<'input, 'data, const COFF_MACHINE: bool>(
     input_context: &bald_input_load::InputContext<'data>,
     path: &'input Path,
     data: &'data [u8],
-    elf_arch: &mut Option<ElfArch>,
-    elf_dense: &mut bool,
+    metadata: &mut Metadata<COFF_MACHINE>,
 ) -> Detection<'input> {
     let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let archive_path = input_context.storage().retain(path.display().to_string());
@@ -231,10 +250,9 @@ fn inspect_archive<'input, 'data>(
     let mut recognized = None;
     let mut probe = |header: &[u8]| match header_evidence(header) {
         HeaderEvidence::Recognized(format) => {
-            *elf_arch = elf_header_arch(header);
-            *elf_dense = elf_header_dense(header);
+            metadata.record(header, format);
             recognized = Some(format);
-            true
+            !COFF_MACHINE || format != InputFormat::Coff || metadata.coff_machine.is_some()
         }
         HeaderEvidence::Bitcode => {
             saw_bitcode = true;
@@ -252,8 +270,14 @@ fn inspect_archive<'input, 'data>(
     // object. Regular import libraries can consist entirely of these records.
     if !thin
         && let Ok(archive) = coff_archive::Archive::parse(data)
-        && archive.members.iter().any(|(_, member)| matches!(member, coff_archive::Member::Import(_)))
+        && let Some(import) = archive.members.iter().find_map(|(_, member)| match member {
+            coff_archive::Member::Import(bytes) => Some(*bytes),
+            coff_archive::Member::Coff(_) | coff_archive::Member::Thin(_) | coff_archive::Member::Meta => None,
+        })
     {
+        if COFF_MACHINE {
+            metadata.record(import, InputFormat::Coff);
+        }
         return Detection::Recognized(InputFormat::Coff);
     }
     if saw_bitcode { Detection::AmbiguousBitcode { path } } else { Detection::Unknown { path: Some(path) } }
@@ -304,19 +328,31 @@ pub fn detect_with_remap<'input>(
     remap: Option<InputRemap<'_>>,
     lld: bool,
 ) -> (Detection<'input>, Option<ElfArch>, bool) {
-    let mut elf_arch = None;
-    let mut elf_dense = false;
-    let detection = detect_inner(root, inputs, pe_definitions, &mut elf_arch, &mut elf_dense, remap, lld);
-    (detection, elf_arch, elf_dense)
+    let mut metadata = Metadata::<false>::default();
+    let detection = detect_inner(root, inputs, pe_definitions, &mut metadata, remap, lld);
+    (detection, metadata.elf_arch, metadata.elf_dense)
 }
 
-#[expect(clippy::wildcard_enum_match_arm)]
-fn detect_inner<'input>(
+/// Read format and machine evidence for an informational CLI request.
+#[cold]
+pub fn probe_output_target<'input>(
     root: Option<&Path>,
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
-    elf_arch: &mut Option<ElfArch>,
-    elf_dense: &mut bool,
+    remap: Option<InputRemap<'_>>,
+    lld: bool,
+) -> (Detection<'input>, Option<ElfArch>, Option<u16>) {
+    let mut metadata = Metadata::<true>::default();
+    let detection = detect_inner(root, inputs, pe_definitions, &mut metadata, remap, lld);
+    (detection, metadata.elf_arch, metadata.coff_machine)
+}
+
+#[expect(clippy::wildcard_enum_match_arm)]
+fn detect_inner<'input, const COFF_MACHINE: bool>(
+    root: Option<&Path>,
+    inputs: &'input [Input<'_>],
+    pe_definitions: &[PathBuf],
+    metadata: &mut Metadata<COFF_MACHINE>,
     remap: Option<InputRemap<'_>>,
     lld: bool,
 ) -> Detection<'input> {
@@ -325,6 +361,7 @@ fn detect_inner<'input>(
     let mut first_bitcode: Option<&Path> = None;
     let mut saw_module_definition = false;
     let mut saw_wasm_stub = false;
+    let mut saw_coff = false;
     // The first object normally decides, so the first inputs are read in
     // turn; the rest are read in parallel, then judged in order.
     const SERIAL: usize = 16;
@@ -370,8 +407,14 @@ fn detect_inner<'input>(
         }
         match header_evidence(header) {
             HeaderEvidence::Recognized(format) => {
-                *elf_arch = elf_header_arch(header);
-                *elf_dense = elf_header_dense(header);
+                if COFF_MACHINE && saw_coff && format != InputFormat::Coff {
+                    return Detection::Recognized(InputFormat::Coff);
+                }
+                metadata.record(header, format);
+                if COFF_MACHINE && format == InputFormat::Coff && metadata.coff_machine.is_none() {
+                    saw_coff = true;
+                    continue;
+                }
                 return Detection::Recognized(format);
             }
             HeaderEvidence::Bitcode => {
@@ -384,12 +427,15 @@ fn detect_inner<'input>(
         }
     }
     if let Some((position, path)) = first_archive {
-        match archive_input_format(root, path, elf_arch, elf_dense, remap, (lld, position)) {
+        match archive_input_format(root, path, metadata, remap, (lld, position)) {
             Detection::Unknown { .. } => {
                 first_unknown.get_or_insert(path);
             }
             Detection::AmbiguousBitcode { path } => {
                 first_bitcode.get_or_insert(path);
+            }
+            Detection::Recognized(format) if saw_coff && format != InputFormat::Coff => {
+                return Detection::Recognized(InputFormat::Coff);
             }
             conclusive => return conclusive,
         };
@@ -412,19 +458,18 @@ fn detect_inner<'input>(
                 continue;
             };
             if let HeaderEvidence::Recognized(format) = header_evidence(&header[..n]) {
-                *elf_arch = elf_header_arch(&header[..n]);
-                *elf_dense = elf_header_dense(&header[..n]);
+                metadata.record(&header[..n], format);
                 return Detection::Recognized(format);
             }
             if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC) {
-                let found = archive_input_format(root, &file.path, elf_arch, elf_dense, remap, (lld, position));
+                let found = archive_input_format(root, &file.path, metadata, remap, (lld, position));
                 if matches!(found, Detection::Recognized(_)) {
                     return found;
                 }
             }
         }
     }
-    if saw_module_definition {
+    if saw_module_definition || saw_coff {
         Detection::Recognized(InputFormat::Coff)
     } else if saw_wasm_stub {
         Detection::Recognized(InputFormat::Wasm)
@@ -626,7 +671,7 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        match archive_input_format(None, &path, &mut None, &mut false, None, (false, 0)) {
+        match archive_input_format(None, &path, &mut Metadata::<false>::default(), None, (false, 0)) {
             Detection::Recognized(format) => format,
             other => panic!("expected recognized archive, got {other:?}"),
         }

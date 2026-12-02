@@ -13,6 +13,7 @@ use bald_driver_options::scan;
 use bald_error::ResultExt as _;
 use bald_error::implementation::anyhow_context as context_error_literal;
 use bald_error_core::ErrorKind;
+use bald_input_format::InputFormat;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 pub type ParseOutcome<'arg> = ControlFlow<String, Args<'arg>>;
@@ -32,7 +33,7 @@ pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> bald_error_core::Result<ParseOutcome<'arg>> {
-    parse_with_diagnostics_inner(diagnostics, argv, program, Default::default(), false, false)
+    parse_with_diagnostics_inner(diagnostics, argv, program, Default::default(), None, None, false)
         .with_kind(ErrorKind::InvalidInvocation)
 }
 
@@ -44,12 +45,23 @@ pub fn parse_link<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
     incremental: bald_args_incremental::Hints,
+    frontend: Option<InputFormat>,
     default_pe: bool,
-) -> bald_error_core::Result<ParseOutcome<'arg>> {
+) -> bald_error_core::Result<(ParseOutcome<'arg>, bool)> {
     let process = program.is_none().then(|| std::env::args_os().next()).flatten();
     let program = program.or(process.as_deref());
-    parse_with_diagnostics_inner(diagnostics, argv, program, incremental, true, default_pe)
-        .with_kind(ErrorKind::InvalidInvocation)
+    let mut probe_wasm = false;
+    let parsed = parse_with_diagnostics_inner(
+        diagnostics,
+        argv,
+        program,
+        incremental,
+        frontend,
+        Some(&mut probe_wasm),
+        default_pe,
+    )
+    .with_kind(ErrorKind::InvalidInvocation)?;
+    Ok((parsed, probe_wasm))
 }
 
 fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
@@ -57,9 +69,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
     incremental: bald_args_incremental::Hints,
-    defer_version: bool,
+    frontend: Option<InputFormat>,
+    mut probe_wasm: Option<&mut bool>,
     default_pe: bool,
 ) -> Result<ParseOutcome<'arg>> {
+    let linking = probe_wasm.is_some();
     let mut argv: Vec<&'arg str> = argv.collect();
     let native_argv = bald_native_argv::Parse::prepare(&mut argv);
     let bfd = program.is_some_and(names_ld_bfd);
@@ -102,7 +116,15 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             }
         })
     };
-    let render = |request| {
+    let mut render = |request| {
+        if matches!(request, PrintRequest::Help | PrintRequest::DetailedHelp | PrintRequest::Version)
+            && let Some(probe) = probe_wasm.as_deref_mut()
+        {
+            *probe = driver == bald_driver_options::Driver::Native;
+        }
+        if matches!(request, PrintRequest::Version) {
+            return version();
+        }
         if matches!(request, PrintRequest::Help | PrintRequest::DetailedHelp)
             && let Some(help) =
                 bald_driver_options::info::help(program, driver, matches!(request, PrintRequest::DetailedHelp))
@@ -171,7 +193,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     let _ = write!(std::io::stderr(), "{}", version());
                 } else if state.input.inputs.is_empty() {
                     return Ok(ControlFlow::Break(version()));
-                } else if defer_version {
+                } else if linking {
                     version_banner = Some(version());
                 } else {
                     use std::io::Write as _;
@@ -209,9 +231,6 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .or_else(|| bald_args_pe_gnu::program_machine(program));
             }
             match state.common.deferred_print.take() {
-                Some(PrintRequest::Version) => {
-                    return Ok(ControlFlow::Break(version()));
-                }
                 Some(request) => return Ok(ControlFlow::Break(render(request))),
                 None => {}
             }
@@ -226,12 +245,20 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.aux_hash ^= (arch as u64).wrapping_add(1).rotate_left(29)
                     ^ u64::from(state.optimization.osabi.unwrap_or(0)).rotate_left(41);
             }
+            if linking
+                && driver == bald_driver_options::Driver::Native
+                && state.common.information.print_output_format
+                && !state.input.inputs.is_empty()
+            {
+                let text = bald_args_parser::information::infer_output_format(&mut state, frontend)?;
+                return Ok(ControlFlow::Break(text));
+            }
             if (state.common.information.print_output_format || state.elf_link.verbose)
                 && let Some(text) = bald_args_parser::information::finish(&mut state, pe_gnu, program)?
             {
                 return Ok(ControlFlow::Break(text));
             }
-            if defer_version {
+            if linking {
                 bald_env::check_incremental(state.elf_link.incremental_explicit)?;
             }
             let mut args = finish_parse(diagnostics, state, pe_gnu, incremental)?;
@@ -247,7 +274,6 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             }
             Ok(ControlFlow::Continue(args))
         }
-        ControlFlow::Break(PrintRequest::Version) => Ok(ControlFlow::Break(version())),
         ControlFlow::Break(request) => Ok(ControlFlow::Break(render(request))),
     }
 }

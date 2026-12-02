@@ -159,6 +159,7 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
 pub struct ResponseOptions {
     pub windows_quoting: Option<bool>,
     pub msvc: bool,
+    pub ignore_link_env: bool,
 }
 
 pub fn names_lld_link_output(bytes: &[u8]) -> bool {
@@ -184,8 +185,16 @@ pub fn response_options<'a>(
         "--rsp-quoting=windows" | "-rsp-quoting=windows" => Some(Some(true)),
         _ => None,
     };
+    let ignore_env =
+        |arg: &str| arg.strip_prefix(['/', '-']).is_some_and(|name| name.eq_ignore_ascii_case("lldignoreenv"));
+    let startup_control = |arg| quoting(arg).is_some() || msvc(arg);
     let mut result = ResponseOptions::default();
-    let Some(last) = args.clone().rposition(|arg| quoting(arg).is_some() || msvc(arg)) else { return result };
+    let last = if link_defaults {
+        args.clone().rposition(|arg| startup_control(arg) || ignore_env(arg))
+    } else {
+        args.clone().rposition(startup_control)
+    };
+    let Some(last) = last else { return result };
     let flavor = bald_args_spelling::program::flavor(program);
     let base = Driver::for_program(program, false, program.is_some_and(bald_args_spelling::names_ld_lld));
     let driver = if matches!(base, Driver::Native | Driver::Gnu | Driver::Elf)
@@ -201,6 +210,7 @@ pub fn response_options<'a>(
             break;
         }
         result.msvc |= driver == Driver::Native && msvc(arg);
+        result.ignore_link_env |= link_defaults && matches!(driver, Driver::Native | Driver::Coff) && ignore_env(arg);
         let count = if flavor == Some(bald_args_spelling::program::Flavor::Wasm) {
             usize::from(bald_args_spelling::wasm::separate_value(arg))
         } else {
