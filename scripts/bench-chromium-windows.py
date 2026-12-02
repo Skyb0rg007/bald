@@ -440,7 +440,8 @@ def run(args) -> None:
         archive_final_outputs(args.archive_report)
         return
     # Time full links, not reuse of earlier rounds; other linkers ignore it.
-    link_env = {**os.environ, "BALD_CACHE": "0"}
+    # Cold links leave no slack for relinks, as the other linkers' links have none.
+    link_env = {**os.environ, "BALD_CACHE": "0", "BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL": "0"}
     if args.rounds < 2:
         raise ValueError("At least two balanced rounds are required")
     if git(args.repo, "status", "--porcelain"):

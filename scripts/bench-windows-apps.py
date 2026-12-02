@@ -87,6 +87,9 @@ def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, pytho
         env = dict(os.environ)
         env['LIB'] = ''  # Every search path is explicit in the captured response.
         env['BALD_CACHE'] = '0'  # Time full links, not reuse of earlier samples.
+        # Cold links leave no slack for relinks, as the other linkers' links have
+        # none: a /DEBUG link without /OPT:REF would otherwise be incremental.
+        env['BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL'] = '0'
         sample['timings_seconds']['setup'] = time.perf_counter() - start
         with (directory / 'link.log').open('wb') as log:
             start = time.perf_counter()
