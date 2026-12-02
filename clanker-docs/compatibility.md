@@ -12,9 +12,9 @@ Linux given target objects and SDK libraries.
 - The universal model is format detection from inputs, with an explicit
   driver selectable by executable name or `--flavor`. Output switches such
   as `--dll`, `-dylib`, and `-bundle` apply to their own formats.
-- Use `--threads=N` and `--no-threads` across drivers. The CLI overrides
-  `BALD_THREADS`, and the last worker limit takes effect. Bare
-  `--threads` has the selected driver's compatibility grammar.
+- `--threads=N`, `--threads N`, and `--no-threads` work across drivers.
+  The last worker limit overrides `BALD_THREADS`. In GNU mode, bare
+  `--threads` clears an earlier command-line limit.
 - Use `--stats` for stderr, `--time-trace[=FILE]` for timing JSON, and
   `--dependency-file=FILE` for Make dependencies. An omitted or empty
   time-trace path uses `<output>.time-trace.json`. With a streamed image,

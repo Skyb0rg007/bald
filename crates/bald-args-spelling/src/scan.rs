@@ -14,6 +14,13 @@ pub fn joined_emulation(arg: &str) -> Option<&str> {
     (!super::parsed_single_option(&option[1..]) && !parsed_long_alias(option)).then_some(value)
 }
 
+/// Whether a word can be the optional operand of GNU-style `--threads`.
+/// Include out-of-range counts so the parser can diagnose them.
+pub fn thread_count_operand(word: &str) -> bool {
+    let (radix, digits) = super::auto_radix_digits(word);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit() || radix == 16 && byte.is_ascii_hexdigit())
+}
+
 /// A separate operand, or no separate operand, for a known GNU spelling.
 /// Joined values have already supplied their operand. Optional values are
 /// joined, except Bald's numeric `--threads` and Solaris `-G` handling.

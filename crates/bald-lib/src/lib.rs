@@ -19,16 +19,47 @@
 mod request;
 mod request_types;
 
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+
 #[doc(inline)]
 pub use bald_error_core::{Error, ErrorKind, Result};
-#[doc(inline)]
-pub use bald_link_api::LinkOptions;
 #[doc(inline)]
 pub use request_types::{
     ElfOptions, ElfOutput, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions, MachoOutput,
     MachoPlatform, MachoPlatformVersion, PeEntry, PeOptions, PeOutput, PeSubsystem, WasmAddressWidth, WasmEntry,
     WasmOptions, WasmOutput,
 };
+
+/// Host controls for a typed link request. The request chooses the driver.
+#[derive(Clone, Debug, Default)]
+pub struct LinkOptions {
+    host: bald_link_api::LinkOptions,
+}
+
+impl LinkOptions {
+    /// Run this link in a universal or matching format-specific Bald executable.
+    #[must_use]
+    pub fn with_isolated_linker(mut self, path: impl Into<PathBuf>) -> Self {
+        self.host = self.host.with_isolated_linker(path);
+        self
+    }
+
+    pub fn isolated_linker(&self) -> Option<&Path> {
+        self.host.isolated_linker()
+    }
+
+    /// Limit the number of workers this link may use.
+    #[must_use]
+    pub fn with_max_threads(mut self, maximum: NonZeroUsize) -> Self {
+        self.host = self.host.with_max_threads(maximum);
+        self
+    }
+
+    pub fn max_threads(&self) -> Option<NonZeroUsize> {
+        self.host.max_threads()
+    }
+}
 
 /// Link using a typed request. The request selects the format and driver
 /// conventions, and `options` supplies the thread limit and process isolation.
@@ -46,16 +77,16 @@ pub fn link(request: &LinkRequest, options: &LinkOptions) -> Result<()> {
     use bald_args_spelling::program::{Flavor, request_program};
     let flavor = request::flavor(&request.target);
     let program = request_program(flavor);
-    let options = options.for_request();
+    let options = &options.host;
     let argv = request::arguments(request, flavor, program)?;
     if flavor == Flavor::Wasm && options.isolated_linker().is_none() {
-        return bald_wasm_lib::link(&argv[2..], &options);
+        return bald_wasm_lib::link(&argv[2..], options);
     }
     let argv = argv.iter().map(std::ffi::OsString::as_os_str).collect::<Vec<_>>();
     // The COFF CLI prepends switches from these variables. An embedded
     // request goes straight to the parser and skips that CLI startup.
     let removed_env: &[&str] = if flavor == Flavor::Coff { &["LINK", "_LINK_"] } else { &[] };
-    bald_link_isolate::run_without_env(&argv, &options, removed_env, |argv| {
+    bald_link_isolate::run_without_env(&argv, options, removed_env, |argv| {
         let invocation = bald_native_types::Invocation::embedded()
             .with_program(Some(std::ffi::OsStr::new(program)))
             .with_max_threads(options.max_threads());

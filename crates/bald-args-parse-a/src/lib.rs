@@ -29,7 +29,7 @@ pub struct State<'state, 'arg> {
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
-    argv: &mut I,
+    argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     if matches!(arg, "--help-all" | "--help-hidden") {

@@ -82,6 +82,13 @@ fn link(args: &[&OsStr], options: &LinkOptions, removed_env: &[&str]) -> Result<
 }
 
 fn requested_threads(args: &[&str]) -> Option<usize> {
+    let count = |value: &str| {
+        value
+            .strip_prefix("0x")
+            .or_else(|| value.strip_prefix("0X"))
+            .map_or_else(|| value.parse(), |hex| usize::from_str_radix(hex, 16))
+            .ok()
+    };
     let mut args = args.iter().copied().take_while(|arg| *arg != "--").peekable();
     let mut requested = None;
     while let Some(arg) = args.next() {
@@ -90,8 +97,8 @@ fn requested_threads(args: &[&str]) -> Option<usize> {
             continue;
         }
         if arg == "--threads" {
-            // Native --threads selects automatic sizing; Wasm accepts a value.
-            requested = args.peek().and_then(|value| value.parse().ok());
+            // GNU-style bare --threads clears an earlier limit.
+            requested = args.peek().and_then(|value| count(value));
             if requested.is_some() {
                 args.next();
             }
@@ -110,11 +117,7 @@ fn requested_threads(args: &[&str]) -> Option<usize> {
                 })
         };
         if let Some(value) = value {
-            requested = value
-                .strip_prefix("0x")
-                .or_else(|| value.strip_prefix("0X"))
-                .map_or_else(|| value.parse(), |hex| usize::from_str_radix(hex, 16))
-                .ok();
+            requested = count(value);
         }
     }
     requested
@@ -129,6 +132,7 @@ mod tests {
         for args in [
             vec!["--threads=1"],
             vec!["--threads", "1"],
+            vec!["--threads", "0x1"],
             vec!["--no-threads"],
             vec!["/THREADS:1"],
             vec!["-thread_count", "1"],

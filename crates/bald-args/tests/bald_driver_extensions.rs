@@ -78,8 +78,8 @@ fn bald_controls_preserve_inferred_windows_defaults() {
 }
 
 #[test]
-fn thread_operands_work_with_each_llvm_driver() {
-    for program in ["ld.lld", "ld64.lld", "lld-link"] {
+fn thread_operands_work_with_each_native_driver() {
+    for program in ["bald", "ld.bfd", "ld.lld", "ld64.lld", "lld-link", "x86_64-w64-mingw32-ld"] {
         for flags in [vec!["--threads", "2"], vec!["--threads=2"]] {
             assert_eq!(parse(program, &flags).common.threads, Some(2), "{program} {flags:?}");
         }

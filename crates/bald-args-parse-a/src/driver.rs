@@ -13,7 +13,7 @@ pub(super) struct State<'state, 'arg> {
 }
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
-    argv: &mut I,
+    argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
     mut state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
@@ -103,8 +103,19 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--threads" if state.common.lld || state.common.llvm_grammar => set_threads(state.common, next(arg)?)?,
         "--threads" => {
-            state.common.threads = None;
-            state.common.invalid_thread_jobs = None;
+            match argv.next() {
+                Some(value) if bald_args_spelling::scan::thread_count_operand(value) => {
+                    set_threads(state.common, value)?;
+                }
+                following => {
+                    // A bare GNU-style --threads requests automatic sizing.
+                    if let Some(following) = following {
+                        argv.prepend(following);
+                    }
+                    state.common.threads = None;
+                    state.common.invalid_thread_jobs = None;
+                }
+            }
         }
         s if s.starts_with("--threads=") => set_threads(state.common, &s["--threads=".len()..])?,
         "--version" if state.common.lld => {

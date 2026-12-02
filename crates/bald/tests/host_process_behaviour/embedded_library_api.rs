@@ -1,6 +1,7 @@
 use bald_lib::{
-    ElfOptions, LinkInput, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions, MachoOutput, MachoPlatform,
-    MachoPlatformVersion, PeEntry, PeOptions, PeOutput, PeSubsystem, WasmEntry, WasmOptions,
+    ElfOptions, LinkInput, LinkOptions as RequestOptions, LinkRequest, LinkTarget, MachoArchitecture, MachoOptions,
+    MachoOutput, MachoPlatform, MachoPlatformVersion, PeEntry, PeOptions, PeOutput, PeSubsystem, WasmEntry,
+    WasmOptions,
 };
 use bald_link_api::LinkOptions;
 use std::num::NonZeroUsize;
@@ -69,7 +70,7 @@ fn pe_image_fields(output: &Path) -> (bool, u32) {
 fn typed_requests_link_all_formats_in_process_and_in_isolation() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let options = LinkOptions::default().with_max_threads(NonZeroUsize::new(2).unwrap());
+    let options = RequestOptions::default().with_max_threads(NonZeroUsize::new(2).unwrap());
     let isolated = options.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
 
     let mut elf = ElfOptions::default();
@@ -122,7 +123,7 @@ fn typed_pe_output_and_entry_choices() {
     let root = directory.path();
     let Some(input) = object(root, "pe") else { return };
     let output = root.join("image");
-    let options = LinkOptions::default();
+    let options = RequestOptions::default();
     let isolated = options.clone().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
     let request = |kind, entry| {
         let mut pe = PeOptions::default();
@@ -183,7 +184,7 @@ fn typed_pe_uses_library_search_without_cli_environment_options() {
     pe.entry = PeEntry::Symbol("entry".into());
     pe.subsystem = Some(PeSubsystem::Console);
     pe.no_default_libraries = true;
-    let embedded = LinkOptions::default();
+    let embedded = RequestOptions::default();
     let isolated = embedded.clone().with_isolated_linker(linker);
     for (name, options) in [("embedded.exe", embedded), ("isolated.exe", isolated)] {
         let request = LinkRequest::new(name, LinkTarget::Pe(pe.clone()), [LinkInput::Library(library.into())]);
@@ -221,7 +222,7 @@ fn typed_whole_archive_applies_to_one_input() {
         )
         .with_library_path(root)
     };
-    let options = LinkOptions::default();
+    let options = RequestOptions::default();
     bald_lib::link(&request(LinkInput::Library("lazy".into())), &options).unwrap();
     let error = bald_lib::link(&request(LinkInput::WholeArchive(lazy)), &options).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::SymbolResolution, "{error:#}");
@@ -250,7 +251,7 @@ fn typed_request_preserves_native_inputs_and_uses_the_request_target() {
     elf.entry = Some("entry".into());
     let output = root.join("typed-native");
     let request = LinkRequest::new(&output, LinkTarget::Elf(elf), [LinkInput::File(literal)]);
-    let options = LinkOptions::default().with_program("wasm-ld");
+    let options = RequestOptions::default();
     for options in [options.clone(), options.with_isolated_linker(env!("CARGO_BIN_EXE_bald"))] {
         bald_lib::link(&request, &options).unwrap();
         assert!(std::fs::read(&output).unwrap().starts_with(b"\x7fELF"));

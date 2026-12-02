@@ -231,10 +231,13 @@ fn thread_count_flags() {
     assert_eq!(ok_bfd(&["--no-threads", "a.o"]).common.threads, Some(1));
     // Bare --threads is mold's "decide for me", not an error.
     assert_eq!(ok_bfd(&["--threads", "a.o"]).common.threads, None);
+    assert_eq!(ok_bfd(&["--threads=8", "--threads", "a.o"]).common.threads, None);
+    assert_eq!(ok_bfd(&["--threads", "0x2", "a.o"]).common.threads, Some(2));
     // A build system passing these must never fail the link outright,
     // but a nonsense count is worth rejecting loudly.
     assert!(p_bfd(&["--threads=0", "a.o"]).is_err());
     assert!(p_bfd(&["--threads=x", "a.o"]).is_err());
+    assert!(p_bfd(&["--threads", "4097", "a.o"]).is_err());
 }
 
 #[test]

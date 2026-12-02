@@ -57,9 +57,4 @@ impl LinkOptions {
     pub fn max_threads(&self) -> Option<NonZeroUsize> {
         self.max_threads
     }
-
-    #[doc(hidden)]
-    pub fn for_request(&self) -> Self {
-        Self { program: None, ..self.clone() }
-    }
 }

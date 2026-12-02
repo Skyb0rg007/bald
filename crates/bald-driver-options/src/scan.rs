@@ -79,7 +79,7 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
         return 0;
     }
     if matches!(arg, "--threads" | "-threads") && matches!(driver, Driver::Native | Driver::Gnu | Driver::GnuPe) {
-        return usize::from(next.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())));
+        return usize::from(next.is_some_and(bald_args_spelling::scan::thread_count_operand));
     }
     if arg == "-G" && matches!(driver, Driver::Native | Driver::Gnu | Driver::GnuPe) {
         return usize::from(next.is_some_and(|s| {
