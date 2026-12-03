@@ -18,8 +18,9 @@ env:
 jobs:
   windows:
     runs-on: windows-2025
-    # An uncached PE LTO runtime build adds about 20 minutes on a 4-core runner.
-    timeout-minutes: 90
+    # An uncached PE LTO runtime build adds about 30 minutes on a 4-core runner,
+    # and the job takes about 65 minutes without it.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
