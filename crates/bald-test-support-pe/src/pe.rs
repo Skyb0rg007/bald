@@ -624,6 +624,9 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
     Some(status.code().unwrap_or(139))
 }
 
+/// The native loader's exit status when the image base is already mapped.
+const ADDRESS_TAKEN: i32 = 75;
+
 /// Execute a self-contained Windows ARM64 payload on an Apple Silicon host.
 /// The fixture must align sections to the host's 16 KiB pages and use no OS APIs.
 /// Windows loader services and unwind dispatch are not emulated.
@@ -668,7 +671,8 @@ pub fn run_arm64_pe_payload_on_macos(t: &P, exe: &Path) -> Option<i32> {
 int main(int argc,char **argv) {{
     assert(argc==2);
     char *p=mmap((void*){base}ULL,{size},PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
-    assert(p==(void*){base}ULL);
+    // ASLR may have put this process's own mappings at the image base.
+    if(p!=(void*){base}ULL) return {ADDRESS_TAKEN};
     FILE *f=fopen(argv[1],"rb");assert(f);
     assert(fread(p,1,{size},f)=={size});fclose(f);
     __builtin___clear_cache(p,p+{size});
@@ -683,8 +687,15 @@ int main(int argc,char **argv) {{
     let loader = t.path("native-arm64-loader");
     let output = Command::new("/usr/bin/clang").arg(&source).arg("-o").arg(&loader).output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    let output = Command::new(loader).arg(payload).output().unwrap();
-    Some(output.status.code().unwrap_or_else(|| panic!("native PE payload failed: {output:?}")))
+    // Each launch gets a new address-space layout, so a taken base is retried.
+    for _ in 0..16 {
+        let output = Command::new(&loader).arg(&payload).output().unwrap();
+        let code = output.status.code().unwrap_or_else(|| panic!("native PE payload failed: {output:?}"));
+        if code != ADDRESS_TAKEN {
+            return Some(code);
+        }
+    }
+    panic!("the native PE loader could not map the image base in 16 launches")
 }
 
 pub fn export_rva(image: &Path, name: &str) -> u64 {
