@@ -66,6 +66,8 @@ For a single-format build, replace the Cargo package name `bald` with
 
 ## Using Bald from a compiler
 
+Bald is designed to be a drop-in replacement for existing linkers. For most use cases the only post-installation requirement is a configuration step to tell your conpiler to use Bald.
+
 ### Clang and GCC
 
 | Compiler and target | How to select Bald |
