@@ -152,8 +152,6 @@ Repeated `--cache` or `--lto-adapter` options must give the same value.
 | `BALD_LTO_ADAPTER` | `--lto-adapter=PATH` | The LLVM LTO helper; see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides). |
 | `BALD_LARGE_PAGES` | none | `0` turns off large pages on Windows. |
 
-Variables named `BALD_INTERNAL_*` are reserved for Bald and may change in
-any release.
 
 ## Supported formats
 
