@@ -12,8 +12,8 @@ use std::{
 
 fn section(name: &str, index: usize) -> MachoSection {
     MachoSection {
-        segname: "__TEXT".into(),
-        sectname: name.into(),
+        segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+        sectname: bald_macho_section_name::SectionName::literal(name),
         addr: 0,
         size: 0,
         offset: 0,

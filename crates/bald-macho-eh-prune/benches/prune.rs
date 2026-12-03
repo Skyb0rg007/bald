@@ -47,8 +47,8 @@ fn object(bytes: Vec<u8>, relocs: Vec<RelocationInfo>) -> MachoObject<'static> {
     let mut obj = MachoObject::empty(CPU_TYPE_X86_64);
     obj.sections.clear();
     obj.sections.push(MachoSection {
-        segname: "__TEXT".into(),
-        sectname: "__eh_frame".into(),
+        segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+        sectname: bald_macho_section_name::SectionName::literal("__eh_frame"),
         addr: 0,
         size: bytes.len() as u64,
         offset: 0,

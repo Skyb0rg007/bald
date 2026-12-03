@@ -1,5 +1,6 @@
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
+#[cfg(target_os = "linux")]
 use bald_args_types::Args;
 use bald_elf_types::Arch as ElfArch;
 use bald_error_core::ErrorKind;
