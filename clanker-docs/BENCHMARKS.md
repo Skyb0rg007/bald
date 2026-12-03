@@ -319,17 +319,17 @@ AArch64 links, Mold/Bald is 2.45–2.84 and LLD/Bald 2.13–2.81
 
 ### WebAssembly and many-core
 
-On 2026-12-03, Bald `bf090fac41` ran the 49-workload scorecard on an AMD EPYC
+On 2026-12-03, Bald `87c01ff3f8` ran the 49-workload scorecard on an AMD EPYC
 9454P against LLD 23.1.4 and Wild `6a9928141e`. The eight-thread confirmation
 pass measured these geometric mean speedups across comparable workloads.
 
 | Competitor | Workloads | Speedup | 95% interval |
 | --- | ---: | ---: | ---: |
-| LLD | 49 | 4.69× | 4.64–4.74× |
-| Wild | 35 | 1.68× | 1.66–1.70× |
+| LLD | 49 | 4.81× | 4.76–4.86× |
+| Wild | 36 | 1.71× | 1.70–1.73× |
 
-Wild failed the link or output checks on the other 14 workloads. Full LTO
-and ThinLTO were close to parity with LLD at eight threads.
+Wild failed the link or output checks on the other 13 workloads. At eight
+threads Bald took 0.88× LLD's time for full LTO and 0.90× for ThinLTO.
 
 The [WebAssembly benchmark guide](../scripts/WASM-BENCHMARKS.md) defines the
 49-workload Wasm scorecard; the [many-core scorecards](../scripts/bench-many-core.md)
