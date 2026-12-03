@@ -306,10 +306,9 @@ The [September scorecard](https://github.com/kevinheavey/bald/blob/b205f7ac01053
 has different input captures and cannot be used to calculate a
 release-to-release speedup.
 
-A separate smoke check on the larger Bald 1.0.0 debug build hit the
-120-second timeout in Bald's Mach-O thunk planner. Apple `ld` and
-`ld64.lld` both finished and their outputs ran. This workload is additional
-to the September-era Bald debug build in the table.
+A separate check on the larger Bald 1.0.0 debug build is not in the table.
+Medians of 5 runs were 1.09 s for Bald, 1.44 s for Apple `ld` and 2.61 s
+for `ld64.lld`, and every output ran.
 
 ### ELF cross-links on macOS
 
