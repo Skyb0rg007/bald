@@ -113,15 +113,24 @@ impl<'a> Lto<'a> {
         Session::require_support()?;
         if self.opened.is_none() {
             #[cfg(target_os = "linux")]
-            bald_loader_host::prepare_optional_handoff(opts.lto_threads.or(opts.threads) == Some(1), || {
-                // Avoid another frontend startup on tiny LTO. This runs only
-                // for actual bitcode, without retaining/allocating CLI state
-                // or adding filesystem work to native-object links.
-                opts.inputs
-                    .iter()
-                    .try_fold(0_u64, |total, (path, _)| std::fs::metadata(path).map(|m| total.saturating_add(m.len())))
-                    .is_ok_and(|bytes| bytes >= 256 * 1024)
-            });
+            {
+                // Full LTO generates code on one thread unless partitioned, as a
+                // single-threaded link does: both gain from eager arena commits.
+                let full = opts.lto_adapter.partitions.unwrap_or(1) <= 1
+                    && !bald_llvm_irsymtab::bitstream::is_thin(bytes).unwrap_or(true);
+                let serial = full || opts.lto_threads.or(opts.threads) == Some(1);
+                bald_loader_host::prepare_optional_handoff(serial, || {
+                    // Avoid another frontend startup on tiny LTO. This runs only
+                    // for actual bitcode, without retaining/allocating CLI state
+                    // or adding filesystem work to native-object links.
+                    opts.inputs
+                        .iter()
+                        .try_fold(0_u64, |total, (path, _)| {
+                            std::fs::metadata(path).map(|m| total.saturating_add(m.len()))
+                        })
+                        .is_ok_and(|bytes| bytes >= 256 * 1024)
+                });
+            }
             let explicit_override =
                 opts.lto_library.is_some() || opts.lto_adapter.helper.is_some() || bald_env::lto_adapter().is_some();
             ensure!(

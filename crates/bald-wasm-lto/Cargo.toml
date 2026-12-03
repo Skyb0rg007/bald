@@ -27,6 +27,7 @@ hashbrown.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bald-loader-host.workspace = true
+bald-llvm-irsymtab.workspace = true
 
 [lints]
 workspace = true

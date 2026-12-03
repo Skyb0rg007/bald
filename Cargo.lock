@@ -19285,6 +19285,7 @@ dependencies = [
  "bald-env",
  "bald-error",
  "bald-input-archive",
+ "bald-llvm-irsymtab",
  "bald-llvm-lto",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
