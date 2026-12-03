@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_write_inputs::{SymtabInputs, View};
+use rayon::iter::{ParallelBridge, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_commands::out_sec_number;
@@ -37,36 +38,73 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         .unwrap_or(0);
     let header_is_local = header_name != b"__mh_execute_header" || !is_exported(input, header_name);
 
-    // Local and defined symbols' events are gathered while the debug map's
-    // are placed: they read only the inputs, and placing is mostly serial.
-    let debug_events = if input.debug_map {
-        let common_owners = input.common_syms.iter().map(|s| (s.name, s.object)).collect();
-        Some(records::per_object(input, bald_macho_debug::OsoPathResolver::default, |oso_paths, object_id, object| {
-            records::debug_map(input, &common_owners, oso_paths, object_id, object)
-        })?)
-    } else {
-        None
+    let gather_later = || -> Result<_> {
+        let locals = (!input.discard_locals)
+            .then(|| {
+                records::per_object(
+                    input,
+                    || (),
+                    |(), object_id, object| records::local_symbols(input, object_id, object),
+                )
+            })
+            .transpose()?;
+        let defined = records::per_object(
+            input,
+            || (),
+            |(), object_id, object| records::defined_symbols(input, object_id, object),
+        )?;
+        Ok((locals, defined))
     };
-    let (debug_map, later) = rayon::join(
-        || builder.write_debug_map(input, debug_events),
-        || -> Result<_> {
-            let locals = (!input.discard_locals)
-                .then(|| {
-                    records::per_object(
-                        input,
-                        || (),
-                        |(), object_id, object| records::local_symbols(input, object_id, object),
-                    )
-                })
-                .transpose()?;
-            let defined = records::per_object(
-                input,
-                || (),
-                |(), object_id, object| records::defined_symbols(input, object_id, object),
-            )?;
-            Ok((locals, defined))
-        },
-    );
+    // The debug map's events are placed in object order, on this thread, as
+    // the pool gathers them; the local and defined symbols' events are
+    // gathered meanwhile. A pool of one thread could not gather while this
+    // one waits, so it gathers everything first.
+    let (debug_map, later) = if !input.debug_map {
+        (Ok(()), gather_later())
+    } else if rayon::current_num_threads() < 2 {
+        let common_owners = input.common_syms.iter().map(|s| (s.name, s.object)).collect();
+        let events = records::per_object(input, bald_macho_debug::OsoPathResolver::default, |paths, id, object| {
+            records::debug_map(input, &common_owners, paths, id, object)
+        })?;
+        (builder.write_debug_map(input, events), gather_later())
+    } else {
+        let common_owners = input.common_syms.iter().map(|s| (s.name, s.object)).collect();
+        let slots: Vec<std::sync::OnceLock<Result<Vec<Event<'_>>>>> =
+            input.objects.iter().map(|_| std::sync::OnceLock::new()).collect();
+        let later = std::sync::OnceLock::new();
+        let (ready, gathered) = std::sync::mpsc::channel();
+        let placed = rayon::in_place_scope(|scope| {
+            let (slots, later, common_owners) = (&slots, &later, &common_owners);
+            scope.spawn(move |_| {
+                let gather_debug = move || {
+                    // Objects are taken in order, so they finish about in
+                    // the order they are placed.
+                    (0..slots.len()).par_bridge().for_each_init(
+                        || (bald_macho_debug::OsoPathResolver::default(), ready.clone()),
+                        |(paths, ready), index| {
+                            let object = &input.objects[index];
+                            let id = ObjectId::from_usize_unchecked(index);
+                            let _ = slots[index].set(records::debug_map(input, common_owners, paths, id, object));
+                            let _ = ready.send(());
+                        },
+                    );
+                };
+                let _ = later.set(rayon::join(gather_debug, gather_later).1);
+            });
+            builder.write_debug_map_streamed(input, slots, &gathered)
+        });
+        let placed = placed.and_then(|placed| {
+            placed.map_err(|failed| {
+                slots
+                    .into_iter()
+                    .nth(failed)
+                    .and_then(|slot| slot.into_inner())
+                    .and_then(Result::err)
+                    .unwrap_or_else(|| anyhow::anyhow!("Mach-O debug-map gathering stopped before object {failed}"))
+            })
+        });
+        (placed, later.into_inner().context("Mach-O symbol gathering did not finish")?)
+    };
     debug_map?;
     let (local_events, defined_events) = later?;
     if let Some(events) = local_events {
@@ -169,22 +207,56 @@ impl<'data> SymtabBuilder<'data> {
         Ok(offset)
     }
 
-    fn write_debug_map(&mut self, input: &View<'_, 'data>, events: Option<Vec<Vec<Event<'data>>>>) -> Result<()> {
-        let Some(events) = events else {
-            return Ok(());
-        };
+    fn write_debug_map(&mut self, input: &View<'_, 'data>, events: Vec<Vec<Event<'data>>>) -> Result<()> {
         for path in input.ast_paths {
             self.push_symbol(path.as_bytes(), bald_macho_types::N_AST, 0, 0)?;
         }
         self.emit(input.names, events)
     }
 
-    /// Intern and append each object's events in object order. Names are
-    /// placed in order but copied into the table afterwards, in parallel.
-    fn emit(&mut self, names: &NameTable, events: Vec<Vec<Event<'data>>>) -> Result<()> {
-        let count = events.iter().map(Vec::len).sum();
+    /// `write_debug_map`, placing each object's events as soon as they and
+    /// every earlier object's are gathered; `gathered` signals each one.
+    /// Gives, besides its own errors, the index of the first object whose
+    /// events are missing or failed to gather.
+    fn write_debug_map_streamed<'s>(
+        &mut self,
+        input: &View<'_, 'data>,
+        slots: &'s [std::sync::OnceLock<Result<Vec<Event<'data>>>>],
+        gathered: &std::sync::mpsc::Receiver<()>,
+    ) -> Result<std::result::Result<(), usize>> {
+        for path in input.ast_paths {
+            self.push_symbol(path.as_bytes(), bald_macho_types::N_AST, 0, 0)?;
+        }
+        let names = input.names;
+        // Each input symbol yields about one debug-map entry.
+        self.reserve(names, input.objects.iter().map(|object| object.symbols.len()).sum());
+        let mut pending = Pending::new(self.strtab.len());
+        let mut next = 0;
+        while next < slots.len() {
+            match slots[next].get() {
+                Some(Ok(events)) => {
+                    for event in events {
+                        self.emit_event(names, event, &mut pending)?;
+                    }
+                    next += 1;
+                }
+                Some(Err(_)) => return Ok(Err(next)),
+                // Only a panic while gathering drops every sender first.
+                // Only a panic while gathering drops every sender first.
+                None if gathered.recv().is_err() && slots[next].get().is_none() => return Ok(Err(next)),
+                None => {}
+            }
+        }
+        commit_pending(&mut self.strtab, pending);
+        Ok(Ok(()))
+    }
+
+    /// Room for `count` more symbols and every name of `names`. The
+    /// interned-name table records only names outside `names`, mostly
+    /// paths, and every symbol probes it: left to grow, it stays small
+    /// enough to stay in cache.
+    fn reserve(&mut self, names: &NameTable, count: usize) {
         self.nlists.reserve(count);
-        self.interned.reserve(count);
         // Every distinct name, NUL-terminated, bounds the symbol names the
         // table can hold; the slack covers debug-map paths. Reserve once.
         let bound = names.name_bytes() + names.len() + (1 << 20);
@@ -194,28 +266,45 @@ impl<'data> SymtabBuilder<'data> {
         if self.named.len() < names.len() {
             self.named.resize(names.len(), 0);
         }
+    }
+
+    /// Intern and append each object's events in object order. Names are
+    /// placed in order but copied into the table afterwards, in parallel.
+    fn emit(&mut self, names: &NameTable, events: Vec<Vec<Event<'data>>>) -> Result<()> {
+        self.reserve(names, events.iter().map(Vec::len).sum());
         let mut pending = Pending::new(self.strtab.len());
         for event in events.iter().flatten() {
-            match event {
-                Event::Symbol { name, n_type, n_sect, n_desc, n_value } => {
-                    let n_strx = self.intern_pending(names, name, &mut pending)?;
-                    self.nlists.push(Nlist64 {
-                        n_strx,
-                        n_type: *n_type,
-                        n_sect: *n_sect,
-                        n_desc: *n_desc,
-                        n_value: *n_value,
-                    });
-                }
-                Event::Intern(name) => {
-                    self.intern_pending(names, name, &mut pending)?;
-                }
-                Event::Defined(name, definition) => {
-                    self.defined_at.insert(name, *definition);
-                }
-            }
+            self.emit_event(names, event, &mut pending)?;
         }
         commit_pending(&mut self.strtab, pending);
+        Ok(())
+    }
+
+    #[inline]
+    fn emit_event<'s>(
+        &mut self,
+        names: &'s NameTable<'s>,
+        event: &'s Event<'data>,
+        pending: &mut Pending<'s>,
+    ) -> Result<()> {
+        match event {
+            Event::Symbol { name, n_type, n_sect, n_desc, n_value } => {
+                let n_strx = self.intern_pending(names, name, pending)?;
+                self.nlists.push(Nlist64 {
+                    n_strx,
+                    n_type: *n_type,
+                    n_sect: *n_sect,
+                    n_desc: *n_desc,
+                    n_value: *n_value,
+                });
+            }
+            Event::Intern(name) => {
+                self.intern_pending(names, name, pending)?;
+            }
+            Event::Defined(name, definition) => {
+                self.defined_at.insert(name, *definition);
+            }
+        }
         Ok(())
     }
 
