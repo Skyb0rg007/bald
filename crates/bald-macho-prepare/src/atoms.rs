@@ -63,11 +63,11 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         && opts.deduplicate_strings != Some(true)
         && !large_arm64
     {
-        bald_macho_atoms::split_weak_functions(
-            objects,
-            opts.icf == IcfMode::Deduplicate,
-            opts.deduplicate_strings != Some(false),
-        );
+        if opts.deduplicate_strings == Some(false) {
+            bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate, false);
+        } else {
+            bald_macho_atoms::split_weak_functions_and_shared_strings(objects, opts.icf == IcfMode::Deduplicate);
+        }
         bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
         return Split {
             literal_folds: if opts.deduplicate_strings == Some(false) {

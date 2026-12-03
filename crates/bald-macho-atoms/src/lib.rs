@@ -141,14 +141,14 @@ fn distribute_relocations(relocs: Vec<RelocationInfo>, pieces: &[(u64, u64, usiz
 ///
 /// Runs for dead stripping or full ICF.
 pub fn split_atoms(objects: &mut [MachoObject]) {
-    objects.par_iter_mut().for_each(|object| split_object(object, None, false));
+    objects.par_iter_mut().for_each(|object| split_object(object, None, false, None));
 }
 
 /// Full code folding needs code atoms, but can borrow intact exception
 /// tables. Avoid their data fragments when no stripping, ordering or patch
 /// slots require them; weak table definitions still receive normal atoms.
 pub fn split_icf_atoms(objects: &mut [MachoObject]) {
-    objects.par_iter_mut().for_each(|object| split_object(object, None, true));
+    objects.par_iter_mut().for_each(|object| split_object(object, None, true, None));
 }
 
 /// Cut only around weak functions: each weak definition in a code section
@@ -159,7 +159,79 @@ pub fn split_icf_atoms(objects: &mut [MachoObject]) {
 /// deduplication, which folds whatever no other image can see.
 pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool, literals: bool) {
     let mode = Narrow { unexported, literals };
-    objects.par_iter_mut().for_each(|object| split_object(object, Some(mode), false));
+    objects.par_iter_mut().for_each(|object| split_object(object, Some(mode), false, None));
+}
+
+/// `split_weak_functions` with every C string, for a link that neither
+/// strips nor orders atoms nor patches them in place later. Only a C
+/// string that occurs twice can fold, so only those get atoms of their own:
+/// a run of unique strings stays one atom, placed byte for byte as its
+/// strings would be. Splitting every string made each later pass walk
+/// tens of thousands more sections.
+pub fn split_weak_functions_and_shared_strings(objects: &mut [MachoObject], unexported: bool) {
+    let mode = Narrow { unexported, literals: true };
+    let shared = shared_strings(objects);
+    (objects.par_iter_mut().enumerate())
+        .for_each(|(index, object)| split_object(object, Some(mode), false, shared.get(index).map(Vec::as_slice)));
+}
+
+/// Per object and section, for each C string of a byte-aligned C string
+/// section, whether another string in the link may have the same bytes.
+/// Strings are compared by hash: a collision only costs an extra cut.
+fn shared_strings(objects: &[MachoObject]) -> Vec<Vec<Vec<bool>>> {
+    use std::hash::Hasher;
+    let hash = |bytes: &[u8]| {
+        let mut hasher = rustc_hash::FxHasher::default();
+        hasher.write(bytes);
+        hasher.finish()
+    };
+    let hashes: Vec<Vec<Vec<u64>>> = (objects.par_iter())
+        .map(|object| {
+            (object.sections.iter())
+                .map(|section| {
+                    if section.sect_type() != 0x2 || section.size == 0 {
+                        return Vec::new();
+                    }
+                    let bytes = &object.data[section.offset as usize..][..section.size as usize];
+                    string_ranges(bytes).map(|(start, end)| hash(&bytes[start..end])).collect()
+                })
+                .collect()
+        })
+        .collect();
+    let mut sorted: Vec<u64> = hashes.iter().flatten().flatten().copied().collect();
+    sorted.par_sort_unstable();
+    let twice = |hash: u64| {
+        let at = sorted.partition_point(|&other| other < hash);
+        sorted.get(at + 1) == Some(&hash)
+    };
+    // Every C string counts, but only a byte-aligned section keeps runs.
+    (objects.par_iter().zip(&hashes))
+        .map(|(object, sections)| {
+            (object.sections.iter().zip(sections))
+                .map(|(section, strings)| match runs_of_strings(section) {
+                    true => strings.iter().map(|&hash| twice(hash)).collect(),
+                    false => Vec::new(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether a section's unique C strings may stay together in one atom.
+fn runs_of_strings(section: &MachoSection) -> bool {
+    section.sect_type() == 0x2 && section.size != 0 && section.align_pow2 == 0
+}
+
+/// Each C string's range: up to and including its terminator. A section
+/// whose last byte is not a terminator ends with a string without one.
+fn string_ranges(bytes: &[u8]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let interior = &bytes[..bytes.len().saturating_sub(1)];
+    let ends = memchr::memchr_iter(0, interior).map(|index| index + 1).chain(std::iter::once(bytes.len()));
+    ends.scan(0, |start, end| {
+        let range = (*start, end);
+        *start = end;
+        Some(range)
+    })
 }
 
 /// Which functions a narrow split gives atoms of their own.
@@ -183,7 +255,7 @@ impl Narrow {
     }
 }
 
-fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) {
+fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool, shared: Option<&[Vec<bool>]>) {
     let subsections = obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS != 0;
     // ld64 allocates large zero-fill symbols individually even without
     // subsections_via_symbols, so small data stays within RIP-relative reach.
@@ -274,6 +346,14 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             continue;
         }
         let bytes = &obj.data[sec.offset as usize..sec.offset as usize + sec.size as usize];
+        if let Some(shared) = shared.and_then(|shared| shared.get(si)).filter(|shared| !shared.is_empty()) {
+            // Around each string that may fold; the section's ends need no cut.
+            for ((start, end), _) in string_ranges(bytes).zip(shared).filter(|(_, shared)| **shared) {
+                cuts[si]
+                    .extend([start, end].into_iter().filter(|&at| at != 0 && at != bytes.len()).map(|at| at as u64));
+            }
+            continue;
+        }
         // The last terminator ends the section and needs no cut.
         let interior = &bytes[..bytes.len().saturating_sub(1)];
         cuts[si].extend(memchr::memchr_iter(0, interior).map(|index| index as u64 + 1));
@@ -670,6 +750,57 @@ mod tests {
         assert!(split.sections[0].relocs.is_empty());
         assert_eq!(split.sections[1].relocs[0].r_address, 0);
         assert_eq!(split.sections[1].relocs[0].symbolnum(), 1);
+    }
+
+    /// Only strings another object repeats get atoms of their own; an
+    /// aligned section still splits at every string.
+    #[test]
+    fn unique_c_strings_stay_together_around_shared_ones() {
+        use super::*;
+        use bald_macho_input::parse_bytes;
+        use bald_macho_types::{CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT};
+
+        let object = |data: &'static [u8], strings: &[u8], align_pow2: u32| {
+            let mut obj = parse_bytes("strings.o".into(), data).unwrap();
+            obj.sections.push(MachoSection {
+                segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+                sectname: bald_macho_section_name::SectionName::literal("__cstring"),
+                addr: 0,
+                size: strings.len() as u64,
+                offset: 32,
+                align_pow2,
+                flags: 0x2,
+                alignment_offset: 0,
+                input_section: InputSectionId::from_u32(0),
+                relocs: vec![],
+                rewritten: None,
+            });
+            obj
+        };
+        let data = |strings: &[u8]| -> &'static [u8] {
+            let mut data = vec![0u8; 32];
+            Le::put_at::<u32>(&mut data, 0, MH_MAGIC_64);
+            Le::put_at(&mut data, 4, CPU_TYPE_ARM64);
+            Le::put_at::<u32>(&mut data, 12, MH_OBJECT);
+            Le::put_at::<u32>(&mut data, 24, MH_SUBSECTIONS_VIA_SYMBOLS);
+            data.extend_from_slice(strings);
+            data.leak()
+        };
+        let sizes = |object: &MachoObject| object.sections.iter().map(|section| section.size).collect::<Vec<_>>();
+        let strings: [&[u8]; 4] = [b"aa\0bb\0cc\0dd\0", b"xx\0bb\0yy\0zz\0", b"pp\0qq\0", b"rr\0ss\0"];
+        let mut objects = [
+            object(data(strings[0]), strings[0], 0),
+            object(data(strings[1]), strings[1], 0),
+            object(data(strings[2]), strings[2], 0),
+            object(data(strings[3]), strings[3], 4),
+        ];
+        split_weak_functions_and_shared_strings(&mut objects, false);
+        assert_eq!(sizes(&objects[0]), [3, 3, 6]);
+        assert_eq!(sizes(&objects[1]), [3, 3, 6]);
+        assert_eq!(sizes(&objects[2]), [6]);
+        assert_eq!(sizes(&objects[3]), [3, 3]);
+        assert_eq!(objects[0].sections[1].addr, 3);
+        assert_eq!(objects[0].sections[2].offset, 32 + 6);
     }
 
     #[test]
