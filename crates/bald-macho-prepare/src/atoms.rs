@@ -1,4 +1,5 @@
 use bald_macho_atoms::{Folds, IcfMode};
+use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_symbol_pattern::bytes::BytePattern;
@@ -210,18 +211,44 @@ pub fn plan(
     // Every live alias inherits its representative's placement. Retain the
     // strongest alignment even when the more aligned atom was folded away.
     // Do this after rehoming so a discarded representative cannot lose it.
-    for (&atom, &representative) in &folds {
-        if live.as_ref().is_some_and(|live| live.get(atom) == Some(false)) {
-            continue;
+    // String deduplication folds most C strings, so the folds are scanned
+    // on all threads for the few that raise an alignment.
+    let raised: Vec<(AtomId, u32)> = {
+        use rayon::prelude::*;
+        let objects: &[MachoObject] = objects;
+        let align = |atom: AtomId| objects[atom.object().index()].sections[atom.section().index()].align_pow2;
+        (folds.par_iter())
+            .filter(|&(&atom, _)| live.as_ref().is_none_or(|live| live.get(atom) != Some(false)))
+            .filter_map(|(&atom, &representative)| {
+                let align = align(atom);
+                (align > 0
+                    && align
+                        > objects[representative.object().index()].sections[representative.section().index()]
+                            .align_pow2)
+                    .then_some((representative, align))
+            })
+            .collect()
+    };
+    // A raised representative that is itself folded would pass the raise
+    // on in an order the scan cannot see: then go one by one, as before.
+    if raised.iter().any(|(representative, _)| folds.contains_key(representative)) {
+        for (&atom, &representative) in &folds {
+            if live.as_ref().is_some_and(|live| live.get(atom) == Some(false)) {
+                continue;
+            }
+            raise(objects, representative, objects[atom.object().index()].sections[atom.section().index()].align_pow2);
         }
-        let align = objects[atom.object().index()].sections[atom.section().index()].align_pow2;
-        if align == 0 {
-            continue;
-        }
-        let kept = &mut objects[representative.object().index()].sections[representative.section().index()];
-        if align > kept.align_pow2 {
-            kept.align_pow2 = align;
+    } else {
+        for (representative, align) in raised {
+            raise(objects, representative, align);
         }
     }
     Plan { folds, live }
+}
+
+fn raise(objects: &mut [MachoObject], atom: AtomId, align: u32) {
+    let kept = &mut objects[atom.object().index()].sections[atom.section().index()];
+    if align > kept.align_pow2 {
+        kept.align_pow2 = align;
+    }
 }
