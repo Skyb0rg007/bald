@@ -77,9 +77,17 @@ pub fn apply_with_hidden(dylib: &mut MachoDylib, target: Target) -> (Vec<MachoDy
         let Some(directive) = dylib.exports[index].strip_prefix(b"$ld$") else {
             continue;
         };
-        let Ok(directive) = std::str::from_utf8(directive).map(str::to_owned) else {
+        let Ok(directive) = std::str::from_utf8(directive) else {
             continue;
         };
+        // Stubs such as Foundation's carry tens of thousands of `previous`
+        // directives, nearly all for other versions: skip those unparsed.
+        if let Some(rest) = directive.strip_prefix("previous$")
+            && !previous_may_apply(rest, target)
+        {
+            continue;
+        }
+        let directive = directive.to_owned();
         // Unknown actions are only dropped from the exports, as ld64 drops them.
         let Some((action, rest)) = directive.split_once('$').and_then(|(a, rest)| Some((Action::of(a)?, rest))) else {
             continue;
@@ -178,6 +186,22 @@ fn invalid_version(action: Action, rest: &str, target: Target) -> Option<&'stati
             (!fields[1].is_empty() && !valid_version(fields[1])).then_some("compatibility")
         }
         Action::Hide | Action::Add => None,
+    }
+}
+
+/// Whether a `previous` directive can act or warn for `target`: not when
+/// it names another platform, or valid versions whose range excludes the
+/// target, which `invalid_version` and `previous` both pass over.
+fn previous_may_apply(rest: &str, target: Target) -> bool {
+    let mut fields = rest.splitn(6, '$');
+    let (_, _, platform, start, end) = (fields.next(), fields.next(), fields.next(), fields.next(), fields.next());
+    if platform.and_then(|platform| platform.parse::<u32>().ok()) != Some(target.platform) {
+        return false;
+    }
+    let parsed = |field: Option<&str>| field.filter(|field| valid_version(field)).and_then(version);
+    match (parsed(start), parsed(end)) {
+        (Some(start), Some(end)) => start <= target.min_os && target.min_os < end,
+        _ => true,
     }
 }
 
@@ -345,5 +369,18 @@ mod tests {
         apply(&mut late, MACOS_13);
         assert_eq!(late.install_name, "/usr/lib/libldm.dylib");
         assert_eq!(names(&late), ["_crfn"]);
+    }
+
+    #[test]
+    fn previous_for_other_versions_is_dropped_and_malformed_versions_warn() {
+        let mut dylib = stub(&[
+            "_crfn",
+            "$ld$previous$/usr/lib/libold.dylib$$1$10.0$10.5$_crfn$",
+            "$ld$previous$/usr/lib/libold.dylib$$1$ten$14.0$_crfn$",
+        ]);
+        assert!(apply(&mut dylib, MACOS_13).is_empty());
+        assert_eq!(names(&dylib), ["_crfn"]);
+        assert_eq!(dylib.warnings.len(), 1);
+        assert!(dylib.warnings[0].contains("failed to parse start version"));
     }
 }
