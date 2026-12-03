@@ -104,21 +104,21 @@ pub fn load<'link>(
             }
             let preceding = vec![state.dylibs.len(); state.archive_members.len().max(1)];
             let first_subtype = state.objects.first().map(|object| object.cpusubtype);
-            let exporters = dylib_first_exporters(
+            let (parsed, inputs) = parse_preceding_dylibs(
                 input_context,
                 (&state.dylibs, &state.archive_members, first_subtype),
                 &request,
                 (&preceding, target_cputype),
                 Some(extra_roots),
             )?;
-            let mut exporters: FxHashMap<_, _> = exporters
+            let mut exporters: FxHashMap<_, _> = first_exporters(&parsed, inputs)
                 .into_iter()
                 .filter_map(|(name, dylib)| {
                     state
                         .input_order
                         .as_ref()?
                         .get(&(state.dylibs[dylib].3.as_ptr() as usize))
-                        .map(|&(position, _)| (name, position + 1))
+                        .map(|&(position, _)| (name.to_vec(), position + 1))
                 })
                 .collect();
             // Rank zero is reserved for the loader, which precedes all inputs.
@@ -165,28 +165,27 @@ pub fn load<'link>(
         };
         // The exporters are mapped beside the start of extraction, which
         // asks about them only once every member's definitions are numbered.
-        let first_exporters = std::sync::OnceLock::new();
+        let parsed = std::sync::OnceLock::new();
+        let first = std::sync::OnceLock::new();
         let first_subtype = state.objects.first().map(|object| object.cpusubtype);
         let (dylibs, objects) = (&state.dylibs, &mut state.objects);
         let prepare = || -> Result<()> {
-            let exporters = match &preceding {
-                Some(preceding) => dylib_first_exporters(
-                    input_context,
-                    (dylibs, &[], first_subtype),
-                    &request,
-                    (preceding, target_cputype),
-                    None,
-                )?,
-                None => FxHashMap::default(),
-            };
-            let _ = first_exporters.set(exporters);
+            let Some(preceding) = &preceding else { return Ok(()) };
+            let (dylibs, inputs) = parse_preceding_dylibs(
+                input_context,
+                (dylibs, &[], first_subtype),
+                &request,
+                (preceding, target_cputype),
+                None,
+            )?;
+            let _ = first.set(first_exporters(parsed.get_or_init(|| dylibs), inputs));
             Ok(())
         };
         // A member is not loaded for a name a dylib before its archive exports.
         let shadowed = |member: usize, name: &[u8]| {
             let before = preceding.as_ref().and_then(|p| p.get(member)).copied();
             loader_names.contains(name)
-                || (first_exporters.get().and_then(|exporters| exporters.get(name)))
+                || (first.get().and_then(|first: &FxHashMap<&[u8], usize>| first.get(name)))
                     .is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
         };
         extract_archive_members_cached(
@@ -298,9 +297,9 @@ fn dylibs_preceding_members(loaded: &[LoadedInput<'_>]) -> Option<Vec<usize>> {
 /// A loaded dylib input: its path, kind, whether it is weak, and its bytes.
 type LoadedDylib<'link> = (PathBuf, DylibKind, bool, &'link [u8]);
 
-/// The first of the dylibs preceding some archive that exports each name a
-/// member after one defines, by its command-line position.
-fn dylib_first_exporters<'link>(
+/// The dylibs preceding some archive, parsed, and how many of them are
+/// inputs rather than libraries they re-export.
+fn parse_preceding_dylibs<'link>(
     input_context: &InputContext<'link>,
     // The loaded dylibs, the archive members, and the first object's
     // subtype: the parts of the load state the map reads, so that it can
@@ -313,7 +312,7 @@ fn dylib_first_exporters<'link>(
     // members a dylib precedes define, so it maps every export instead of
     // first collecting all of those names.
     extra_roots: Option<&[&[u8]]>,
-) -> Result<FxHashMap<Vec<u8>, usize>> {
+) -> Result<(bald_macho_driver_dylibs::ParsedDylibs, usize)> {
     let inputs = &dylibs[..preceding.iter().copied().max().unwrap_or(0)];
     let needed = extra_roots.map(|extra_roots| {
         (archive_members.iter().zip(preceding))
@@ -349,22 +348,30 @@ fn dylib_first_exporters<'link>(
         },
         needed,
     )?;
-    let mut first = FxHashMap::default();
+    Ok((parsed, inputs.len()))
+}
+
+/// The first of the parsed dylibs that exports each name, by its
+/// command-line position. Names borrow from the parse, so mapping a large
+/// umbrella such as libSystem copies none of its exports.
+fn first_exporters(parsed: &bald_macho_driver_dylibs::ParsedDylibs, inputs: usize) -> FxHashMap<&[u8], usize> {
+    let exports = parsed.dylibs.iter().map(|dylib| dylib.exports.len()).sum();
+    let mut first = FxHashMap::with_capacity_and_hasher(exports, Default::default());
     for (index, dylib) in parsed.dylibs.iter().enumerate() {
         let position =
             parsed.early_reexports.as_deref().and_then(|parents| parents.get(&index)).copied().unwrap_or_else(|| {
-                index.checked_sub(inputs.len()).map_or(index, |implicit| parsed.implicit_parents[implicit])
+                index.checked_sub(inputs).map_or(index, |implicit| parsed.implicit_parents[implicit])
             });
         let weak: FxHashSet<_> = dylib.weak_exports.iter().collect();
         for name in &dylib.exports {
             if weak.contains(name) {
                 continue;
             }
-            let entry = first.entry(name.clone()).or_insert(position);
+            let entry = first.entry(name.as_slice()).or_insert(position);
             *entry = (*entry).min(position);
         }
     }
-    Ok(first)
+    first
 }
 
 /// Leave out objects built for another architecture than an explicit

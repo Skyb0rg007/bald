@@ -198,7 +198,16 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                     return bald_macho_dylib::parse_tbd_implicit(path, data, arch_name, metadata_only)
                         .map_err(bald_error_core::Error::into_anyhow);
                 }
-                return bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only)
+                let input = bald_macho_reexport_memo::Input {
+                    path: path.to_owned(),
+                    bytes: (data.as_ptr() as usize, data.len()),
+                    arch: arch_name.map(str::to_owned),
+                    metadata_only,
+                };
+                return reexports
+                    .input(input, EARLY, || {
+                        bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only)
+                    })
                     .map_err(bald_error_core::Error::into_anyhow);
             }
             let name = path.display().to_string();

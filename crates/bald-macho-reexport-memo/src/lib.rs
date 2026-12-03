@@ -50,10 +50,21 @@ pub struct External {
 
 type Table<T> = Mutex<FxHashMap<(Context, String), Arc<OnceLock<Option<Arc<T>>>>>>;
 
+/// What an input stub's parse depends on: its path, the mapping of its
+/// bytes, which lives for the link, and the parse's mode.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Input {
+    pub path: PathBuf,
+    pub bytes: (usize, usize),
+    pub arch: Option<String>,
+    pub metadata_only: bool,
+}
+
 #[derive(Default)]
 pub struct Memo {
     located: Table<Located>,
     external: Table<External>,
+    inputs: Mutex<FxHashMap<Input, MachoDylib>>,
 }
 
 impl Memo {
@@ -66,6 +77,26 @@ impl Memo {
         locate: impl FnOnce() -> Option<Located>,
     ) -> Option<Arc<Located>> {
         once(&self.located, context, install_name, locate)
+    }
+
+    /// An input stub's parse. The early pass keeps a copy, which the main
+    /// pass takes, so a link parses each input stub once. A failed parse is
+    /// not kept.
+    pub fn input<E>(
+        &self,
+        input: Input,
+        keep: bool,
+        parse: impl FnOnce() -> Result<MachoDylib, E>,
+    ) -> Result<MachoDylib, E> {
+        let kept = self.inputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&input);
+        if let Some(parsed) = kept {
+            return Ok(parsed);
+        }
+        let parsed = parse()?;
+        if keep {
+            self.inputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(input, parsed.clone());
+        }
+        Ok(parsed)
     }
 
     /// Whether `install_name` exists outside the stub that inlines it.
@@ -141,6 +172,30 @@ mod tests {
         let other = Context { no_default_search: true, ..context() };
         memo.external(&other, "/usr/lib/libA.dylib", search);
         memo.external(&context(), "/usr/lib/libB.dylib", search);
+        assert_eq!(runs.get(), 3);
+    }
+
+    #[test]
+    fn the_main_pass_takes_the_early_passes_input_parse() {
+        let memo = Memo::default();
+        let input = Input {
+            path: PathBuf::from("/sdk/libSystem.tbd"),
+            bytes: (0x1000, 64),
+            arch: Some("arm64".to_owned()),
+            metadata_only: false,
+        };
+        let runs = std::cell::Cell::new(0);
+        let parse = || -> Result<MachoDylib, ()> {
+            runs.set(runs.get() + 1);
+            Ok(MachoDylib::default())
+        };
+        assert!(memo.input::<()>(input.clone(), false, || Err(())).is_err());
+        memo.input(input.clone(), true, parse).unwrap();
+        memo.input(Input { metadata_only: true, ..input.clone() }, false, parse).unwrap();
+        assert_eq!(runs.get(), 2);
+        memo.input(input.clone(), false, parse).unwrap();
+        assert_eq!(runs.get(), 2);
+        memo.input(input, false, parse).unwrap();
         assert_eq!(runs.get(), 3);
     }
 
