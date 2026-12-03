@@ -113,12 +113,12 @@ fn oso_name(path: &Path, member: &str) -> Vec<u8> {
 /// attribute this needs; anything unrecognised makes it give up rather than
 /// guess, and the caller falls back to the object's own path.
 pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
-    let sect = |name: &str| -> Option<&[u8]> {
-        obj.sections
-            .iter()
-            .find(|s| s.sectname == name && s.in_segment(bald_macho_types::Segment::Dwarf))
-            .map(|s| obj.section_bytes(s))
-    };
+    // Split objects have thousands of sections: find the DWARF ones once,
+    // rather than scanning them all for each name the parse asks for.
+    let dwarf: Vec<&bald_macho_input::MachoSection> =
+        obj.sections.iter().filter(|s| s.in_segment(bald_macho_types::Segment::Dwarf)).collect();
+    let sect =
+        |name: &str| -> Option<&[u8]> { dwarf.iter().find(|s| s.sectname == name).map(|s| obj.section_bytes(s)) };
     source_path(sect)
 }
 

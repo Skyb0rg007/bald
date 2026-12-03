@@ -61,7 +61,21 @@ impl MachoSection {
     /// Whether the section is in `segment`, by its segment name.
     #[inline]
     pub fn in_segment(&self, segment: bald_macho_types::Segment) -> bool {
-        segment.is(&self.segname)
+        use bald_macho_types::Segment;
+        // Fixed-width names compare in one step, without finding the
+        // section name's length.
+        const TEXT: SectionName = SectionName::literal("__TEXT");
+        const LD: SectionName = SectionName::literal("__LD");
+        const LLVM: SectionName = SectionName::literal("__LLVM");
+        const DWARF: SectionName = SectionName::literal("__DWARF");
+        self.segname
+            == match segment {
+                Segment::Text => TEXT,
+                Segment::Ld => LD,
+                Segment::Llvm => LLVM,
+                Segment::Dwarf => DWARF,
+                Segment::Other => return segment.is(&self.segname),
+            }
     }
     /// Whether the section is a `kind` one, by its name.
     #[inline]
