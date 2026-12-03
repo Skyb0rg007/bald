@@ -8808,6 +8808,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-call-graph-order"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-call-graph-chain",
+ "bald-call-graph-sort",
+ "bald-macho-atoms",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-live-state",
+ "bald-macho-profile-chain",
+ "bald-macho-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-chain-encoding"
 version = "1.0.0"
 dependencies = [
@@ -10239,11 +10256,10 @@ name = "bald-macho-prepare"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-call-graph-chain",
- "bald-call-graph-sort",
  "bald-error",
  "bald-input-types",
  "bald-macho-atoms",
+ "bald-macho-call-graph-order",
  "bald-macho-coalesce",
  "bald-macho-core",
  "bald-macho-dylib",

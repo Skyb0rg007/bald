@@ -66,7 +66,7 @@ fn merge_impl<const ROUTED: bool>(
     use rayon::prelude::*;
     let (mut visit, prefix) = bald_macho_order_file::order(order_file, objects);
     if profiled {
-        super::call_graph::order(objects, folds, live, &mut visit, prefix)?;
+        bald_macho_call_graph_order::order(objects, folds, live, &mut visit, prefix)?;
     }
     // Key atoms in parallel, then number output sections by first use.
     let keys: Vec<(&str, &str)> = objects

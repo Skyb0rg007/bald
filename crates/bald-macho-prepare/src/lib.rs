@@ -2,7 +2,6 @@ use bald_error::{implementation::integer_context as int_context, resolution};
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use bald_symbol_pattern::bytes::BytePattern;
 mod atoms;
-mod call_graph;
 mod sections;
 use bald_macho_symbol_plan as symbols;
 

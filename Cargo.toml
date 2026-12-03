@@ -668,6 +668,7 @@ bald-macho-patch = { path = "crates/bald-macho-patch", version = "1.0.0" }
 bald-macho-patch-proof = { path = "crates/bald-macho-patch-proof", version = "1.0.0" }
 bald-macho-patch-saved = { path = "crates/bald-macho-patch-saved", version = "1.0.0" }
 bald-macho-patch-snapshot = { path = "crates/bald-macho-patch-snapshot", version = "1.0.0" }
+bald-macho-call-graph-order = { path = "crates/bald-macho-call-graph-order", version = "1.0.0" }
 bald-macho-prepare = { path = "crates/bald-macho-prepare", version = "1.0.0" }
 bald-macho-profile-chain = { path = "crates/bald-macho-profile-chain", version = "1.0.0" }
 bald-macho-read = { path = "crates/bald-macho-read", version = "1.0.0" }

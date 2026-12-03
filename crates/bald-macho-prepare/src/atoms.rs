@@ -112,8 +112,9 @@ pub fn plan(
     // Folding and liveness read the same atoms and neither needs the
     // other, so they run together; folds are reconciled with liveness after.
     let objects_view: &[MachoObject] = objects;
-    let weak_folds = bald_macho_coalesce::weak_folds(objects_view, names, object_names);
-    let (mut folds, live) = rayon::join(
+    // Weak-copy coalescing reads the atoms too, and only liveness needs it
+    // before the join, so it runs beside code folding.
+    let (mut folds, (weak_folds, live)) = rayon::join(
         || {
             let mut folds = if opts.icf.folds_code() {
                 bald_macho_icf::compute(objects_view, opts.icf, object_names, opts.flat_namespace)
@@ -133,42 +134,49 @@ pub fn plan(
                 folds
             }
         },
-        || match split.unwind_edges {
-            Some(mut edges) => {
-                edges.add_representatives(&weak_folds);
-                let entries = opts
-                    .entry
-                    .map(|entry| bald_macho_core::entry_candidates(entry, opts.static_executable))
-                    .unwrap_or_default();
-                let mut roots: Vec<&[u8]> = entries.iter().map(|entry| entry.as_bytes()).collect();
-                if let Some(init) = opts.init {
-                    roots.push(init.as_bytes());
+        || {
+            let weak_folds = bald_macho_coalesce::weak_folds(objects_view, names, object_names);
+            let live = match split.unwind_edges {
+                Some(mut edges) => {
+                    edges.add_representatives(&weak_folds);
+                    let entries = opts
+                        .entry
+                        .map(|entry| bald_macho_core::entry_candidates(entry, opts.static_executable))
+                        .unwrap_or_default();
+                    let mut roots: Vec<&[u8]> = entries.iter().map(|entry| entry.as_bytes()).collect();
+                    if let Some(init) = opts.init {
+                        roots.push(init.as_bytes());
+                    }
+                    roots.extend(opts.undefined.iter().chain(opts.explicit_alias_roots).map(|name| name.as_bytes()));
+                    // Explicit exports root executable definitions too. Export
+                    // lists localize the other dylib definitions, which may die.
+                    let listed = opts.exported.is_some() || opts.unexported.is_some();
+                    let policy = bald_macho_link_synthetics::common::IndexedVisibility::new(
+                        opts.exported,
+                        opts.unexported,
+                        None,
+                    );
+                    let exported = |name: &[u8]| policy.is_exported(name);
+                    let globals = bald_macho_live::roots::Globals {
+                        all: dylib && !listed,
+                        exported: if listed && (dylib || opts.exported.is_some()) { Some(&exported) } else { None },
+                    };
+                    Some(bald_macho_live::compute_rooted(
+                        objects_view,
+                        &roots,
+                        globals,
+                        (names, object_names),
+                        edges,
+                        !opts.why_live.is_empty(),
+                        opts.aliases,
+                    ))
                 }
-                roots.extend(opts.undefined.iter().chain(opts.explicit_alias_roots).map(|name| name.as_bytes()));
-                // Explicit exports root executable definitions too. Export
-                // lists localize the other dylib definitions, which may die.
-                let listed = opts.exported.is_some() || opts.unexported.is_some();
-                let policy =
-                    bald_macho_link_synthetics::common::IndexedVisibility::new(opts.exported, opts.unexported, None);
-                let exported = |name: &[u8]| policy.is_exported(name);
-                let globals = bald_macho_live::roots::Globals {
-                    all: dylib && !listed,
-                    exported: if listed && (dylib || opts.exported.is_some()) { Some(&exported) } else { None },
-                };
-                Some(bald_macho_live::compute_rooted(
-                    objects_view,
-                    &roots,
-                    globals,
-                    (names, object_names),
-                    edges,
-                    !opts.why_live.is_empty(),
-                    opts.aliases,
-                ))
-            }
-            None if !opts.dead_strip => {
-                bald_macho_coalesce::coalesce_with_aliases(objects_view, names, object_names, opts.aliases)
-            }
-            None => None,
+                None if !opts.dead_strip => {
+                    bald_macho_coalesce::coalesce_with_aliases(objects_view, names, object_names, opts.aliases)
+                }
+                None => None,
+            };
+            (weak_folds, live)
         },
     );
     if let Some(live) = &live

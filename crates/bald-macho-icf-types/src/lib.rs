@@ -11,10 +11,19 @@ pub fn hash(mut x: u64, v: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-/// Eight bytes per step: a multiply per byte made hashing clang's
-/// candidate functions the slowest part of deduplication.
-pub fn hash_bytes(mut x: u64, b: &[u8]) -> u64 {
-    let (words, rest) = b.as_chunks::<8>();
+/// Four independent words per step: one chain's multiply latency, not
+/// its throughput, bounded hashing clang's candidate functions.
+pub fn hash_bytes(x: u64, b: &[u8]) -> u64 {
+    let (blocks, rest) = b.as_chunks::<32>();
+    let mut lanes = [x, x ^ 0x243F_6A88_85A3_08D3, x ^ 0x1319_8A2E_0370_7344, x ^ 0xA409_3822_299F_31D0];
+    for block in blocks {
+        let (words, _) = block.as_chunks::<8>();
+        for (lane, word) in lanes.iter_mut().zip(words) {
+            *lane = hash(*lane, u64::from_le_bytes(*word));
+        }
+    }
+    let mut x = lanes.into_iter().fold(x, hash);
+    let (words, rest) = rest.as_chunks::<8>();
     for word in words {
         x = hash(x, u64::from_le_bytes(*word));
     }
