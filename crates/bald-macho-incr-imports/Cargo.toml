@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 bald-macho-dylib-search.workspace = true
 bald-macho-dylib-directives.workspace = true
+bald-macho-stub-prepare.workspace = true
 bald-macho-tbd-syntax.workspace = true
 bald-input-probe.workspace = true
 bald-input-cache-notes.workspace = true
@@ -19,7 +20,6 @@ bald-macho-incr-place.workspace = true
 bald-macho-incr-state.workspace = true
 bald-input-load.workspace = true
 bald-macho-core.workspace = true
-bald-macho-driver-dylibs.workspace = true
 bald-macho-dylib.workspace = true
 bald-macho-incr-image.workspace = true
 bald-macho-incr-slots.workspace = true

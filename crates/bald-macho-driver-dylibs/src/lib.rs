@@ -1,6 +1,5 @@
 use anyhow::{Context, Result, bail};
 use bald_input_load::{InputContext, mmap_input_opened};
-use bald_input_storage::par_collect_ok;
 use bald_macho_core::Arch;
 use bald_macho_dylib::MachoDylib;
 use bald_macho_input::MachoObject;
@@ -9,8 +8,8 @@ use bald_symbol_pattern::bytes::BytePattern;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
 
 mod cache;
 use bald_macho_dylib_search::{find_reexport_fallback, find_reexport_search, is_public_location, tbd_for_install_name};
@@ -189,14 +188,28 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         let (found, misses) = bald_macho_reexport_memo::noting(|exists| outside(name, exists));
         bald_macho_reexport_memo::External { misses, found }
     };
+    // A stub parses alike as an input and as a re-export, whose parse only
+    // matches more targets for Mac Catalyst: elsewhere one parse serves both.
+    let shared_stub = |path: &Path, data: &[u8]| {
+        (bald_macho_tbd_syntax::platform_name(platform) != "maccatalyst").then(|| bald_macho_reexport_memo::Stub {
+            identity: std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()),
+            len: data.len(),
+            arch: arch_name.map(str::to_owned),
+            metadata_only,
+        })
+    };
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
     let walk = |(path, kind, _, data): &(PathBuf, DylibKind, bool, &[u8])| -> anyhow::Result<Walked> {
         let parse_bytes = |path: &Path, data: &[u8], implicit: bool| -> anyhow::Result<_> {
             if bald_macho_dylib::is_tbd(data) {
                 if implicit {
-                    return bald_macho_dylib::parse_tbd_implicit(path, data, arch_name, metadata_only)
-                        .map_err(bald_error_core::Error::into_anyhow);
+                    let parse = || bald_macho_dylib::parse_tbd_implicit(path, data, arch_name, metadata_only);
+                    return match shared_stub(path, data) {
+                        Some(stub) => reexports.stub(stub, parse),
+                        None => parse(),
+                    }
+                    .map_err(bald_error_core::Error::into_anyhow);
                 }
                 let input = bald_macho_reexport_memo::Input {
                     path: path.to_owned(),
@@ -204,9 +217,11 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                     arch: arch_name.map(str::to_owned),
                     metadata_only,
                 };
+                let parse = || bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only);
                 return reexports
-                    .input(input, EARLY, || {
-                        bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only)
+                    .input(input, EARLY, || match shared_stub(path, data) {
+                        Some(stub) => reexports.stub(stub, parse),
+                        None => parse(),
                     })
                     .map_err(bald_error_core::Error::into_anyhow);
             }
@@ -303,7 +318,8 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             .for_each(|inlined| {
                 reexports.external(&memo_context, &inlined.install_name, || external_search(&inlined.install_name));
             });
-        let (libraries, hidden, redirected) = prepare_stub(&mut dylib, directive_target, &public, &external_inline);
+        let (libraries, hidden, redirected) =
+            bald_macho_stub_prepare::prepare(&mut dylib, directive_target, &public, &external_inline);
         // A re-export's search after `-dylib_file`: `-L`/`-F`, the SDK, then relative to its source.
         let locate = |install_name: &str, (from, from_data): (&Path, &[u8]), exists: &dyn Fn(&Path) -> bool| {
             find_reexport_search(install_name, library_paths, framework_paths, &search, exists)
@@ -403,7 +419,8 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                 Err(_) => continue,
             };
             let is_public = public(&nested.install_name);
-            let (libraries, mut hidden, _) = prepare_stub(&mut nested, directive_target, &public, &external_inline);
+            let (libraries, mut hidden, _) =
+                bald_macho_stub_prepare::prepare(&mut nested, directive_target, &public, &external_inline);
             implicit.extend(libraries.into_iter().map(|library| (library, true)));
             if !is_public {
                 let inherited = &froms[from].3;
@@ -441,9 +458,9 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                         .push(format!("using '-application_extension' with unsafe dylib: {}", nested.install_name));
                 }
                 into.warnings.append(&mut nested.warnings);
-                let strong = strong_own_exports(into, &nested.weak_exports);
+                let strong = bald_macho_stub_prepare::strong_own_exports(into, &nested.weak_exports);
                 nested.weak_exports.retain(|name| !strong.contains(name.as_slice()));
-                let strong = strong_own_exports(into, &nested.thread_local_exports);
+                let strong = bald_macho_stub_prepare::strong_own_exports(into, &nested.thread_local_exports);
                 nested.thread_local_exports.retain(|name| !strong.contains(name));
                 into.thread_local_exports.append(&mut nested.thread_local_exports);
                 into.exports.append(&mut nested.exports);
@@ -475,9 +492,21 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
     } else {
         (0..inputs.len()).collect()
     };
-    let pending = (inputs.par_iter().enumerate())
-        .map(|(index, input)| if first[index] == index { walk(input).map(Some) } else { Ok(None) });
-    let mut walked = par_collect_ok(pending)?;
+    // The largest stubs take longest: start them first, on the threads
+    // that steal, which take the earliest spawned.
+    let mut order: Vec<usize> = (0..inputs.len()).filter(|&index| first[index] == index).collect();
+    order.sort_by_key(|&index| std::cmp::Reverse(inputs[index].3.len()));
+    let slots: Vec<OnceLock<Result<Walked>>> = inputs.iter().map(|_| OnceLock::new()).collect();
+    rayon::scope(|scope| {
+        for &index in &order {
+            let (walk, slots) = (&walk, &slots);
+            scope.spawn(move |_| {
+                let _ = slots[index].set(walk(&inputs[index]));
+            });
+        }
+    });
+    let mut walked =
+        (slots.into_iter()).map(|slot| slot.into_inner().transpose()).collect::<Result<Vec<Option<Walked>>>>()?;
     // A warning may name the input, so a walk that warned is not copied.
     let warned =
         |walk: &Walked| !walk.0.warnings.is_empty() || walk.1.iter().any(|(library, _)| !library.warnings.is_empty());
@@ -567,61 +596,6 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         keep_imported_exports(&mut result.dylibs, stubs, (objects, roots), resolve_stub_imports, export_patterns);
     }
     Ok(result)
-}
-
-/// Apply directives after recording public locations, and process every stub's
-/// inline documents with the same external-search precedence.
-fn prepare_stub(
-    dylib: &mut MachoDylib,
-    target: directives::Target,
-    public: &impl Fn(&str) -> bool,
-    external: &impl Fn(&str) -> bool,
-) -> (Vec<MachoDylib>, FxHashSet<Vec<u8>>, usize) {
-    let locations: Vec<_> =
-        dylib.inlined.iter().map(|lib| (lib.install_name.clone(), public(&lib.install_name))).collect();
-    let (mut implicit, hidden) = directives::apply_with_hidden(dylib, target);
-    let redirected = implicit.len();
-    if let Some(first) = dylib.inlined.first() {
-        dylib.own_exports = first.exports.start;
-    }
-    let strong =
-        if dylib.inlined.is_empty() { FxHashSet::default() } else { strong_own_exports(dylib, &dylib.weak_exports) };
-    for (inlined, (original, public)) in std::mem::take(&mut dylib.inlined).into_iter().zip(locations).rev() {
-        let external = inlined.reexported && external(&original);
-        if !inlined.reexported || external {
-            dylib.exports.drain(inlined.exports);
-            dylib.weak_exports.drain(inlined.weak_exports);
-            if external {
-                dylib.reexported.push(original);
-            }
-        } else if !inlined.allowable_clients && public {
-            implicit.push(split_inlined(dylib, inlined));
-        }
-    }
-    if !strong.is_empty() {
-        dylib.weak_exports.retain(|name| !strong.contains(name.as_slice()));
-    }
-    (implicit, hidden, redirected)
-}
-
-/// Move a library a stub inlines out of the stub, into a dylib of its own.
-fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> MachoDylib {
-    let exports: Vec<Vec<u8>> = stub.exports.drain(inlined.exports).collect();
-    MachoDylib {
-        app_extension_unsafe: stub.app_extension_unsafe,
-        warnings: Vec::new(),
-        dead_strippable: false,
-        thread_local_exports: stub.thread_local_exports.iter().filter(|name| exports.contains(name)).cloned().collect(),
-        install_name: inlined.install_name,
-        own_exports: exports.len(),
-        exports,
-        weak_exports: stub.weak_exports.drain(inlined.weak_exports).collect(),
-        reexported: Vec::new(),
-        compatibility_version: inlined.compatibility_version,
-        current_version: inlined.current_version,
-        inlined: Vec::new(),
-        allowable_clients: Vec::new(),
-    }
 }
 
 /// Trim each stub's exports to the names some object imports, less, for
@@ -739,22 +713,6 @@ fn keep_imported_exports(
             (dylibs[index].exports, dylibs[index].own_exports) = (narrowed, own);
         }
     }
-}
-
-/// Own strong exports outrank weak copies reexported by this library.
-pub fn strong_own_exports(dylib: &MachoDylib, candidates: &[Vec<u8>]) -> FxHashSet<Vec<u8>> {
-    if candidates.is_empty() {
-        return FxHashSet::default();
-    }
-    let own = dylib.inlined.first().map_or(dylib.own_exports, |lib| lib.exports.start).min(dylib.exports.len());
-    let weak_end = dylib.inlined.first().map_or(dylib.weak_exports.len(), |lib| lib.weak_exports.start);
-    let weak: FxHashSet<&[u8]> = dylib.weak_exports[..weak_end].iter().map(Vec::as_slice).collect();
-    let candidates: FxHashSet<&[u8]> = candidates.iter().map(Vec::as_slice).collect();
-    dylib.exports[..own]
-        .iter()
-        .filter(|name| candidates.contains(name.as_slice()) && !weak.contains(name.as_slice()))
-        .cloned()
-        .collect()
 }
 
 #[cfg(test)]

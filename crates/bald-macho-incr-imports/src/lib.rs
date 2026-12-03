@@ -195,7 +195,7 @@ fn exports(
 ) -> Option<Exports> {
     let dylib = parse((arch, subtype), context, search, install, Some(needed))?;
     let mut tlv: FxHashSet<Vec<u8>> = dylib.thread_local_exports.iter().cloned().collect();
-    let strong_own = bald_macho_driver_dylibs::strong_own_exports(&dylib, &dylib.exports);
+    let strong_own = bald_macho_stub_prepare::strong_own_exports(&dylib, &dylib.exports);
     let mut excluded_weak = Vec::new();
     let own_count =
         dylib.inlined.first().map_or(dylib.own_exports, |library| library.exports.start).min(dylib.exports.len());

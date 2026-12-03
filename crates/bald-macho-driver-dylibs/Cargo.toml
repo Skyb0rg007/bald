@@ -17,6 +17,7 @@ bald-macho-driver-paths.workspace = true
 bald-input-cache-io.workspace = true
 bald-input-name.workspace = true
 bald-macho-dylib-directives.workspace = true
+bald-macho-stub-prepare.workspace = true
 bald-cache-codec.workspace = true
 bald-sha256.workspace = true
 bald-macho-tbd-cache.workspace = true

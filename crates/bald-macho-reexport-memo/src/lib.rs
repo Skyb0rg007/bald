@@ -60,11 +60,23 @@ pub struct Input {
     pub metadata_only: bool,
 }
 
+/// One stub file, however it was reached: its canonical path and size,
+/// and the parse's mode. A command-line stub and a re-export can name the
+/// same file, as `Foundation.tbd` and `Versions/C/Foundation.tbd` do.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Stub {
+    pub identity: PathBuf,
+    pub len: usize,
+    pub arch: Option<String>,
+    pub metadata_only: bool,
+}
+
 #[derive(Default)]
 pub struct Memo {
     located: Table<Located>,
     external: Table<External>,
     inputs: Mutex<FxHashMap<Input, MachoDylib>>,
+    stubs: Mutex<FxHashMap<Stub, Arc<OnceLock<Option<MachoDylib>>>>>,
 }
 
 impl Memo {
@@ -97,6 +109,22 @@ impl Memo {
             self.inputs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(input, parsed.clone());
         }
         Ok(parsed)
+    }
+
+    /// A stub file's parse, once for every path that reaches it. A caller
+    /// that finds the parse under way waits for it, so `parse` must not
+    /// wait on this memo. A failed parse is not shared: each caller parses
+    /// again and reports its own error.
+    pub fn stub<E>(&self, stub: Stub, parse: impl Fn() -> Result<MachoDylib, E>) -> Result<MachoDylib, E> {
+        let cell =
+            self.stubs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(stub).or_default().clone();
+        let mut failed = None;
+        let parsed = cell.get_or_init(|| parse().map_err(|error| failed = Some(error)).ok());
+        match (parsed, failed) {
+            (Some(parsed), _) => Ok(parsed.clone()),
+            (None, Some(error)) => Err(error),
+            (None, None) => parse(),
+        }
     }
 
     /// Whether `install_name` exists outside the stub that inlines it.
@@ -197,6 +225,32 @@ mod tests {
         assert_eq!(runs.get(), 2);
         memo.input(input, false, parse).unwrap();
         assert_eq!(runs.get(), 3);
+    }
+
+    #[test]
+    fn a_stub_file_parses_once_and_failures_are_not_shared() {
+        let memo = Memo::default();
+        let stub = Stub {
+            identity: PathBuf::from("/sdk/Foundation.tbd"),
+            len: 64,
+            arch: Some("arm64-macos".to_owned()),
+            metadata_only: false,
+        };
+        let runs = std::cell::Cell::new(0);
+        let parse = || -> Result<MachoDylib, ()> {
+            runs.set(runs.get() + 1);
+            Ok(MachoDylib { install_name: "/Foundation".into(), ..MachoDylib::default() })
+        };
+        assert_eq!(memo.stub(stub.clone(), parse).unwrap().install_name, "/Foundation");
+        assert_eq!(memo.stub(stub.clone(), parse).unwrap().install_name, "/Foundation");
+        assert_eq!(runs.get(), 1);
+        let failed = Stub { len: 65, ..stub };
+        let fail = || -> Result<MachoDylib, usize> {
+            runs.set(runs.get() + 1);
+            Err(runs.get())
+        };
+        assert_eq!(memo.stub(failed.clone(), fail).err(), Some(2));
+        assert_eq!(memo.stub(failed, fail).err(), Some(3));
     }
 
     #[test]

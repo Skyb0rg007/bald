@@ -1,0 +1,17 @@
+[package]
+name = "bald-macho-stub-prepare"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-macho-dylib.workspace = true
+bald-macho-dylib-directives.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

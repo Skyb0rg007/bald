@@ -9052,6 +9052,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-load-types",
  "bald-macho-reexport-memo",
+ "bald-macho-stub-prepare",
  "bald-macho-tbd-cache",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
@@ -9613,7 +9614,6 @@ dependencies = [
  "bald-input-probe",
  "bald-input-storage",
  "bald-macho-core",
- "bald-macho-driver-dylibs",
  "bald-macho-dylib",
  "bald-macho-dylib-directives",
  "bald-macho-dylib-search",
@@ -9623,6 +9623,7 @@ dependencies = [
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
+ "bald-macho-stub-prepare",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
  "mold-mimalloc-sys",
@@ -10504,6 +10505,15 @@ dependencies = [
  "bald-parallel-write",
  "bald-rayon",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-macho-stub-prepare"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-dylib",
+ "bald-macho-dylib-directives",
+ "rustc-hash",
 ]
 
 [[package]]

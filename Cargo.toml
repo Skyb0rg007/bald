@@ -605,6 +605,7 @@ bald-macho-driver-paths = { path = "crates/bald-macho-driver-paths", version = "
 bald-macho-dyld = { path = "crates/bald-macho-dyld", version = "1.0.0" }
 bald-macho-dylib = { path = "crates/bald-macho-dylib", version = "1.0.0" }
 bald-macho-dylib-directives = { path = "crates/bald-macho-dylib-directives", version = "1.0.0" }
+bald-macho-stub-prepare = { path = "crates/bald-macho-stub-prepare", version = "1.0.0" }
 bald-macho-dylib-merge = { path = "crates/bald-macho-dylib-merge", version = "1.0.0" }
 bald-macho-dylib-plan = { path = "crates/bald-macho-dylib-plan", version = "1.0.0" }
 bald-macho-dylib-retain = { path = "crates/bald-macho-dylib-retain", version = "1.0.0" }
