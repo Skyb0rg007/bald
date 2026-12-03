@@ -51,10 +51,13 @@ def campaign_scope(cases, threads, samples, confirmation_samples, rss_samples,
         return 'ci-smoke'
     if not selected:
         require_cases(cases, exact=True)
-    if selected or set(threads) != set(THREADS):
+    # A selection measures each case exactly as the full scorecard does; only
+    # its aggregates cover fewer workloads.
+    standard = 'standard-selection' if selected else 'standard'
+    if set(threads) != set(THREADS):
         return 'diagnostic-preflight' if preflight else 'diagnostic'
     if preflight:
-        return 'standard-preflight'
+        return standard+'-preflight'
     if min(samples, confirmation_samples) < 12 or confirmation_samples < 24 or rss_samples < 3 or bootstraps < 4000:
         return 'diagnostic'
-    return 'standard'
+    return standard

@@ -27,8 +27,11 @@ rather than shrinking the benchmark.
 ## Report labels
 
 - `standard`: the complete corpus, full thread matrix and default sampling.
-  Only this label is a performance scorecard.
-- `diagnostic`: a `--case` selection, other `--threads` or reduced sampling.
+  Only its aggregates describe the suite.
+- `standard-selection`: a `--case` selection with the full thread matrix and
+  default sampling. Each case's verdicts are as valid as a standard run's;
+  its aggregates cover only the selected workloads.
+- `diagnostic`: other `--threads` or reduced sampling.
 - `ci-smoke`: `--smoke`, a six-case runtime check with no timing.
 
 ## Prepare and run

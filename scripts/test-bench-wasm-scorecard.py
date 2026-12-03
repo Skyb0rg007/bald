@@ -84,11 +84,14 @@ class Scorecard(unittest.TestCase):
             standard.select_capture_cases(
                 {'cases': [{'name': name} for name in (*suite.LARGE, 'tiny')]}, suite.LARGE)
 
-    def test_focused_or_reduced_sampling_cannot_claim_standard_scope(self):
-        self.assertEqual(self.scope(['core-startup'], selected=True), 'diagnostic')
+    def test_reduced_sampling_cannot_claim_standard_scope(self):
+        self.assertEqual(self.scope(['core-startup'], selected=True), 'standard-selection')
+        self.assertEqual(self.scope(['core-startup'], selected=True, preflight=True), 'standard-selection-preflight')
+        self.assertEqual(self.scope(['core-startup'], selected=True, threads=[16]), 'diagnostic')
         self.assertEqual(self.scope(threads=[16]), 'diagnostic')
         for kwargs in [{'samples': 6}, {'confirmation_samples': 12}, {'rss_samples': 0}, {'bootstraps': 100}]:
             self.assertEqual(self.scope(**kwargs), 'diagnostic')
+            self.assertEqual(self.scope(['core-startup'], selected=True, **kwargs), 'diagnostic')
         self.assertEqual(self.scope(preflight=True), 'standard-preflight')
         self.assertEqual(self.scope(suite.SMOKE, smoke=True, preflight=True), 'ci-smoke')
         with self.assertRaisesRegex(ValueError, 'incomplete standard'):

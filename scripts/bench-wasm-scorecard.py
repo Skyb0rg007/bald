@@ -161,6 +161,8 @@ def summarize(reports, reference, arms, baseline=None, bootstraps=4000):
 def write_markdown(summary, path):
     lines = ['# WebAssembly scorecard', '',
              'Campaign scope: **'+summary.get('campaign_scope', 'unclassified')+'**.', '',
+             *(['Each selected case was measured as in the standard scorecard; aggregates cover only the selected workloads.', '']
+               if summary.get('campaign_scope', '').startswith('standard-selection') else []),
              *(['Preflight only: no timing measurements were taken.', ''] if summary.get('preflight_only') else []),
              'Ratios are reference / competitor; lower is better. Per-case wins require a 95% Student-t interval below 1 in both passes, without a practical margin or suite-wide adjustment. Aggregate intervals use paired bootstrap resampling. Missing and failed arms are excluded from speed ratios and retained in coverage.', '',
              'Intervals describe noise on this fixed corpus, not performance on unseen applications.', '',
