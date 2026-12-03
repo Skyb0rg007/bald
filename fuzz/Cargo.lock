@@ -164,6 +164,7 @@ dependencies = [
  "bald-env",
  "bald-error",
  "bald-error-core",
+ "bald-input-format",
  "bald-llvm-glob",
  "bald-native-argv",
  "bald-script-expr",
@@ -464,6 +465,7 @@ dependencies = [
  "bald-driver-options",
  "bald-env",
  "bald-error",
+ "bald-input-format",
  "bald-native-argv",
  "bald-response",
  "bald-script-targets",
@@ -756,6 +758,16 @@ dependencies = [
  "bald-input-cache-io",
  "bald-output-digest",
  "bald-rayon",
+]
+
+[[package]]
+name = "bald-bumpalloc"
+version = "1.0.0"
+dependencies = [
+ "bald-alloc-pages",
+ "bald-memory-advice",
+ "libc",
+ "windows-sys",
 ]
 
 [[package]]
@@ -1230,6 +1242,16 @@ dependencies = [
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-types",
+]
+
+[[package]]
+name = "bald-elf-estimate"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-execution",
+ "bald-performance-policy",
+ "bald-pool-policy",
 ]
 
 [[package]]
@@ -2889,6 +2911,7 @@ dependencies = [
  "bald-input-copy-hash",
  "bald-macho-ids",
  "bald-macho-read",
+ "bald-macho-section-name",
  "bald-macho-sign-reuse",
  "bald-macho-types",
  "bald-name-table",
@@ -2906,6 +2929,10 @@ dependencies = [
  "bald-macho-types",
  "bytemuck",
 ]
+
+[[package]]
+name = "bald-macho-section-name"
+version = "1.0.0"
 
 [[package]]
 name = "bald-macho-sign"
@@ -3403,9 +3430,12 @@ name = "bald-pool"
 version = "1.0.0"
 dependencies = [
  "bald-args-common",
+ "bald-bumpalloc",
+ "bald-elf-estimate",
  "bald-env",
  "bald-execution",
  "bald-input-storage",
+ "bald-memory-advice",
  "bald-output-stage",
  "bald-performance-policy",
  "bald-pool-policy",
