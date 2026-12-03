@@ -71,6 +71,9 @@ pub fn convert(objects: &mut [MachoObject<'_>], live: Option<&LiveSections>, arc
             }
             Ok(tables)
         })
+        .collect::<Vec<_>>()
+        // In input order, so the first offending object is always the one named.
+        .into_iter()
         .collect::<Result<_>>()?;
     let converted: Vec<Vec<Section>> = (objects.par_iter_mut().zip(tables).enumerate())
         .map(|(oi, (object, tables))| -> Result<Vec<Section>> {
@@ -152,6 +155,8 @@ pub fn convert(objects: &mut [MachoObject<'_>], live: Option<&LiveSections>, arc
             }
             Ok(sections)
         })
+        .collect::<Vec<_>>()
+        .into_iter()
         .collect::<Result<_>>()?;
     Ok(Plan { sections: converted.into_iter().flatten().collect() })
 }
