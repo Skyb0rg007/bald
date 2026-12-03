@@ -26,3 +26,23 @@ fn coalescing_preserves_own_priority_and_strong_target_metadata() {
     assert_eq!(first.thread_local_exports, [b"new".to_vec()]);
     assert_eq!(first.own_exports, 5);
 }
+
+/// A library merged with an identical copy keeps its lists, with or
+/// without the shortcut that skips building the sets.
+#[test]
+fn merging_a_copy_changes_nothing_but_warnings() {
+    for (names, own, tls) in
+        [(&["a", "b", "b", "c"][..], 2, &["c"][..]), (&["a", "b"][..], 9, &[][..]), (&[][..], 0, &[][..])]
+    {
+        let mut first = library(names, own, &[], tls);
+        let mut copy = library(names, own, &[], &[]);
+        copy.warnings.push("warned".into());
+        copy.app_extension_unsafe = true;
+        merge(&mut first, copy);
+        assert_eq!(first.exports, library(names, own, &[], tls).exports);
+        assert_eq!(first.own_exports, own.min(names.len()));
+        assert_eq!(first.thread_local_exports, library(names, own, &[], tls).thread_local_exports);
+        assert_eq!(first.warnings, ["warned"]);
+        assert!(first.app_extension_unsafe);
+    }
+}

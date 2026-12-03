@@ -6,6 +6,18 @@ pub fn merge(into: &mut MachoDylib, other: MachoDylib) {
     into.warnings.extend(other.warnings.iter().cloned());
     let own = into.own_exports.min(into.exports.len());
     let incoming_own = other.own_exports.min(other.exports.len());
+    // A library reached twice, as Foundation is by name and through
+    // libswiftFoundation, adds nothing to itself: skip building the sets.
+    // With weak exports a merge reorders them, so it takes the long way.
+    if own == incoming_own
+        && into.weak_exports.is_empty()
+        && other.weak_exports.is_empty()
+        && other.thread_local_exports.is_empty()
+        && into.exports == other.exports
+    {
+        into.own_exports = own;
+        return;
+    }
     let (keep, remove) = {
         let existing: FxHashSet<&[u8]> = into.exports.iter().map(Vec::as_slice).collect();
         let existing_own: FxHashSet<&[u8]> = into.exports[..own].iter().map(Vec::as_slice).collect();
