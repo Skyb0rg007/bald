@@ -16,6 +16,7 @@ static ARGUMENTS: OnceLock<Arguments> = OnceLock::new();
 static OPTIONAL: AtomicBool = AtomicBool::new(false);
 static ELIGIBLE: AtomicBool = AtomicBool::new(false);
 static SERIAL_LTO: AtomicBool = AtomicBool::new(false);
+static REPLAYED: AtomicBool = AtomicBool::new(false);
 const REPLAY_OPTION: &str = "--bald-internal-expanded-arguments-fd=";
 const MAGIC: &[u8] = b"bald-expanded-arguments\0";
 
@@ -117,7 +118,15 @@ pub unsafe fn replay(arguments: Arguments) -> bald_error_core::Result<Arguments>
         Ok(Arguments::from_expanded(arguments.program().map(ToOwned::to_owned), data)?)
     };
     use bald_error::ResultExt as _;
-    restore().with_kind(bald_error_core::ErrorKind::InvalidInvocation)
+    let restored = restore().with_kind(bald_error_core::ErrorKind::InvalidInvocation)?;
+    REPLAYED.store(true, Ordering::Relaxed);
+    Ok(restored)
+}
+
+/// Whether a frontend handed this companion its link: it does so only for
+/// actual LTO work.
+pub fn replayed() -> bool {
+    REPLAYED.load(Ordering::Relaxed)
 }
 
 fn companion_path() -> Result<std::path::PathBuf> {

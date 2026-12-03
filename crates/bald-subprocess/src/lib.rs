@@ -4,6 +4,19 @@
 //!
 //! Must run before any threads are spawned (fork does not carry them).
 
+static EARLY_EXIT_PREFERRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mark this process's link as one whose teardown costs more than a fork:
+/// an LTO host's address space is LLVM's, and unmapping it takes about ten
+/// milliseconds even for small modules. Its frontend then releases early.
+pub fn prefer_early_exit() {
+    EARLY_EXIT_PREFERRED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn early_exit_preferred() -> bool {
+    EARLY_EXIT_PREFERRED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `errno`, portably. glibc hides it behind `__errno_location()` and Darwin
 /// behind `__error()`; the std wrapper reads whichever this platform has and
 /// allocates nothing doing it.

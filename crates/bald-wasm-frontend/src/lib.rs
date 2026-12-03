@@ -50,7 +50,8 @@ pub fn run_impl(
     opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty()).then(|| std::sync::Arc::new(Default::default()));
     let recording = process && opts.record_patch && opts.output.as_os_str() != "-";
     let _recording = recording.then(|| recording_lock(&opts.output)).flatten();
-    let done = (recording && opts.fork && !bald_env::isolated::active())
+    let early = process && bald_subprocess::early_exit_preferred() && opts.output.as_os_str() != "-";
+    let done = ((recording || early) && opts.fork && !bald_env::isolated::active())
         .then(|| bald_subprocess::fork_early_exit(&opts.output))
         .flatten();
     let result = link::link(&opts, &diagnostics, args, workers, done);

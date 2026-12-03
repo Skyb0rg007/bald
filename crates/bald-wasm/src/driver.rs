@@ -22,7 +22,11 @@ pub fn run(replay: bool) {
         let mut arguments = Some(if replay {
             // SAFETY: the companion entry point owns the inherited private
             // descriptor; no Rust File has taken ownership before replay.
-            unsafe { bald_loader_host::replay(args)? }
+            let args = unsafe { bald_loader_host::replay(args)? };
+            if bald_loader_host::replayed() {
+                bald_subprocess::prefer_early_exit();
+            }
+            args
         } else {
             args
         });

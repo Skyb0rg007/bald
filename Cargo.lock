@@ -18512,6 +18512,7 @@ dependencies = [
  "bald-lto-build-lib",
  "bald-lto-built",
  "bald-response",
+ "bald-subprocess",
  "bald-wasm-frontend",
  "mold-mimalloc-sys",
 ]
