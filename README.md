@@ -20,7 +20,8 @@ Bald is the world's fastest linker for ELF, Mach-O, PE/COFF, and WebAssembly. It
 
 These results were measured natively i.e. Mach-O was benchmarked on macOS and PE was benchmarked on Windows Server.
 
-Headline results for a linker leave out a lot of variance across workloads. But on every workload benchmarked so far, Bald beats or ties with the competition, and usually wins by a significant amount.
+Headline results for a linker leave out a lot of variance across workloads, but Bald beats the competition on every workload benchmarked so far.
+
 
 ## Installation
 
