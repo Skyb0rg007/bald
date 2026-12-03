@@ -168,11 +168,47 @@ pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool, liter
 /// a run of unique strings stays one atom, placed byte for byte as its
 /// strings would be. Splitting every string made each later pass walk
 /// tens of thousands more sections.
-pub fn split_weak_functions_and_shared_strings(objects: &mut [MachoObject], unexported: bool) {
+///
+/// Returns, per object, the C string atoms holding a string that occurs
+/// twice: no other atom can have the same bytes as one of the rest.
+pub fn split_weak_functions_and_shared_strings(objects: &mut [MachoObject], unexported: bool) -> Vec<Vec<u32>> {
     let mode = Narrow { unexported, literals: true };
     let shared = shared_strings(objects);
-    (objects.par_iter_mut().enumerate())
-        .for_each(|(index, object)| split_object(object, Some(mode), false, shared.get(index).map(Vec::as_slice)));
+    (objects.par_iter_mut().zip(&shared))
+        .map(|(object, shared)| {
+            split_object(object, Some(mode), false, Some(shared));
+            may_fold(object, shared)
+        })
+        .collect()
+}
+
+/// The atoms of `object` that hold the start of a string `shared` marks.
+/// An original section's atoms are adjacent and cover it in order.
+fn may_fold(object: &MachoObject, shared: &[Vec<bool>]) -> Vec<u32> {
+    let mut atoms = Vec::new();
+    let mut first = 0;
+    for pieces in object.sections.chunk_by(|a, b| a.input_section == b.input_section) {
+        let index = first;
+        first += pieces.len();
+        let Some(flags) = shared.get(pieces[0].input_section.index()).filter(|flags| flags.contains(&true)) else {
+            continue;
+        };
+        let size: u64 = pieces.iter().map(|piece| piece.size).sum();
+        let bytes = &object.data[pieces[0].offset as usize..][..size as usize];
+        let mut starts =
+            (string_ranges(bytes).zip(flags)).filter(|(_, shared)| **shared).map(|((start, _), _)| start as u64);
+        let mut next = starts.next();
+        for (offset, piece) in pieces.iter().enumerate() {
+            let end = piece.alignment_offset - pieces[0].alignment_offset + piece.size;
+            if next.is_some_and(|start| start < end) {
+                atoms.push((index + offset) as u32);
+                while next.is_some_and(|start| start < end) {
+                    next = starts.next();
+                }
+            }
+        }
+    }
+    atoms
 }
 
 /// Per object and section, for each C string of a byte-aligned C string
@@ -208,10 +244,7 @@ fn shared_strings(objects: &[MachoObject]) -> Vec<Vec<Vec<bool>>> {
     (objects.par_iter().zip(&hashes))
         .map(|(object, sections)| {
             (object.sections.iter().zip(sections))
-                .map(|(section, strings)| match runs_of_strings(section) {
-                    true => strings.iter().map(|&hash| twice(hash)).collect(),
-                    false => Vec::new(),
-                })
+                .map(|(_, strings)| strings.iter().map(|&hash| twice(hash)).collect())
                 .collect()
         })
         .collect()
@@ -346,7 +379,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool, 
             continue;
         }
         let bytes = &obj.data[sec.offset as usize..sec.offset as usize + sec.size as usize];
-        if let Some(shared) = shared.and_then(|shared| shared.get(si)).filter(|shared| !shared.is_empty()) {
+        if let Some(shared) = shared.and_then(|shared| shared.get(si)).filter(|_| runs_of_strings(sec)) {
             // Around each string that may fold; the section's ends need no cut.
             for ((start, end), _) in string_ranges(bytes).zip(shared).filter(|(_, shared)| **shared) {
                 cuts[si]
@@ -794,7 +827,9 @@ mod tests {
             object(data(strings[2]), strings[2], 0),
             object(data(strings[3]), strings[3], 4),
         ];
-        split_weak_functions_and_shared_strings(&mut objects, false);
+        let candidates = split_weak_functions_and_shared_strings(&mut objects, false);
+        // Only the atoms holding "bb" may fold; the rest are unique.
+        assert_eq!(candidates, [vec![1], vec![1], vec![], vec![]]);
         assert_eq!(sizes(&objects[0]), [3, 3, 6]);
         assert_eq!(sizes(&objects[1]), [3, 3, 6]);
         assert_eq!(sizes(&objects[2]), [6]);

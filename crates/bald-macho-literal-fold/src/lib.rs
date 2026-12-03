@@ -21,19 +21,23 @@ pub fn literal_names<'a>(segment: &'a str, section: &'a str, separate: bool) -> 
 
 /// Fold within the namespace which the final output section will use.
 fn fold_literals_with_names(objects: &[MachoObject<'_>], separate: bool) -> Folds {
-    fold_impl::<false>(objects, separate, None)
+    fold_impl::<false>(objects, separate, None, None)
 }
 
 /// Explicit input renames also change the namespace used for sharing literals.
+///
+/// With `candidates`, per object, only those atoms may fold: the others
+/// are known to have bytes no other atom has.
 pub fn fold_literals_routed<'a>(
     objects: &'a [MachoObject<'_>],
     separate: bool,
     routing: &'a bald_macho_section_renames::Routing<'_>,
+    candidates: Option<&[Vec<u32>]>,
 ) -> Folds {
     if routing.active() {
-        fold_impl::<true>(objects, separate, Some(routing))
+        fold_impl::<true>(objects, separate, Some(routing), candidates)
     } else {
-        fold_impl::<false>(objects, separate, None)
+        fold_impl::<false>(objects, separate, None, candidates)
     }
 }
 
@@ -41,71 +45,68 @@ fn fold_impl<'a, const ROUTED: bool>(
     objects: &'a [MachoObject<'_>],
     separate: bool,
     routing: Option<&'a bald_macho_section_renames::Routing<'_>>,
+    candidates: Option<&[Vec<u32>]>,
 ) -> Folds {
-    let mut namespaces: FxHashMap<(&str, &str), FxHashMap<&[u8], AtomId>> = FxHashMap::default();
-    // Links usually put every string in one namespace. Size its table for
-    // all of them up front instead of rehashing it as it grows.
-    let strings: usize = (objects.iter().flat_map(|object| &object.sections))
-        .filter(|section| section.sect_type() == 0x2 && section.size != 0)
-        .count();
-    let mut folds = Folds::default();
-    let mut cfstrings = false;
-    for (oi, obj) in objects.iter().enumerate() {
-        let mut start = 0;
-        while let Some(section) = obj.sections.get(start) {
-            cfstrings |= section.sectname == "__cfstring";
-            if section.sect_type() != 0x2 || section.size == 0 {
-                start += 1;
-                continue;
+    use rayon::prelude::*;
+    use std::hash::{Hash as _, Hasher as _};
+    // Each C string atom by the hash of its output namespace and bytes, in
+    // parallel. Sorted by hash then position, each group of equal bytes
+    // keeps its first atom, which a serial pass in object order would.
+    let mut keyed: Vec<(u64, u32, u32)> = (objects.par_iter().enumerate())
+        .flat_map_iter(|(oi, obj)| {
+            let all = candidates.is_none().then_some(0..obj.sections.len() as u32).into_iter().flatten();
+            let some = candidates.and_then(|candidates| candidates.get(oi)).into_iter().flatten().copied();
+            (all.chain(some).map(|si| (si as usize, &obj.sections[si as usize])))
+                .filter(|(_, section)| section.sect_type() == 0x2 && section.size != 0)
+                .map(move |(si, section)| {
+                    let mut hasher = rustc_hash::FxHasher::default();
+                    namespace::<ROUTED>(section, separate, routing).hash(&mut hasher);
+                    bytes(obj, section).hash(&mut hasher);
+                    (hasher.finish(), oi as u32, si as u32)
+                })
+        })
+        .collect();
+    keyed.par_sort_unstable();
+    let atom = |(_, oi, si): (u64, u32, u32)| AtomId::from_indices_unchecked(oi as usize, si as usize);
+    let content = |(_, oi, si): (u64, u32, u32)| {
+        let obj = &objects[oi as usize];
+        let section = &obj.sections[si as usize];
+        (namespace::<ROUTED>(section, separate, routing), bytes(obj, section))
+    };
+    let groups: Vec<&[(u64, u32, u32)]> = keyed.chunk_by(|a, b| a.0 == b.0).filter(|group| group.len() > 1).collect();
+    let pairs: Vec<(AtomId, AtomId)> = (groups.par_iter())
+        .flat_map_iter(|group| {
+            // Usually one distinct string; a collision adds another.
+            let mut kept: Vec<(u64, u32, u32)> = Vec::new();
+            let mut pairs = Vec::new();
+            for &key in *group {
+                match kept.iter().find(|&&other| content(other) == content(key)) {
+                    Some(&other) => pairs.push((atom(key), atom(other))),
+                    None => kept.push(key),
+                }
             }
-            let names = literal_names(&section.segname, &section.sectname, separate);
-            let names = if ROUTED { routing.unwrap().input(names.0, names.1) } else { names };
-            let seen = namespaces
-                .entry(names)
-                .or_insert_with(|| FxHashMap::with_capacity_and_hasher(strings, Default::default()));
-            // All atoms of an original section are adjacent and keep its
-            // names and type. Select the namespace once, then consume the run
-            // directly rather than scanning it once to find its boundary.
-            start += fold_run(obj, oi, start, seen, &mut folds);
-        }
-    }
-    if cfstrings {
+            pairs
+        })
+        .collect();
+    let mut folds = Folds::with_capacity_and_hasher(pairs.len(), Default::default());
+    folds.extend(pairs);
+    if objects.par_iter().any(|object| object.sections.iter().any(|section| section.sectname == "__cfstring")) {
         fold_cfstrings(objects, &mut folds);
     }
     folds
 }
 
-// Keep the two mutable maps disjoint for the inner loop's optimizer, and
-// avoid repeating namespace dispatch for every short string.
-#[inline(never)]
-fn fold_run<'a>(
-    object: &'a MachoObject<'_>,
-    oi: usize,
-    start: usize,
-    seen: &mut FxHashMap<&'a [u8], AtomId>,
-    folds: &mut Folds,
-) -> usize {
-    let sections: &[MachoSection] = &object.sections[start..];
-    let input = sections[0].input_section;
-    for (index, section) in sections.iter().enumerate() {
-        if section.input_section != input {
-            return index;
-        }
-        if section.size == 0 {
-            continue;
-        }
-        let bytes = &object.data[section.offset as usize..section.offset as usize + section.size as usize];
-        let atom = AtomId::from_indices_unchecked(oi, start + index);
-        match seen.entry(bytes) {
-            Entry::Occupied(entry) => {
-                folds.insert(atom, *entry.get());
-            }
-            Entry::Vacant(entry) => {
-                entry.insert(atom);
-            }
-        }
-    }
-    sections.len()
+fn namespace<'a, const ROUTED: bool>(
+    section: &'a MachoSection,
+    separate: bool,
+    routing: Option<&'a bald_macho_section_renames::Routing<'_>>,
+) -> (&'a str, &'a str) {
+    let names = literal_names(&section.segname, &section.sectname, separate);
+    if ROUTED { routing.unwrap().input(names.0, names.1) } else { names }
+}
+
+fn bytes<'a>(object: &'a MachoObject<'_>, section: &MachoSection) -> &'a [u8] {
+    &object.data[section.offset as usize..section.offset as usize + section.size as usize]
 }
 
 #[derive(Hash, Eq, PartialEq)]
