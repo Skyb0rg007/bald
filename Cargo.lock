@@ -15702,9 +15702,12 @@ name = "bald-pool"
 version = "1.0.0"
 dependencies = [
  "bald-args-common",
+ "bald-bumpalloc",
+ "bald-elf-estimate",
  "bald-env",
  "bald-execution",
  "bald-input-storage",
+ "bald-memory-advice",
  "bald-output-stage",
  "bald-performance-policy",
  "bald-pool-policy",

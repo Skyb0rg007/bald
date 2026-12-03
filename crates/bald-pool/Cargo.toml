@@ -9,6 +9,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-bumpalloc.workspace = true
+bald-elf-estimate.workspace = true
+bald-memory-advice.workspace = true
 bald-args-common.workspace = true
 bald-performance-policy.workspace = true
 bald-execution.workspace = true
