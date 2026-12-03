@@ -9194,6 +9194,7 @@ name = "bald-macho-dylib-directives"
 version = "1.0.0"
 dependencies = [
  "bald-macho-dylib",
+ "memchr",
  "rustc-hash",
 ]
 

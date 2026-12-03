@@ -77,16 +77,16 @@ pub fn apply_with_hidden(dylib: &mut MachoDylib, target: Target) -> (Vec<MachoDy
         let Some(directive) = dylib.exports[index].strip_prefix(b"$ld$") else {
             continue;
         };
-        let Ok(directive) = std::str::from_utf8(directive) else {
-            continue;
-        };
         // Stubs such as Foundation's carry tens of thousands of `previous`
         // directives, nearly all for other versions: skip those unparsed.
-        if let Some(rest) = directive.strip_prefix("previous$")
+        if let Some(rest) = directive.strip_prefix(b"previous$")
             && !previous_may_apply(rest, target)
         {
             continue;
         }
+        let Ok(directive) = std::str::from_utf8(directive) else {
+            continue;
+        };
         let directive = directive.to_owned();
         // Unknown actions are only dropped from the exports, as ld64 drops them.
         let Some((action, rest)) = directive.split_once('$').and_then(|(a, rest)| Some((Action::of(a)?, rest))) else {
@@ -192,17 +192,51 @@ fn invalid_version(action: Action, rest: &str, target: Target) -> Option<&'stati
 /// Whether a `previous` directive can act or warn for `target`: not when
 /// it names another platform, or valid versions whose range excludes the
 /// target, which `invalid_version` and `previous` both pass over.
-fn previous_may_apply(rest: &str, target: Target) -> bool {
-    let mut fields = rest.splitn(6, '$');
-    let (_, _, platform, start, end) = (fields.next(), fields.next(), fields.next(), fields.next(), fields.next());
-    if platform.and_then(|platform| platform.parse::<u32>().ok()) != Some(target.platform) {
+fn previous_may_apply(rest: &[u8], target: Target) -> bool {
+    // `rest` is `name$compatibility$platform$start$end$symbol$`. Its fields
+    // are found by their `$`s, as `splitn(6, '$')` splits them, not read as
+    // text: Foundation's stub has tens of thousands.
+    let mut dollars = memchr::memchr_iter(b'$', rest);
+    let (Some(_), Some(compatibility_end)) = (dollars.next(), dollars.next()) else {
+        return false;
+    };
+    let ends = [dollars.next(), dollars.next(), dollars.next()];
+    let field = |after: usize, end: Option<usize>| &rest[after + 1..end.unwrap_or(rest.len())];
+    if parse_u32(field(compatibility_end, ends[0])) != Some(target.platform) {
         return false;
     }
-    let parsed = |field: Option<&str>| field.filter(|field| valid_version(field)).and_then(version);
-    match (parsed(start), parsed(end)) {
+    let start = ends[0].map(|after| field(after, ends[1]));
+    let end = ends[1].map(|after| field(after, ends[2]));
+    match (start.and_then(packed_version), end.and_then(packed_version)) {
         (Some(start), Some(end)) => start <= target.min_os && target.min_os < end,
         _ => true,
     }
+}
+
+/// `str::parse::<u32>`, on bytes: an optional `+`, then decimal digits.
+fn parse_u32(text: &[u8]) -> Option<u32> {
+    let digits = text.strip_prefix(b"+").unwrap_or(text);
+    if digits.is_empty() {
+        return None;
+    }
+    digits.iter().try_fold(0u32, |value, &byte| {
+        byte.is_ascii_digit().then_some(())?;
+        value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
+    })
+}
+
+/// `version` of a field `valid_version` accepts, on bytes.
+fn packed_version(text: &[u8]) -> Option<u32> {
+    let mut parts = text.split(|&byte| byte == b'.');
+    let mut field = |max: u32| match parts.next() {
+        None => Some(0),
+        Some(part) => {
+            (!part.is_empty() && part.iter().all(u8::is_ascii_digit)).then_some(())?;
+            parse_u32(part).filter(|&n| n <= max)
+        }
+    };
+    let packed = (field(0xffff)? << 16) | (field(0xff)? << 8) | field(0xff)?;
+    parts.next().is_none().then_some(packed)
 }
 
 /// `$ld$previous$<install name>$<compatibility version>$<platform>$<start>$<end>$<symbol>$`:
@@ -295,6 +329,52 @@ fn previous(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The byte parse agrees with reading the fields as text.
+    #[test]
+    fn previous_fields_parse_as_text_does() {
+        fn as_text(rest: &str, target: Target) -> bool {
+            let mut fields = rest.splitn(6, '$');
+            let (_, _, platform, start, end) =
+                (fields.next(), fields.next(), fields.next(), fields.next(), fields.next());
+            if platform.and_then(|platform| platform.parse::<u32>().ok()) != Some(target.platform) {
+                return false;
+            }
+            let parsed = |field: Option<&str>| field.filter(|field| valid_version(field)).and_then(version);
+            match (parsed(start), parsed(end)) {
+                (Some(start), Some(end)) => start <= target.min_os && target.min_os < end,
+                _ => true,
+            }
+        }
+        let target = Target { platform: 1, min_os: 13 << 16 };
+        for rest in [
+            "/L$1.0$1$10.9$12.0$_s$",
+            "/L$1.0$1$10.9$14.0$_s$",
+            "/L$1.0$1$13$13.0.1$_s$",
+            "/L$1.0$1$12.9.9$13$_s$",
+            "/L$1.0$6$7.0$15.0$_s$",
+            "/L$1.0$+1$10.9$14.0$_s$",
+            "/L$1.0$01$10.9$14.0$_s$",
+            "/L$1.0$1",
+            "/L$1.0$1$",
+            "/L$1.0$1$10.9",
+            "/L$1.0$1$10.9$",
+            "/L$1.0$1$$14.0$_s$",
+            "/L$1.0$1$1.2.3.4$14.0$_s$",
+            "/L$1.0$1$1.2.3.4.5$14.0$_s$",
+            "/L$1.0$1$99999999999$14.0$_s$",
+            "/L$1.0$1$65536$14.0$_s$",
+            "/L$1.0$1$10.256$14.0$_s$",
+            "/L$1.0$1$+10$14.0$_s$",
+            "/L$1.0$1$10.$14.0$_s$",
+            "/L$1.0$$10.9$14.0$_s$",
+            "/L$1.0",
+            "/L",
+            "",
+        ] {
+            assert_eq!(previous_may_apply(rest.as_bytes(), target), as_text(rest, target), "{rest}");
+        }
+    }
 
     fn stub(exports: &[&str]) -> MachoDylib {
         MachoDylib {
