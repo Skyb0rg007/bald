@@ -17,6 +17,7 @@ use bald_macho_types::{INDIRECT_SYMBOL_LOCAL, N_EXT};
 use bald_macho_write::{BuiltSymtab, build_symtab};
 use bald_macho_write_inputs::SymtabInputs;
 use bald_symbol_pattern::bytes::BytePattern;
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 pub struct EmitContext<'a> {
@@ -467,9 +468,12 @@ fn emit_parts(
             FxHashMap::default()
         } else {
             // Only local slots' names are looked up: match against those
-            // alone rather than the whole name table.
+            // alone rather than the whole name table. A large image defines
+            // hundreds of thousands of names, so the scan runs in parallel:
+            // the link-edit writers wait on it.
             let local: FxHashMap<&[u8], NameId> = local_got_names.iter().map(|&id| (names.get(id), id)).collect();
             (nlocal as usize..(nlocal + ndef) as usize)
+                .into_par_iter()
                 .filter(|&at| nlists[at].n_type & N_EXT != 0)
                 .filter_map(|at| {
                     let start = nlists[at].n_strx as usize;
