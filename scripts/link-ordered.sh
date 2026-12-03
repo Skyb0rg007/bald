@@ -18,8 +18,9 @@ for argument in "$@"; do
     previous=$argument
 done
 list=$(dirname "$0")/../crates/bald/symbol-order/x86_64-unknown-linux-gnu.txt
+# Cargo 1.100 links the final binary in its build directory's out/.
 case $out in
-*/deps/bald-*) ;;
+*/deps/bald-* | */build/bald/*/out/bald) ;;
 *) exec cc "$@" ;;
 esac
 if [ -z "$lld" ] || [ ! -f "$list" ] || ! command -v nm >/dev/null 2>&1; then
