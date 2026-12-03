@@ -15,6 +15,7 @@ bald-binary-read.workspace = true
 bald-macho-types.workspace = true
 bald-macho-ids.workspace = true
 bald-macho-input.workspace = true
+memchr.workspace = true
 
 [lints]
 workspace = true

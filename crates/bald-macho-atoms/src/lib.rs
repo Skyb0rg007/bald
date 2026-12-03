@@ -244,26 +244,6 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             }
         }
     }
-    for sec in &old {
-        // ARM64_RELOC_ADDEND carries the next entry's addend in
-        // `r_symbolnum`, not a section index.
-        for paired in paired_relocations(&sec.relocs, obj.cputype) {
-            let r = &paired.reloc;
-            if r.is_extern() {
-                continue;
-            }
-            let Some(target_section) = InputSectionId::from_macho_ordinal(r.symbolnum()) else {
-                continue;
-            };
-            let ts = target_section.index();
-            if ts < old.len()
-                && !(r.r_type() == UNSIGNED_RELOC && r.length() == 3)
-                && x86_pcrel_target(obj.cputype, obj.data, sec, *r).is_none()
-            {
-                keep_whole[ts] = true;
-            }
-        }
-    }
 
     // Cut points per old section: where a symbol starts, or, for C strings,
     // after each terminator. Interior string symbols do not create cuts.
@@ -294,14 +274,14 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             continue;
         }
         let bytes = &obj.data[sec.offset as usize..sec.offset as usize + sec.size as usize];
-        for (k, &b) in bytes.iter().enumerate() {
-            let next = k as u64 + 1;
-            if b == 0 && next < sec.size {
-                cuts[si].push(next);
-            }
-        }
+        // The last terminator ends the section and needs no cut.
+        let interior = &bytes[..bytes.len().saturating_sub(1)];
+        cuts[si].extend(memchr::memchr_iter(0, interior).map(|index| index as u64 + 1));
     }
-    for (syi, sym) in obj.symbols.iter().enumerate() {
+    // Narrow function cuts are already in place. Only these links can
+    // make additional cuts from symbol addresses.
+    let symbols: &[bald_macho_types::Nlist64] = if narrow.is_none() || large_bss { &obj.symbols } else { &[] };
+    for (syi, sym) in symbols.iter().enumerate() {
         // An alternate entry lies inside the atom before it. Cutting there
         // lets dead stripping keep a Swift metadata record's address point
         // but drop the words before it, which the runtime reads.
@@ -330,6 +310,28 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         cuts[si].push(sym.n_value - sec.addr);
     }
     // With no cuts, every section and symbol keeps its original index.
+    if cuts.iter().all(Vec::is_empty) {
+        obj.sections = old;
+        return;
+    }
+    // Only proposed cuts need a proof that local relocations can be retargeted.
+    // ADDEND entries carry a value, not a section index.
+    let arm64 = obj.cputype != CPU_TYPE_X86_64;
+    for section in &old {
+        for &relocation in &section.relocs {
+            if relocation.is_extern() || arm64 && relocation.r_type() == bald_macho_types::ARM64_RELOC_ADDEND {
+                continue;
+            }
+            let Some(index) = InputSectionId::from_macho_ordinal(relocation.symbolnum()) else { continue };
+            if let Some(cuts) = cuts.get_mut(index.index())
+                && !cuts.is_empty()
+                && !(relocation.r_type() == UNSIGNED_RELOC && relocation.length() == 3)
+                && x86_pcrel_target(obj.cputype, obj.data, section, relocation).is_none()
+            {
+                cuts.clear();
+            }
+        }
+    }
     if cuts.iter().all(Vec::is_empty) {
         obj.sections = old;
         return;

@@ -8803,6 +8803,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-types",
  "bald-rayon",
+ "memchr",
  "rustc-hash",
 ]
 
