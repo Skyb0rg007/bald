@@ -27,9 +27,11 @@ fn ordinary_objects_link_and_bitcode_is_rejected_for_every_format() {
     for (target, flags, magic) in [
         ("x86_64-unknown-linux-gnu", &["-shared"][..], &b"\x7fELF"[..]),
         ("wasm32", &["-flavor", "wasm", "--no-entry", "--export=answer"][..], &b"\0asm"[..]),
+        // Only lld-link keeps a stale output on errors; Bald's own driver
+        // removes it, as GNU ld does.
         (
             "x86_64-pc-windows-msvc",
-            &["/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"][..],
+            &["--flavor", "lld-link", "/machine:x64", "/dll", "/noentry", "/nodefaultlib", "/export:answer"][..],
             &b"MZ"[..],
         ),
         (
@@ -52,9 +54,12 @@ fn ordinary_objects_link_and_bitcode_is_rejected_for_every_format() {
                 .env("PATH", root.path().join("no-tools"))
                 .env_remove("BALD_LTO_ADAPTER")
                 .args(flags)
-                .arg(&input)
-                .arg("-o")
-                .arg(&output);
+                .arg(&input);
+            if target.contains("windows") {
+                command.arg(format!("/out:{}", output.display()));
+            } else {
+                command.arg("-o").arg(&output);
+            }
             if target != "wasm32" {
                 command.arg("--no-fork");
             }
