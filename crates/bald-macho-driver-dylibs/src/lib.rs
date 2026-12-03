@@ -200,7 +200,15 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
     };
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
-    let walk = |(path, kind, _, data): &(PathBuf, DylibKind, bool, &[u8])| -> anyhow::Result<Walked> {
+    // The early pass walks the inputs before the archives as the main pass
+    // will, so it keeps each walk for the main pass to take, and then needs
+    // no copy of the input stub's parse. Paths and misses are recorded only
+    // for `-dependency_info`, which walks again.
+    let reusable = missing.is_none() && !record_paths;
+    // A walk also says whether it read live search paths, which keeps the
+    // link off the self-contained-stub resolved cache.
+    let walk_fresh = |(path, kind, _, data): &(PathBuf, DylibKind, bool, &[u8])| -> anyhow::Result<(Walked, bool)> {
+        let searched = AtomicBool::new(false);
         let parse_bytes = |path: &Path, data: &[u8], implicit: bool| -> anyhow::Result<_> {
             if bald_macho_dylib::is_tbd(data) {
                 if implicit {
@@ -219,7 +227,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                 };
                 let parse = || bald_macho_tbd_cache::parse(input_context, path, data, arch_name, metadata_only);
                 return reexports
-                    .input(input, EARLY, || match shared_stub(path, data) {
+                    .input(input, EARLY && !reusable, || match shared_stub(path, data) {
                         Some(stub) => reexports.stub(stub, parse),
                         None => parse(),
                     })
@@ -298,7 +306,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         let external_inline = |name: &str| {
             // Inline resolution now observes live search paths; such a row
             // cannot use the self-contained-stub resolved cache.
-            closed.store(false, Ordering::Relaxed);
+            searched.store(true, Ordering::Relaxed);
             if overrides.iter().any(|(install, path)| install == name && path.is_file()) {
                 return true;
             }
@@ -355,7 +363,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             froms.push((path.clone(), data, matches!(kind, DylibKind::Tbd), hidden));
         }
         if !queue.is_empty() {
-            closed.store(false, Ordering::Relaxed);
+            searched.store(true, Ordering::Relaxed);
         }
         let mut seen: FxHashSet<(PathBuf, Option<usize>)> = Default::default();
         while let Some((install_name, owner, from)) = queue.pop() {
@@ -469,7 +477,30 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             };
             queue.extend(reexported.into_iter().map(|name| (name, owner, nested_from)));
         }
-        Ok((dylib, implicit, dependency_paths, redirected))
+        Ok(((dylib, implicit, dependency_paths, redirected), searched.into_inner()))
+    };
+    let walk_key = |(path, _, _, data): &(PathBuf, DylibKind, bool, &[u8])| bald_macho_reexport_memo::Input {
+        path: path.clone(),
+        bytes: (data.as_ptr() as usize, data.len()),
+        arch: arch_name.map(str::to_owned),
+        metadata_only,
+    };
+    let walk = |input: &(PathBuf, DylibKind, bool, &[u8])| -> anyhow::Result<Walked> {
+        let kept = (!EARLY && reusable).then(|| reexports.take_walk::<(Walked, bool)>(&walk_key(input))).flatten();
+        let (walked, searched) = match kept {
+            Some(kept) => kept,
+            None => {
+                let fresh = walk_fresh(input)?;
+                if EARLY && reusable {
+                    reexports.keep_walk(walk_key(input), fresh.clone());
+                }
+                fresh
+            }
+        };
+        if searched {
+            closed.store(false, Ordering::Relaxed);
+        }
+        Ok(walked)
     };
     // A stub's walk sees only its bytes and its file's real location (its
     // `@loader_path`), so inputs naming one file, as libSystem's `-lc` and

@@ -77,6 +77,7 @@ pub struct Memo {
     external: Table<External>,
     inputs: Mutex<FxHashMap<Input, MachoDylib>>,
     stubs: Mutex<FxHashMap<Stub, Arc<OnceLock<Option<MachoDylib>>>>>,
+    walks: Mutex<FxHashMap<Input, Box<dyn std::any::Any + Send>>>,
 }
 
 impl Memo {
@@ -125,6 +126,18 @@ impl Memo {
             (None, Some(error)) => Err(error),
             (None, None) => parse(),
         }
+    }
+
+    /// Keep an input's walk, its stub and what it re-exports, for the main
+    /// pass, which walks the same input alike.
+    pub fn keep_walk<T: Send + 'static>(&self, input: Input, walk: T) {
+        self.walks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(input, Box::new(walk));
+    }
+
+    /// Take the walk the early pass kept for `input`.
+    pub fn take_walk<T: 'static>(&self, input: &Input) -> Option<T> {
+        let kept = self.walks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(input)?;
+        kept.downcast().ok().map(|walk| *walk)
     }
 
     /// Whether `install_name` exists outside the stub that inlines it.
@@ -251,6 +264,19 @@ mod tests {
         };
         assert_eq!(memo.stub(failed.clone(), fail).err(), Some(2));
         assert_eq!(memo.stub(failed, fail).err(), Some(3));
+    }
+
+    #[test]
+    fn a_kept_walk_is_taken_once_and_only_as_its_type() {
+        let memo = Memo::default();
+        let input =
+            Input { path: PathBuf::from("/sdk/libSystem.tbd"), bytes: (0x1000, 64), arch: None, metadata_only: false };
+        memo.keep_walk(input.clone(), (7u32, true));
+        assert_eq!(memo.take_walk::<(u32, bool)>(&Input { metadata_only: true, ..input.clone() }), None);
+        assert_eq!(memo.take_walk::<(u32, bool)>(&input), Some((7, true)));
+        assert_eq!(memo.take_walk::<(u32, bool)>(&input), None);
+        memo.keep_walk(input.clone(), 7u32);
+        assert_eq!(memo.take_walk::<u64>(&input), None);
     }
 
     #[test]
