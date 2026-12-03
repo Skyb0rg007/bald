@@ -123,7 +123,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
         let mut weak_binds = Vec::new();
         let object_id = ObjectId::from_usize_unchecked(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
-            if sec.relocs.is_empty() || !owns_fixups(out_sections, placements, oi, si) {
+            if sec.relocs.is_empty() {
                 continue;
             }
             // A thread-local descriptor holds { thunk, key, offset }: the thunk
@@ -136,6 +136,9 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
             let Some(out_addr) = fixup_section_addr(out_sections, placements, oi, si) else {
                 continue;
             };
+            // Most sections have no pointer relocation, so ownership is
+            // checked only once one is found.
+            let mut owned = None;
             for paired in paired_relocations(&sec.relocs, obj.cputype) {
                 let r = &paired.reloc;
                 // The UNSIGNED half of a SUBTRACTOR pair stores a
@@ -146,6 +149,9 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                 let narrow = r.r_type() == ARM64_RELOC_UNSIGNED && !r.pcrel() && r.field_width() == 4;
                 if !is_data_pointer(r) && !narrow {
                     continue;
+                }
+                if !*owned.get_or_insert_with(|| owns_fixups(out_sections, placements, oi, si)) {
+                    break;
                 }
                 let signing = auth_and_addend(obj, sec, r)?;
                 let auth = signing.map(|(auth, _)| auth);
@@ -268,7 +274,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
         let mut binds = Vec::new();
         let object_id = ObjectId::from_usize_unchecked(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
-            if sec.relocs.is_empty() || !owns_fixups(out_secs, placements, oi, si) {
+            if sec.relocs.is_empty() {
                 continue;
             }
             // Debug data is never fixed up at load time, though its
@@ -276,9 +282,13 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
             let Some(out_addr) = fixup_section_addr(out_secs, placements, oi, si) else {
                 continue;
             };
+            let mut owned = None;
             for r in &sec.relocs {
                 if !is_data_pointer(r) || !r.is_extern() {
                     continue;
+                }
+                if !*owned.get_or_insert_with(|| owns_fixups(out_secs, placements, oi, si)) {
+                    break;
                 }
                 let auth_and_addend = auth_and_addend(obj, sec, r)?;
                 let symbol_id = SymbolId::from_raw(r.symbolnum());

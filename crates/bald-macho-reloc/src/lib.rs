@@ -249,7 +249,7 @@ pub fn apply_relocs_arm64(
         };
 
         if r.is_extern()
-            && obj.sym_name(&obj.symbols[r.symbolnum() as usize]).starts_with(b"___dtrace_")
+            && is_dtrace_reference(obj, r)
             && dtrace(out, (out_base as i64 + r.r_address as i64) as usize, obj, r, true)?
         {
             continue;
@@ -497,10 +497,7 @@ pub fn apply_relocs_x86_64(
             Pairing::Minuend => continue,
         };
 
-        if r.is_extern()
-            && obj.sym_name(&obj.symbols[r.symbolnum() as usize]).starts_with(b"___dtrace_")
-            && dtrace(out, field, obj, r, false)?
-        {
+        if r.is_extern() && is_dtrace_reference(obj, r) && dtrace(out, field, obj, r, false)? {
             continue;
         }
         // SUBTRACTOR pair (SUBTRACTOR from, then UNSIGNED to): to - from.
@@ -700,6 +697,14 @@ fn subtractor_value(span: i128, addend: i128, width: usize, object: &str) -> Res
         return Ok(value as i64);
     }
     i32::try_from(value).map(i64::from).map_err(|_| anyhow::anyhow!("{object}: SUBTRACTOR difference out of range"))
+}
+
+/// DTrace probe sites call undefined `___dtrace_` symbols. Testing the
+/// symbol type first keeps the name out of ordinary relocations' way.
+#[inline]
+fn is_dtrace_reference(object: &MachoObject<'_>, r: RelocationInfo) -> bool {
+    let symbol = &object.symbols[r.symbolnum() as usize];
+    !(symbol.is_defined_sect() || symbol.is_absolute()) && object.sym_name(symbol).starts_with(b"___dtrace_")
 }
 
 #[cold]

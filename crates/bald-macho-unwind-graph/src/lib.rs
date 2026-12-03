@@ -212,6 +212,14 @@ fn frame_references(
 fn ordered_relocations(relocs: &[RelocationInfo]) -> Cow<'_, [RelocationInfo]> {
     if relocs.is_sorted_by_key(|reloc| reloc.r_address as u64) {
         Cow::Borrowed(relocs)
+    } else if relocs.is_sorted_by(|a, b| a.r_address as u64 >= b.r_address as u64) {
+        // Assemblers emit descending addresses. Reverse the runs of equal
+        // addresses, keeping each run's order, as the stable sort would.
+        let mut ordered = Vec::with_capacity(relocs.len());
+        for run in relocs.chunk_by(|a, b| a.r_address == b.r_address).rev() {
+            ordered.extend_from_slice(run);
+        }
+        Cow::Owned(ordered)
     } else {
         let mut ordered = relocs.to_vec();
         ordered.sort_by_key(|reloc| reloc.r_address as u64);
@@ -307,6 +315,18 @@ mod tests {
                 assert_eq!(words(&input), original);
             }
         }
+    }
+
+    #[test]
+    fn descending_input_orders_as_a_stable_sort() {
+        let input: Vec<_> = [(-1, 0), (64, 1), (64, 2), (32, 3), (8, 4), (8, 5), (8, 6), (0, 7)]
+            .map(|(r_address, r_info)| RelocationInfo { r_address, r_info })
+            .into();
+        let mut expected = input.clone();
+        expected.sort_by_key(|r| r.r_address as u64);
+        let ordered = ordered_relocations(&input);
+        assert!(matches!(ordered, Cow::Owned(_)));
+        assert_eq!(words(&ordered), words(&expected));
     }
 
     #[test]

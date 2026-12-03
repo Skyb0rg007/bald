@@ -140,7 +140,8 @@ fn sort_entries(entries: &mut Vec<UnwindEntry>) {
             entries.retain(|entry| seen.insert(entry_key(entry)));
         }
     }
-    entries.sort_by_key(entry_key);
+    // Stable, so the first entry for each key still leads its run.
+    entries.par_sort_by_key(entry_key);
 }
 
 /// Every function's entry, sorted and one per address, from `entries` (the
