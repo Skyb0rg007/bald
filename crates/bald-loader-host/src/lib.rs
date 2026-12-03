@@ -15,7 +15,6 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static ARGUMENTS: OnceLock<Arguments> = OnceLock::new();
 static OPTIONAL: AtomicBool = AtomicBool::new(false);
 static ELIGIBLE: AtomicBool = AtomicBool::new(false);
-static SERIAL_LTO: AtomicBool = AtomicBool::new(false);
 static REPLAYED: AtomicBool = AtomicBool::new(false);
 const REPLAY_OPTION: &str = "--bald-internal-expanded-arguments-fd=";
 const MAGIC: &[u8] = b"bald-expanded-arguments\0";
@@ -43,8 +42,7 @@ pub fn configure_optional(companion: &'static str) {
 
 /// Decide at the first actual LTO input whether an extra startup can pay off.
 /// Native-object links never call this; required handoffs ignore the hint.
-pub fn prepare_optional_handoff(serial: bool, eligible: impl FnOnce() -> bool) {
-    SERIAL_LTO.store(serial, Ordering::Relaxed);
+pub fn prepare_optional_handoff(eligible: impl FnOnce() -> bool) {
     if OPTIONAL.load(Ordering::Relaxed) {
         ELIGIBLE.store(eligible(), Ordering::Relaxed);
     }
@@ -146,11 +144,12 @@ fn exec() -> Result<()> {
     command.arg(format!("{REPLAY_OPTION}{}", snapshot.as_raw_fd()));
     // Plugin hosts use mimalloc. Set the default before its constructors can
     // reserve arenas; setting it in main is too late for the first arena.
-    // Serial LTO benefits from eager commitment; parallel hosts commit on
-    // demand to bound worker arena RSS. Explicit user options take priority.
-    // Preserve any spelling of the option and of its legacy name.
+    // Commit arenas eagerly: on-demand commits cost parallel ThinLTO a
+    // quarter of its time (64 modules at 16 threads: 0.31 -> 0.23 s, peak RSS
+    // 292 -> 359 MB) and full LTO a tenth. Explicit user options take
+    // priority. Preserve any spelling of the option and of its legacy name.
     if !["ARENA_EAGER_COMMIT", "EAGER_REGION_COMMIT"].into_iter().any(bald_env::mimalloc_set) {
-        command.env("MIMALLOC_ARENA_EAGER_COMMIT", if SERIAL_LTO.load(Ordering::Relaxed) { "2" } else { "0" });
+        command.env("MIMALLOC_ARENA_EAGER_COMMIT", "2");
     }
     if let Some(program) = arguments.program() {
         command.arg0(program);
