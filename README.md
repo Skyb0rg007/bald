@@ -13,10 +13,10 @@ Bald is the world's fastest linker for ELF, Mach-O, PE/COFF, and WebAssembly. It
 
 | Format | Bald speedup | Benchmark |
 | --- | --- | --- |
-| ELF | **1.53×** vs Mold | [7 Linux application links](clanker-docs/BENCHMARKS.md#elf-linux-application-links) |
+| ELF | **1.56×** vs Mold | [7 Linux application links](clanker-docs/BENCHMARKS.md#elf-linux-application-links) |
 | Mach-O | **1.33×** vs Apple `ld`, **2.06×** vs `ld64.lld` | [14 macOS links](clanker-docs/BENCHMARKS.md#mach-o) |
 | PE/COFF | **1.3×** vs RAD, **1.8×** vs LLD | [6 Windows applications](clanker-docs/BENCHMARKS.md#pecoff-windows) |
-| WebAssembly | **4.28×** vs LLD, **1.43×** vs Wild | [49 workloads vs LLD and 35 vs Wild, at 8 threads](clanker-docs/BENCHMARKS.md#webassembly-and-many-core) |
+| WebAssembly | **4.69×** vs LLD, **1.68×** vs Wild | [49 workloads vs LLD and 35 vs Wild, at 8 threads](clanker-docs/BENCHMARKS.md#webassembly-and-many-core) |
 
 These results were measured natively i.e. Mach-O was benchmarked on macOS and PE was benchmarked on Windows Server.
 

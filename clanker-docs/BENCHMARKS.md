@@ -165,20 +165,20 @@ Bald's peak memory is above Wild's on most rows and below Mold's on every row.
 
 ### ELF Linux application links
 
-On 2026-11-20, `scripts/bench-large-cpp.py` compared Bald `0139d252a2` with
+On 2026-12-03, `scripts/bench-large-cpp.py` compared Bald `bf090fac41` with
 Mold on seven workloads from the Mold README corpus. Each workload used 12
 paired rounds with fresh outputs on ext4, warm inputs, fork mode, and Bald's
-cache disabled. The equal-workload geometric mean speedup was **1.53×**.
+cache disabled. The equal-workload geometric mean speedup was **1.56×**.
 
 | Workload | Mold/Bald |
 | --- | ---: |
-| Clang debug | 1.47× |
-| Clang release | 1.73× |
-| ClickHouse release | 1.56× |
-| Firefox debug | 1.52× |
-| Firefox release | 1.52× |
-| Godot release | 1.70× |
-| Chrome x86-64 release | 1.27× |
+| Clang debug | 1.66× |
+| Clang release | 1.70× |
+| ClickHouse release | 1.48× |
+| Firefox debug | 1.56× |
+| Firefox release | 1.51× |
+| Godot release | 1.87× |
+| Chrome x86-64 release | 1.24× |
 
 ### Captured applications
 
@@ -319,14 +319,14 @@ AArch64 links, Mold/Bald is 2.45–2.84 and LLD/Bald 2.13–2.81
 
 ### WebAssembly and many-core
 
-On 2026-11-29, Bald `0354b7d671` ran the 49-workload scorecard on an AMD EPYC
+On 2026-12-03, Bald `bf090fac41` ran the 49-workload scorecard on an AMD EPYC
 9454P against LLD 23.1.4 and Wild `6a9928141e`. The eight-thread confirmation
 pass measured these geometric mean speedups across comparable workloads.
 
 | Competitor | Workloads | Speedup | 95% interval |
 | --- | ---: | ---: | ---: |
-| LLD | 49 | 4.28× | 4.24–4.33× |
-| Wild | 35 | 1.43× | 1.42–1.45× |
+| LLD | 49 | 4.69× | 4.64–4.74× |
+| Wild | 35 | 1.68× | 1.66–1.70× |
 
 Wild failed the link or output checks on the other 14 workloads. Full LTO
 and ThinLTO were close to parity with LLD at eight threads.
