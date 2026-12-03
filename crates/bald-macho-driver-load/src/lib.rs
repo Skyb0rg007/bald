@@ -104,7 +104,7 @@ pub fn load<'link>(
             }
             let preceding = vec![state.dylibs.len(); state.archive_members.len().max(1)];
             let exporters =
-                dylib_first_exporters(input_context, state, &request, (&preceding, target_cputype), extra_roots)?;
+                dylib_first_exporters(input_context, state, &request, (&preceding, target_cputype), Some(extra_roots))?;
             let mut exporters: FxHashMap<_, _> = exporters
                 .into_iter()
                 .filter_map(|(name, dylib)| {
@@ -159,7 +159,7 @@ pub fn load<'link>(
         };
         let first_exporters = match &preceding {
             Some(preceding) => {
-                dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype), &[])?
+                dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype), None)?
             }
             None => FxHashMap::default(),
         };
@@ -281,13 +281,19 @@ fn dylib_first_exporters<'link>(
     state: &LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
     (preceding, target_cputype): (&[usize], i32),
-    extra_roots: &[&[u8]],
+    // The LTO roots, whose map keeps only the names members define or
+    // these roots name. Native extraction asks only about names that
+    // members a dylib precedes define, so it maps every export instead of
+    // first collecting all of those names.
+    extra_roots: Option<&[&[u8]]>,
 ) -> Result<FxHashMap<Vec<u8>, usize>> {
     let inputs = &state.dylibs[..preceding.iter().copied().max().unwrap_or(0)];
-    let needed = (state.archive_members.iter().zip(preceding))
-        .filter(|&(_, &dylibs)| dylibs != 0)
-        .flat_map(|(member, _)| member.defined_names())
-        .chain(extra_roots.iter().copied());
+    let needed = extra_roots.map(|extra_roots| {
+        (state.archive_members.iter().zip(preceding))
+            .filter(|&(_, &dylibs)| dylibs != 0)
+            .flat_map(|(member, _)| member.defined_names())
+            .chain(extra_roots.iter().copied())
+    });
     let options = request.options;
     let parsed = bald_macho_driver_dylibs::parse_exports(
         bald_macho_driver_dylibs::DylibRequest {

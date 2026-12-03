@@ -43,6 +43,11 @@ fn fold_impl<'a, const ROUTED: bool>(
     routing: Option<&'a bald_macho_section_renames::Routing<'_>>,
 ) -> Folds {
     let mut namespaces: FxHashMap<(&str, &str), FxHashMap<&[u8], AtomId>> = FxHashMap::default();
+    // Links usually put every string in one namespace. Size its table for
+    // all of them up front instead of rehashing it as it grows.
+    let strings: usize = (objects.iter().flat_map(|object| &object.sections))
+        .filter(|section| section.sect_type() == 0x2 && section.size != 0)
+        .count();
     let mut folds = Folds::default();
     let mut cfstrings = false;
     for (oi, obj) in objects.iter().enumerate() {
@@ -55,7 +60,9 @@ fn fold_impl<'a, const ROUTED: bool>(
             }
             let names = literal_names(&section.segname, &section.sectname, separate);
             let names = if ROUTED { routing.unwrap().input(names.0, names.1) } else { names };
-            let seen = namespaces.entry(names).or_default();
+            let seen = namespaces
+                .entry(names)
+                .or_insert_with(|| FxHashMap::with_capacity_and_hasher(strings, Default::default()));
             // All atoms of an original section are adjacent and keep its
             // names and type. Select the namespace once, then consume the run
             // directly rather than scanning it once to find its boundary.

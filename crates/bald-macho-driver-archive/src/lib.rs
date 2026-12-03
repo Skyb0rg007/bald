@@ -145,11 +145,11 @@ pub fn extract_archive_members_cached<'link>(
         // A name whose first definer comes after a dylib exporting it is
         // the dylib's: no member is loaded for it.
         if let Some(shadowed) = shadowed {
-            for (id, definer) in definers.iter_mut().enumerate() {
-                if shadowed(*definer, names[id].bytes) {
+            definers.par_iter_mut().zip(&names).for_each(|(definer, name)| {
+                if shadowed(*definer, name.bytes) {
                     *definer = usize::MAX;
                 }
-            }
+            });
         }
         // The key covers the whole closure input, so it is built only for a
         // session that can retain the result, and hashes its integers

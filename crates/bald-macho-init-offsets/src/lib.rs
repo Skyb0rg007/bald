@@ -29,125 +29,131 @@ struct Section {
 /// Discovery sees temporary call relocations so imported/weak initializers
 /// receive exactly the stubs and GOT slots a call to that function needs.
 pub fn convert(objects: &mut [MachoObject<'_>], live: Option<&LiveSections>, arch: Arch) -> Result<Plan> {
-    let mut plan = Plan::default();
-    let mut removed = rustc_hash::FxHashSet::default();
-    // Per object, the symbols defined in its pointer tables. A relocation
-    // names a symbol of its own object, so only these objects can refer to
-    // one, and only through these symbols.
-    let mut array_symbols: Vec<(usize, Vec<bool>)> = Vec::new();
-    for (oi, object) in objects.iter().enumerate() {
-        let before = removed.len();
-        for (si, section) in object.sections.iter().enumerate() {
-            if section.sect_type() == S_MOD_INIT_FUNC_POINTERS {
-                removed.insert(AtomId::from_indices_unchecked(oi, si));
+    use rayon::prelude::*;
+    // Per object, its initializer tables. A converted table no longer
+    // defines pointer-array symbols, as in LLD; referring to one would
+    // otherwise silently use offsets as pointers. A relocation names a
+    // symbol of its own object, so each object is checked on its own, and
+    // every reference is checked before any table is converted.
+    let tables: Vec<Vec<usize>> = (objects.par_iter().enumerate())
+        .map(|(oi, object)| -> Result<Vec<usize>> {
+            let tables: Vec<usize> = (object.sections.iter().enumerate())
+                .filter(|(_, section)| section.sect_type() == S_MOD_INIT_FUNC_POINTERS)
+                .map(|(si, _)| si)
+                .collect();
+            if tables.is_empty() {
+                return Ok(tables);
             }
-        }
-        if removed.len() == before {
-            continue;
-        }
-        let in_table: Vec<bool> = (object.symbols.iter().zip(&object.sym_sect))
-            .map(|(symbol, &section)| {
-                symbol.is_defined_sect()
-                    && removed.contains(&AtomId::new(bald_macho_ids::ObjectId::from_usize_unchecked(oi), section))
-            })
-            .collect();
-        if in_table.contains(&true) {
-            array_symbols.push((oi, in_table));
-        }
-    }
-    // A converted table no longer defines pointer-array symbols, as in LLD.
-    // Referring to one would otherwise silently use offsets as pointers.
-    for (oi, in_table) in &array_symbols {
-        let (oi, object) = (*oi, &objects[*oi]);
-        for (si, section) in object.sections.iter().enumerate() {
-            if live.is_some_and(|live| live.get(AtomId::from_indices_unchecked(oi, si)) != Some(true)) {
-                continue;
+            let mut is_table = vec![false; object.sections.len()];
+            for &si in &tables {
+                is_table[si] = true;
             }
-            for relocation in &section.relocs {
-                let index = relocation.symbolnum() as usize;
-                if relocation.is_extern() && in_table[index] {
-                    return Err(message(format!(
-                        "{}: cannot reference {} defined in __mod_init_func when -init_offsets is used",
-                        object.name,
-                        String::from_utf8_lossy(object.sym_name(&object.symbols[index]))
-                    )));
+            let in_table: Vec<bool> = (object.symbols.iter().zip(&object.sym_sect))
+                .map(|(symbol, &section)| symbol.is_defined_sect() && is_table.get(section.index()) == Some(&true))
+                .collect();
+            if !in_table.contains(&true) {
+                return Ok(tables);
+            }
+            for (si, section) in object.sections.iter().enumerate() {
+                if live.is_some_and(|live| live.get(AtomId::from_indices_unchecked(oi, si)) != Some(true)) {
+                    continue;
+                }
+                for relocation in &section.relocs {
+                    let index = relocation.symbolnum() as usize;
+                    if relocation.is_extern() && in_table[index] {
+                        return Err(message(format!(
+                            "{}: cannot reference {} defined in __mod_init_func when -init_offsets is used",
+                            object.name,
+                            String::from_utf8_lossy(object.sym_name(&object.symbols[index]))
+                        )));
+                    }
                 }
             }
-        }
-    }
-    for atom in removed {
-        if live.is_some_and(|live| live.get(atom) != Some(true)) {
-            continue;
-        }
-        let object = &mut objects[atom.object().index()];
-        let si = atom.section().index();
-        let section = &object.sections[si];
-        let bytes = object.section_bytes(section);
-        if !bytes.len().is_multiple_of(8) {
-            return Err(message(format!("{}: initializer table size is not a multiple of 8", object.name)));
-        }
-        let mut relocations = section.relocs.clone();
-        relocations.sort_by_key(|relocation| relocation.r_address);
-        for (i, relocation) in relocations.iter().enumerate() {
-            if relocation.r_type() != 0 || relocation.field_width() != 8 || relocation.pcrel() {
-                return Err(message(format!(
-                    "{}: unsupported initializer relocation type {}",
-                    object.name,
-                    relocation.r_type()
-                )));
+            Ok(tables)
+        })
+        .collect::<Result<_>>()?;
+    let converted: Vec<Vec<Section>> = (objects.par_iter_mut().zip(tables).enumerate())
+        .map(|(oi, (object, tables))| -> Result<Vec<Section>> {
+            let mut sections = Vec::new();
+            for si in tables {
+                let atom = AtomId::from_indices_unchecked(oi, si);
+                if live.is_some_and(|live| live.get(atom) != Some(true)) {
+                    continue;
+                }
+                let si = atom.section().index();
+                let section = &object.sections[si];
+                let bytes = object.section_bytes(section);
+                if !bytes.len().is_multiple_of(8) {
+                    return Err(message(format!("{}: initializer table size is not a multiple of 8", object.name)));
+                }
+                let mut relocations = section.relocs.clone();
+                relocations.sort_by_key(|relocation| relocation.r_address);
+                for (i, relocation) in relocations.iter().enumerate() {
+                    if relocation.r_type() != 0 || relocation.field_width() != 8 || relocation.pcrel() {
+                        return Err(message(format!(
+                            "{}: unsupported initializer relocation type {}",
+                            object.name,
+                            relocation.r_type()
+                        )));
+                    }
+                    if !relocation.is_extern() {
+                        return Err(message(format!(
+                            "{}: unexpected section relocation in __mod_init_func",
+                            object.name
+                        )));
+                    }
+                    if relocation.r_address as usize != i * 8 {
+                        return Err(message(format!(
+                            "{}: initializer relocations do not form a dense pointer table",
+                            object.name
+                        )));
+                    }
+                    let at = relocation.r_address as usize;
+                    if bytes[at..at + 8] != [0; 8] {
+                        return Err(message(format!(
+                            "{}: relocation addend is not representable in __init_offsets",
+                            object.name
+                        )));
+                    }
+                }
+                for (symbol, &section) in object.symbols.iter_mut().zip(&object.sym_sect) {
+                    if symbol.is_defined_sect() && section == atom.section() {
+                        symbol.n_type = bald_macho_types::N_UNDF;
+                        symbol.n_sect = 0;
+                        symbol.n_value = 0;
+                    }
+                }
+                let section = &mut object.sections[si];
+                section.segname = "__TEXT".into();
+                section.sectname = "__init_offsets".into();
+                section.flags = (section.flags & !SECTION_TYPE) | S_INIT_FUNC_OFFSETS;
+                section.size = u64::try_from(relocations.len())?
+                    .checked_mul(4)
+                    .ok_or_else(|| missing("initializer table size overflow"))?;
+                section.align_pow2 = 2;
+                section.alignment_offset = 0;
+                section.rewritten = Some(vec![0; section.size as usize]);
+                section.relocs = relocations
+                    .iter()
+                    .enumerate()
+                    .map(|(i, relocation)| RelocationInfo {
+                        r_address: (i * 4) as i32,
+                        r_info: relocation.symbolnum()
+                            | (1 << 27)
+                            | (2 << 25)
+                            | (1 << 24)
+                            | (u32::from(match arch {
+                                Arch::Arm64 => ARM64_RELOC_BRANCH26,
+                                Arch::X86_64 => X86_64_RELOC_BRANCH,
+                            }) << 28),
+                    })
+                    .collect();
+                sections.push(Section { atom, relocations });
             }
-            if !relocation.is_extern() {
-                return Err(message(format!("{}: unexpected section relocation in __mod_init_func", object.name)));
-            }
-            if relocation.r_address as usize != i * 8 {
-                return Err(message(format!(
-                    "{}: initializer relocations do not form a dense pointer table",
-                    object.name
-                )));
-            }
-            let at = relocation.r_address as usize;
-            if bytes[at..at + 8] != [0; 8] {
-                return Err(message(format!(
-                    "{}: relocation addend is not representable in __init_offsets",
-                    object.name
-                )));
-            }
-        }
-        for (symbol, &section) in object.symbols.iter_mut().zip(&object.sym_sect) {
-            if symbol.is_defined_sect() && section == atom.section() {
-                symbol.n_type = bald_macho_types::N_UNDF;
-                symbol.n_sect = 0;
-                symbol.n_value = 0;
-            }
-        }
-        let section = &mut object.sections[si];
-        section.segname = "__TEXT".into();
-        section.sectname = "__init_offsets".into();
-        section.flags = (section.flags & !SECTION_TYPE) | S_INIT_FUNC_OFFSETS;
-        section.size = u64::try_from(relocations.len())?
-            .checked_mul(4)
-            .ok_or_else(|| missing("initializer table size overflow"))?;
-        section.align_pow2 = 2;
-        section.alignment_offset = 0;
-        section.rewritten = Some(vec![0; section.size as usize]);
-        section.relocs = relocations
-            .iter()
-            .enumerate()
-            .map(|(i, relocation)| RelocationInfo {
-                r_address: (i * 4) as i32,
-                r_info: relocation.symbolnum()
-                    | (1 << 27)
-                    | (2 << 25)
-                    | (1 << 24)
-                    | (u32::from(match arch {
-                        Arch::Arm64 => ARM64_RELOC_BRANCH26,
-                        Arch::X86_64 => X86_64_RELOC_BRANCH,
-                    }) << 28),
-            })
-            .collect();
-        plan.sections.push(Section { atom, relocations });
-    }
-    Ok(plan)
+            Ok(sections)
+        })
+        .collect::<Result<_>>()?;
+    Ok(Plan { sections: converted.into_iter().flatten().collect() })
 }
 
 impl Plan {

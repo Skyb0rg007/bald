@@ -80,13 +80,16 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
 }
 
 /// Resolve library ownership for lazy archive definitions before extraction.
-/// No final import scan is needed; retain just the borrowed candidate names.
+/// No final import scan is needed; retain just the borrowed candidate names,
+/// or, with no `needed` names, every export.
 pub fn parse_exports<'a>(
     request: DylibRequest<'_, '_>,
-    needed: impl Iterator<Item = &'a [u8]> + Clone,
+    needed: Option<impl Iterator<Item = &'a [u8]> + Clone>,
 ) -> Result<ParsedDylibs> {
     let mut parsed = parse_inner::<true>(request, &AtomicBool::new(false))?;
-    bald_macho_dylib_retain::retain_candidates(&mut parsed.dylibs, needed);
+    if let Some(needed) = needed {
+        bald_macho_dylib_retain::retain_candidates(&mut parsed.dylibs, needed);
+    }
     Ok(parsed)
 }
 

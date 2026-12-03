@@ -350,7 +350,7 @@ pub fn prepare<'link>(
     // Aliases have remapped object names, and native definitions/commons
     // still win over dylib exports. Keep resolution history only for the
     // undefined references that actually chose an import provider.
-    resolved_imports.retain(|name| {
+    resolved_imports = symbols::keep_imports(resolved_imports, |name| {
         !globals.contains_key(name) && !commons.contains_key(name) && dylib_plan.import_ordinal.contains_key(name)
     });
     phase("macho-resolve");

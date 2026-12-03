@@ -9862,7 +9862,7 @@ dependencies = [
  "bald-macho-live-state",
  "bald-macho-reloc-target",
  "bald-macho-types",
- "rustc-hash",
+ "bald-rayon",
 ]
 
 [[package]]

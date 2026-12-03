@@ -64,7 +64,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         || defined_symbols(objects, object_names, demangle),
         || import_facts(objects, dylib_uses, import_ordinal, object_names, track_resolved_imports.then_some(names)),
     );
-    let (mut globals, mut weak) = globals?;
+    let Definitions { mut globals, weak_defs: mut weak, absolute } = globals?;
     // Canonical aliases were chosen before liveness. A selected strong alias
     // replaces an original weak definition just as an ordinary strong one does.
     for (_, alias) in aliases {
@@ -95,12 +95,17 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let mut commons = common_symbols(objects, &globals, object_names, max_default_common_align);
     // Resolution happens before GC. A common that later dies still
     // satisfied its original references without using a dylib export.
-    resolved_imports.retain(|name| !globals.contains_key(name) && !commons.contains_key(name));
+    resolved_imports =
+        keep_imports(resolved_imports, |name| !globals.contains_key(name) && !commons.contains_key(name));
     if let Some(live) = live {
         commons.retain(|name, _| live.name_is_referenced(name.index()));
-        globals.retain(|name, definition| {
-            !matches!(definition, Def::Absolute { .. }) || live.name_is_referenced(name.index())
-        });
+        // Only an absolute definition is dropped, so only names that had
+        // one are visited rather than every definition.
+        for name in absolute {
+            if matches!(globals.get(&name), Some(Def::Absolute { .. })) && !live.name_is_referenced(name.index()) {
+                globals.remove(&name);
+            }
+        }
     }
     let aliases = bald_macho_aliases::resolve::resolve_with_warnings(
         aliases,
@@ -126,11 +131,15 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     })
 }
 
-fn defined_symbols(
-    objects: &[MachoObject],
-    object_names: &ObjectNames,
-    demangle: bool,
-) -> Result<(FxHashMap<NameId, Def>, FxHashMap<NameId, u8>)> {
+struct Definitions {
+    globals: FxHashMap<NameId, Def>,
+    /// Each still-weak name, and whether every copy so far is hidden.
+    weak_defs: FxHashMap<NameId, u8>,
+    /// Every name an absolute definition was recorded for.
+    absolute: Vec<NameId>,
+}
+
+fn defined_symbols(objects: &[MachoObject], object_names: &ObjectNames, demangle: bool) -> Result<Definitions> {
     use rayon::prelude::*;
     // Each object's external definitions, found in parallel; the merge
     // below stays in object order, so which definition wins is unchanged.
@@ -178,10 +187,11 @@ fn defined_symbols(
         .collect();
     let definitions = per_object.iter().map(Vec::len).sum();
     let mut globals = FxHashMap::with_capacity_and_hasher(definitions, Default::default());
-    // Each still-weak name, and whether every copy so far is hidden.
     let mut weak_defs: FxHashMap<NameId, u8> = FxHashMap::default();
+    let mut absolute = Vec::new();
     for (object, list) in objects.iter().zip(&per_object) {
         for &(name, definition, weak, symbol_index) in list {
+            let is_absolute = matches!(definition, Def::Absolute { .. });
             match globals.entry(name) {
                 Entry::Occupied(_) if weak.is_some() => {
                     if let (Some(hidden), Some(merged)) = (weak, weak_defs.get_mut(&name)) {
@@ -190,6 +200,9 @@ fn defined_symbols(
                 }
                 Entry::Occupied(mut entry) if weak_defs.remove(&name).is_some() => {
                     entry.insert(definition);
+                    if is_absolute {
+                        absolute.push(name);
+                    }
                 }
                 Entry::Occupied(_) => {
                     return Err(bald_error::resolution(format!(
@@ -202,11 +215,14 @@ fn defined_symbols(
                         weak_defs.insert(name, hidden);
                     }
                     entry.insert(definition);
+                    if is_absolute {
+                        absolute.push(name);
+                    }
                 }
             }
         }
     }
-    Ok((globals, weak_defs))
+    Ok(Definitions { globals, weak_defs, absolute })
 }
 
 // Linker-discarded metadata and ld64's temporary literal labels never define
@@ -277,6 +293,13 @@ fn common_symbols(
         }
     }
     commons
+}
+
+/// `names` without those `keep` rejects, in order. Each name is checked
+/// on its own, so large reference histories are filtered in parallel.
+pub fn keep_imports(names: Vec<NameId>, keep: impl Fn(&NameId) -> bool + Sync + Send) -> Vec<NameId> {
+    use rayon::prelude::*;
+    names.into_par_iter().filter(|name| keep(name)).collect()
 }
 
 pub struct ImportFacts {
