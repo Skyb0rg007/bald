@@ -293,6 +293,16 @@ impl<'link> MachoObject<'link> {
         offset.is_multiple_of(width).then_some(offset / width)
     }
 
+    /// The `sym_name_hashed` hash of the symbol at `index`, without
+    /// reading its name when the parse kept the hash.
+    #[inline]
+    pub fn symbol_hash(&self, index: usize) -> u64 {
+        match self.sym_name_hashes.get(index) {
+            Some(&hash) => hash,
+            None => bald_name_table::hash_bytes(self.sym_name(&self.symbols[index])),
+        }
+    }
+
     pub fn sym_name_hashed(&self, sym: &Nlist64) -> (&[u8], u64) {
         let bytes = self.sym_name(sym);
         let hash = (self.parsed_index(sym))

@@ -651,9 +651,12 @@ fn keep_imported_exports(
     let find = |name: &[u8], hash: u64| {
         table.find(hash, |&(_, d, e)| dylibs[d].exports[e] == name).map(|&(_, d, e)| ids[d][e] as usize)
     };
+    // Selector stubs call the dispatcher itself, which no object names. Only
+    // a stub that exports it needs the objects' names read for selector stubs.
+    let dispatcher = find(b"_objc_msgSend", bald_name_table::hash_bytes(b"_objc_msgSend"));
     let objc_stubs = AtomicBool::new(false);
     objects.par_iter().for_each(|object| {
-        for symbol in &object.symbols {
+        for (index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_ext() {
                 continue;
             }
@@ -662,11 +665,18 @@ fn keep_imported_exports(
             if !undefined && !defined {
                 continue;
             }
-            let (name, hash) = object.sym_name_hashed(symbol);
-            if undefined && name.starts_with(b"_objc_msgSend$") {
+            if undefined
+                && dispatcher.is_some()
+                && !objc_stubs.load(Ordering::Relaxed)
+                && object.sym_name(symbol).starts_with(b"_objc_msgSend$")
+            {
                 objc_stubs.store(true, Ordering::Relaxed);
             }
-            if let Some(id) = find(name, hash) {
+            // Most names are no stub's export: read one only on a hash match.
+            let hash = object.symbol_hash(index);
+            let found =
+                table.find(hash, |&(stored, d, e)| stored == hash && dylibs[d].exports[e] == object.sym_name(symbol));
+            if let Some(id) = found.map(|&(_, d, e)| ids[d][e] as usize) {
                 let mark = if undefined { IMPORTED } else { DEFINED };
                 marks[id].fetch_or(mark, Ordering::Relaxed);
             }
@@ -688,10 +698,7 @@ fn keep_imported_exports(
             }
         }
     }
-    // Selector stubs call the dispatcher itself, which no object names.
-    let dispatcher = (objc_stubs.load(Ordering::Relaxed))
-        .then(|| find(b"_objc_msgSend", bald_name_table::hash_bytes(b"_objc_msgSend")))
-        .flatten();
+    let dispatcher = dispatcher.filter(|_| objc_stubs.load(Ordering::Relaxed));
     let keep: Vec<bool> = (marks.iter().enumerate())
         .map(|(id, mark)| Some(id) == dispatcher || mark.load(Ordering::Relaxed) == IMPORTED)
         .collect();
