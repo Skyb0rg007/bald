@@ -229,14 +229,39 @@ pub fn prepare<'link>(
     if opts.init_offsets {
         bounded.push(("__TEXT", "__init_offsets"));
     }
-    let sections::Plan { output: mut out_secs, placements } = sections::merge(
-        (opts.order_file, profiled),
-        &objects,
-        &folds,
-        live.as_ref(),
-        (opts.header.incremental, &bounded),
-        opts.header,
-    )?;
+    // Section merging and symbol resolution read only the objects and
+    // neither needs the other, so they run together; merging's error, the
+    // earlier step's, still wins.
+    let (merged, resolved) = rayon::join(
+        || {
+            sections::merge(
+                (opts.order_file, profiled),
+                &objects,
+                &folds,
+                live.as_ref(),
+                (opts.header.incremental, &bounded),
+                opts.header,
+            )
+        },
+        || {
+            symbols::resolve(symbols::ResolveInputs {
+                aliases: opts.aliases,
+                exported: opts.exported,
+                objects: &objects,
+                base,
+                header_symbol: opts.kind.header_symbol(),
+                dylib_uses: &dylib_plan.uses,
+                import_ordinal: &dylib_plan.import_ordinal,
+                names: &mut names,
+                object_names: &object_names,
+                demangle: opts.demangle,
+                live: live.as_ref(),
+                track_resolved_imports: (opts.dead_strip || opts.dead_strip_dylibs) && !dylib_plan.dylibs.is_empty(),
+                max_default_common_align: opts.max_default_common_align,
+            })
+        },
+    );
+    let sections::Plan { output: mut out_secs, placements } = merged?;
     phase("macho-merge");
     let symbols::Plan {
         alias_warnings,
@@ -247,21 +272,7 @@ pub fn prepare<'link>(
         mut weak_imports,
         mut resolved_imports,
         hidden_weak,
-    } = symbols::resolve(symbols::ResolveInputs {
-        aliases: opts.aliases,
-        exported: opts.exported,
-        objects: &objects,
-        base,
-        header_symbol: opts.kind.header_symbol(),
-        dylib_uses: &dylib_plan.uses,
-        import_ordinal: &dylib_plan.import_ordinal,
-        names: &mut names,
-        object_names: &object_names,
-        demangle: opts.demangle,
-        live: live.as_ref(),
-        track_resolved_imports: (opts.dead_strip || opts.dead_strip_dylibs) && !dylib_plan.dylibs.is_empty(),
-        max_default_common_align: opts.max_default_common_align,
-    })?;
+    } = resolved?;
     if !import_aliases.is_empty() {
         object_names.remap(|id| import_aliases.get(&id).copied().unwrap_or(id));
         weak_imports =
