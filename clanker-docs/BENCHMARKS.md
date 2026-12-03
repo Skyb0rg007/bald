@@ -271,7 +271,7 @@ See the [Windows runbook](../scripts/windows-perf.md).
 ### Mach-O
 
 2026-12-03, Apple M4 (4P+6E, APFS), macOS 26.1 with SDK 26.1. Bald is the
-published npm 1.0.0 binary (`01f3bf2b3e`). The other linkers are Apple
+release build of `68366dbe15`. The other linkers are Apple
 `ld` 1230.1 and Homebrew `ld64.lld` 23.1.0. Each row used identical inputs
 and link arguments across linkers, with `-O2` for the LLVM links. We removed
 the output before each sample, disabled Bald's cache and incremental layout,
@@ -282,20 +282,20 @@ means across these 14 rows.
 
 | Program | Bald | Apple `ld` | `ld64.lld` 23.1.0 |
 |---|---:|---:|---:|
-| clang 21 | 185 ms | 1.16 [1.10, 1.30] | 1.56 [1.48, 1.59] |
-| lld 21 | 113 ms | 1.09 [1.02, 1.12] | 1.55 [1.45, 1.63] |
-| opt 21 | 96 ms | 1.15 [1.14, 1.20] | 1.65 [1.63, 1.66] |
-| libLLVM.dylib 21 | 115 ms | 1.07 [1.06, 1.08] | 1.72 [1.71, 1.74] |
-| swift-format, release (SwiftPM) | 103 ms | 1.13 [1.09, 1.14] | 1.69 [1.63, 1.70] |
-| ruff, debug | 111 ms | 1.30 [1.29, 1.32] | 2.24 [2.22, 2.26] |
-| ruff, release (ThinLTO) | 68 ms | 1.53 [1.34, 1.55] | 2.21 [1.94, 2.24] |
-| typst, debug | 165 ms | 1.43 [1.31, 1.49] | 2.41 [2.21, 2.47] |
-| typst, release (ThinLTO) | 56 ms | 1.42 [1.38, 1.64] | 2.03 [1.96, 2.06] |
-| Bald (September 2026 source), debug | 323 ms | 1.32 [1.31, 1.33] | 2.39 [2.38, 2.44] |
-| rust-analyzer, debug | 293 ms | 1.29 [1.28, 1.33] | 2.59 [2.57, 2.66] |
-| rust-analyzer, release | 79 ms | 1.52 [1.46, 1.54] | 2.39 [2.32, 2.44] |
-| ripgrep, debug | 32 ms | 1.62 [1.59, 1.67] | 2.49 [2.46, 2.51] |
-| ripgrep, release | 17 ms | 1.91 [1.89, 1.94] | 2.45 [2.43, 2.48] |
+| clang 21 | 137 ms | 1.51 [1.49, 1.53] | 2.08 [2.05, 2.09] |
+| lld 21 | 82 ms | 1.44 [1.44, 1.48] | 2.06 [2.05, 2.09] |
+| opt 21 | 74 ms | 1.48 [1.45, 1.50] | 2.12 [2.07, 2.15] |
+| libLLVM.dylib 21 | 90 ms | 1.35 [1.34, 1.35] | 2.17 [2.15, 2.18] |
+| swift-format, release (SwiftPM) | 74 ms | 1.53 [1.53, 1.55] | 2.31 [2.30, 2.32] |
+| ruff, debug | 92 ms | 1.56 [1.45, 1.60] | 2.69 [2.50, 2.72] |
+| ruff, release (ThinLTO) | 58 ms | 1.74 [1.72, 1.76] | 2.58 [2.53, 2.60] |
+| typst, debug | 133 ms | 1.71 [1.68, 1.73] | 2.92 [2.89, 2.95] |
+| typst, release (ThinLTO) | 48 ms | 1.64 [1.61, 1.66] | 2.35 [2.30, 2.37] |
+| Bald (September 2026 source), debug | 263 ms | 1.59 [1.57, 1.62] | 2.91 [2.87, 2.93] |
+| rust-analyzer, debug | 233 ms | 1.59 [1.58, 1.60] | 3.22 [3.19, 3.23] |
+| rust-analyzer, release | 65 ms | 1.81 [1.74, 1.85] | 2.86 [2.80, 2.88] |
+| ripgrep, debug | 28 ms | 1.87 [1.78, 1.92] | 2.83 [2.70, 2.85] |
+| ripgrep, release | 16 ms | 2.01 [1.97, 2.04] | 2.56 [2.50, 2.57] |
 
 The LLVM 21.1.0, rust-analyzer (`3332931`), and ripgrep 15.2.0 rows use
 October captures. We rebuilt the other inputs from SwiftFormat 602.0.0
