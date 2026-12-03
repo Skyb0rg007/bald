@@ -124,8 +124,8 @@ pub fn convert(objects: &mut [MachoObject<'_>], live: Option<&LiveSections>, arc
                     }
                 }
                 let section = &mut object.sections[si];
-                section.segname = "__TEXT".into();
-                section.sectname = "__init_offsets".into();
+                section.segname = bald_macho_section_name::SectionName::literal("__TEXT");
+                section.sectname = bald_macho_section_name::SectionName::literal("__init_offsets");
                 section.flags = (section.flags & !SECTION_TYPE) | S_INIT_FUNC_OFFSETS;
                 section.size = u64::try_from(relocations.len())?
                     .checked_mul(4)

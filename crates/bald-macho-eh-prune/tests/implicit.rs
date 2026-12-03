@@ -5,8 +5,8 @@ use bald_macho_types::{CPU_TYPE_ARM64, CPU_TYPE_X86_64};
 
 fn section(name: &str, addr: u64, bytes: Vec<u8>) -> MachoSection {
     MachoSection {
-        segname: "__TEXT".into(),
-        sectname: name.into(),
+        segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+        sectname: bald_macho_section_name::SectionName::literal(name),
         addr,
         size: bytes.len() as u64,
         offset: 0,

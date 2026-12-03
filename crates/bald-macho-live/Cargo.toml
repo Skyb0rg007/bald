@@ -23,4 +23,5 @@ bald-ragged-table.workspace = true
 workspace = true
 
 [dev-dependencies]
+bald-macho-section-name.workspace = true
 bald-binary-read.workspace = true

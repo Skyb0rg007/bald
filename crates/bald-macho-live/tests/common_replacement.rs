@@ -13,8 +13,8 @@ fn parsed<'a>(data: &'a [u8], name: &str) -> MachoObject<'a> {
     object.sections = vec![MachoSection {
         alignment_offset: 0,
         input_section: InputSectionId::from_usize_unchecked(0),
-        segname: "__DATA".into(),
-        sectname: "__data".into(),
+        segname: bald_macho_section_name::SectionName::literal("__DATA"),
+        sectname: bald_macho_section_name::SectionName::literal("__data"),
         addr: 0,
         size: 8,
         offset: 0,

@@ -19,6 +19,9 @@ bald-macho-unwind.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
+[dev-dependencies]
+bald-macho-section-name.workspace = true
+
 [lints]
 workspace = true
 

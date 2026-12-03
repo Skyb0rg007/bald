@@ -140,8 +140,8 @@ mod tests {
 
     fn atom(flags: u32) -> MachoSection {
         MachoSection {
-            segname: "__DATA".into(),
-            sectname: "__data".into(),
+            segname: bald_macho_section_name::SectionName::literal("__DATA"),
+            sectname: bald_macho_section_name::SectionName::literal("__data"),
             addr: 0x100,
             size: 0x20,
             offset: 0,

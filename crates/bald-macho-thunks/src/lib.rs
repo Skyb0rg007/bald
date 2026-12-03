@@ -162,6 +162,22 @@ pub fn plan(
     });
     if span < REACH {
         let mut remaining = (REACH - 1 - span) / (THUNK_SIZE * 2);
+        // Only branch sites take thunks, and every input's branches bound
+        // the placed atoms'. Counting them object by object, in parallel,
+        // avoids visiting every placed atom serially.
+        let branches: usize = {
+            use rayon::prelude::*;
+            (objects.par_iter())
+                .map(|object| {
+                    (object.sections.iter().flat_map(|section| &section.relocs))
+                        .filter(|relocation| relocation.r_type() == ARM64_RELOC_BRANCH26)
+                        .count()
+                })
+                .sum()
+        };
+        if branches as u64 <= remaining {
+            return Ok(BranchThunks::default());
+        }
         let fits = out_secs.iter().filter(|section| !section.zerofill).all(|section| {
             section.parts.iter().all(|&(atom, _)| {
                 let input = &objects[atom.object().index()].sections[atom.section().index()];

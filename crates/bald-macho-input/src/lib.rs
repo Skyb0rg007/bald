@@ -13,9 +13,10 @@ use bald_macho_types::{
     LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP, LOH_ARM64_ADRP_LDR,
     LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR, LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, MH_OBJECT,
     MachHeader64, N_INDR, Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL,
-    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, name16,
+    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand,
 };
 
+use bald_macho_section_name::SectionName;
 #[cfg(test)]
 use bald_macho_types::MH_MAGIC_64;
 
@@ -24,8 +25,8 @@ pub mod archive;
 use bald_macho_read::relocations::{relocation_write_width, validate_relocation_pair};
 
 pub struct MachoSection {
-    pub segname: String,
-    pub sectname: String,
+    pub segname: SectionName,
+    pub sectname: SectionName,
     /// Address assigned by the assembler within the object (used to resolve
     /// section-relative symbol values and local relocation targets).
     pub addr: u64,
@@ -49,7 +50,7 @@ pub struct MachoSection {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: [(); 136] = [(); std::mem::size_of::<MachoSection>()];
+const _: [(); 120] = [(); std::mem::size_of::<MachoSection>()];
 
 #[derive(Clone, Copy, Debug)]
 pub struct MachoLoh {
@@ -237,8 +238,8 @@ impl<'link> MachoObject<'link> {
         object.cpusubtype =
             if cputype == bald_macho_types::CPU_TYPE_X86_64 { bald_macho_types::CPU_SUBTYPE_X86_64_ALL } else { 0 };
         object.sections.push(MachoSection {
-            segname: "__TEXT".into(),
-            sectname: "__text".into(),
+            segname: SectionName::literal("__TEXT"),
+            sectname: SectionName::literal("__text"),
             addr: 0,
             size: 0,
             offset: 0,
@@ -443,9 +444,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                             bail!("{name}: C string section is not null terminated");
                         }
                     }
-                    let segname =
-                        name16(&sc.segname).with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;
-                    let sectname = name16(&sc.sectname)
+                    let segname = SectionName::from_field(&sc.segname)
+                        .with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;
+                    let sectname = SectionName::from_field(&sc.sectname)
                         .with_context(|| format!("{name}: section has a non-UTF-8 section name"))?;
                     // `aligned(1 << 20)` is real; past 2^31 is not, and as
                     // ld64.lld does, it is refused rather than clamped.
@@ -453,8 +454,8 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         bail!("{name}: alignment {} of section {segname},{sectname} is too large", sc.align);
                     }
                     sections.push(MachoSection {
-                        segname: segname.to_string(),
-                        sectname: sectname.to_string(),
+                        segname,
+                        sectname,
                         addr: sc.addr,
                         size: sc.size,
                         offset: sc.offset,

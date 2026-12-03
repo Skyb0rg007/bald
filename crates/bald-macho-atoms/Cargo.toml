@@ -17,5 +17,8 @@ bald-macho-ids.workspace = true
 bald-macho-input.workspace = true
 memchr.workspace = true
 
+[dev-dependencies]
+bald-macho-section-name.workspace = true
+
 [lints]
 workspace = true

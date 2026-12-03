@@ -8,14 +8,13 @@ fn object(cpu: i32) -> MachoObject<'static> {
     let mut object = MachoObject::empty(cpu);
     object.sections = (0..17)
         .map(|index| MachoSection {
-            segname: "__TEXT".into(),
-            sectname: match index {
+            segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+            sectname: bald_macho_section_name::SectionName::literal(match index {
                 0 => "__eh_frame",
                 1 => "__compact_unwind",
                 8 | 10 | 12 | 14 | 16 => "__gcc_except_tab",
                 _ => "__text",
-            }
-            .into(),
+            }),
             addr: 0,
             size: 0,
             offset: 0,

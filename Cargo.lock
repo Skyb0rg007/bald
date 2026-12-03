@@ -8801,6 +8801,7 @@ dependencies = [
  "bald-binary-read",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-section-name",
  "bald-macho-types",
  "bald-rayon",
  "memchr",
@@ -8942,6 +8943,7 @@ dependencies = [
  "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-macho-section-name",
  "bald-macho-types",
  "bald-rayon",
  "rustc-hash",
@@ -9244,6 +9246,7 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-section-name",
  "bald-macho-types",
  "bald-macho-unwind",
  "bald-rayon",
@@ -9721,6 +9724,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-macho-section-name",
  "bald-macho-section-renames",
  "bald-macho-types",
  "bald-rayon",
@@ -9878,6 +9882,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-live-state",
  "bald-macho-reloc-target",
+ "bald-macho-section-name",
  "bald-macho-types",
  "bald-rayon",
 ]
@@ -9896,6 +9901,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-names",
  "bald-macho-read",
+ "bald-macho-section-name",
  "bald-macho-sign-reuse",
  "bald-macho-types",
  "bald-name-table",
@@ -10062,6 +10068,7 @@ dependencies = [
  "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-macho-section-name",
  "bald-macho-types",
  "bald-macho-unwind-graph",
  "bald-ragged-table",
@@ -10385,6 +10392,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-macho-rel-support",
+ "bald-macho-section-name",
  "bald-macho-types",
  "bald-ragged-table",
  "rustc-hash",
@@ -10441,9 +10449,14 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-names",
+ "bald-macho-section-name",
  "bald-macho-types",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-macho-section-name"
+version = "1.0.0"
 
 [[package]]
 name = "bald-macho-section-renames"
@@ -10582,6 +10595,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-macho-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 
@@ -10611,6 +10625,7 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-section-name",
  "bald-macho-types",
  "bald-ragged-table",
  "bald-rayon",

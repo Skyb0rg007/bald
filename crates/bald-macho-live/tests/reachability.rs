@@ -21,8 +21,8 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
         .map(|index| MachoSection {
             alignment_offset: 0,
             input_section: InputSectionId::from_usize_unchecked(index),
-            segname: "__TEXT".into(),
-            sectname: "__text".into(),
+            segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+            sectname: bald_macho_section_name::SectionName::literal("__text"),
             addr: 0,
             size: 4,
             offset: 0,
@@ -60,8 +60,8 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
         .map(|index| MachoSection {
             alignment_offset: 0,
             input_section: InputSectionId::from_usize_unchecked(index),
-            segname: "__TEXT".into(),
-            sectname: "__text".into(),
+            segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+            sectname: bald_macho_section_name::SectionName::literal("__text"),
             addr: 0,
             size: 4,
             offset: 0,

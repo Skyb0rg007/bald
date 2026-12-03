@@ -680,6 +680,7 @@ bald-macho-rel-symbols = { path = "crates/bald-macho-rel-symbols", version = "1.
 bald-macho-relink-probe = { path = "crates/bald-macho-relink-probe", version = "1.0.0" }
 bald-macho-reloc = { path = "crates/bald-macho-reloc", version = "1.0.0" }
 bald-macho-reloc-target = { path = "crates/bald-macho-reloc-target", version = "1.0.0" }
+bald-macho-section-name = { path = "crates/bald-macho-section-name", version = "1.0.0" }
 bald-macho-section-renames = { path = "crates/bald-macho-section-renames", version = "1.0.0" }
 bald-macho-sign = { path = "crates/bald-macho-sign", version = "1.0.0" }
 bald-macho-sign-reuse = { path = "crates/bald-macho-sign-reuse", version = "1.0.0" }

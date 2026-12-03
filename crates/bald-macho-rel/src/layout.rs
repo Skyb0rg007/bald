@@ -53,15 +53,15 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
             if live.dropped[object_index][section_index] {
                 continue;
             }
-            let key = (section.segname.clone(), section.sectname.clone());
+            let key = (section.segname, section.sectname);
             let output_index = match by_name.get(&key) {
                 Some(&index) => index,
                 None => {
                     let next = segment_order.len();
-                    segment_order.entry(section.segname.clone()).or_insert(next);
+                    segment_order.entry(section.segname.to_string()).or_insert(next);
                     out.push(OutSect {
-                        segname: section.segname.clone(),
-                        sectname: section.sectname.clone(),
+                        segname: section.segname.to_string(),
+                        sectname: section.sectname.to_string(),
                         flags: section.flags,
                         align_pow2: section.align_pow2,
                         size: 0,

@@ -35,8 +35,8 @@ pub fn allocate(objects: &mut [MachoObject], demangle: bool, max_default_align: 
             None => {
                 let index = object.sections.len();
                 object.sections.push(MachoSection {
-                    segname: "__DATA".into(),
-                    sectname: "__common".into(),
+                    segname: bald_macho_section_name::SectionName::literal("__DATA"),
+                    sectname: bald_macho_section_name::SectionName::literal("__common"),
                     addr: 0,
                     size: 0,
                     offset: 0,

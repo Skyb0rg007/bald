@@ -630,8 +630,8 @@ mod tests {
                 object.sections.push(MachoSection {
                     alignment_offset: 0,
                     input_section: InputSectionId::from_usize_unchecked(object.sections.len()),
-                    segname: "__DATA".into(),
-                    sectname: "__data".into(),
+                    segname: bald_macho_section_name::SectionName::literal("__DATA"),
+                    sectname: bald_macho_section_name::SectionName::literal("__data"),
                     addr: index * 8,
                     size: 8,
                     offset: 0,
@@ -727,8 +727,8 @@ mod tests {
         object.sections.push(MachoSection {
             alignment_offset: 0,
             input_section: InputSectionId::from_usize_unchecked(object.sections.len()),
-            segname: "__DATA".into(),
-            sectname: "__data".into(),
+            segname: bald_macho_section_name::SectionName::literal("__DATA"),
+            sectname: bald_macho_section_name::SectionName::literal("__data"),
             addr: 0,
             size: 8,
             offset: 0,
@@ -779,8 +779,8 @@ mod tests {
         let section = |name: &str, size, flags, relocs| MachoSection {
             alignment_offset: 0,
             input_section: InputSectionId::from_u32(0),
-            segname: "__TEXT".into(),
-            sectname: name.into(),
+            segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+            sectname: bald_macho_section_name::SectionName::literal(name),
             addr: 0,
             size,
             offset: 0,

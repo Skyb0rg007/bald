@@ -17,6 +17,7 @@ bald-macho-ids.workspace = true
 bald-macho-input.workspace = true
 bald-macho-names.workspace = true
 bald-macho-types.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
 
 [lints]

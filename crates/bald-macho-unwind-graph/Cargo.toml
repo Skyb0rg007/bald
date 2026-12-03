@@ -17,6 +17,9 @@ bald-macho-types.workspace = true
 bald-ragged-table.workspace = true
 bald-eh-frame-read.workspace = true
 
+[dev-dependencies]
+bald-macho-section-name.workspace = true
+
 [lints]
 workspace = true
 

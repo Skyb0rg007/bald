@@ -131,7 +131,7 @@ pub fn prepare(
             if section.segname == "__DATA"
                 && bald_macho_section_renames::const_data(Some(true), true, &section.segname, &section.sectname)
             {
-                section.segname = "__DATA_CONST".into();
+                section.segname = bald_macho_section_name::SectionName::literal("__DATA_CONST");
             }
         }
     }

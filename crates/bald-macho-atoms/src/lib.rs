@@ -463,8 +463,8 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             };
             new_secs.push(MachoSection {
                 rewritten: None,
-                segname: sec.segname.clone(),
-                sectname: sec.sectname.clone(),
+                segname: sec.segname,
+                sectname: sec.sectname,
                 addr,
                 size: end - start,
                 offset: if sec.is_zerofill() { 0 } else { sec.offset + start as u32 },
@@ -586,8 +586,8 @@ mod tests {
         for relocs in [ordered.clone(), reversed, shuffled, vec![ordered[7]], vec![]] {
             let mut sections: Vec<_> = (0..3)
                 .map(|_| MachoSection {
-                    segname: "__TEXT".into(),
-                    sectname: "__text".into(),
+                    segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+                    sectname: bald_macho_section_name::SectionName::literal("__text"),
                     addr: 0,
                     size: 0,
                     offset: 0,
@@ -633,8 +633,8 @@ mod tests {
         let object = |values: [u64; 2]| {
             let mut obj = parse_bytes("atoms.o".into(), &data).unwrap();
             obj.sections.push(MachoSection {
-                segname: "__TEXT".into(),
-                sectname: "__text".into(),
+                segname: bald_macho_section_name::SectionName::literal("__TEXT"),
+                sectname: bald_macho_section_name::SectionName::literal("__text"),
                 addr: 0,
                 size: 16,
                 offset: 32,

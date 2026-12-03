@@ -23,6 +23,7 @@ bald-macho-input.workspace = true
 bald-macho-names.workspace = true
 
 [dev-dependencies]
+bald-macho-section-name.workspace = true
 bald-macho-live.workspace = true
 
 [lints]
