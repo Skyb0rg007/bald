@@ -101,14 +101,14 @@ def main() -> int:
         checked(["cc", "-c", "-fPIC", str(source), "-o", str(obj)])
 
         bald_exe, ref_exe = directory / "bald", directory / "ref"
-        checked([str(args.bald), "--no-fork", str(obj), "-o", str(bald_exe)])
+        checked([str(args.bald), "--flavor", "ld.bfd", "--no-fork", str(obj), "-o", str(bald_exe)])
         checked(["ld", str(obj), "-o", str(ref_exe)])
         expect_exit_42(bald_exe)
         expect_exit_42(ref_exe)
 
         bald_dso, ref_dso = directory / "bald.so", directory / "ref.so"
         checked([
-            str(args.bald), "--no-fork", "-shared", "--hash-style=gnu",
+            str(args.bald), "--flavor", "ld.bfd", "--no-fork", "-shared", "--hash-style=gnu",
             str(obj), "-o", str(bald_dso),
         ])
         checked(["ld", "-shared", "--hash-style=gnu", str(obj), "-o", str(ref_dso)])

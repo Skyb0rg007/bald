@@ -372,6 +372,10 @@ def generate(case, rng, mode):
 
 def link_and_partition(linker, output, mode, inputs, names, case, *, gold=False, candidate=False):
     args = [f"--icf={mode}", "--build-id=none", "-e", "_start"]
+    if candidate:
+        # The model follows GNU ld's policy; as LLD, Bald folds read-only
+        # data under `safe` too.
+        args[:0] = ["--flavor", "ld.bfd"]
     if gold:
         args.append("--icf-iterations=16")
     if candidate:

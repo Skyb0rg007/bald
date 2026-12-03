@@ -272,7 +272,7 @@ def run_valid(
         )
 
     candidate = invoke(
-        [str(bald), "--no-fork", "-o", str(bald_output), response], directory
+        [str(bald), "--flavor", "ld.bfd", "--no-fork", "-o", str(bald_output), response], directory
     )
     classify_bald(candidate, "valid response tree")
     if candidate.returncode != 0:
@@ -345,7 +345,7 @@ def run_malformed(directory: Path, rng: random.Random, bald: Path, mode: int) ->
     response, description = malformed_response(directory, rng, mode)
     output = directory / "malformed.out"
     result = invoke(
-        [str(bald), "--no-fork", "-o", str(output), f"@{response}"], directory
+        [str(bald), "--flavor", "ld.bfd", "--no-fork", "-o", str(output), f"@{response}"], directory
     )
     classify_bald(result, description)
     if mode in (0, 1, 2, 3, 8, 9, 10) and result.returncode == 0:

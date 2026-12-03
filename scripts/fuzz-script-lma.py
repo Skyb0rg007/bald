@@ -142,8 +142,10 @@ def build(case, linker, name, *, candidate=False):
         cwd=case,
     )
     require_success(result, "compiling")
+    # Bald is compared with GNU ld, so it must act like GNU ld.
+    flavor = ["--flavor", "ld.bfd"] if candidate else []
     result = run(
-        [linker, "-o", f"{name}.out", "-T", "layout.ld", "chunks.o", "-e", "_start"],
+        [linker, *flavor, "-o", f"{name}.out", "-T", "layout.ld", "chunks.o", "-e", "_start"],
         cwd=case,
         candidate=candidate,
     )
