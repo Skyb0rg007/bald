@@ -17,6 +17,24 @@ pub fn early_exit_preferred() -> bool {
     EARLY_EXIT_PREFERRED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether a link's teardown outweighs a fork: an LTO host's, or one with at
+/// least 16 MiB of direct inputs, writing a file (not standard output).
+/// Unmapping a multithreaded ripgrep Wasm link's memory cost it 5% at 16
+/// threads; a fork costs a tiny link about as much, so small links keep
+/// linking in one process.
+pub fn early_exit_worth<'a>(output: &std::path::Path, inputs: impl IntoIterator<Item = &'a std::path::Path>) -> bool {
+    let large = || {
+        let mut sizes = inputs.into_iter().map(|path| std::fs::metadata(path).map_or(0, |metadata| metadata.len()));
+        sizes
+            .try_fold(
+                0u64,
+                |total, bytes| if total.saturating_add(bytes) >= 16 << 20 { Err(()) } else { Ok(total + bytes) },
+            )
+            .is_err()
+    };
+    output.as_os_str() != "-" && (early_exit_preferred() || large())
+}
+
 /// `errno`, portably. glibc hides it behind `__errno_location()` and Darwin
 /// behind `__error()`; the std wrapper reads whichever this platform has and
 /// allocates nothing doing it.
