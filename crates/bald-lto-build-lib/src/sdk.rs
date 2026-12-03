@@ -157,8 +157,34 @@ mod tests {
 
 #[cfg(all(test, unix))]
 mod toolchain_tests {
-    use super::{runtime_toolchain, toolchain};
     use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    /// Another test thread that forks while a fake llvm-config is still
+    /// open for writing makes running it fail with ETXTBSY until that child
+    /// execs. Such a failure is retried.
+    fn unbusy<T>(run: impl Fn() -> Result<T, String>) -> Result<T, String> {
+        for _ in 0..50 {
+            match run() {
+                Err(why) if why.contains("Text file busy") => std::thread::sleep(std::time::Duration::from_millis(10)),
+                result => return result,
+            }
+        }
+        run()
+    }
+
+    fn toolchain(config: &Path, release: &str, major: u32) -> Result<PathBuf, String> {
+        unbusy(|| super::toolchain(config, release, major))
+    }
+
+    fn runtime_toolchain(
+        library: &Path,
+        image: &Path,
+        release: &str,
+        major: u32,
+    ) -> Result<(PathBuf, PathBuf), String> {
+        unbusy(|| super::runtime_toolchain(library, image, release, major))
+    }
 
     /// An llvm-config that reports LLVM 23.1.4, with `include` (holding
     /// LTO.h) and `bin` (holding clang++) under `root`, and fails the
