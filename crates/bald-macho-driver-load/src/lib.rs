@@ -103,8 +103,14 @@ pub fn load<'link>(
                 return Ok(FxHashMap::default());
             }
             let preceding = vec![state.dylibs.len(); state.archive_members.len().max(1)];
-            let exporters =
-                dylib_first_exporters(input_context, state, &request, (&preceding, target_cputype), Some(extra_roots))?;
+            let first_subtype = state.objects.first().map(|object| object.cpusubtype);
+            let exporters = dylib_first_exporters(
+                input_context,
+                (&state.dylibs, &state.archive_members, first_subtype),
+                &request,
+                (&preceding, target_cputype),
+                Some(extra_roots),
+            )?;
             let mut exporters: FxHashMap<_, _> = exporters
                 .into_iter()
                 .filter_map(|(name, dylib)| {
@@ -157,27 +163,42 @@ pub fn load<'link>(
         } else {
             preceding
         };
-        let first_exporters = match &preceding {
-            Some(preceding) => {
-                dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype), None)?
-            }
-            None => FxHashMap::default(),
+        // The exporters are mapped beside the start of extraction, which
+        // asks about them only once every member's definitions are numbered.
+        let first_exporters = std::sync::OnceLock::new();
+        let first_subtype = state.objects.first().map(|object| object.cpusubtype);
+        let (dylibs, objects) = (&state.dylibs, &mut state.objects);
+        let prepare = || -> Result<()> {
+            let exporters = match &preceding {
+                Some(preceding) => dylib_first_exporters(
+                    input_context,
+                    (dylibs, &[], first_subtype),
+                    &request,
+                    (preceding, target_cputype),
+                    None,
+                )?,
+                None => FxHashMap::default(),
+            };
+            let _ = first_exporters.set(exporters);
+            Ok(())
         };
         // A member is not loaded for a name a dylib before its archive exports.
         let shadowed = |member: usize, name: &[u8]| {
             let before = preceding.as_ref().and_then(|p| p.get(member)).copied();
             loader_names.contains(name)
-                || (first_exporters.get(name)).is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
+                || (first_exporters.get().and_then(|exporters| exporters.get(name)))
+                    .is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
         };
         extract_archive_members_cached(
             input_context.cache_read(),
-            &mut state.objects,
+            objects,
             state.archive_members,
             request.why_load,
             request.options.demangle,
             &roots,
             (
-                (!first_exporters.is_empty() || !loader_names.is_empty()).then_some(&shadowed),
+                (preceding.is_some() || !loader_names.is_empty())
+                    .then_some(bald_macho_driver_archive::Shadow { prepare: &prepare, shadowed: &shadowed }),
                 state.input_order.as_deref(),
             ),
         )?;
@@ -274,11 +295,17 @@ fn dylibs_preceding_members(loaded: &[LoadedInput<'_>]) -> Option<Vec<usize>> {
     Some(preceding)
 }
 
+/// A loaded dylib input: its path, kind, whether it is weak, and its bytes.
+type LoadedDylib<'link> = (PathBuf, DylibKind, bool, &'link [u8]);
+
 /// The first of the dylibs preceding some archive that exports each name a
 /// member after one defines, by its command-line position.
 fn dylib_first_exporters<'link>(
     input_context: &InputContext<'link>,
-    state: &LoadedState<'link>,
+    // The loaded dylibs, the archive members, and the first object's
+    // subtype: the parts of the load state the map reads, so that it can
+    // be built while extraction holds the objects.
+    (dylibs, archive_members, first_subtype): (&[LoadedDylib<'link>], &[ArchiveMember<'link>], Option<i32>),
     request: &LoadRequest<'_, '_>,
     (preceding, target_cputype): (&[usize], i32),
     // The LTO roots, whose map keeps only the names members define or
@@ -287,9 +314,9 @@ fn dylib_first_exporters<'link>(
     // first collecting all of those names.
     extra_roots: Option<&[&[u8]]>,
 ) -> Result<FxHashMap<Vec<u8>, usize>> {
-    let inputs = &state.dylibs[..preceding.iter().copied().max().unwrap_or(0)];
+    let inputs = &dylibs[..preceding.iter().copied().max().unwrap_or(0)];
     let needed = extra_roots.map(|extra_roots| {
-        (state.archive_members.iter().zip(preceding))
+        (archive_members.iter().zip(preceding))
             .filter(|&(_, &dylibs)| dylibs != 0)
             .flat_map(|(member, _)| member.defined_names())
             .chain(extra_roots.iter().copied())
@@ -304,9 +331,7 @@ fn dylib_first_exporters<'link>(
             inputs,
             objects: &[],
             target_cputype,
-            target_subtype: macho_target_cputype(options.arch, &[])
-                .1
-                .or_else(|| state.objects.first().map(|object| object.cpusubtype)),
+            target_subtype: macho_target_cputype(options.arch, &[]).1.or(first_subtype),
             platform: options.platform_version.0,
             min_os: options.platform_version.1,
             export_patterns: &[],

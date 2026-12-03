@@ -35,6 +35,14 @@ pub fn extract_archive_members<'link>(
 /// Whether a member may not be loaded for a name: a dylib before its
 /// archive on the command line exports it.
 pub type Shadowed<'a> = dyn Fn(usize, &[u8]) -> bool + Sync + 'a;
+
+/// The shadow check, and the work it needs first. That work runs beside
+/// the start of extraction, which does not consult the check until every
+/// member's definitions are numbered.
+pub struct Shadow<'a> {
+    pub prepare: &'a (dyn Fn() -> Result<()> + Sync + 'a),
+    pub shadowed: &'a Shadowed<'a>,
+}
 type ArchiveOrder = FxHashMap<usize, (usize, usize)>;
 
 pub fn extract_archive_members_cached<'link>(
@@ -44,7 +52,7 @@ pub fn extract_archive_members_cached<'link>(
     why_load: bool,
     demangle: bool,
     link_roots: &[&[u8]],
-    (shadowed, order): (Option<&Shadowed<'_>>, Option<&ArchiveOrder>),
+    (shadow, order): (Option<Shadow<'_>>, Option<&ArchiveOrder>),
 ) -> Result<Vec<ArchiveMember<'link>>> {
     if members.is_empty() {
         return Ok(members);
@@ -67,84 +75,92 @@ pub fn extract_archive_members_cached<'link>(
     let load_order = {
         // Every name below is a view into an input mapping retained for the
         // link, so selection allocates no owned byte vector per name.
-        let member_symbols: Vec<bald_archive_providers::Symbols<ArchiveName<'_>>> =
-            members.par_iter().map(ArchiveMember::symbols).collect();
-        // Only a name some member defines can select one, so only those get
-        // dense IDs, in first-definition order; a common symbol counts, as it
-        // satisfies a reference just as a section definition does. Each ID's
-        // definer is the first member defining it.
-        let definitions = member_symbols.iter().map(|symbols| symbols.defined.len()).sum();
-        let mut ids: FxHashMap<ArchiveName<'_>, usize> =
-            FxHashMap::with_capacity_and_hasher(definitions, Default::default());
-        let mut names = Vec::with_capacity(definitions);
-        let mut definers = Vec::with_capacity(definitions);
-        let member_defined: Vec<Vec<usize>> = (member_symbols.iter().enumerate())
-            .map(|(member, symbols)| {
-                (symbols.defined.iter())
-                    .map(|&name| {
-                        *ids.entry(name).or_insert_with(|| {
-                            names.push(name);
-                            definers.push(member);
-                            names.len() - 1
+        let objects_view: &[macho_input::MachoObject<'link>] = objects;
+        let number = || {
+            let member_symbols: Vec<bald_archive_providers::Symbols<ArchiveName<'_>>> =
+                members.par_iter().map(ArchiveMember::symbols).collect();
+            // Only a name some member defines can select one, so only those get
+            // dense IDs, in first-definition order; a common symbol counts, as it
+            // satisfies a reference just as a section definition does. Each ID's
+            // definer is the first member defining it.
+            let definitions = member_symbols.iter().map(|symbols| symbols.defined.len()).sum();
+            let mut ids: FxHashMap<ArchiveName<'_>, usize> =
+                FxHashMap::with_capacity_and_hasher(definitions, Default::default());
+            let mut names = Vec::with_capacity(definitions);
+            let mut definers = Vec::with_capacity(definitions);
+            let member_defined: Vec<Vec<usize>> = (member_symbols.iter().enumerate())
+                .map(|(member, symbols)| {
+                    (symbols.defined.iter())
+                        .map(|&name| {
+                            *ids.entry(name).or_insert_with(|| {
+                                names.push(name);
+                                definers.push(member);
+                                names.len() - 1
+                            })
+                        })
+                        .collect()
+                })
+                .collect();
+            // Every other reference is looked up in parallel. A name with no ID
+            // could never select a member, and dropping it from the queue keeps
+            // the relative order of the rest, so the selection is unchanged.
+            let id_of = |name: &ArchiveName<'_>| ids.get(name).copied();
+            let dispatcher = id_of(&ArchiveName::new(b"_objc_msgSend"));
+            // Only archives offering the dispatcher need this synthetic-demand
+            // policy. Explicit selector definitions retain ordinary resolution.
+            let local_selectors: FxHashMap<ArchiveName<'_>, ()> = if dispatcher.is_some() {
+                objects_view
+                    .iter()
+                    .flat_map(|object| {
+                        object.symbols.iter().filter_map(|symbol| {
+                            let name = object.sym_name(symbol);
+                            (symbol.is_ext() && symbol.is_defined_sect() && name.starts_with(b"_objc_msgSend$"))
+                                .then(|| (ArchiveName::new(name), ()))
                         })
                     })
                     .collect()
-            })
-            .collect();
-        // Every other reference is looked up in parallel. A name with no ID
-        // could never select a member, and dropping it from the queue keeps
-        // the relative order of the rest, so the selection is unchanged.
-        let id_of = |name: &ArchiveName<'_>| ids.get(name).copied();
-        let dispatcher = id_of(&ArchiveName::new(b"_objc_msgSend"));
-        // Only archives offering the dispatcher need this synthetic-demand
-        // policy. Explicit selector definitions retain ordinary resolution.
-        let local_selectors: FxHashMap<ArchiveName<'_>, ()> = if dispatcher.is_some() {
-            objects
-                .iter()
-                .flat_map(|object| {
-                    object.symbols.iter().filter_map(|symbol| {
-                        let name = object.sym_name(symbol);
-                        (symbol.is_ext() && symbol.is_defined_sect() && name.starts_with(b"_objc_msgSend$"))
-                            .then(|| (ArchiveName::new(name), ()))
+            } else {
+                FxHashMap::default()
+            };
+            let demand_id = |name: &ArchiveName<'_>| {
+                id_of(name).or_else(|| {
+                    dispatcher
+                        .filter(|_| name.bytes.starts_with(b"_objc_msgSend$") && !local_selectors.contains_key(name))
+                })
+            };
+            let member_ids: Vec<Option<bald_archive_providers::Symbols<usize>>> = member_symbols
+                .par_iter()
+                .zip(member_defined)
+                .map(|(symbols, defined)| {
+                    Some(bald_archive_providers::Symbols {
+                        defined,
+                        undefined: symbols.undefined.iter().filter_map(demand_id).collect(),
                     })
                 })
-                .collect()
-        } else {
-            FxHashMap::default()
-        };
-        let demand_id = |name: &ArchiveName<'_>| {
-            id_of(name).or_else(|| {
-                dispatcher.filter(|_| name.bytes.starts_with(b"_objc_msgSend$") && !local_selectors.contains_key(name))
-            })
-        };
-        let mut member_ids: Vec<Option<bald_archive_providers::Symbols<usize>>> = member_symbols
-            .par_iter()
-            .zip(member_defined)
-            .map(|(symbols, defined)| {
-                Some(bald_archive_providers::Symbols {
-                    defined,
-                    undefined: symbols.undefined.iter().filter_map(demand_id).collect(),
+                .collect();
+            let object_ids: Vec<(Vec<usize>, Vec<usize>)> = objects_view
+                .par_iter()
+                .map(|object| {
+                    let symbols = bald_macho_load_types::macho_archive_symbols(object);
+                    (
+                        symbols.defined.iter().filter_map(id_of).collect(),
+                        symbols.undefined.iter().filter_map(demand_id).collect(),
+                    )
                 })
-            })
-            .collect();
-        let object_ids: Vec<(Vec<usize>, Vec<usize>)> = objects
-            .par_iter()
-            .map(|object| {
-                let symbols = bald_macho_load_types::macho_archive_symbols(object);
-                (
-                    symbols.defined.iter().filter_map(id_of).collect(),
-                    symbols.undefined.iter().filter_map(demand_id).collect(),
-                )
-            })
-            .collect();
-        let mut roots: Vec<usize> =
-            (link_roots.iter()).filter_map(|&root| demand_id(&ArchiveName::new(root))).collect();
-        if read_order.is_none() {
-            roots.extend(object_ids.iter().flat_map(|(_, undefined)| undefined.iter().copied()));
-        }
+                .collect();
+            let mut roots: Vec<usize> =
+                (link_roots.iter()).filter_map(|&root| demand_id(&ArchiveName::new(root))).collect();
+            if read_order.is_none() {
+                roots.extend(object_ids.iter().flat_map(|(_, undefined)| undefined.iter().copied()));
+            }
+            (names, definers, member_ids, object_ids, roots)
+        };
+        let ((names, mut definers, mut member_ids, object_ids, roots), prepared) =
+            rayon::join(number, || shadow.as_ref().map_or(Ok(()), |shadow| (shadow.prepare)()));
+        prepared?;
         // A name whose first definer comes after a dylib exporting it is
         // the dylib's: no member is loaded for it.
-        if let Some(shadowed) = shadowed {
+        if let Some(Shadow { shadowed, .. }) = shadow {
             definers.par_iter_mut().zip(&names).for_each(|(definer, name)| {
                 if shadowed(*definer, name.bytes) {
                     *definer = usize::MAX;
