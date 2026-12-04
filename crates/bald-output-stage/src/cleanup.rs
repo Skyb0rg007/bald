@@ -256,6 +256,21 @@ pub fn sweep_leftovers(paths: &[std::path::PathBuf]) {
     }
 }
 
+/// [`sweep_leftovers`] for a link: a forked child's on a thread of its own
+/// (or here if none starts), beside its teardown; Windows' here, where the
+/// file system lists matching names only; nobody else's.
+pub fn start_sweep(paths: &[std::path::PathBuf], forked: bool) -> Option<std::thread::JoinHandle<()>> {
+    if !forked {
+        if cfg!(windows) {
+            sweep_leftovers(paths);
+        }
+        return None;
+    }
+    let swept = paths.to_vec();
+    let thread = std::thread::Builder::new().name("bald-sweep".into()).spawn(move || sweep_leftovers(&swept));
+    thread.map_err(|_| sweep_leftovers(paths)).ok()
+}
+
 /// How long a dead link's leftover must be untouched before it is removed.
 const STALE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 

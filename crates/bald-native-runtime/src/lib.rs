@@ -765,22 +765,7 @@ fn run(
                     }
                 };
                 // Working files of earlier links of these outputs killed outright.
-                // Off the caller's path in the forked child, where a thread lists
-                // the directory while the teardown below runs; Windows asks the
-                // file system for matching names only.
-                let mut sweep = None;
-                if done_fd.is_some() {
-                    let swept = outputs.clone();
-                    let spawned = std::thread::Builder::new()
-                        .name("bald-sweep".into())
-                        .spawn(move || bald_output_stage::cleanup::sweep_leftovers(&swept));
-                    match spawned {
-                        Ok(thread) => sweep = Some(thread),
-                        Err(_) => bald_output_stage::cleanup::sweep_leftovers(&outputs),
-                    }
-                } else if cfg!(windows) {
-                    bald_output_stage::cleanup::sweep_leftovers(&outputs);
-                }
+                let mut sweep = bald_output_stage::cleanup::start_sweep(&outputs, done_fd.is_some());
                 // Delete the renamed-aside previous output only after the parent
                 // is released: freeing its pages is expensive on kernels with
                 // init_on_free, and here it runs in the lingering child.
@@ -836,17 +821,11 @@ fn run(
                         input_context.discard_input_pages(workers);
                     }
                     // The quick exit joins its deferred teardown before exiting.
-                    if let Some(thread) = sweep.take() {
-                        if handed_off {
-                            bald_output_unmap::defer_thread_until_exit(thread);
-                        } else {
-                            let _ = thread.join();
-                        }
+                    if let Some(thread) = sweep.take_if(|_| handed_off) {
+                        bald_output_unmap::defer_thread_until_exit(thread);
                     }
                 }
-                if let Some(thread) = sweep {
-                    let _ = thread.join();
-                }
+                let _ = sweep.map(std::thread::JoinHandle::join);
             }
             Err(error) => {
                 let remove_previous = parsed.elf.linking.ld_lld
