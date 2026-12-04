@@ -90,3 +90,31 @@ fn large_scripts_keep_short_runs_and_local_runs() {
         assert_eq!(exact, expected);
     }
 }
+
+/// A mapped script's names stay in the mapping; the parse is the one an
+/// owned copy of the text gives.
+#[test]
+fn mapped_large_scripts_parse_as_owned_text_does() {
+    let text = script();
+    let path = std::env::temp_dir().join(format!("bald-large-script-{}.map", std::process::id()));
+    std::fs::write(&path, &text).unwrap();
+    for lld in [false, true] {
+        let bytes = bald_script_bytes::ScriptText::read(&path).unwrap();
+        assert!(matches!(bytes, bald_script_bytes::ScriptText::Mapped(_)));
+        let mapped = VersionScript::check_syntax_owned(bytes, lld).unwrap().into_script(lld).unwrap();
+        let owned = VersionScript::parse_with(&text, lld).unwrap();
+        let names = |script: &VersionScript| -> Vec<_> {
+            script
+                .exact_globals()
+                .map(|(name, version, first)| (name.to_vec(), version.map(|v| v.to_vec()), first))
+                .collect()
+        };
+        assert_eq!(names(&mapped), names(&owned));
+        for index in [0, 10, 77_777, NAMES - 1] {
+            assert_eq!(mapped.classify(name(index).as_bytes()), owned.classify(name(index).as_bytes()));
+        }
+        assert_eq!(mapped.classify(b"only_b_x"), owned.classify(b"only_b_x"));
+        assert_eq!(mapped.classify(b"elsewhere"), owned.classify(b"elsewhere"));
+    }
+    std::fs::remove_file(&path).unwrap();
+}

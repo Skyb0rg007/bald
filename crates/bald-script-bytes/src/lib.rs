@@ -20,6 +20,16 @@ impl ScriptText {
         Ok(ScriptText::Owned(bytes))
     }
 }
+impl ScriptText {
+    /// What keeps a mapped script's bytes in place, for names that borrow
+    /// them; an owned copy offers none.
+    pub fn keep(&self) -> Option<std::sync::Arc<dyn Send + Sync>> {
+        match self {
+            ScriptText::Mapped(map) => Some(map.clone()),
+            ScriptText::Owned(_) => None,
+        }
+    }
+}
 impl From<Vec<u8>> for ScriptText {
     fn from(bytes: Vec<u8>) -> Self {
         ScriptText::Owned(bytes)

@@ -29,7 +29,7 @@ fn main() {
         } else if shape == "mixed" && i % 16 == 1 {
             Pattern::Any
         } else {
-            Pattern::Exact(name)
+            Pattern::Exact(name.into())
         };
         index.add(SpecAt { ordinary: i % 2 == 0, priority: i, cmd_index: i as u32, item_index: i % 3 }, &[pattern]);
     }

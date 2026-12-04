@@ -134,9 +134,41 @@ impl ExactIndex {
     }
 }
 
-/// For a large script, which tokens are ASCII words the parse keeps as exact
-/// names, decided in parallel; `None` for a small script.
-pub fn exact_words(toks: &[Tok], lld: bool) -> Option<Vec<bool>> {
+/// For a large script, which tokens are ASCII words the parse keeps as
+/// exact names, decided in parallel.
+pub struct ExactWords {
+    flags: Vec<bool>,
+    /// Where the last measured run too short to take at once ends.
+    short_run_end: usize,
+}
+
+impl ExactWords {
+    /// Whether the word at `pos` is an exact name.
+    pub fn is_exact(&self, pos: usize) -> bool {
+        self.flags[pos]
+    }
+    /// A long run of exact `name;` pairs at `pos`, taken at once, and its
+    /// length in tokens.
+    pub fn take_run(&mut self, toks: &mut [Tok], pos: usize) -> Option<(Vec<Pattern>, usize)> {
+        // A short run is measured once, not again from each of its words.
+        if pos < self.short_run_end {
+            return None;
+        }
+        let len = exact_run_len(&toks[pos..], &self.flags[pos..]);
+        if len / 2 < EXACT_RUN {
+            self.short_run_end = pos + len;
+            return None;
+        }
+        Some((take_exact_run(&mut toks[pos..pos + len]), len))
+    }
+}
+
+/// [`ExactWords`] for a large script; `None` for a small one.
+pub fn exact_words(toks: &[Tok], lld: bool) -> Option<ExactWords> {
+    exact_flags(toks, lld).map(|flags| ExactWords { flags, short_run_end: 0 })
+}
+
+fn exact_flags(toks: &[Tok], lld: bool) -> Option<Vec<bool>> {
     if toks.len() < PARALLEL_ITEMS {
         return None;
     }
@@ -150,11 +182,11 @@ pub fn exact_words(toks: &[Tok], lld: bool) -> Option<Vec<bool>> {
 }
 
 /// Word-and-semicolon pairs before the parse takes a run of them at once.
-pub const EXACT_RUN: usize = 1 << 12;
+const EXACT_RUN: usize = 1 << 12;
 
 /// Length in tokens of the run of `word ;` pairs at the start of `toks`
 /// whose words `exact` marks as exact names.
-pub fn exact_run_len(toks: &[Tok], exact: &[bool]) -> usize {
+fn exact_run_len(toks: &[Tok], exact: &[bool]) -> usize {
     let mut end = 0;
     while end + 1 < toks.len() && exact[end] && toks[end + 1] == Tok::Semi {
         end += 2;
@@ -164,11 +196,11 @@ pub fn exact_run_len(toks: &[Tok], exact: &[bool]) -> usize {
 
 /// The patterns of a run [`exact_run_len`] measured, taking each word's
 /// bytes; a long run converts on several threads.
-pub fn take_exact_run(toks: &mut [Tok]) -> Vec<Pattern> {
+fn take_exact_run(toks: &mut [Tok]) -> Vec<Pattern> {
     let take = |pair: &mut [Tok]| {
         let Tok::Word(word) = &mut pair[0] else { unreachable!("an exact run alternates words and semicolons") };
         // SAFETY: `exact_words` checked the word is ASCII, which is valid UTF-8.
-        Pattern::Exact(unsafe { String::from_utf8_unchecked(std::mem::take(word).into()) })
+        Pattern::Exact(unsafe { bald_symbol_pattern::text::Name::from_utf8_unchecked(std::mem::take(word)) })
     };
     let count = toks.len() / 2;
     if count < PARALLEL_ITEMS {

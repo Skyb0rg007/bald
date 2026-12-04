@@ -249,7 +249,8 @@ impl VersionScript {
         lld: bool,
     ) -> bald_error_core::Result<CheckedText> {
         let bytes = bytes.into();
-        let parsed = match Self::parse_inner(&bytes, false, lld) {
+        // A mapped script outlives its patterns' names, which can stay in it.
+        let parsed = match Self::parse_kept(&bytes, bytes.keep().as_ref(), lld) {
             Ok(script) => Some((script, lld)),
             Err(own) => match Self::parse_inner(&bytes, false, !lld) {
                 Ok(_) => None,
@@ -312,6 +313,17 @@ impl VersionScript {
         }
         Ok(())
     }
+    /// [`Self::parse_inner`] of a version script whose bytes `keep` owns.
+    fn parse_kept(
+        text: &[u8],
+        keep: Option<&std::sync::Arc<dyn Send + Sync>>,
+        lld: bool,
+    ) -> Result<VersionScript, ParseError> {
+        let Some(keep) = keep else { return Self::parse_inner(text, false, lld) };
+        // SAFETY: `keep` is the mapping `text` borrows from.
+        let tokens = unsafe { bald_version_script_lex::tokenize_shared(text, lld, keep) }?;
+        Self::parse_tokens(text, tokens, false, lld)
+    }
     fn parse_inner(text: &[u8], dynamic_list: bool, lld: bool) -> Result<VersionScript, ParseError> {
         Self::parse_tokens(text, tokenize_bytes_for(text, lld)?, dynamic_list, lld)
     }
@@ -325,7 +337,7 @@ impl VersionScript {
             bald_version_collating::normalize(&mut toks);
         }
         let exact_words = bald_version_script_exact::exact_words(&toks, lld);
-        let mut p = Parser { toks: &mut toks, pos: 0, dynamic_list, lld, exact_words, short_run_end: 0 };
+        let mut p = Parser { toks: &mut toks, pos: 0, dynamic_list, lld, exact_words };
         let mut nodes = Vec::new();
         while p.peek().is_some() {
             let mut node = p.node()?;
@@ -740,9 +752,7 @@ struct Parser<'a> {
     lld: bool,
     /// For a large script, which tokens are ASCII words that stay exact
     /// names, decided in parallel before the parse.
-    exact_words: Option<Vec<bool>>,
-    /// Where the last measured run too short to take at once ends.
-    short_run_end: usize,
+    exact_words: Option<bald_version_script_exact::ExactWords>,
 }
 impl Parser<'_> {
     fn peek(&self) -> Option<&Tok> {
@@ -758,17 +768,7 @@ impl Parser<'_> {
     }
     /// A long run of exact `name;` pairs at `pos`, taken at once.
     fn exact_run(&mut self) -> Option<Vec<Pattern>> {
-        let exact = self.exact_words.as_deref()?;
-        // A short run is measured once, not again from each of its words.
-        if self.pos < self.short_run_end {
-            return None;
-        }
-        let len = bald_version_script_exact::exact_run_len(&self.toks[self.pos..], &exact[self.pos..]);
-        if len / 2 < bald_version_script_exact::EXACT_RUN {
-            self.short_run_end = self.pos + len;
-            return None;
-        }
-        let run = bald_version_script_exact::take_exact_run(&mut self.toks[self.pos..self.pos + len]);
+        let (run, len) = self.exact_words.as_mut()?.take_run(self.toks, self.pos)?;
         self.pos += len;
         Some(run)
     }
@@ -778,15 +778,15 @@ impl Parser<'_> {
             return Err("expected a version-script pattern".into());
         };
         let word = std::mem::take(word);
-        if self.exact_words.as_ref().is_some_and(|exact| exact[self.pos]) {
+        if self.exact_words.as_ref().is_some_and(|exact| exact.is_exact(self.pos)) {
             // SAFETY: the classification checked the word is ASCII, which is valid UTF-8.
-            return Ok(Pattern::Exact(unsafe { String::from_utf8_unchecked(word.into()) }));
+            return Ok(Pattern::Exact(unsafe { bald_symbol_pattern::text::Name::from_utf8_unchecked(word) }));
         }
         if !word.is_ascii() {
             return self.word_pattern(&word);
         }
         // SAFETY: ASCII is valid UTF-8.
-        let text = unsafe { String::from_utf8_unchecked(word.into()) };
+        let text = unsafe { String::from_utf8_unchecked(word.into_vec()) };
         if self.lld { Pattern::parse_lld_owned(text).map_err(Into::into) } else { Ok(Pattern::parse_owned(text)) }
     }
     #[inline]
@@ -849,7 +849,7 @@ impl Parser<'_> {
         if !self.dynamic_list {
             match self.peek() {
                 Some(Tok::Word(w)) => {
-                    node.name = Some(w.clone());
+                    node.name = Some(BString::from(w.as_slice()));
                     self.pos += 1;
                 }
                 Some(Tok::Literal(w)) if self.lld => {
@@ -913,7 +913,7 @@ impl Parser<'_> {
         }
         while !self.dynamic_list {
             match self.peek() {
-                Some(Tok::Word(w)) => node.parents.push(w.clone()),
+                Some(Tok::Word(w)) => node.parents.push(BString::from(w.as_slice())),
                 Some(Tok::Literal(w)) if self.lld => node.parents.push(bald_version_script_quoted::node_name_bytes(w)),
                 _ => break,
             }

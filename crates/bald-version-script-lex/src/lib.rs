@@ -1,14 +1,16 @@
 //! The tokenizer for GNU ld version scripts and dynamic lists.
 pub mod implicit;
 
+use bald_symbol_pattern::text::{Segment, Text};
 use bstr::BString;
+use std::sync::Arc;
 #[derive(Debug, PartialEq)]
 pub enum Tok {
     LBrace,
     RBrace,
     Semi,
     Colon,
-    Word(BString),
+    Word(Text),
     /// A double-quoted symbol expression: GNU treats wildcard bytes inside it
     /// literally rather than passing them to fnmatch.
     Literal(BString),
@@ -84,21 +86,39 @@ pub fn tokenize_gnu_implicit(b: &[u8]) -> Result<Vec<Tok>, &'static str> {
         }
         return tokenize_bytes_for(b, false);
     }
-    tokenize_inner::<true>(b, false)
+    tokenize_inner::<true>(b, false, None)
 }
 
 pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str> {
-    if let Some(tokens) = tokenize_lines_in_parallel(b, lld) {
+    if let Some(tokens) = tokenize_lines_in_parallel(b, lld, None) {
         return tokens;
     }
-    tokenize_inner::<false>(b, lld)
+    tokenize_inner::<false>(b, lld, None)
+}
+
+/// [`tokenize_bytes_for`], with the words of a large script that splits
+/// into parallel runs left in place: spans of `b`, kept alive by `keep`,
+/// rather than hundreds of thousands of copies.
+///
+/// # Safety
+///
+/// `b` must stay valid and unchanged while `keep` is alive.
+pub unsafe fn tokenize_shared(b: &[u8], lld: bool, keep: &Arc<dyn Send + Sync>) -> Result<Vec<Tok>, &'static str> {
+    if let Some(tokens) = tokenize_lines_in_parallel(b, lld, Some(keep)) {
+        return tokens;
+    }
+    tokenize_inner::<false>(b, lld, None)
 }
 
 /// A large LLD script with no quotes, comments or bracket classes has no
 /// token across a line break, so its lines tokenize in independent runs (a
 /// rustc dylib's lists tens of thousands of names). Runs are joined in order,
 /// and the first run's error is the one the whole scan would report first.
-fn tokenize_lines_in_parallel(b: &[u8], lld: bool) -> Option<Result<Vec<Tok>, &'static str>> {
+fn tokenize_lines_in_parallel(
+    b: &[u8],
+    lld: bool,
+    keep: Option<&Arc<dyn Send + Sync>>,
+) -> Option<Result<Vec<Tok>, &'static str>> {
     const RUN: usize = 256 << 10;
     if !lld || b.len() < 4 * RUN {
         return None;
@@ -117,13 +137,22 @@ fn tokenize_lines_in_parallel(b: &[u8], lld: bool) -> Option<Result<Vec<Tok>, &'
         }
     }
     cuts.push(b.len());
-    let runs: Vec<&[u8]> = cuts.windows(2).map(|pair| &b[pair[0]..pair[1]]).collect();
+    let runs: Vec<(usize, &[u8])> = cuts.windows(2).map(|pair| (pair[0], &b[pair[0]..pair[1]])).collect();
     // Each run first checks its own bytes for what could carry a token
     // across a line break; a line cut cannot split a `/*`. Any such byte
     // sends the whole script to the serial scan.
     let independent =
         |run: &[u8]| memchr::memchr3(b'"', b'#', b'[', run).is_none() && memchr::memmem::find(run, b"/*").is_none();
-    let scan = move |run: &[u8]| independent(run).then(|| tokenize_inner::<false>(run, true));
+    // Each run takes its own handle on shared bytes, so its words count on it
+    // rather than on one handle every thread shares.
+    // SAFETY: the caller of `tokenize_shared` keeps `b` alive with `keep`.
+    let segment = |keep: &Arc<dyn Send + Sync>| unsafe { Segment::new(keep.clone(), b) };
+    let scan = move |(at, run): (usize, &[u8])| {
+        independent(run).then(|| {
+            let segment = keep.map(segment);
+            tokenize_inner::<false>(run, true, segment.as_ref().map(|segment| (segment, at)))
+        })
+    };
     let scanned: Vec<Option<Result<Vec<Tok>, &'static str>>> = std::thread::scope(|scope| {
         let others: Vec<_> = runs[1..].iter().map(|&run| scope.spawn(move || scan(run))).collect();
         let first = scan(runs[0]);
@@ -144,7 +173,13 @@ fn tokenize_lines_in_parallel(b: &[u8], lld: bool) -> Option<Result<Vec<Tok>, &'
     Some(Ok(tokens))
 }
 
-fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str> {
+/// Tokenize `b`; with `shared`, words are spans of the segment, `b`
+/// starting at the given offset in it.
+fn tokenize_inner<const IMPLICIT: bool>(
+    b: &[u8],
+    lld: bool,
+    shared: Option<(&Arc<Segment>, usize)>,
+) -> Result<Vec<Tok>, &'static str> {
     let mut toks = Vec::new();
     let mut i = 0;
     let mut depth = 0usize;
@@ -156,7 +191,7 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                     return Err("invalid byte in assumed GNU version script");
                 }
                 if lld {
-                    toks.push(Tok::Word(vec![byte].into()));
+                    toks.push(Tok::Word(Text::from(&[byte])));
                 }
                 i += 1;
             }
@@ -329,7 +364,10 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                     }
                     i += 1;
                 }
-                toks.push(Tok::Word(BString::from(&b[start..i])));
+                toks.push(Tok::Word(match shared {
+                    Some((segment, at)) => Text::shared(segment, at + start, i - start),
+                    None => Text::from(&b[start..i]),
+                }));
             }
         }
     }

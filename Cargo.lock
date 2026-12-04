@@ -18019,6 +18019,7 @@ version = "1.0.0"
 dependencies = [
  "aho-corasick",
  "bald-llvm-glob",
+ "bstr",
  "memchr",
  "rustc-hash",
 ]

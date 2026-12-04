@@ -4,6 +4,7 @@
 pub mod bytes;
 pub mod raw;
 pub mod set;
+pub mod text;
 
 /// A symbol-name pattern from a `global:`/`local:` list.
 #[derive(Debug, Clone)]
@@ -11,7 +12,7 @@ pub enum Pattern {
     /// Byte expressions use the existing UTF-8 variants whenever possible.
     Raw(Box<raw::RawPattern>),
     /// A literal name, matched exactly (the common case).
-    Exact(String),
+    Exact(text::Name),
     /// `prefix*`: the shape almost every real pattern has, matched with a
     /// `starts_with`.
     Prefix(String),
@@ -82,7 +83,7 @@ impl Pattern {
     }
     pub fn exact_bytes(bytes: &[u8]) -> Self {
         match std::str::from_utf8(bytes) {
-            Ok(text) => Self::Exact(text.to_owned()),
+            Ok(text) => Self::Exact(text.into()),
             Err(_) => Self::Raw(Box::new(raw::RawPattern::new(bytes.to_vec(), false, true).unwrap())),
         }
     }
@@ -138,12 +139,12 @@ impl Pattern {
     }
     /// [`Self::parse`], keeping `s` as a literal pattern's text.
     pub fn parse_owned(s: String) -> Pattern {
-        if Self::owned_is_exact(s.as_bytes(), false) { Pattern::Exact(s) } else { Self::parse_impl::<false>(&s) }
+        if Self::owned_is_exact(s.as_bytes(), false) { Pattern::Exact(s.into()) } else { Self::parse_impl::<false>(&s) }
     }
     /// [`Self::parse_lld`], keeping `s` as a literal pattern's text.
     pub fn parse_lld_owned(s: String) -> Result<Pattern, &'static str> {
         if Self::owned_is_exact(s.as_bytes(), true) {
-            return Ok(Pattern::Exact(s));
+            return Ok(Pattern::Exact(s.into()));
         }
         Self::parse_lld(&s)
     }
@@ -155,10 +156,10 @@ impl Pattern {
     fn parse_impl<const LLVM: bool>(s: &str) -> Pattern {
         let b = s.as_bytes();
         if Self::is_literal::<LLVM>(b) {
-            return Pattern::Exact(s.to_string());
+            return Pattern::Exact(s.into());
         }
         if !LLVM && let Some(name) = escaped_literal(b) {
-            return Pattern::Exact(name);
+            return Pattern::Exact(name.into());
         }
         if b == b"*" {
             return Pattern::Any;
@@ -200,7 +201,8 @@ impl Pattern {
     /// The pattern's literal text, for callers indexing on its prefix.
     pub fn text(&self) -> &str {
         match self {
-            Pattern::Exact(s) | Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) | Pattern::LlvmGlob(s) => s,
+            Pattern::Exact(s) => s,
+            Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) | Pattern::LlvmGlob(s) => s,
             Pattern::Raw(raw) => &raw.display,
             Pattern::StarGlob(g) => &g.text,
             Pattern::Any => "*",

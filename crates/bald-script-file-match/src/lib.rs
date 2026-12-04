@@ -214,7 +214,7 @@ fn file_name_pattern_text(text: &str) -> Pattern {
         return Pattern::parse(text);
     }
     if !text.bytes().any(|b| matches!(b, b'*' | b'?' | b'[')) {
-        return Pattern::Exact(text.to_owned());
+        return Pattern::Exact(text.into());
     }
     match Pattern::parse(text) {
         Pattern::Exact(_) => Pattern::Glob(text.to_owned()),

@@ -13,6 +13,7 @@ rustc-hash.workspace = true
 bald-llvm-glob.workspace = true
 aho-corasick.workspace = true
 memchr.workspace = true
+bstr.workspace = true
 
 [lints]
 workspace = true
