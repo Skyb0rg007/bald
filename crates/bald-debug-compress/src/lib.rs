@@ -1,8 +1,8 @@
 //! Parallel, deterministic compression for `--compress-debug-sections`.
 //!
-//! Sections are cut into fixed 1 MiB shards and each shard is compressed on
-//! its own worker, as lld and Mold do. Fixed boundaries keep the output
-//! identical from run to run and at any thread count.
+//! Sections are cut into fixed 256 KiB shards and each shard is compressed
+//! on its own worker, as lld and Mold do with 1 MiB shards. Fixed boundaries
+//! keep the output identical from run to run and at any thread count.
 //!
 //! - zlib: each shard is raw deflate ending in a sync flush (the last one
 //!   finishes the stream), so the shards concatenate into one deflate
@@ -20,7 +20,10 @@ use miniz_oxide::deflate::core::{
 };
 use rayon::prelude::*;
 
-const SHARD: usize = 1 << 20;
+/// lld and Mold use 1 MiB. A quarter of that compresses as fast and as small
+/// (the deflate window is 32 KiB), and a section of a few megabytes then
+/// still spreads over several workers.
+const SHARD: usize = 256 << 10;
 
 /// The zlib level a link compresses at: ld.lld's `Z_BEST_SPEED`, or GNU ld's
 /// zlib default.

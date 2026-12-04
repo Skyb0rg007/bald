@@ -2,7 +2,8 @@ use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
 use std::process::Command;
 
 fn compression(triple: &str) {
-    const SHARD: usize = 1 << 20;
+    // bald-debug-compress's shard size.
+    const SHARD: usize = 256 << 10;
     for partial in [false, true] {
         for scheme in ["zlib", "zstd"] {
             let temp = fixture();
@@ -104,7 +105,8 @@ fn relocated_debug_and_custom_sections_reuse_only_unchanged_shards() {
     for custom in [false, true] {
         let temp = fixture();
         let dir = temp.path();
-        std::fs::write(dir.join("payload"), vec![7; (3 << 20) + 113]).unwrap();
+        // Three and a bit 256 KiB compression shards.
+        std::fs::write(dir.join("payload"), vec![7; (3 << 18) + 113]).unwrap();
         let section = if custom { ".payload" } else { ".debug_blob" };
         let flag = if custom { "--compress-sections=.payload=zstd" } else { "--compress-debug-sections=zlib" };
         let args =
