@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+memchr.workspace = true
 bstr.workspace = true
 bald-llvm-glob.workspace = true
 bald-symbol-pattern.workspace = true

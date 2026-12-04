@@ -88,7 +88,55 @@ pub fn tokenize_gnu_implicit(b: &[u8]) -> Result<Vec<Tok>, &'static str> {
 }
 
 pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str> {
+    if let Some(tokens) = tokenize_lines_in_parallel(b, lld) {
+        return tokens;
+    }
     tokenize_inner::<false>(b, lld)
+}
+
+/// A large LLD script with no quotes, comments or bracket classes has no
+/// token across a line break, so its lines tokenize in independent runs (a
+/// rustc dylib's lists tens of thousands of names). Runs are joined in order,
+/// and the first run's error is the one the whole scan would report first.
+fn tokenize_lines_in_parallel(b: &[u8], lld: bool) -> Option<Result<Vec<Tok>, &'static str>> {
+    const RUN: usize = 256 << 10;
+    if !lld || b.len() < 4 * RUN || memchr::memchr3(b'"', b'#', b'[', b).is_some() {
+        return None;
+    }
+    if memchr::memmem::find(b, b"/*").is_some() {
+        return None;
+    }
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(8).min(b.len() / RUN);
+    if threads < 2 {
+        return None;
+    }
+    // Cut after a line break near each even share of the bytes.
+    let mut cuts = vec![0];
+    for part in 1..threads {
+        let at = b.len() * part / threads;
+        let cut = memchr::memchr(b'\n', &b[at..]).map_or(b.len(), |line| at + line + 1);
+        if cut > *cuts.last()? && cut < b.len() {
+            cuts.push(cut);
+        }
+    }
+    cuts.push(b.len());
+    let runs: Vec<&[u8]> = cuts.windows(2).map(|pair| &b[pair[0]..pair[1]]).collect();
+    let scanned: Vec<Result<Vec<Tok>, &'static str>> = std::thread::scope(|scope| {
+        let others: Vec<_> =
+            runs[1..].iter().map(|&run| scope.spawn(move || tokenize_inner::<false>(run, true))).collect();
+        let first = tokenize_inner::<false>(runs[0], true);
+        std::iter::once(first)
+            .chain(others.into_iter().map(|thread| thread.join().unwrap_or(Err("version script scan failed"))))
+            .collect()
+    });
+    let mut tokens = Vec::with_capacity(scanned.iter().map(|run| run.as_ref().map_or(0, Vec::len)).sum());
+    for run in scanned {
+        match run {
+            Ok(run) => tokens.extend(run),
+            Err(error) => return Some(Err(error)),
+        }
+    }
+    Some(Ok(tokens))
 }
 
 fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str> {

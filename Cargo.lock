@@ -18549,6 +18549,7 @@ dependencies = [
  "bald-llvm-glob",
  "bald-symbol-pattern",
  "bstr",
+ "memchr",
 ]
 
 [[package]]
