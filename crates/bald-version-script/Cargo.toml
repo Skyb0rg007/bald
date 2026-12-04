@@ -10,7 +10,6 @@ rust-version.workspace = true
 
 [dependencies]
 bald-script-bytes.workspace = true
-hashbrown.workspace = true
 bald-error-core.workspace = true
 bald-version-wildcards.workspace = true
 bald-version-script-scope.workspace = true
@@ -21,6 +20,7 @@ bald-byte-search.workspace = true
 bald-error.workspace = true
 bald-symbol-pattern.workspace = true
 bald-version-script-lex.workspace = true
+bald-version-script-exact.workspace = true
 rustc-hash.workspace = true
 bald-demangle.workspace = true
 

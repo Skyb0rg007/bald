@@ -18535,11 +18535,21 @@ dependencies = [
  "bald-script-bytes",
  "bald-symbol-pattern",
  "bald-version-collating",
+ "bald-version-script-exact",
  "bald-version-script-lex",
  "bald-version-script-quoted",
  "bald-version-script-scope",
  "bald-version-wildcards",
  "bstr",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-version-script-exact"
+version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+ "bald-version-script-lex",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]

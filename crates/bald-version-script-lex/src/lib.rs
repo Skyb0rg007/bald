@@ -100,13 +100,10 @@ pub fn tokenize_bytes_for(b: &[u8], lld: bool) -> Result<Vec<Tok>, &'static str>
 /// and the first run's error is the one the whole scan would report first.
 fn tokenize_lines_in_parallel(b: &[u8], lld: bool) -> Option<Result<Vec<Tok>, &'static str>> {
     const RUN: usize = 256 << 10;
-    if !lld || b.len() < 4 * RUN || memchr::memchr3(b'"', b'#', b'[', b).is_some() {
+    if !lld || b.len() < 4 * RUN {
         return None;
     }
-    if memchr::memmem::find(b, b"/*").is_some() {
-        return None;
-    }
-    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(8).min(b.len() / RUN);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(16).min(b.len() / RUN);
     if threads < 2 {
         return None;
     }
@@ -121,16 +118,24 @@ fn tokenize_lines_in_parallel(b: &[u8], lld: bool) -> Option<Result<Vec<Tok>, &'
     }
     cuts.push(b.len());
     let runs: Vec<&[u8]> = cuts.windows(2).map(|pair| &b[pair[0]..pair[1]]).collect();
-    let scanned: Vec<Result<Vec<Tok>, &'static str>> = std::thread::scope(|scope| {
-        let others: Vec<_> =
-            runs[1..].iter().map(|&run| scope.spawn(move || tokenize_inner::<false>(run, true))).collect();
-        let first = tokenize_inner::<false>(runs[0], true);
+    // Each run first checks its own bytes for what could carry a token
+    // across a line break; a line cut cannot split a `/*`. Any such byte
+    // sends the whole script to the serial scan.
+    let independent =
+        |run: &[u8]| memchr::memchr3(b'"', b'#', b'[', run).is_none() && memchr::memmem::find(run, b"/*").is_none();
+    let scan = move |run: &[u8]| independent(run).then(|| tokenize_inner::<false>(run, true));
+    let scanned: Vec<Option<Result<Vec<Tok>, &'static str>>> = std::thread::scope(|scope| {
+        let others: Vec<_> = runs[1..].iter().map(|&run| scope.spawn(move || scan(run))).collect();
+        let first = scan(runs[0]);
         std::iter::once(first)
-            .chain(others.into_iter().map(|thread| thread.join().unwrap_or(Err("version script scan failed"))))
+            .chain(others.into_iter().map(|thread| thread.join().unwrap_or(Some(Err("version script scan failed")))))
             .collect()
     });
-    let mut tokens = Vec::with_capacity(scanned.iter().map(|run| run.as_ref().map_or(0, Vec::len)).sum());
-    for run in scanned {
+    if scanned.iter().any(Option::is_none) {
+        return None;
+    }
+    let mut tokens = Vec::with_capacity(scanned.iter().flatten().map(|run| run.as_ref().map_or(0, Vec::len)).sum());
+    for run in scanned.into_iter().flatten() {
         match run {
             Ok(run) => tokens.extend(run),
             Err(error) => return Some(Err(error)),

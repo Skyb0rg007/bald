@@ -130,13 +130,19 @@ impl Pattern {
     pub fn parse(s: &str) -> Pattern {
         Self::parse_impl::<false>(s)
     }
+    /// Whether [`Self::parse_owned`] (or, for `lld`, [`Self::parse_lld_owned`])
+    /// keeps this text as an exact name.
+    #[inline]
+    pub fn owned_is_exact(text: &[u8], lld: bool) -> bool {
+        if lld { Self::is_literal::<true>(text) && !text.ends_with(b"\\") } else { Self::is_literal::<false>(text) }
+    }
     /// [`Self::parse`], keeping `s` as a literal pattern's text.
     pub fn parse_owned(s: String) -> Pattern {
-        if Self::is_literal::<false>(s.as_bytes()) { Pattern::Exact(s) } else { Self::parse_impl::<false>(&s) }
+        if Self::owned_is_exact(s.as_bytes(), false) { Pattern::Exact(s) } else { Self::parse_impl::<false>(&s) }
     }
     /// [`Self::parse_lld`], keeping `s` as a literal pattern's text.
     pub fn parse_lld_owned(s: String) -> Result<Pattern, &'static str> {
-        if Self::is_literal::<true>(s.as_bytes()) && !s.ends_with('\\') {
+        if Self::owned_is_exact(s.as_bytes(), true) {
             return Ok(Pattern::Exact(s));
         }
         Self::parse_lld(&s)

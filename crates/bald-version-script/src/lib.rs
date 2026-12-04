@@ -324,7 +324,8 @@ impl VersionScript {
         if !lld && bald_version_collating::needed_bytes(text) {
             bald_version_collating::normalize(&mut toks);
         }
-        let mut p = Parser { toks: &mut toks, pos: 0, dynamic_list, lld };
+        let exact_words = bald_version_script_exact::exact_words(&toks, lld);
+        let mut p = Parser { toks: &mut toks, pos: 0, dynamic_list, lld, exact_words, short_run_end: 0 };
         let mut nodes = Vec::new();
         while p.peek().is_some() {
             let mut node = p.node()?;
@@ -737,6 +738,11 @@ struct Parser<'a> {
     pos: usize,
     dynamic_list: bool,
     lld: bool,
+    /// For a large script, which tokens are ASCII words that stay exact
+    /// names, decided in parallel before the parse.
+    exact_words: Option<Vec<bool>>,
+    /// Where the last measured run too short to take at once ends.
+    short_run_end: usize,
 }
 impl Parser<'_> {
     fn peek(&self) -> Option<&Tok> {
@@ -750,12 +756,32 @@ impl Parser<'_> {
     fn semicolon(&mut self) -> Result<(), ParseError> {
         if self.next() == Some(&Tok::Semi) { Ok(()) } else { Err("expected ';' in version script".into()) }
     }
+    /// A long run of exact `name;` pairs at `pos`, taken at once.
+    fn exact_run(&mut self) -> Option<Vec<Pattern>> {
+        let exact = self.exact_words.as_deref()?;
+        // A short run is measured once, not again from each of its words.
+        if self.pos < self.short_run_end {
+            return None;
+        }
+        let len = bald_version_script_exact::exact_run_len(&self.toks[self.pos..], &exact[self.pos..]);
+        if len / 2 < bald_version_script_exact::EXACT_RUN {
+            self.short_run_end = self.pos + len;
+            return None;
+        }
+        let run = bald_version_script_exact::take_exact_run(&mut self.toks[self.pos..self.pos + len]);
+        self.pos += len;
+        Some(run)
+    }
     /// The pattern of the word at `pos`, taking the word's bytes for it.
     fn take_word_pattern(&mut self) -> Result<Pattern, ParseError> {
         let Some(Tok::Word(word)) = self.toks.get_mut(self.pos) else {
             return Err("expected a version-script pattern".into());
         };
         let word = std::mem::take(word);
+        if self.exact_words.as_ref().is_some_and(|exact| exact[self.pos]) {
+            // SAFETY: the classification checked the word is ASCII, which is valid UTF-8.
+            return Ok(Pattern::Exact(unsafe { String::from_utf8_unchecked(word.into()) }));
+        }
         if !word.is_ascii() {
             return self.word_pattern(&word);
         }
@@ -860,6 +886,15 @@ impl Parser<'_> {
                     }
                     if w == "extern" && self.toks.get(self.pos + 1) != Some(&Tok::Semi) {
                         self.extern_block(&mut node, scope.global())?;
+                        continue;
+                    }
+                    if let Some(run) = self.exact_run() {
+                        let list = if scope.global() { &mut node.globals } else { &mut node.locals };
+                        if list.is_empty() {
+                            *list = run
+                        } else {
+                            list.extend(run)
+                        }
                         continue;
                     }
                     let pattern = self.take_word_pattern()?;
