@@ -154,7 +154,9 @@ def release(args, root=ROOT):
 def release_package(package, versions, args, root, cargo, upload, targets=None):
     name = package["name"]
     if versions is None:
-        if package["version"] != "1.0.0":
+        # A library's first version is its API baseline. A binary-only crate
+        # has none, and keeps the version its released binaries carry.
+        if has_library(package) and package["version"] != "1.0.0":
             raise ReleaseError(f"{name}: first publication must be version 1.0.0")
         print(f"{name}: first 1.0.0 release establishes its API baseline", flush=True)
         check_rust_version(package, root, targets)

@@ -67,6 +67,11 @@ class ReleaseTests(unittest.TestCase):
             self.release(None)
         self.assertEqual(self.commands, [])
 
+    def test_binary_only_first_release_keeps_its_version(self):
+        self.package["targets"] = [{"kind": ["bin"]}]
+        commands = self.release(None)
+        self.assertEqual(commands[-1][1], "publish")
+
     def test_existing_release_checks_only_selected_package_then_dry_runs(self):
         commands = self.release([{"num": "1.0.0"}])
         self.assertEqual([c[1] for c in commands], ["run", "semver-checks", "publish"])
