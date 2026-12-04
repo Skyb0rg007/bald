@@ -154,6 +154,15 @@ impl<'link> KeyListBuilder<'link> {
         }
     }
 
+    /// Append a later run of definitions, keeping symbol order.
+    pub fn append(&mut self, later: Self) {
+        let base = self.bytes.len();
+        self.keys.extend(later.keys);
+        self.symbols.extend(later.symbols);
+        self.versioned.extend(later.versioned.into_iter().map(|(start, len, index)| (base + start, len, index)));
+        self.bytes.extend(later.bytes);
+    }
+
     fn finish(self, storage: &'link LinkStorage) -> KeyList<'link> {
         let KeyListBuilder { mut keys, mut symbols, versioned, bytes } = self;
         let bytes: &'link [u8] = storage.retain(bytes);

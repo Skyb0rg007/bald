@@ -350,8 +350,6 @@ impl<'link> SharedObject<'link> {
         let mut defs = Definitions::default();
         let mut has_variant_cc_definition = false;
         let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
-        // The versions references ask for, read once one does.
-        let mut verneed_names: Option<FxHashMap<u16, NeededVersion<'link>>> = None;
         let mut needed: Vec<&'link [u8]> = Vec::new();
         let mut audit = Vec::new();
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
@@ -411,94 +409,127 @@ impl<'link> SharedObject<'link> {
                     // and reads its references and flags.
                     let entries = storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
                     dynsym_base = entries.as_ptr() as usize;
-                    let (mut any, mut variant) = (false, false);
-                    let mut keys = KeyListBuilder::with_capacity(count);
-                    for (i, sym) in syms.iter().enumerate().skip(1) {
-                        // SPARC application-register reservations are ABI metadata,
-                        // even though their symbols have SHN_UNDEF.
-                        if ehdr.e_machine == bald_elf_types::EM_SPARCV9 && sym.sym_type() == 13 {
-                            continue;
-                        }
-                        // GNU ld and LLD read a library's symbols from sh_info on.
-                        if i < shdr.sh_info as usize {
-                            continue;
-                        }
-                        if sym.binding() == STB_LOCAL {
-                            if lld && i >= shdr.sh_info as usize {
+                    // A large library's symbols scan in ordered runs on the pool;
+                    // the runs join in symbol order, and the first error in
+                    // that order is the serial scan's.
+                    let scan = |range: std::ops::Range<usize>| -> Result<DynsymPart<'link>> {
+                        let mut part = DynsymPart::new(range.len());
+                        for (i, sym) in syms.iter().enumerate().take(range.end).skip(range.start) {
+                            // SPARC application-register reservations are ABI metadata,
+                            // even though their symbols have SHN_UNDEF.
+                            if ehdr.e_machine == bald_elf_types::EM_SPARCV9 && sym.sym_type() == 13 {
+                                continue;
+                            }
+                            // GNU ld and LLD read a library's symbols from sh_info on.
+                            if i < shdr.sh_info as usize {
+                                continue;
+                            }
+                            if sym.binding() == STB_LOCAL {
+                                if lld && i >= shdr.sh_info as usize {
+                                    return Err(msg(format!(
+                                        "{name}: local symbol {i} found in the global part of .dynsym"
+                                    )));
+                                }
+                                continue;
+                            }
+                            if matches!(sym.st_other & 3, 1 | 2) {
+                                continue;
+                            }
+                            let name_offset = sym.st_name;
+                            let nm = c_str(strtab, name_offset as u64).ok_or_else(|| {
+                                missing_message(format!(
+                                    "{name}: dynsym name offset {name_offset} is outside its string table"
+                                ))
+                            })?;
+                            if nm.is_empty() {
+                                continue;
+                            }
+                            if sym.is_undef() {
+                                let index =
+                                    versym.and_then(|v| v.get(i).copied()).map_or(0, |raw| raw & !VERSYM_HIDDEN);
+                                let version = (index > VER_NDX_GLOBAL)
+                                    .then(|| {
+                                        part.verneed_names
+                                            .get_or_insert_with(|| parse_verneed(data, sections))
+                                            .get(&index)
+                                            .copied()
+                                    })
+                                    .flatten();
+                                if sym.binding() != STB_WEAK {
+                                    part.strong_undefs.push((nm, version));
+                                }
+                                part.refs.push(DsoRef {
+                                    symbol_index: i as u32,
+                                    variant_cc: sym.st_other & 0x80 != 0,
+                                    name: version.map_or(nm, |v| storage.retain([nm, b"@", v.name].concat())),
+                                    kind: if sym.binding() == STB_WEAK { DsoRefKind::Weak } else { DsoRefKind::Strong },
+                                    sym_type: sym.sym_type(),
+                                    versioned: versym
+                                        .and_then(|versions| versions.get(i).copied())
+                                        .is_some_and(|raw| raw & !VERSYM_HIDDEN > VER_NDX_GLOBAL),
+                                });
+                                continue;
+                            }
+                            part.ifunc |= sym.sym_type() == STT_GNU_IFUNC;
+                            part.common |= sym.is_common();
+                            part.tls |= sym.sym_type() == STT_TLS;
+                            // versym index: strip the hidden bit; a hidden entry
+                            // is a non-default (compat) version, not the default
+                            // this name should bind to. Index 0/1 = unversioned.
+                            let raw = versym.and_then(|v| v.get(i).copied()).unwrap_or(0);
+                            let hidden = raw & VERSYM_HIDDEN != 0;
+                            let vndx = raw & !VERSYM_HIDDEN;
+                            if lld && vndx == 0 && versym.is_some() {
                                 return Err(msg(format!(
-                                    "{name}: local symbol {i} found in the global part of .dynsym"
+                                    "{name}: version definition index 0 for symbol {} is out of bounds",
+                                    String::from_utf8_lossy(nm)
                                 )));
                             }
-                            continue;
+                            let version = if vndx > VER_NDX_GLOBAL {
+                                Some(verdef_names.get(&vndx).copied().ok_or_else(|| missing_message(format!(
+                                        "{name}: dynsym definition `{}` uses version index {vndx} with no version definition",
+                                        String::from_utf8_lossy(nm)
+                                    )))?)
+                            } else {
+                                None
+                            };
+                            // A hidden versym is a non-default compatibility
+                            // definition (`name@VERSION`): the map holds it only
+                            // under its explicit versioned name.
+                            let held = !hidden || version.is_some();
+                            part.keys.push(nm, i, hidden, version);
+                            part.any |= held;
+                            part.variant |= held && sym.st_other & 0x80 != 0;
                         }
-                        if matches!(sym.st_other & 3, 1 | 2) {
-                            continue;
+                        Ok(part)
+                    };
+                    const RUN: usize = 4096;
+                    let parts: Vec<Result<DynsymPart<'link>>> = if count >= 2 * RUN && rayon::current_num_threads() > 1
+                    {
+                        use rayon::prelude::*;
+                        let runs: Vec<std::ops::Range<usize>> =
+                            (1..count).step_by(RUN).map(|start| start..(start + RUN).min(count)).collect();
+                        runs.into_par_iter().map(scan).collect()
+                    } else {
+                        vec![scan(1..count)]
+                    };
+                    let (mut any, mut variant) = (false, false);
+                    let mut keys: Option<KeyListBuilder<'link>> = None;
+                    for part in parts {
+                        let part = part?;
+                        any |= part.any;
+                        variant |= part.variant;
+                        ifunc_definition |= part.ifunc;
+                        common_definition |= part.common;
+                        tls_definition |= part.tls;
+                        strong_undefs.extend(part.strong_undefs);
+                        refs.extend(part.refs);
+                        match &mut keys {
+                            Some(keys) => keys.append(part.keys),
+                            None => keys = Some(part.keys),
                         }
-                        let name_offset = sym.st_name;
-                        let nm = c_str(strtab, name_offset as u64).ok_or_else(|| {
-                            missing_message(format!(
-                                "{name}: dynsym name offset {name_offset} is outside its string table"
-                            ))
-                        })?;
-                        if nm.is_empty() {
-                            continue;
-                        }
-                        if sym.is_undef() {
-                            let index = versym.and_then(|v| v.get(i).copied()).map_or(0, |raw| raw & !VERSYM_HIDDEN);
-                            let version = (index > VER_NDX_GLOBAL)
-                                .then(|| {
-                                    verneed_names
-                                        .get_or_insert_with(|| parse_verneed(data, sections))
-                                        .get(&index)
-                                        .copied()
-                                })
-                                .flatten();
-                            if sym.binding() != STB_WEAK {
-                                strong_undefs.push((nm, version));
-                            }
-                            refs.push(DsoRef {
-                                symbol_index: i as u32,
-                                variant_cc: sym.st_other & 0x80 != 0,
-                                name: version.map_or(nm, |v| storage.retain([nm, b"@", v.name].concat())),
-                                kind: if sym.binding() == STB_WEAK { DsoRefKind::Weak } else { DsoRefKind::Strong },
-                                sym_type: sym.sym_type(),
-                                versioned: versym
-                                    .and_then(|versions| versions.get(i).copied())
-                                    .is_some_and(|raw| raw & !VERSYM_HIDDEN > VER_NDX_GLOBAL),
-                            });
-                            continue;
-                        }
-                        ifunc_definition |= sym.sym_type() == STT_GNU_IFUNC;
-                        common_definition |= sym.is_common();
-                        tls_definition |= sym.sym_type() == STT_TLS;
-                        // versym index: strip the hidden bit; a hidden entry
-                        // is a non-default (compat) version, not the default
-                        // this name should bind to. Index 0/1 = unversioned.
-                        let raw = versym.and_then(|v| v.get(i).copied()).unwrap_or(0);
-                        let hidden = raw & VERSYM_HIDDEN != 0;
-                        let vndx = raw & !VERSYM_HIDDEN;
-                        if lld && vndx == 0 && versym.is_some() {
-                            return Err(msg(format!(
-                                "{name}: version definition index 0 for symbol {} is out of bounds",
-                                String::from_utf8_lossy(nm)
-                            )));
-                        }
-                        let version = if vndx > VER_NDX_GLOBAL {
-                            Some(verdef_names.get(&vndx).copied().ok_or_else(|| missing_message(format!(
-                                    "{name}: dynsym definition `{}` uses version index {vndx} with no version definition",
-                                    String::from_utf8_lossy(nm)
-                                )))?)
-                        } else {
-                            None
-                        };
-                        // A hidden versym is a non-default compatibility
-                        // definition (`name@VERSION`): the map holds it only
-                        // under its explicit versioned name.
-                        let held = !hidden || version.is_some();
-                        keys.push(nm, i, hidden, version);
-                        any |= held;
-                        variant |= held && sym.st_other & 0x80 != 0;
                     }
+                    let keys = keys.unwrap_or_else(|| KeyListBuilder::with_capacity(0));
                     let relro = storage.with_arena(|arena| {
                         let ranges: Vec<(u64, u64)> = (phdrs.iter())
                             .filter(|p| p.p_type == bald_elf_types::PT_GNU_RELRO)
@@ -838,6 +869,36 @@ mod string_tests {
                     .map(|rest| &rest[..rest.iter().position(|&byte| byte == 0).unwrap_or(rest.len())]);
                 assert_eq!(super::c_str(table, offset), expected);
             }
+        }
+    }
+}
+
+/// What one run of a library's dynamic symbols contributes, in symbol order.
+struct DynsymPart<'link> {
+    keys: KeyListBuilder<'link>,
+    refs: Vec<DsoRef<'link>>,
+    strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)>,
+    /// The versions references ask for, read once one does.
+    verneed_names: Option<FxHashMap<u16, NeededVersion<'link>>>,
+    any: bool,
+    variant: bool,
+    ifunc: bool,
+    common: bool,
+    tls: bool,
+}
+
+impl DynsymPart<'_> {
+    fn new(symbols: usize) -> Self {
+        DynsymPart {
+            keys: KeyListBuilder::with_capacity(symbols),
+            refs: Vec::new(),
+            strong_undefs: Vec::new(),
+            verneed_names: None,
+            any: false,
+            variant: false,
+            ifunc: false,
+            common: false,
+            tls: false,
         }
     }
 }
