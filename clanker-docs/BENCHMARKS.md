@@ -241,6 +241,14 @@ default-thread median drifted from 265 ms to 314 ms between runs.
 | 4 each | 237, 241 ms | 310, 306 ms | 1.293 [1.252, 1.335], 1.290 [1.264, 1.317] | 1.179, 1.160 |
 | Linker defaults | 151, 156 ms | 274, 271 ms | 1.871 [1.789, 1.955], 1.797 [1.735, 1.861] | 1.282, 1.301 |
 
+The preparation runs on up to 16 helper threads, outside the
+`--threads` worker limit. At `--threads=4` this Bald averaged 8.0 busy CPUs
+on the driver link, against 3.9 for its parent, 3.5 for Mold and 3.4 for
+Wild (`perf stat` task-clock over wall time). Pinned to four CPUs with
+`taskset -c 0-3` (20 pairs), Mold/Bald was 1.274 [1.256, 1.292], against
+1.204 [1.182, 1.227] for the parent, and the change was 1.041
+[1.019, 1.063] times faster.
+
 In a paired A/B against its parent commit, the change made the driver link 1.50
 [1.44, 1.57] times faster at default threads and 1.20 [1.13, 1.28] times
 faster at 4 threads. The gate workloads, the large C++ release and debug
