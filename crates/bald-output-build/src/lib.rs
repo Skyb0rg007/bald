@@ -201,18 +201,36 @@ fn assemble<'link>(
     scratch.try_reserve_exact(scratch_len).ok()?;
     scratch.resize(scratch_len, 0);
     let output_offset = usize::try_from(osec.offset).ok()?;
+    // Each job's place in `scratch`, all checked before any is written.
+    let mut places = Vec::with_capacity(jobs.len());
     for job in jobs {
         let relative = job.output.start().checked_sub(output_offset)?;
         let end = relative.checked_add(job.output.len())?;
+        (end <= scratch.len()).then_some(())?;
+        places.push(relative..end);
+    }
+    let copy = |job: &Job, dst: &mut [u8]| -> Option<()> {
         let obj = files.get(job.section.file().index())?;
         let src = obj.section_bytes(job.section.section().index()).ok()?;
         let relaxed = layout.relocation.deletions.relaxed(job.section, src);
-        let dst = scratch.get_mut(relative..end)?;
         if dst.len() != relaxed.len() {
             return None;
         }
         copy_bytes(dst, &relaxed);
-        apply_relocations(job, dst, obj, resolution, &layout.relocation, src).ok()?;
+        apply_relocations(job, dst, obj, resolution, &layout.relocation, src).ok()
+    };
+    // A large section's jobs, in order and apart, relocate on several workers.
+    let apart = places.windows(2).all(|pair| pair[0].end <= pair[1].start);
+    if apart && jobs.len() > 1 && scratch_len >= 256 << 10 {
+        let output = bald_parallel_write::SharedMut::new(&mut scratch);
+        jobs.par_iter().zip(places.par_iter()).with_max_len(1).try_for_each(|(job, place)| {
+            // SAFETY: the places are in bounds and in increasing, disjoint order.
+            copy(job, unsafe { output.range(place.clone()) })
+        })?;
+    } else {
+        for (job, place) in jobs.iter().zip(places) {
+            copy(job, scratch.get_mut(place)?)?;
+        }
     }
     if !is_merge {
         return Some(scratch);
