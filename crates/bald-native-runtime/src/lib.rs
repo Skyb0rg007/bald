@@ -765,9 +765,20 @@ fn run(
                     }
                 };
                 // Working files of earlier links of these outputs killed outright.
-                // Off the caller's path in the forked child; Windows asks the file
-                // system for matching names only.
-                if done_fd.is_some() || cfg!(windows) {
+                // Off the caller's path in the forked child, where a thread lists
+                // the directory while the teardown below runs; Windows asks the
+                // file system for matching names only.
+                let mut sweep = None;
+                if done_fd.is_some() {
+                    let swept = outputs.clone();
+                    let spawned = std::thread::Builder::new()
+                        .name("bald-sweep".into())
+                        .spawn(move || bald_output_stage::cleanup::sweep_leftovers(&swept));
+                    match spawned {
+                        Ok(thread) => sweep = Some(thread),
+                        Err(_) => bald_output_stage::cleanup::sweep_leftovers(&outputs),
+                    }
+                } else if cfg!(windows) {
                     bald_output_stage::cleanup::sweep_leftovers(&outputs);
                 }
                 // Delete the renamed-aside previous output only after the parent
@@ -824,6 +835,17 @@ fn run(
                     if !handed_off {
                         input_context.discard_input_pages(workers);
                     }
+                    // The quick exit joins its deferred teardown before exiting.
+                    if let Some(thread) = sweep.take() {
+                        if handed_off {
+                            bald_output_unmap::defer_thread_until_exit(thread);
+                        } else {
+                            let _ = thread.join();
+                        }
+                    }
+                }
+                if let Some(thread) = sweep {
+                    let _ = thread.join();
                 }
             }
             Err(error) => {

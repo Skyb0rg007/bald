@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-output-unmap.workspace = true
 bald-driver-options.workspace = true
 bald-error-core.workspace = true
 bald-lto-control.workspace = true

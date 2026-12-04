@@ -76,6 +76,12 @@ pub fn defer_until_exit(pending: PendingUnmap) {
     DEFERRED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(pending);
 }
 
+/// Keep a teardown thread running until [`join_deferred`], as
+/// [`defer_until_exit`] does an unmap.
+pub fn defer_thread_until_exit(thread: std::thread::JoinHandle<()>) {
+    defer_until_exit(PendingUnmap(Some(thread)));
+}
+
 pub fn join_deferred() {
     let pending = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     drop(pending);

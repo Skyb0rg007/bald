@@ -10866,6 +10866,7 @@ dependencies = [
  "bald-output-retain",
  "bald-output-stage",
  "bald-output-superseded",
+ "bald-output-unmap",
  "bald-performance-policy",
  "bald-pool",
  "bald-process-lifetime",
