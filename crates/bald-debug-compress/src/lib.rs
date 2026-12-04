@@ -22,6 +22,12 @@ use rayon::prelude::*;
 
 const SHARD: usize = 1 << 20;
 
+/// The zlib level a link compresses at: ld.lld's `Z_BEST_SPEED`, or GNU ld's
+/// zlib default.
+pub fn zlib_level(lld: bool) -> u8 {
+    if lld { 1 } else { 6 }
+}
+
 /// A zlib stream (RFC 1950) of `data` at deflate `level`.
 pub fn zlib(data: &[u8], level: u8) -> Vec<u8> {
     if level == 0 && data.len() <= SHARD {

@@ -34,7 +34,7 @@ pub(super) fn merge(
             args.linking.incremental,
         )
     };
-    let (body, flags, align) = compress(merged, scheme, format, &compression)?;
+    let (body, flags, align) = compress(merged, (scheme, args.linking.ld_lld), format, &compression)?;
     let mut image = bald_output_debug_split::add_section(image, &[b".debug_names"], b".debug_names", &body)?;
     bald_elf_section_table::set_section_metadata(&mut image, b".debug_names", flags, align)?;
     Ok(Some(image))
@@ -42,13 +42,13 @@ pub(super) fn merge(
 
 fn compress(
     bytes: Vec<u8>,
-    scheme: DebugCompress,
+    (scheme, lld): (DebugCompress, bool),
     format: Format,
     compression: &bald_debug_compress::reuse::Cache<'_>,
 ) -> Result<(Vec<u8>, u64, u64)> {
     let stream = match scheme {
         DebugCompress::None => return Ok((bytes, 0, 4)),
-        DebugCompress::Zlib => compression.zlib(&bytes, 6),
+        DebugCompress::Zlib => compression.zlib(&bytes, bald_debug_compress::zlib_level(lld)),
         DebugCompress::Zstd => compression.zstd(&bytes),
     };
     let header = if format.is64 { 24 } else { 12 };

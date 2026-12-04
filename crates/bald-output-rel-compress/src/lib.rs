@@ -15,9 +15,6 @@ use bald_elf_types::{SHF_ALLOC, SHF_COMPRESSED, SHN_XINDEX, SHT_NOBITS, SHT_PROG
 /// The `ELFCOMPRESS_*` type for a section name, or `None` to keep it raw.
 pub type Scheme<'a> = dyn Fn(&[u8]) -> Option<u32> + Sync + 'a;
 
-/// zlib level, as for executables: fixed so output is reproducible.
-const ZLIB_LEVEL: u8 = 6;
-
 /// Field access in the image's class and byte order.
 #[derive(Clone, Copy)]
 struct Format {
@@ -167,7 +164,7 @@ fn compress_impl(
             let stream = if ch_type == bald_elf_types::ELFCOMPRESS_ZSTD {
                 compression.zstd(data)
             } else {
-                compression.zlib(data, ZLIB_LEVEL)
+                compression.zlib(data, bald_debug_compress::zlib_level(lld))
             };
             // Elf64_Chdr: type, reserved, size, alignment; Elf32_Chdr has
             // no reserved word.

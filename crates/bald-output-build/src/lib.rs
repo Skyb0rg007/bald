@@ -18,9 +18,6 @@ use bald_output_bytes::copy_bytes;
 use bald_parallel_write::{UninitVec, assume_init_prefix};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-/// zlib level for --compress-debug-sections. Fixed so the deflate output is
-/// deterministic — the whole link stays byte-identical across runs.
-const DEBUG_COMPRESS_LEVEL: u8 = 6;
 /// Compressed contents and the output section that owns them.
 pub struct DebugBlob {
     pub section: OutputSectionId,
@@ -154,7 +151,7 @@ pub fn compress_sections<'link>(
             let stream = if scheme == bald_args_elf::DebugCompress::Zstd {
                 compression.zstd(&scratch)
             } else {
-                compression.zlib(&scratch, DEBUG_COMPRESS_LEVEL)
+                compression.zlib(&scratch, bald_debug_compress::zlib_level(layout.relocation.lld))
             };
             let chdr = Chdr {
                 ch_type,
