@@ -8,8 +8,9 @@ the same matrix:
 * "trained" set: the six workloads the performance gate and the PGO corpus
   use;
 * held-out set: C++ release/function-sections, Rust release, a shared library,
-  the Rust compiler's driver library, custom output sections, and
-  1/25/100-percent archive extraction;
+  the Rust compiler's driver library, Zed's debug executable, Bevy's
+  dynamic-linking library, custom output sections, and 1/25/100-percent
+  archive extraction;
 * fixed four-thread headline standings over the complete matrix;
 * native-default policy diagnostics plus matched 1, 4, and all-CPU scaling on
   the representative large workloads.
@@ -61,6 +62,10 @@ MOLD = MOLD_REPO / "target" / "release" / "mold"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 # A Wild save of the Rust compiler's librustc_driver link (`bench-rustc.py save`).
 RUSTC_DRIVER = BENCH / "rustc-driver"
+# Wild saves of Zed's debug link and Bevy's dynamic_linking dylib
+# (`bench-rust-apps.py capture` then `save`).
+ZED_DEBUG = BENCH / "zed-debug"
+BEVY_DYLIB = BENCH / "bevy-dylib"
 BALD_STAMP = ROOT / "target" / "release" / "bald.release-stamp"
 # Outputs go to the checkout's own disk, as a build's would; tmpfs would hide
 # the filesystem work linkers differ on (see clanker-docs/BENCHMARKS.md).
@@ -160,6 +165,12 @@ def workload_matrix() -> list[Workload]:
         Workload("rustc-driver", "held-out", BENCH, (), ("rustc-driver", None),
                  run_with=RUSTC_DRIVER / "run-with",
                  capture_tool="scripts/bench-rustc.py save"),
+        Workload("zed-debug", "held-out", BENCH, (), ("help", None),
+                 run_with=ZED_DEBUG / "run-with",
+                 capture_tool="scripts/bench-rust-apps.py capture --app zed-debug, then save"),
+        Workload("bevy-dylib", "held-out", BENCH, (), ("bevy-dylib", None),
+                 run_with=BEVY_DYLIB / "run-with",
+                 capture_tool="scripts/bench-rust-apps.py capture --app bevy-dylib, then save"),
         Workload("custom-sections", "held-out", BENCH / "custom-sections",
                  (str(BENCH / "custom-sections" / "custom-sections.o"),
                   "--no-gc-sections"),
@@ -403,8 +414,16 @@ def verify_output(wl: Workload, out: Path) -> bool:
                                stderr=subprocess.DEVNULL, timeout=30,
                                env=bench_env.cold_link_environment())
             return p.returncode == 0
+        if kind == "help":
+            # Zed declines to run as root unless told to.
+            p = subprocess.run([str(out), "--help"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=30,
+                               env=dict(bench_env.cold_link_environment(), ZED_ALLOW_ROOT="true"))
+            return p.returncode == 0
         if kind == "rustc-driver":
             return rustc_driver_loads(out)
+        if kind == "bevy-dylib":
+            return saved_library_loads(out, BEVY_DYLIB, "runtime/libstd-*.so")
         if kind == "dso":
             probe = ("import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); "
                      "f=lib.score; f.restype=ctypes.c_uint; "
@@ -440,13 +459,18 @@ def rustc_driver_loads(out: Path) -> bool:
     """Load a linked librustc_driver with its LLVM and resolve the export
     the capture recorded. The driver's initial-exec TLS needs static TLS
     room that a process loading it late only has when glibc reserves it."""
-    llvm = sorted(RUSTC_DRIVER.glob("**/libLLVM*.so"))
-    export = (RUSTC_DRIVER / "export").read_text().strip()
-    if not llvm or not export:
+    return saved_library_loads(out, RUSTC_DRIVER, "**/libLLVM*.so",
+                               GLIBC_TUNABLES="glibc.rtld.optional_static_tls=1048576")
+
+
+def saved_library_loads(out: Path, saved: Path, dependency: str, **extra_env: str) -> bool:
+    """Load a linked shared library with the library its save holds at the
+    `dependency` glob, and resolve the export the save recorded."""
+    found = sorted(saved.glob(dependency))
+    export = (saved / "export").read_text().strip()
+    if not found or not export:
         return False
-    env = dict(bench_env.cold_link_environment(),
-               LD_LIBRARY_PATH=str(llvm[0].parent),
-               GLIBC_TUNABLES="glibc.rtld.optional_static_tls=1048576")
+    env = dict(bench_env.cold_link_environment(), LD_LIBRARY_PATH=str(found[0].parent), **extra_env)
     probe = "import ctypes,sys; getattr(ctypes.CDLL(sys.argv[1]), sys.argv[2])"
     p = subprocess.run([sys.executable, "-c", probe, str(out), export],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
