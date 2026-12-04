@@ -282,14 +282,29 @@ class RegistryTests(unittest.TestCase):
                 if code == 404:
                     self.assertIsNone(CHECKER.registry_crate("example"))
                 else:
+                    waits = []
                     with self.assertRaises(CHECKER.ReleaseError):
-                        CHECKER.registry_crate("example")
+                        CHECKER.registry_crate("example", sleep=waits.append)
+                    # Only a server error is worth retrying.
+                    self.assertEqual(len(waits), CHECKER.LOOKUP_ATTEMPTS - 1 if code == 500 else 0)
 
-    def test_network_failure_stops_release(self):
+    def test_network_failure_stops_release_after_retries(self):
+        waits = []
         with mock.patch.object(CHECKER.urllib.request, "urlopen",
-                               side_effect=urllib.error.URLError("offline")):
+                               side_effect=urllib.error.URLError("offline")) as urlopen:
             with self.assertRaises(CHECKER.ReleaseError):
-                CHECKER.registry_crate("example")
+                CHECKER.registry_crate("example", sleep=waits.append)
+        self.assertEqual(urlopen.call_count, CHECKER.LOOKUP_ATTEMPTS)
+        self.assertEqual(waits, [CHECKER.LOOKUP_RETRY_SECONDS] * (CHECKER.LOOKUP_ATTEMPTS - 1))
+
+    def test_timeout_then_success_returns_versions(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value = io.StringIO(json.dumps({"versions": [{"num": "1.0.0"}]}))
+        waits = []
+        with mock.patch.object(CHECKER.urllib.request, "urlopen",
+                               side_effect=[TimeoutError("The read operation timed out"), response]):
+            self.assertEqual(CHECKER.registry_crate("example", sleep=waits.append), [{"num": "1.0.0"}])
+        self.assertEqual(waits, [CHECKER.LOOKUP_RETRY_SECONDS])
 
     def test_registry_history_and_invalid_responses(self):
         for document in [{"versions": [{"num": "1.0.0"}]}, {"versions": []}, {}, [],

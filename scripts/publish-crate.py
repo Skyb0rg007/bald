@@ -96,20 +96,37 @@ def outside_prerequisites(packages):
             if d["name"].startswith("bald-") and d["name"] not in names and d["kind"] in (None, "build")}
 
 
-def registry_crate(name):
+LOOKUP_ATTEMPTS = 5
+LOOKUP_RETRY_SECONDS = 60
+
+
+def registry_crate(name, sleep=time.sleep):
+    """The crate's published versions, or None if crates.io has never seen it.
+    A timeout, lost connection or server error is retried a few times, a minute
+    apart, so a network blip does not stop a days-long batch."""
     url = "https://crates.io/api/v1/crates/" + urllib.parse.quote(name, safe="")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            document = json.load(response)
-    except urllib.error.HTTPError as error:
-        status = error.code
-        error.close()
-        if status == 404:
-            return None
-        raise ReleaseError(f"crates.io lookup failed: HTTP {status}; release stopped") from error
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
-        raise ReleaseError(f"crates.io lookup failed; release stopped: {error}") from error
+    for attempt in range(1, LOOKUP_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                document = json.load(response)
+            break
+        except urllib.error.HTTPError as error:
+            status = error.code
+            error.close()
+            if status == 404:
+                return None
+            if status < 500 or attempt == LOOKUP_ATTEMPTS:
+                raise ReleaseError(f"crates.io lookup failed: HTTP {status}; release stopped") from error
+            reason = f"HTTP {status}"
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt == LOOKUP_ATTEMPTS:
+                raise ReleaseError(f"crates.io lookup failed; release stopped: {error}") from error
+            reason = str(error)
+        except json.JSONDecodeError as error:
+            raise ReleaseError(f"crates.io lookup failed; release stopped: {error}") from error
+        print(f"crates.io lookup for {name} failed ({reason}); retrying in {LOOKUP_RETRY_SECONDS} s", flush=True)
+        sleep(LOOKUP_RETRY_SECONDS)
     versions = document.get("versions") if isinstance(document, dict) else None
     if not isinstance(versions, list) or not versions or not all(
         isinstance(v, dict) and isinstance(v.get("num"), str) for v in versions
