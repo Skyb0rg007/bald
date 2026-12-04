@@ -2219,6 +2219,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-binary",
  "bald-output-build",
+ "bald-output-compress",
  "bald-output-gdb-inputs",
  "bald-output-image-edits",
  "bald-output-io",
@@ -11495,9 +11496,7 @@ dependencies = [
  "bald-address-domains",
  "bald-args-elf",
  "bald-arithmetic",
- "bald-debug-compress",
  "bald-elf-abi",
- "bald-elf-byteorder",
  "bald-elf-replace-folds",
  "bald-elf-types",
  "bald-error",
@@ -11510,12 +11509,9 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
- "bald-output-apply",
  "bald-output-apply-types",
- "bald-output-bytes",
  "bald-parallel-write",
  "bald-rayon",
- "bald-relink-reuse",
  "bald-resolve-types",
  "bald-symbol-pattern",
  "bytemuck",
@@ -11589,6 +11585,35 @@ version = "1.0.0"
 dependencies = [
  "bald-pool-topology",
  "bald-rayon",
+]
+
+[[package]]
+name = "bald-output-compress"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-address-domains",
+ "bald-args-elf",
+ "bald-arithmetic",
+ "bald-debug-compress",
+ "bald-elf-abi",
+ "bald-elf-byteorder",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-cache-state",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-output-apply",
+ "bald-output-apply-types",
+ "bald-output-build",
+ "bald-output-bytes",
+ "bald-parallel-write",
+ "bald-rayon",
+ "bald-relink-reuse",
+ "bald-resolve-types",
+ "bald-symbol-pattern",
+ "bytemuck",
 ]
 
 [[package]]

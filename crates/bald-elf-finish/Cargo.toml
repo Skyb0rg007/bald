@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-output-compress.workspace = true
 bald-input-parse.workspace = true
 bald-input-cache-state.workspace = true
 bald-elf-map.workspace = true

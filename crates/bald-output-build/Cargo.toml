@@ -9,13 +9,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-relink-reuse.workspace = true
 bald-address-domains.workspace = true
 bald-folded-sections.workspace = true
-bald-debug-compress.workspace = true
-bald-elf-byteorder.workspace = true
 bald-layout-placement.workspace = true
-bald-output-bytes.workspace = true
 bald-arithmetic.workspace = true
 bald-resolve-types.workspace = true
 anyhow.workspace = true
@@ -33,7 +29,6 @@ bald-layout-merge-types.workspace = true
 bald-layout-types.workspace = true
 bald-elf-replace-folds.workspace = true
 bald-layout-script-types.workspace = true
-bald-output-apply.workspace = true
 bald-output-apply-types.workspace = true
 bald-parallel-write.workspace = true
 bald-symbol-pattern.workspace = true

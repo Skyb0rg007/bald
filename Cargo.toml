@@ -742,6 +742,7 @@ bald-output-apply-x86-64 = { path = "crates/bald-output-apply-x86-64", version =
 bald-output-apply-x86-64-errors = { path = "crates/bald-output-apply-x86-64-errors", version = "1.0.0" }
 bald-output-binary = { path = "crates/bald-output-binary", version = "1.0.0" }
 bald-output-build = { path = "crates/bald-output-build", version = "1.0.0" }
+bald-output-compress = { path = "crates/bald-output-compress", version = "1.0.0" }
 bald-output-bytes = { path = "crates/bald-output-bytes", version = "1.0.0" }
 bald-output-clone = { path = "crates/bald-output-clone", version = "1.0.0" }
 bald-output-code-fill = { path = "crates/bald-output-code-fill", version = "1.0.0" }

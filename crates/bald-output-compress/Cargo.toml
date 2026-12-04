@@ -1,0 +1,37 @@
+[package]
+name = "bald-output-compress"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-address-domains.workspace = true
+bald-arithmetic.workspace = true
+bald-args-elf.workspace = true
+bald-debug-compress.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-byteorder.workspace = true
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-output-apply.workspace = true
+bald-output-apply-types.workspace = true
+bald-output-build.workspace = true
+bald-output-bytes.workspace = true
+bald-parallel-write.workspace = true
+bald-relink-reuse.workspace = true
+bald-resolve-types.workspace = true
+bald-symbol-pattern.workspace = true
+bytemuck.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

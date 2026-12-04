@@ -794,11 +794,11 @@ pub fn finish_link_expanded<'link>(
         if opts.sections.compress_debug == Default::default() && opts.sections.compress_sections.is_empty() {
             Vec::new()
         } else {
-            let blobs = bald_output_build::compress_sections(
+            let blobs = bald_output_compress::compress_sections(
                 storage,
                 &files,
                 &resolution,
-                bald_output_build::CompressionLayout {
+                bald_output_compress::CompressionLayout {
                     jobs: bald_output_build::JobLayout {
                         linker_contents: &[],
                         script_writes: &[],
@@ -811,12 +811,12 @@ pub fn finish_link_expanded<'link>(
                 &opts.sections.compress_sections,
                 (input_context.cache_recorder(), args.common.stats, args.elf.linking.incremental),
             )?;
-            bald_output_build::apply_compressed_sections(
+            bald_output_compress::apply_compressed_sections(
                 &blobs,
                 &mut layout.sections.outsecs,
                 &layout.sections.order,
                 &mut layout.image.file_data_end,
-                bald_output_build::compressed_alignment(layout.target.lld, layout.target.arch.is_32bit()),
+                bald_output_compress::compressed_alignment(layout.target.lld, layout.target.arch.is_32bit()),
             )?;
             blobs
         };
