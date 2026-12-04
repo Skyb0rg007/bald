@@ -105,7 +105,8 @@ pub fn start_layout_prepopulate(
         // the faults of a substantial output. Rust compiler-driver links
         // put their runtime and standard-library archives at the command
         // tail, so the final inputs say more about the output work than
-        // the first ones do.
+        // the first ones do; a light tail still qualifies behind a heavy
+        // head of the link's own codegen units.
         // Only a positive endpoint gate pays to price the middle.
         let mut head_input_bytes = 0u64;
         if let Some(total_input_bytes) = MEMORY_POLICY.layout_prepopulate_input_bytes(inputs.len(), |index| {

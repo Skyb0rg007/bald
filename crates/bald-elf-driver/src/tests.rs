@@ -42,7 +42,7 @@ fn front_sparse_moderate_links_use_a_bounded_reservation() {
 }
 
 #[test]
-fn output_prepopulation_requires_a_substantial_runtime_tail() {
+fn output_prepopulation_requires_a_substantial_runtime_tail_or_head() {
     let probes = Cell::new(0);
     assert_eq!(
         MEMORY_POLICY.layout_prepopulate_input_bytes(199, |_| {
@@ -61,7 +61,37 @@ fn output_prepopulation_requires_a_substantial_runtime_tail() {
         }),
         None
     );
-    assert_eq!(probes.get(), 96);
+    // A light tail prices the head before giving up.
+    assert_eq!(probes.get(), 96 + 64);
+
+    // A heavy head admits a light tail (librustc_driver's shape).
+    probes.set(0);
+    assert_eq!(
+        MEMORY_POLICY.layout_prepopulate_input_bytes(300, |index| {
+            probes.set(probes.get() + 1);
+            match index {
+                63 => 192 << 20,
+                299 => 1 << 20,
+                _ => 0,
+            }
+        }),
+        Some(193 << 20)
+    );
+    assert_eq!(probes.get(), 300);
+
+    probes.set(0);
+    assert_eq!(
+        MEMORY_POLICY.layout_prepopulate_input_bytes(300, |index| {
+            probes.set(probes.get() + 1);
+            match index {
+                63 => (192 << 20) - 1,
+                64 => 64 << 20,
+                _ => 0,
+            }
+        }),
+        None
+    );
+    assert_eq!(probes.get(), 96 + 64);
 
     probes.set(0);
     assert_eq!(

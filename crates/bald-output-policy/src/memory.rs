@@ -1,3 +1,6 @@
+/// Leading inputs whose bytes describe a link's own objects.
+const GIANT_HEAD_INPUTS: usize = 64;
+
 #[derive(Clone, Copy)]
 pub struct MemoryPolicy {
     compact_general_max_inputs: usize,
@@ -12,6 +15,7 @@ pub struct MemoryPolicy {
     giant_min_inputs: usize,
     giant_endpoint_inputs: usize,
     giant_min_tail_bytes: u64,
+    giant_min_head_bytes: u64,
     giant_min_total_bytes: u64,
 }
 
@@ -31,6 +35,11 @@ pub const PRODUCTION: MemoryPolicy = MemoryPolicy {
     // unprepared, its fresh output faulted every page under page-cache
     // lock contention. No other benchmark tail falls below 185 MiB.
     giant_min_tail_bytes: 96 << 20,
+    // A Rust dylib's own codegen units lead its command and its small crate
+    // rlibs trail it: librustc_driver's first 64 inputs are 244 MiB, its
+    // tail 48. Prepared early, its link took 0.71x the time at default
+    // threads (0.87x at 4). No other benchmark link reaches this route.
+    giant_min_head_bytes: 192 << 20,
     giant_min_total_bytes: 192 << 20,
 };
 
@@ -175,16 +184,23 @@ impl MemoryPolicy {
         }
         let tail_start = inputs - self.giant_endpoint_inputs;
         let tail_bytes = (tail_start..inputs).fold(0u64, |bytes, index| bytes.saturating_add(price_input(index)));
+        let mut priced = tail_bytes;
+        let mut head_end = 0;
         if tail_bytes < self.giant_min_tail_bytes {
-            return None;
+            // A light tail can still follow a heavy head; price it next.
+            head_end = tail_start.min(GIANT_HEAD_INPUTS);
+            priced = (0..head_end).fold(priced, |bytes, index| bytes.saturating_add(price_input(index)));
+            if priced - tail_bytes < self.giant_min_head_bytes {
+                return None;
+            }
         }
-        let total_bytes = (0..tail_start).fold(tail_bytes, |bytes, index| bytes.saturating_add(price_input(index)));
+        let total_bytes = (head_end..tail_start).fold(priced, |bytes, index| bytes.saturating_add(price_input(index)));
         (total_bytes >= self.giant_min_total_bytes).then_some(total_bytes)
     }
 
     #[inline]
     pub fn giant_head_sample(self, index: usize) -> bool {
-        index < 64
+        index < GIANT_HEAD_INPUTS
     }
 
     fn layout_prepopulate_mib(self, total_input_bytes: u64) -> usize {
