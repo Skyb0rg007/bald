@@ -53,49 +53,54 @@ fn default_version_base(name: &[u8]) -> Option<&[u8]> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 enum LazyDefinition {
     Absent,
     Plain,
     Versioned,
 }
+impl LazyDefinition {
+    fn from_code(code: u8) -> Self {
+        match code {
+            0 => Self::Absent,
+            1 => Self::Plain,
+            _ => Self::Versioned,
+        }
+    }
+}
+/// Each expected name's lazy definition, as a [`LazyDefinition`] code.
+type Expected<'a> = FxHashMap<std::borrow::Cow<'a, [u8]>, std::sync::atomic::AtomicU8>;
 
 /// `lazy_definition` for every name in `expected` at once: a definition of
 /// the name itself (versioned when it holds `@`), or a `name@@VER` alias.
 /// Only `defaults`, the lazy definitions that may spell `@@`, are searched
-/// for aliases.
-fn expected_definitions<'a>(
-    (lazy, defaults): (&[&'a [u8]], &[&'a [u8]]),
-    expected: &FxHashSet<Vec<u8>>,
-) -> FxHashMap<&'a [u8], LazyDefinition> {
+/// for aliases. Versioned wins over Plain, so the order of the scan does not
+/// matter.
+fn expected_definitions((lazy, defaults): (&[&[u8]], &[&[u8]]), expected: &Expected<'_>) {
     use rayon::prelude::*;
-    let longest = expected.iter().map(Vec::len).max().unwrap_or(0);
+    use std::sync::atomic::Ordering;
+    let longest = expected.keys().map(|name| name.len()).max().unwrap_or(0);
     let mut lengths = vec![false; longest + 1];
-    for name in expected {
+    for name in expected.keys() {
         lengths[name.len()] = true;
     }
-    let wanted = |name: &[u8]| lengths.get(name.len()) == Some(&true) && expected.contains(name);
-    let note = |mut found: FxHashMap<&'a [u8], LazyDefinition>, (name, kind): (&'a [u8], LazyDefinition)| {
-        let slot = found.entry(name).or_insert(LazyDefinition::Absent);
-        if kind == LazyDefinition::Versioned || *slot == LazyDefinition::Absent {
-            *slot = kind;
-        }
-        found
-    };
-    let direct = (lazy.par_iter()).filter_map(|&candidate| {
+    let note = |name: &[u8], kind: LazyDefinition| {
         // Lengths reject nearly every candidate before it is hashed.
-        wanted(candidate).then(|| {
-            let kind = if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
-            (candidate, kind)
-        })
+        if lengths.get(name.len()) == Some(&true)
+            && let Some(slot) = expected.get(name)
+        {
+            slot.fetch_max(kind as u8, Ordering::Relaxed);
+        }
+    };
+    lazy.par_iter().with_min_len(1024).for_each(|&candidate| {
+        let kind = if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
+        note(candidate, kind);
     });
-    let aliases = (defaults.par_iter()).filter_map(|&candidate| {
-        (default_version_base(candidate).filter(|base| wanted(base))).map(|base| (base, LazyDefinition::Versioned))
+    defaults.par_iter().with_min_len(1024).for_each(|&candidate| {
+        if let Some(base) = default_version_base(candidate) {
+            note(base, LazyDefinition::Versioned);
+        }
     });
-    // The folds below are order-independent: Versioned wins over Plain.
-    direct
-        .chain(aliases)
-        .fold(FxHashMap::default, note)
-        .reduce(FxHashMap::default, |left, right| right.into_iter().fold(left, note))
 }
 
 fn lazy_definition(index: &[(u64, &[u8])], name: &[u8], hash: u64) -> LazyDefinition {
@@ -172,24 +177,28 @@ pub fn check(
     // The checks below ask about each exact global and its versioned
     // spellings: answer those from one parallel scan, which finds them by
     // length instead of hashing and sorting every lazy definition.
-    let expected: FxHashSet<Vec<u8>> = if script.lld || strict {
+    let expected: Expected<'_> = if script.lld || strict {
+        use std::borrow::Cow;
         (script.exact_globals())
             .flat_map(|(name, version, _)| {
                 let versioned = version.into_iter().flat_map(move |version| {
                     [[name, b"@", version.as_ref()].concat(), [name, b"@@", version.as_ref()].concat()]
                 });
-                std::iter::once(name.to_vec()).chain(versioned)
+                std::iter::once(Cow::Borrowed(name)).chain(versioned.map(Cow::Owned))
             })
+            .map(|name| (name, std::sync::atomic::AtomicU8::new(LazyDefinition::Absent as u8)))
             .collect()
     } else {
-        FxHashSet::default()
+        FxHashMap::default()
     };
     let answers = std::sync::OnceLock::new();
     let answer = |name: &[u8]| {
-        let answers = answers.get_or_init(|| {
+        answers.get_or_init(|| {
             expected_definitions((&resolution.lazy_definitions, &resolution.lazy_default_versions), &expected)
         });
-        answers.get(name).copied().unwrap_or(LazyDefinition::Absent)
+        expected.get(name).map_or(LazyDefinition::Absent, |slot| {
+            LazyDefinition::from_code(slot.load(std::sync::atomic::Ordering::Relaxed))
+        })
     };
     // Few other names are ever looked up, so the lazy definitions (and their
     // unversioned bases) are only indexed, in parallel, on the first lookup.
@@ -202,7 +211,7 @@ pub fn check(
         {
             return LazyDefinition::Absent;
         }
-        if expected.contains(name) {
+        if expected.contains_key(name) {
             return answer(name);
         }
         use rayon::prelude::*;
