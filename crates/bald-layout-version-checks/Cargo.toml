@@ -22,6 +22,7 @@ bald-demangle.workspace = true
 bald-error.workspace = true
 bald-args-diagnostics.workspace = true
 rustc-hash.workspace = true
+hashbrown.workspace = true
 
 [lints]
 workspace = true

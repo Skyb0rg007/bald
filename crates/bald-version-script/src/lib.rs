@@ -688,16 +688,20 @@ impl VersionScript {
     /// takes this node's version (the first node listing it does). Glob
     /// patterns are exempt by GNU semantics — they may match nothing.
     pub fn exact_globals(&self) -> impl Iterator<Item = (&[u8], Option<&BStr>, bool)> {
-        self.nodes.iter().enumerate().flat_map(move |(index, node)| {
-            node.globals.iter().filter_map(move |pattern| {
-                let name = pattern.exact_name()?;
-                Some((
-                    name,
-                    node.name(),
-                    self.exact_global.get(&self.nodes, List { cpp: false, local: false }, name) == Some(index),
-                ))
-            })
-        })
+        (self.nodes.iter().enumerate())
+            .flat_map(move |(node, n)| (0..n.globals.len()).filter_map(move |pattern| self.exact_global(node, pattern)))
+    }
+    /// `exact_globals`' entry for one `global:` pattern of one node, so a
+    /// caller can walk a large script's patterns in parallel.
+    pub fn exact_global(&self, node: usize, pattern: usize) -> Option<(&[u8], Option<&BStr>, bool)> {
+        let n = &self.nodes[node];
+        let name = n.globals[pattern].exact_name()?;
+        let first = self.exact_global.get(&self.nodes, List { cpp: false, local: false }, name) == Some(node);
+        Some((name, n.name(), first))
+    }
+    /// How many `global:` patterns node `node` lists.
+    pub fn global_count(&self, node: usize) -> usize {
+        self.nodes[node].globals.len()
     }
 }
 enum ParseError {

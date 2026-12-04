@@ -68,8 +68,9 @@ impl LazyDefinition {
         }
     }
 }
+mod expected;
 /// Each expected name's lazy definition, as a [`LazyDefinition`] code.
-type Expected<'a> = FxHashMap<std::borrow::Cow<'a, [u8]>, std::sync::atomic::AtomicU8>;
+use expected::Expected;
 
 /// `lazy_definition` for every name in `expected` at once: a definition of
 /// the name itself (versioned when it holds `@`), or a `name@@VER` alias.
@@ -177,19 +178,35 @@ pub fn check(
     // The checks below ask about each exact global and its versioned
     // spellings: answer those from one parallel scan, which finds them by
     // length instead of hashing and sorting every lazy definition.
+    // Every exact global, walked once and in parallel: a Rust dylib's script
+    // lists every export, hundreds of thousands of names.
+    let exact: Vec<(&[u8], Option<&BStr>, bool)> = if script.lld || strict {
+        use rayon::prelude::*;
+        let patterns: Vec<(usize, usize)> = (0..script.nodes.len())
+            .flat_map(|node| (0..script.global_count(node)).map(move |pattern| (node, pattern)))
+            .collect();
+        patterns
+            .par_iter()
+            .with_min_len(1024)
+            .filter_map(|&(node, pattern)| script.exact_global(node, pattern))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let expected: Expected<'_> = if script.lld || strict {
+        use rayon::prelude::*;
         use std::borrow::Cow;
-        (script.exact_globals())
-            .flat_map(|(name, version, _)| {
+        let names: Vec<Cow<'_, [u8]>> = (exact.par_iter().with_min_len(1024))
+            .flat_map_iter(|&(name, version, _)| {
                 let versioned = version.into_iter().flat_map(move |version| {
                     [[name, b"@", version.as_ref()].concat(), [name, b"@@", version.as_ref()].concat()]
                 });
                 std::iter::once(Cow::Borrowed(name)).chain(versioned.map(Cow::Owned))
             })
-            .map(|name| (name, std::sync::atomic::AtomicU8::new(LazyDefinition::Absent as u8)))
-            .collect()
+            .collect();
+        Expected::new(names, LazyDefinition::Absent as u8)
     } else {
-        FxHashMap::default()
+        Expected::default()
     };
     let answers = std::sync::OnceLock::new();
     let answer = |name: &[u8]| {
@@ -272,7 +289,6 @@ pub fn check(
     if !expected.is_empty() {
         answer(b"");
     }
-    let exact: Vec<(&[u8], Option<&BStr>, bool)> = script.exact_globals().collect();
     let verdicts: Vec<Verdict> = {
         use rayon::prelude::*;
         exact

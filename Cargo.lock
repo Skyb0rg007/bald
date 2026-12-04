@@ -8037,6 +8037,7 @@ dependencies = [
  "bald-symbol-pattern",
  "bald-version-script",
  "bstr",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 
