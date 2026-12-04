@@ -442,10 +442,20 @@ pub fn load_version_script(
     aux_files.push(path.into());
     let bytes = bald_script_bytes::ScriptText::read(chroot(root, path).as_ref())
         .map_err(|error| io_context_message(error, format!("cannot read version script {path}")))?;
-    *aux_hash = aux_hash.rotate_left(9) ^ bald_args_values::content_hash(&bytes);
     // Check each file's syntax here; validate cross-file inheritance after joining.
-    let text = bald_version_script::VersionScript::check_syntax_owned(bytes, lld)
-        .map_err(|error| boundary_context_message(error, path.to_string()))?;
+    // A mapped (large) script is hashed on another thread while it parses.
+    let (hash, text) = if let bald_script_bytes::ScriptText::Mapped(map) = &bytes {
+        let map = map.clone();
+        std::thread::scope(|scope| {
+            let hash = scope.spawn(move || bald_args_values::content_hash(&map));
+            let text = bald_version_script::VersionScript::check_syntax_owned(bytes, lld);
+            (hash.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)), text)
+        })
+    } else {
+        (bald_args_values::content_hash(&bytes), bald_version_script::VersionScript::check_syntax_owned(bytes, lld))
+    };
+    *aux_hash = aux_hash.rotate_left(9) ^ hash;
+    let text = text.map_err(|error| boundary_context_message(error, path.to_string()))?;
     text_out.push(text);
     Ok(())
 }
