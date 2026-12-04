@@ -18539,7 +18539,6 @@ dependencies = [
  "bald-version-wildcards",
  "bstr",
  "hashbrown 0.15.5",
- "libc",
  "rustc-hash",
 ]
 
