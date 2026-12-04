@@ -444,6 +444,8 @@ Things the runner does that are easy to get wrong by hand:
 
 - `scripts/bench-scorecard.py`: canonical Bald/Wild/Mold matrix.
 - `scripts/bench-captured-apps.py`: captured real-application links.
+- `scripts/bench-rustc.py`: the Rust compiler's `librustc_driver.so` link,
+  captured from a Rust bootstrap and replayed against Mold.
 - `scripts/bench-large-cpp.py`, `scripts/bench-corpus.py`,
   `scripts/bench-article.py`: large-C++ corpus.
 - `scripts/bench-cold-inputs.py`: uncached-input timing.
