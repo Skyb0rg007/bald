@@ -165,6 +165,20 @@ Equal-workload geomeans with 95% intervals. On a 32-vCPU Neoverse-N1 host
 (2026-10-11, plain builds) Bald won 27 of 28, losing 2.9% to Wild on `w8-gc`.
 Bald's peak memory is above Wild's on most rows and below Mold's on every row.
 
+The first full run with `rustc-driver`, at `f1d9340943` on a 96-CPU EPYC 9454P
+with ext4 (2026-12-04), had Bald ahead in all 30 headline comparisons; the
+family-wise calculation establishes 15 wins and no losses. Its rows:
+
+| Threads | Bald | Wild/Bald | Mold/Bald |
+| --- | ---: | ---: | ---: |
+| 1 | 556 ms | 1.353 [1.337, 1.369] | 1.293 [1.277, 1.310] |
+| 4 | 245 ms | 1.193 [1.129, 1.261] | 1.257 [1.186, 1.333] |
+| 96 | 184 ms | 1.551 [1.285, 1.871] | 1.961 [1.636, 2.349] |
+
+Bald's peak memory on this row, 911 MiB, is above Mold's (711 MiB) and
+Wild's (568 MiB). The whole held-out set: Wild/Bald 1.468 [1.444, 1.494],
+Mold/Bald 1.328 [1.307, 1.352].
+
 ### ELF Linux application links
 
 On 2026-12-03, `scripts/bench-large-cpp.py` compared Bald `bf090fac41` with
