@@ -48,7 +48,7 @@ Each script's `--help` (or docstring) has its options.
 | Complete application corpus | `scripts/bench-corpus.py` | |
 | Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#large-c-corpus). |
 | Measure the Rust compiler link | `scripts/bench-rustc.py prepare\|replay` | See [Rust compiler link](#rust-compiler-link). |
-| Capture the Zed and Bevy links | `scripts/bench-rust-apps.py capture\|save` | See [Rust application links](#rust-application-links). |
+| Record the Zed and Bevy links | `scripts/bench-rust-apps.py build\|save` | See [Rust application links](#rust-application-links). |
 | ARM64 smoke runtime | `scripts/fetch-arm64-runtime.sh DIR` | For `bench-large-cpp.py --arm64-runtime DIR`. |
 | Qualify a build on one host | `scripts/bench-qualify.sh OUT BALD MOLD INPUTS REFERENCE` | |
 | Diagnose a candidate on large C++ | `scripts/bench-article.py` | |
@@ -363,10 +363,10 @@ one host of the family, then copy the tree to the others.
 ### Rust application links
 
 The scorecard's `zed-debug` and `bevy-dylib` rows replay two Rust links
-that `scripts/bench-rust-apps.py` captures from pinned revisions: Zed's
-dev-profile executable and Bevy's `dynamic_linking` library. `capture`
-checks the app out, builds it with Cargo through an `ld.lld` shim that
-records the final link, and prints the record; `save` replays it with
+that `scripts/bench-rust-apps.py` records from pinned revisions: Zed's
+dev-profile executable and Bevy's `dynamic_linking` library. `build`
+checks the app out and builds it with Cargo through an `ld.lld` shim that
+records the final link's command and inputs, then prints that link record; `save` replays it with
 Wild's `WILD_SAVE_BASE` into the benchmark corpus. Zed needs the system
 packages its `script/linux` installs; Bevy needs ALSA, udev and Wayland
 development packages. Each build takes a few minutes on 32 CPUs.
@@ -374,9 +374,9 @@ development packages. Each build takes a few minutes on 32 CPUs.
 ```sh
 reference=$(rustc +1.100.0 --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld
 for app in zed-debug bevy-dylib; do
-  record=$(scripts/bench-rust-apps.py capture --app $app --work-dir "$work/$app" \
+  link=$(scripts/bench-rust-apps.py build --app $app --work-dir "$work/$app" \
     --cc "$(command -v clang)" --reference "$reference" | tail -n 1)
-  scripts/bench-rust-apps.py save --app $app --capture "$record" \
+  scripts/bench-rust-apps.py save --app $app --link "$link" \
     --wild /home/user/reference/wild/target/release/wild \
     --output-dir /home/user/reference/bench/$app
 done

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture two large Rust application links for bench-scorecard.py.
+"""Record two large Rust applications' final links for bench-scorecard.py.
 
 * zed-debug: Zed's dev-profile executable. Ten thousand codegen units, two
   million GOT references from rustc's default `-Z plt=no`, and debug info.
@@ -7,7 +7,7 @@
   the engine (800k names in a 200 MB version script) and links a rustc
   `symbols.o` that references each of them.
 
-`capture` checks out the pinned revision, builds it through an `ld.lld`
+`build` checks out the pinned revision and builds it through an `ld.lld`
 shim that records the app's final link (rustc deletes that link's
 temporary inputs afterwards, so the shim hard-links every file the link
 names), and leaves `link-*/link.json` in the work directory. `save` replays
@@ -70,7 +70,7 @@ def shim(work_dir: Path, reference: Path, output_name: str, argv: list[str]) -> 
         output_index = args.index("-o") + 1
         link_dir = Path(tempfile.mkdtemp(prefix="link-", dir=work_dir))
         (link_dir / "inputs").mkdir()
-        replay, captured = args.copy(), {}
+        replay, kept = args.copy(), {}
         for index, arg in enumerate(args):
             if index == output_index:
                 continue
@@ -81,14 +81,14 @@ def shim(work_dir: Path, reference: Path, output_name: str, argv: list[str]) -> 
             if not path.is_file():
                 continue
             original = path.resolve()
-            if original not in captured:
+            if original not in kept:
                 saved = link_dir / "inputs" / f"{index:05d}-{path.name}"
                 try:
                     os.link(original, saved)
                 except OSError:
                     shutil.copy2(original, saved)
-                captured[original] = saved
-            replay[index] = prefix + separator + str(captured[original])
+                kept[original] = saved
+            replay[index] = prefix + separator + str(kept[original])
         (link_dir / "link.json").write_text(json.dumps({
             "cwd": os.getcwd(), "output_index": output_index,
             "original_argv": args, "replay_argv": replay,
@@ -100,7 +100,7 @@ def checked(*command, **kwargs) -> str:
     return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs).stdout.strip()
 
 
-def capture(args: argparse.Namespace) -> None:
+def build(args: argparse.Namespace) -> None:
     app = APPS[args.app]
     source = args.work_dir / "source"
     if not source.exists():
@@ -131,10 +131,10 @@ def capture(args: argparse.Namespace) -> None:
 
 
 def save(args: argparse.Namespace) -> None:
-    """Save the captured link as a `run-with` tree with Wild's WILD_SAVE_BASE.
+    """Save the recorded link as a `run-with` tree with Wild's WILD_SAVE_BASE.
     A dylib's tree also records one exported function its output check resolves."""
     app = APPS[args.app]
-    record = json.loads(args.capture.read_text())
+    record = json.loads(args.link.read_text())
     if args.output_dir.exists():
         raise SystemExit(f"{args.output_dir} already exists")
     argv = record["replay_argv"].copy()
@@ -155,7 +155,7 @@ def save(args: argparse.Namespace) -> None:
         saves[0].rename(args.output_dir)
     if export is not None:
         (args.output_dir / "export").write_text(export + "\n")
-    # The capture numbered the shared libraries the link names; the output's
+    # The record numbered the shared libraries the link names; the output's
     # check loads them under their own names.
     runtime = args.output_dir / "runtime"
     runtime.mkdir()
@@ -176,17 +176,17 @@ def main() -> None:
         return
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    build = commands.add_parser("capture", help="build the pinned app and record its final link")
-    build.add_argument("--app", choices=APPS, required=True)
+    build_app = commands.add_parser("build", help="build the pinned app and record its final link")
+    build_app.add_argument("--app", choices=APPS, required=True)
     for option in ("--work-dir", "--cc", "--reference"):
-        build.add_argument(option, type=absolute_path, required=True)
-    keep = commands.add_parser("save", help="save a captured link as a bench-scorecard.py workload")
+        build_app.add_argument(option, type=absolute_path, required=True)
+    keep = commands.add_parser("save", help="save a recorded link as a bench-scorecard.py workload")
     keep.add_argument("--app", choices=APPS, required=True)
-    for option in ("--capture", "--wild", "--output-dir"):
+    for option in ("--link", "--wild", "--output-dir"):
         keep.add_argument(option, type=absolute_path, required=True)
     args = parser.parse_args()
-    if args.command == "capture":
-        capture(args)
+    if args.command == "build":
+        build(args)
     else:
         save(args)
 

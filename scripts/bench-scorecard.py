@@ -63,7 +63,7 @@ W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 # A Wild save of the Rust compiler's librustc_driver link (`bench-rustc.py save`).
 RUSTC_DRIVER = BENCH / "rustc-driver"
 # Wild saves of Zed's debug link and Bevy's dynamic_linking dylib
-# (`bench-rust-apps.py capture` then `save`).
+# (`bench-rust-apps.py build` then `save`).
 ZED_DEBUG = BENCH / "zed-debug"
 BEVY_DYLIB = BENCH / "bevy-dylib"
 BALD_STAMP = ROOT / "target" / "release" / "bald.release-stamp"
@@ -167,10 +167,10 @@ def workload_matrix() -> list[Workload]:
                  capture_tool="scripts/bench-rustc.py save"),
         Workload("zed-debug", "held-out", BENCH, (), ("help", None),
                  run_with=ZED_DEBUG / "run-with",
-                 capture_tool="scripts/bench-rust-apps.py capture --app zed-debug, then save"),
+                 capture_tool="scripts/bench-rust-apps.py build --app zed-debug, then save"),
         Workload("bevy-dylib", "held-out", BENCH, (), ("bevy-dylib", None),
                  run_with=BEVY_DYLIB / "run-with",
-                 capture_tool="scripts/bench-rust-apps.py capture --app bevy-dylib, then save"),
+                 capture_tool="scripts/bench-rust-apps.py build --app bevy-dylib, then save"),
         Workload("custom-sections", "held-out", BENCH / "custom-sections",
                  (str(BENCH / "custom-sections" / "custom-sections.o"),
                   "--no-gc-sections"),
