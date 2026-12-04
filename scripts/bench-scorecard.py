@@ -8,7 +8,8 @@ the same matrix:
 * "trained" set: the six workloads the performance gate and the PGO corpus
   use;
 * held-out set: C++ release/function-sections, Rust release, a shared library,
-  custom output sections, and 1/25/100-percent archive extraction;
+  the Rust compiler's driver library, custom output sections, and
+  1/25/100-percent archive extraction;
 * fixed four-thread headline standings over the complete matrix;
 * native-default policy diagnostics plus matched 1, 4, and all-CPU scaling on
   the representative large workloads.
@@ -58,6 +59,8 @@ BALD = ROOT / "target" / "release" / "bald"
 WILD = WILD_REPO / "target" / "release" / "wild"
 MOLD = MOLD_REPO / "target" / "release" / "mold"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
+# A Wild save of the Rust compiler's librustc_driver link (`bench-rustc.py save`).
+RUSTC_DRIVER = BENCH / "rustc-driver"
 BALD_STAMP = ROOT / "target" / "release" / "bald.release-stamp"
 # Outputs go to the checkout's own disk, as a build's would; tmpfs would hide
 # the filesystem work linkers differ on (see clanker-docs/BENCHMARKS.md).
@@ -100,6 +103,7 @@ class Workload:
     verify: tuple[str, int | None]
     needs_entry: bool = False
     run_with: Path | None = None
+    capture_tool: str = "scripts/bench-real.sh"
 
 
 @dataclasses.dataclass
@@ -153,6 +157,9 @@ def workload_matrix() -> list[Workload]:
                  (), ("version", None), run_with=BENCH / "rg" / "run-with"),
         Workload("shared-dso", "held-out", BENCH / "dso-rel", dso,
                  ("dso", expected(BENCH / "dso-rel" / "score.expected"))),
+        Workload("rustc-driver", "held-out", BENCH, (), ("rustc-driver", None),
+                 run_with=RUSTC_DRIVER / "run-with",
+                 capture_tool="scripts/bench-rustc.py save"),
         Workload("custom-sections", "held-out", BENCH / "custom-sections",
                  (str(BENCH / "custom-sections" / "custom-sections.o"),
                   "--no-gc-sections"),
@@ -197,7 +204,7 @@ def prepare() -> dict[str, str]:
         if not workload.run_with.is_file():
             raise SystemExit(
                 f"scorecard: missing held-out capture {workload.run_with}; "
-                "capture it with scripts/bench-real.sh"
+                f"capture it with {workload.capture_tool}"
             )
         try:
             rwargs.load(str(workload.run_with))
@@ -389,6 +396,8 @@ def verify_output(wl: Workload, out: Path) -> bool:
                                stderr=subprocess.DEVNULL, timeout=30,
                                env=bench_env.cold_link_environment())
             return p.returncode == 0
+        if kind == "rustc-driver":
+            return rustc_driver_loads(out)
         if kind == "dso":
             probe = ("import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); "
                      "f=lib.score; f.restype=ctypes.c_uint; "
@@ -400,6 +409,24 @@ def verify_output(wl: Workload, out: Path) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     raise AssertionError(kind)
+
+
+def rustc_driver_loads(out: Path) -> bool:
+    """Load a linked librustc_driver with its LLVM and resolve the export
+    the capture recorded. The driver's initial-exec TLS needs static TLS
+    room that a process loading it late only has when glibc reserves it."""
+    llvm = sorted(RUSTC_DRIVER.glob("**/libLLVM*.so"))
+    export = (RUSTC_DRIVER / "export").read_text().strip()
+    if not llvm or not export:
+        return False
+    env = dict(bench_env.cold_link_environment(),
+               LD_LIBRARY_PATH=str(llvm[0].parent),
+               GLIBC_TUNABLES="glibc.rtld.optional_static_tls=1048576")
+    probe = "import ctypes,sys; getattr(ctypes.CDLL(sys.argv[1]), sys.argv[2])"
+    p = subprocess.run([sys.executable, "-c", probe, str(out), export],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=60, env=env)
+    return p.returncode == 0
 
 
 def elf_section_count(path: Path) -> int:
@@ -1040,7 +1067,8 @@ def main() -> int:
 
     by_name = {w.name: w for w in matrix}
     headline_by_name = {row["workload"]: row for row in standings}
-    scale_names = ("w8-gc", "w10-rust-dbg", "rust-release", "cxx-release", "archive-100")
+    scale_names = ("w8-gc", "w10-rust-dbg", "rust-release", "rustc-driver", "cxx-release",
+                   "archive-100")
     print(f"\n== native-default cold full-link policy diagnostic "
           f"(up to {SCALING_ROUNDS} balanced rounds) ==")
     print("workload          threads rival  bald median  rival median  paired Rival/Bald [96.5% CI]")

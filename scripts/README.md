@@ -339,6 +339,19 @@ replayed driver. It saves the input inventories, timing samples, and
 validation receipts in `results.json` under the output directory.
 [Reference results](../clanker-docs/BENCHMARKS.md#rust-compiler-elf).
 
+`scripts/bench-scorecard.py` replays the same link as its `rustc-driver`
+row. Save it once with Wild's `WILD_SAVE_BASE`, into the benchmark corpus
+(`/home/user/reference/bench`, or `BALD_BENCH_ROOT`):
+
+```sh
+scripts/bench-rustc.py save --capture "$work"/capture/link-*/link.json \
+  --wild /home/user/reference/wild/target/release/wild \
+  --output-dir /home/user/reference/bench/rustc-driver
+```
+
+The saved tree (about 570 MiB) holds every input the link opens, so it can
+be copied to another host instead of bootstrapping Rust there.
+
 ## Native Windows bootstrap
 
 Start from x64 Windows Server 2025 (Server Core is enough). The repository is

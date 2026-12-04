@@ -143,8 +143,10 @@ Mach-O and WebAssembly results use the measurement methods in their sections.
 
 ### ELF canonical scorecard
 
-Every linker runs at four threads over 14 workloads: six PGO-trained and eight
-held out. Every row is a cold full link to a fresh output on the checkout's
+Every linker runs at four threads over 15 workloads: six PGO-trained and nine
+held out. The ninth held-out row, the Rust compiler's `librustc_driver.so`
+link (`rustc-driver`), was added on 2026-12-04, after the results below.
+Every row is a cold full link to a fresh output on the checkout's
 disk, `BALD_CACHE=0`, warm inputs. There is no incremental comparison because
 no rival has a compatible incremental mode. `w6-nogc` and `w8-gc` link
 [`perf/workloads/llvm-driver.cpp`](../perf/workloads/llvm-driver.cpp) against

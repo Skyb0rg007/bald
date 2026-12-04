@@ -254,6 +254,33 @@ def replay(args: argparse.Namespace) -> None:
     print(report)
 
 
+def save(args: argparse.Namespace) -> None:
+    """Save the captured link with Wild's WILD_SAVE_BASE as a self-contained
+    `run-with` tree for `bench-scorecard.py`, with one function export its
+    output check resolves."""
+    record = json.loads(args.capture.read_text())
+    if args.output_dir.exists():
+        raise SystemExit(f"{args.output_dir} already exists")
+    argv = record["replay_argv"].copy()
+    with tempfile.TemporaryDirectory(dir=args.output_dir.parent) as scratch:
+        output = Path(scratch) / "librustc_driver.so"
+        argv[record["output_index"]] = str(output)
+        env = dict(bench_env.cold_link_environment(), WILD_SAVE_BASE=f"{scratch}/save")
+        subprocess.run([str(args.wild), *argv], cwd=record["cwd"], env=env, check=True)
+        saves = sorted(Path(scratch, "save").iterdir())
+        if len(saves) != 1 or not (saves[0] / "run-with").is_file():
+            raise SystemExit(f"{args.wild} saved {len(saves)} links, expected one run-with")
+        exports = sorted(
+            fields[7] for fields in map(str.split, checked("readelf", "--dyn-syms", "--wide", output).splitlines())
+            if len(fields) >= 8 and fields[3] == "FUNC" and fields[4] == "GLOBAL" and fields[6] != "UND"
+        )
+        if not exports:
+            raise SystemExit(f"{output} exports no functions")
+        saves[0].rename(args.output_dir)
+    (args.output_dir / "export").write_text(exports[0] + "\n")
+    print(args.output_dir / "run-with")
+
+
 def absolute_path(value: str) -> Path:
     return Path(value).expanduser().absolute()
 
@@ -268,6 +295,9 @@ def main() -> None:
     for option in ("--capture", "--stage", "--llvm-lib-dir", "--bald", "--mold", "--output-dir"):
         run.add_argument(option, type=absolute_path, required=True)
     run.add_argument("--rounds", type=int, default=20, help="even paired round count (default: 20)")
+    keep = commands.add_parser("save", help="save the captured link as a bench-scorecard.py workload")
+    for option in ("--capture", "--wild", "--output-dir"):
+        keep.add_argument(option, type=absolute_path, required=True)
 
     # The generated ld.lld shim forwards the original linker options verbatim.
     if sys.argv[1:2] == ["capture"]:
@@ -276,6 +306,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.work_dir, args.cc, args.reference)
+    elif args.command == "save":
+        save(args)
     else:
         if args.rounds < 2 or args.rounds % 2:
             run.error("--rounds must be an even number of at least two")
