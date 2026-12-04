@@ -856,23 +856,6 @@ pub fn validate_elf_string_table<'a>(name: &str, table: &'a [u8], what: &str) ->
     }
     Err(msg(format!("{name}: {what} must begin and end with a NUL byte")))
 }
-#[cfg(test)]
-mod string_tests {
-    #[test]
-    fn dso_strings_preserve_offsets_empty_names_and_unterminated_tails() {
-        for table in [&b"\0name\0\xfftail\0"[..], &b"unterminated"[..], &b""[..]] {
-            for offset in (0..=table.len() as u64).chain([u64::MAX]) {
-                let expected = usize::try_from(offset)
-                    .ok()
-                    .and_then(|offset| table.get(offset..))
-                    .filter(|rest| !rest.is_empty())
-                    .map(|rest| &rest[..rest.iter().position(|&byte| byte == 0).unwrap_or(rest.len())]);
-                assert_eq!(super::c_str(table, offset), expected);
-            }
-        }
-    }
-}
-
 /// What one run of a library's dynamic symbols contributes, in symbol order.
 struct DynsymPart<'link> {
     keys: KeyListBuilder<'link>,
@@ -899,6 +882,23 @@ impl DynsymPart<'_> {
             ifunc: false,
             common: false,
             tls: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod string_tests {
+    #[test]
+    fn dso_strings_preserve_offsets_empty_names_and_unterminated_tails() {
+        for table in [&b"\0name\0\xfftail\0"[..], &b"unterminated"[..], &b""[..]] {
+            for offset in (0..=table.len() as u64).chain([u64::MAX]) {
+                let expected = usize::try_from(offset)
+                    .ok()
+                    .and_then(|offset| table.get(offset..))
+                    .filter(|rest| !rest.is_empty())
+                    .map(|rest| &rest[..rest.iter().position(|&byte| byte == 0).unwrap_or(rest.len())]);
+                assert_eq!(super::c_str(table, offset), expected);
+            }
         }
     }
 }
