@@ -45,6 +45,8 @@ impl<'table> DefinitionSeed<'table> {
         raise_definition_state(self.target, self.state);
     }
 }
+/// Globals one task scans for archive hits; larger objects are split.
+const SEED_CHUNK: usize = 1 << 15;
 #[derive(Default)]
 pub struct FileSeed<'link, 'table> {
     pub ordered_dso: Vec<DefinitionSeed<'table>>,
@@ -77,6 +79,23 @@ pub struct FileSeed<'link, 'table> {
     /// Native reference, COMMON or definition facts for `DemandScan` names.
     pub demand_hits: Vec<(usize, DemandKind)>,
 }
+impl<'link, 'table> FileSeed<'link, 'table> {
+    /// Append a later symbol range's object hits, keeping symbol order.
+    fn append_symbol_hits(&mut self, mut part: Self) {
+        self.queue.append(&mut part.queue);
+        self.names.append(&mut part.names);
+        self.definitions.append(&mut part.definitions);
+        self.weak_undefined.append(&mut part.weak_undefined);
+        self.shadows.append(&mut part.shadows);
+        self.strong_shadows.append(&mut part.strong_shadows);
+        self.late_commons.append(&mut part.late_commons);
+        self.deferred_commons.append(&mut part.deferred_commons);
+        if let Some(mut local) = part.local_undefined {
+            self.local_undefined.get_or_insert_with(Default::default).append(&mut local);
+        }
+        debug_assert!(part.ordered_dso.is_empty() && part.codegen_shadows.is_empty() && part.demand_hits.is_empty());
+    }
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -102,20 +121,41 @@ pub fn collect_object_seed<'link, 'table, const SPARC: bool, R>(
     if !has_wrap {
         // Drive the ordinary path from compact metadata. Most symbols die at
         // the Bloom before the larger Sym and string-table streams are read.
-        for index in 0..object.symbols.len() - first_global {
-            let hash = match metadata.get(index) {
-                Some(meta) => meta.h,
-                None => object.sym_name_hashed2_at(name_hash_keys, first_global + index).1,
-            };
-            if !lazy.may_contain(hash) {
-                continue;
+        let scan = |range: std::ops::Range<usize>, seed: &mut FileSeed<'link, 'table>| {
+            for index in range {
+                let hash = match metadata.get(index) {
+                    Some(meta) => meta.h,
+                    None => object.sym_name_hashed2_at(name_hash_keys, first_global + index).1,
+                };
+                if !lazy.may_contain(hash) {
+                    continue;
+                }
+                let symbol = &object.symbols[first_global + index];
+                let (name, hash, confirm) = object.sym_name_hashed2_at(name_hash_keys, first_global + index);
+                let Some(target) = lazy.entry(hash, confirm, name.len()) else {
+                    continue;
+                };
+                record_object_hit::<SPARC>(lazy, file_index, symbol, name, target, want_why, seed);
             }
-            let symbol = &object.symbols[first_global + index];
-            let (name, hash, confirm) = object.sym_name_hashed2_at(name_hash_keys, first_global + index);
-            let Some(target) = lazy.entry(hash, confirm, name.len()) else {
-                continue;
-            };
-            record_object_hit::<SPARC>(lazy, file_index, symbol, name, target, want_why, seed);
+        };
+        let globals = object.symbols.len() - first_global;
+        if globals <= SEED_CHUNK {
+            scan(0..globals, seed);
+            return;
+        }
+        // One object can carry most of a link's references (rustc's
+        // symbols.o names every export of a dylib): scan it in chunks and
+        // append their seeds in symbol order, as one pass would have.
+        let chunks: Vec<FileSeed<'link, 'table>> = (0..globals.div_ceil(SEED_CHUNK))
+            .into_par_iter()
+            .map(|chunk| {
+                let mut part = FileSeed { track_weak: seed.track_weak, ..Default::default() };
+                scan(chunk * SEED_CHUNK..((chunk + 1) * SEED_CHUNK).min(globals), &mut part);
+                part
+            })
+            .collect();
+        for part in chunks {
+            seed.append_symbol_hits(part);
         }
         return;
     }
