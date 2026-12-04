@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Capture and replay the x86-64 Linux rustc_driver shared-library link."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+
+import bench_env
+import bench_exec
+import bench_manifest
+import bench_stats
+
+
+def prepare(work_dir: Path, cc: Path, reference: Path) -> None:
+    bin_dir = work_dir / "bin"
+    bin_dir.mkdir(parents=True)
+    linker = bin_dir / "ld.lld"
+    invoke = shlex.join([
+        sys.executable, str(Path(__file__).resolve()), "capture", str(work_dir), str(reference),
+    ])
+    linker.write_text(f'#!/bin/sh\nexec {invoke} "$@"\n')
+    driver = bin_dir / "cc"
+    driver.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(str(cc))} "$@" '
+        f'{shlex.quote(f"--ld-path={linker}")}\n'
+    )
+    for shim in (linker, driver):
+        shim.chmod(0o755)
+    print(driver)
+
+
+def expand_response_files(args):
+    for arg in args:
+        if arg.startswith("@"):
+            yield from expand_response_files(shlex.split(Path(arg[1:]).read_text()))
+        else:
+            yield arg
+
+
+def capture(work_dir: Path, reference: Path, argv: list[str]) -> None:
+    args = list(expand_response_files(argv))
+    if "-o" in args:
+        output_index = args.index("-o") + 1
+        output = Path(args[output_index])
+        if output.name.startswith("librustc_driver-") and output.suffix == ".so":
+            link_dir = Path(tempfile.mkdtemp(prefix="link-", dir=work_dir))
+            (link_dir / "inputs").mkdir()
+            replay = args.copy()
+            captured = {}
+            # rustc removes the version script, symbols object and codegen units
+            # after linking. Keep explicit inputs alive under the capture directory.
+            for index, arg in enumerate(args):
+                if index == output_index:
+                    continue
+                prefix, separator, value = "", "", arg
+                if arg.startswith("-"):
+                    prefix, separator, value = arg.partition("=")
+                path = Path(value if separator else arg)
+                if not path.is_file():
+                    continue
+                original = path.resolve()
+                if original not in captured:
+                    saved = link_dir / "inputs" / f"{index:04d}-{path.name}"
+                    try:
+                        os.link(original, saved)
+                    except OSError:
+                        shutil.copy2(original, saved)
+                    captured[original] = saved
+                replay[index] = prefix + separator + str(captured[original])
+            (link_dir / "link.json").write_text(json.dumps({
+                "cwd": os.getcwd(),
+                "output_index": output_index,
+                "original_argv": args,
+                "replay_argv": replay,
+                "reference_linker": str(reference),
+            }, indent=2) + "\n")
+    os.execv(reference, [str(reference), *argv])
+
+
+def checked(*command, env=None) -> str:
+    result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError(f"{shlex.join(map(str, command))} exited {result.returncode}:\n{result.stderr}")
+    return result.stdout.strip()
+
+
+def exported_symbols(path: Path) -> set[str]:
+    exports = set()
+    for line in checked("readelf", "--dyn-syms", "--wide", path).splitlines():
+        fields = line.split()
+        if (
+            len(fields) >= 8 and fields[0].endswith(":")
+            and fields[5] in {"DEFAULT", "PROTECTED"} and fields[6] != "UND"
+        ):
+            exports.add(fields[7])
+    return exports
+
+
+def verify_driver(
+    driver: Path, stage: Path, original: Path, llvm_lib_dir: Path, smoke_linker: str, env: dict,
+) -> dict:
+    case = driver.parent
+    rustc = case / "sysroot" / "bin" / "rustc"
+    lib = rustc.parent.parent / "lib"
+    rustc.parent.mkdir(parents=True)
+    lib.mkdir()
+    shutil.copy2(stage / "bin" / "rustc", rustc)
+    for dependency in original.parent.iterdir():
+        (lib / dependency.name).symlink_to(driver if dependency == original else dependency)
+    smoke_env = dict(env, LD_LIBRARY_PATH=os.pathsep.join(map(str, (lib, llvm_lib_dir))))
+    if f"{original.name} => {lib / original.name}" not in checked("ldd", rustc, env=smoke_env):
+        raise RuntimeError(f"{rustc} did not load the replayed driver {driver}")
+    version = checked(rustc, "-vV", env=smoke_env)
+    source = case / "smoke.rs"
+    source.write_text(
+        'fn main() { let mut values = vec![3, 1, 2]; values.sort_unstable(); '
+        'assert_eq!(values, [1, 2, 3]); println!("rustc link smoke passed"); }\n'
+    )
+    program = case / "smoke"
+    checked(
+        rustc, "--sysroot", stage, "--edition=2024", "-O", "-Clinker=clang",
+        f"-Clink-arg=--ld-path={smoke_linker}", source, "-o", program, env=smoke_env,
+    )
+    smoke = checked(program, env=smoke_env)
+    if smoke != "rustc link smoke passed":
+        raise RuntimeError(f"{program} produced unexpected output {smoke!r}")
+    exports = exported_symbols(driver)
+    expected = exported_symbols(original)
+    if exports != expected:
+        raise RuntimeError(
+            f"{driver} has different exports from the bootstrap driver "
+            f"(missing {len(expected - exports)}, extra {len(exports - expected)})"
+        )
+    return {
+        "rustc": version,
+        "smoke": smoke,
+        "driver_bytes": driver.stat().st_size,
+        "driver_sha256": bench_manifest.sha256(driver),
+        "export_count": len(exports),
+    }
+
+
+def replay(args: argparse.Namespace) -> None:
+    record = json.loads(args.capture.read_text())
+    cwd = Path(record["cwd"])
+    output_index = record["output_index"]
+    original = args.stage / "lib" / Path(record["original_argv"][output_index]).name
+    smoke_linker = record.get("reference_linker") or shutil.which("ld.lld")
+    if smoke_linker is None:
+        raise RuntimeError("could not find ld.lld for the compiler smoke test")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix="rustc-link-", dir=args.output_dir))
+    linkers = {"bald": args.bald, "mold": args.mold}
+    env = bench_env.cold_link_environment()
+    timestamp = datetime.now(timezone.utc).isoformat()
+
+    def command(arm, output, threads):
+        flags = ["--no-incremental"] if arm == "bald" else []
+        if threads is not None:
+            flags.append(f"--threads={threads}")
+        argv = record["replay_argv"].copy()
+        argv[output_index] = str(output)
+        return [str(linkers[arm]), *flags, *argv]
+
+    validation = {}
+    files = {}
+    for arm in linkers:
+        case = run_dir / arm
+        case.mkdir()
+        output = case / original.name
+        status, stderr, inputs = bench_manifest.trace_command_inputs(
+            command(arm, output, None), cwd=cwd, environment=env,
+            trace=case / "inputs.log", excluded=(output,), timeout=180,
+        )
+        if status:
+            raise RuntimeError(f"{arm} preflight exited {status}:\n{stderr}")
+        validation[arm] = verify_driver(output, args.stage, original, args.llvm_lib_dir, smoke_linker, env)
+        files[arm] = list(map(str, inputs))
+
+    input_files = bench_manifest.file_identities(Path(path) for paths in files.values() for path in paths)
+    timed_output = run_dir / "timed.so"
+
+    def sample(arm, threads):
+        timing = {}
+        wall, status, drained, stderr = bench_exec.run(
+            command(arm, timed_output, threads), cwd=cwd, environment=env, timeout=180, timings=timing,
+        )
+        if status or not drained or not timed_output.is_file():
+            raise RuntimeError(f"{arm} exited {status}, process group drained={drained}:\n{stderr}")
+        size = timed_output.stat().st_size
+        timed_output.unlink()
+        if size != validation[arm]["driver_bytes"]:
+            raise RuntimeError(f"{arm} produced a different output size during timing")
+        return {"wall_ms": wall, "drained_ms": timing["completion_ms"]}
+
+    rows = []
+    host_controls_before = bench_manifest.linux_host_controls()
+    for threads in (4, None):
+        label = "default" if threads is None else str(threads)
+        for arm in linkers:
+            sample(arm, threads)
+        orders = bench_stats.balanced_arm_orders(tuple(linkers), args.rounds, f"rustc-driver-{label}")
+        rounds = [{arm: sample(arm, threads) for arm in order} for order in orders]
+        summary = {}
+        for metric in ("wall_ms", "drained_ms"):
+            times = {arm: [pair[arm][metric] for pair in rounds] for arm in linkers}
+            summary[metric] = {
+                "medians": {arm: statistics.median(values) for arm, values in times.items()},
+                "paired_mold_over_bald": bench_stats.paired_ratio(times["bald"], times["mold"]),
+            }
+        rows.append({"threads": threads, "summary": summary, "orders": orders, "rounds": rounds})
+        print(json.dumps({"threads": label, **summary}), flush=True)
+
+    cpu = next(
+        (line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+         if line.startswith("model name")),
+        platform.machine(),
+    )
+    report = run_dir / "results.json"
+    report.write_text(json.dumps({
+        "timestamp_utc": timestamp,
+        "capture": str(args.capture),
+        "host": {"cpu": cpu, "available_cpus": len(os.sched_getaffinity(0)), "kernel": platform.release()},
+        "host_controls_before": host_controls_before,
+        "host_controls_after": bench_manifest.linux_host_controls(),
+        "filesystem": checked("findmnt", "-n", "-o", "FSTYPE", "-T", run_dir),
+        "linkers": {
+            arm: {"version": checked(path, "--version"), "sha256": bench_manifest.sha256(path)}
+            for arm, path in linkers.items()
+        },
+        "method": {
+            "output": "fresh file per sample",
+            "inputs": "warm",
+            "bald": "cache and incremental layout disabled",
+            "timing": "linker parent exit, with process group drained before the next sample",
+            "ratio": bench_stats.ESTIMAND + ", 95% Student-t interval on paired log ratios",
+        },
+        "validation": validation,
+        "input_inventory": files,
+        "input_files": input_files,
+        "timings": rows,
+    }, indent=2) + "\n")
+    print(report)
+
+
+def absolute_path(value: str) -> Path:
+    return Path(value).expanduser().absolute()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    setup = commands.add_parser("prepare", help="create Rust bootstrap linker shims")
+    for option in ("--work-dir", "--cc", "--reference"):
+        setup.add_argument(option, type=absolute_path, required=True)
+    run = commands.add_parser("replay", help="validate and time a captured link")
+    for option in ("--capture", "--stage", "--llvm-lib-dir", "--bald", "--mold", "--output-dir"):
+        run.add_argument(option, type=absolute_path, required=True)
+    run.add_argument("--rounds", type=int, default=20, help="even paired round count (default: 20)")
+
+    # The generated ld.lld shim forwards the original linker options verbatim.
+    if sys.argv[1:2] == ["capture"]:
+        capture(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:])
+        return
+    args = parser.parse_args()
+    if args.command == "prepare":
+        prepare(args.work_dir, args.cc, args.reference)
+    else:
+        if args.rounds < 2 or args.rounds % 2:
+            run.error("--rounds must be an even number of at least two")
+        replay(args)
+
+
+if __name__ == "__main__":
+    main()

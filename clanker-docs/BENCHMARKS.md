@@ -180,6 +180,37 @@ cache disabled. The equal-workload geometric mean speedup was **1.56×**.
 | Godot release | 1.87× |
 | Chrome x86-64 release | 1.24× |
 
+### Rust compiler (ELF)
+
+On 2026-12-04, Bald at `7083d662e7` and Mold 3.0.0 (`331ac66366`) replayed
+the optimized stage 1 `librustc_driver.so` link from upstream Rust 1.100.0
+(`0ef1bc386`) on an EPYC 9454P with ext4. Each setting used 20
+order-balanced pairs with warm inputs, fresh outputs, default fork behavior,
+and Bald's cache and incremental layout disabled. Times are medians to
+linker parent exit. Intervals are 95% confidence intervals on the paired
+Mold/Bald time ratio.
+
+| Threads | Bald | Mold | Mold/Bald |
+|---|---:|---:|---:|
+| 4 each | 274 ms | 313 ms | 1.169 [1.114, 1.227] |
+| Linker defaults | 211 ms | 265 ms | 1.270 [1.208, 1.335] |
+
+Both linkers opened the same 275 files (567 MiB), including the shared LLVM
+library. Bald produced a 146.2 MiB driver and Mold produced a 148.7 MiB
+driver. Both matched the original driver's 22,729 exported symbols. The
+compiler loaded each replayed driver and compiled a program that ran
+successfully.
+
+The same day, before the changes `f3f3521781` to `7083d662e7`, the 4-thread
+ratio was 0.743 [0.724, 0.763] and the default-thread ratio 0.755
+[0.726, 0.784]. Against that earlier Bald (`281eb1aba4`), current Bald linked
+the driver 1.83x faster and ripgrep's debug build with
+`--compress-debug-sections=zlib` 2.2x faster, while the 144 captured
+application links (geomean 0.998 [0.991, 1.006] non-LTO), the large C++
+release and debug builds, and the instruction gate were unchanged.
+
+See the [capture and replay instructions](../scripts/README.md#rust-compiler-link).
+
 ### Captured applications
 
 144 final links from 133 projects (135 non-LTO, nine full-LTO), primarily an

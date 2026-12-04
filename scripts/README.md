@@ -47,6 +47,7 @@ Each script's `--help` (or docstring) has its options.
 | Captured-app corpus | `scripts/bench-captured-apps.py` | |
 | Complete application corpus | `scripts/bench-corpus.py` | |
 | Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#large-c-corpus). |
+| Measure the Rust compiler link | `scripts/bench-rustc.py prepare\|replay` | See [Rust compiler link](#rust-compiler-link). |
 | ARM64 smoke runtime | `scripts/fetch-arm64-runtime.sh DIR` | For `bench-large-cpp.py --arm64-runtime DIR`. |
 | Qualify a build on one host | `scripts/bench-qualify.sh OUT BALD MOLD INPUTS REFERENCE` | |
 | Diagnose a candidate on large C++ | `scripts/bench-article.py` | |
@@ -238,6 +239,105 @@ pinned in the script (`setup.sh` uses the same pins).
 
 Record the frequency policy on the actual test CPUs (governor, driver,
 limits, shared policy CPUs; `bench_manifest.linux_host_controls` does this).
+
+### Rust compiler link
+
+This recipe builds Rust 1.100.0's optimized stage 1 compiler on x86-64
+Linux and captures the link that produces `librustc_driver.so`. Use
+Python 3, Rustup, Clang, GNU binutils, `strace`, and `findmnt`. Supply
+release builds of Bald and Mold. The recorded result used
+the `bald-elf` binary from `scripts/build-release.sh -p bald-elf`.
+
+Run this from the Bald checkout to prepare an external work directory.
+The LLVM CI artifact uses the same LLVM source revision as Rust 1.100.0
+(`0a5579eb649d3634a9c30ac873300cc2944fa070`).
+
+```sh
+repo=$PWD
+work=$(mktemp -d)
+rustup toolchain install 1.99.0 1.100.0 --profile minimal
+cargo99=$(rustup which --toolchain 1.99.0 cargo)
+rustc99=$(rustup which --toolchain 1.99.0 rustc)
+rustc100=$(rustup which --toolchain 1.100.0 rustc)
+reference="$(dirname "$(dirname "$rustc100")")/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld"
+(
+  set -eu
+  cd "$work"
+  source_url=https://static.rust-lang.org/dist/rustc-1.100.0-src.tar.xz
+  curl -fLO "$source_url"
+  curl -fLO "$source_url.sha256"
+  sha256sum -c rustc-1.100.0-src.tar.xz.sha256
+  tar xf rustc-1.100.0-src.tar.xz
+  ci=https://ci-artifacts.rust-lang.org/rustc-builds/3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1
+  curl -fLo llvm.tar.xz "$ci/rust-dev-nightly-x86_64-unknown-linux-gnu.tar.xz"
+  printf '%s  llvm.tar.xz\n' 6ab6cc900dafb4ed1f180dc612c11273f6be1ebb61f693a541fb07a950fde310 |
+    sha256sum -c
+  mkdir llvm
+  tar xf llvm.tar.xz -C llvm --strip-components=2 --wildcards '*/rust-dev/*'
+)
+
+src="$work/rustc-1.100.0-src"
+cc=$(command -v clang)
+cxx=$(command -v clang++)
+capture_cc=$("$repo/scripts/bench-rustc.py" prepare --work-dir "$work/capture" \
+  --cc "$cc" --reference "$reference")
+cat > "$src/bootstrap.toml" <<EOF
+change-id = "ignore"
+
+[build]
+cargo = "$cargo99"
+rustc = "$rustc99"
+submodules = false
+locked-deps = true
+vendor = true
+docs = false
+compiler-docs = false
+extended = false
+
+[llvm]
+download-ci-llvm = false
+link-shared = true
+
+[rust]
+channel = "stable"
+download-rustc = false
+optimize = true
+debug = false
+debuginfo-level = 0
+incremental = false
+lto = "thin-local"
+llvm-tools = false
+lld = false
+
+[target.x86_64-unknown-linux-gnu]
+cc = "$cc"
+cxx = "$cxx"
+linker = "$capture_cc"
+llvm-config = "$work/llvm/bin/llvm-config"
+llvm-has-rust-patches = true
+EOF
+(
+  cd "$src"
+  PATH="$(dirname "$rustc99"):$PATH" LD_LIBRARY_PATH="$work/llvm/lib" \
+    python3 x.py build --stage 1 -j "$(nproc)" library
+)
+```
+
+Keep the build tree and LLVM installation in place for replay. Select the
+capture for the built driver if the build was repeated and there is more
+than one `link.json`.
+
+```sh
+scripts/bench-rustc.py replay --capture "$work"/capture/link-*/link.json \
+  --stage "$src/build/x86_64-unknown-linux-gnu/stage1" \
+  --llvm-lib-dir "$work/llvm/lib" --bald target/release/bald-elf \
+  --mold /path/to/mold --output-dir "$work/results"
+```
+
+The runner verifies exports and compiles and runs a Rust program with each
+replayed driver. It saves the input inventories, timing samples, and
+validation receipts in `results.json` under the output directory.
+[Reference results](../clanker-docs/BENCHMARKS.md#rust-compiler-elf).
 
 ## Native Windows bootstrap
 
