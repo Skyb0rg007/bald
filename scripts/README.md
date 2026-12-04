@@ -242,8 +242,9 @@ limits, shared policy CPUs; `bench_manifest.linux_host_controls` does this).
 
 ### Rust compiler link
 
-This recipe builds Rust 1.100.0's optimized stage 1 compiler on x86-64
-Linux and captures the link that produces `librustc_driver.so`. Use
+This recipe builds Rust 1.100.0's optimized stage 1 compiler on x86-64 or
+AArch64 Linux and captures the link that produces `librustc_driver.so` for
+that host. Use
 Python 3, Rustup, Clang, GNU binutils, `strace`, and `findmnt`. Supply
 release builds of Bald and Mold. The recorded result used
 the `bald-elf` binary from `scripts/build-release.sh -p bald-elf`.
@@ -259,7 +260,12 @@ rustup toolchain install 1.99.0 1.100.0 --profile minimal
 cargo99=$(rustup which --toolchain 1.99.0 cargo)
 rustc99=$(rustup which --toolchain 1.99.0 rustc)
 rustc100=$(rustup which --toolchain 1.100.0 rustc)
-reference="$(dirname "$(dirname "$rustc100")")/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld"
+host=$("$rustc100" -vV | sed -n 's/^host: //p')
+reference="$(dirname "$(dirname "$rustc100")")/lib/rustlib/$host/bin/gcc-ld/ld.lld"
+case $host in
+  x86_64-unknown-linux-gnu) llvm_sha256=6ab6cc900dafb4ed1f180dc612c11273f6be1ebb61f693a541fb07a950fde310 ;;
+  aarch64-unknown-linux-gnu) llvm_sha256=72bda7e62536a511aa0e1c5c72f6eddccf3620b6fb8a58edb1446ec59b38fe11 ;;
+esac
 (
   set -eu
   cd "$work"
@@ -269,9 +275,8 @@ reference="$(dirname "$(dirname "$rustc100")")/lib/rustlib/x86_64-unknown-linux-
   sha256sum -c rustc-1.100.0-src.tar.xz.sha256
   tar xf rustc-1.100.0-src.tar.xz
   ci=https://ci-artifacts.rust-lang.org/rustc-builds/3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1
-  curl -fLo llvm.tar.xz "$ci/rust-dev-nightly-x86_64-unknown-linux-gnu.tar.xz"
-  printf '%s  llvm.tar.xz\n' 6ab6cc900dafb4ed1f180dc612c11273f6be1ebb61f693a541fb07a950fde310 |
-    sha256sum -c
+  curl -fLo llvm.tar.xz "$ci/rust-dev-nightly-$host.tar.xz"
+  printf '%s  llvm.tar.xz\n' "$llvm_sha256" | sha256sum -c
   mkdir llvm
   tar xf llvm.tar.xz -C llvm --strip-components=2 --wildcards '*/rust-dev/*'
 )
@@ -309,7 +314,7 @@ lto = "thin-local"
 llvm-tools = false
 lld = false
 
-[target.x86_64-unknown-linux-gnu]
+[target.$host]
 cc = "$cc"
 cxx = "$cxx"
 linker = "$capture_cc"
@@ -329,7 +334,7 @@ than one `link.json`.
 
 ```sh
 scripts/bench-rustc.py replay --capture "$work"/capture/link-*/link.json \
-  --stage "$src/build/x86_64-unknown-linux-gnu/stage1" \
+  --stage "$src/build/$host/stage1" \
   --llvm-lib-dir "$work/llvm/lib" --bald target/release/bald-elf \
   --mold /path/to/mold --output-dir "$work/results"
 ```
@@ -349,8 +354,10 @@ scripts/bench-rustc.py save --capture "$work"/capture/link-*/link.json \
   --output-dir /home/user/reference/bench/rustc-driver
 ```
 
-The saved tree (about 570 MiB) holds every input the link opens, so it can
-be copied to another host instead of bootstrapping Rust there.
+The saved tree (about 570 MiB) holds every input the link opens, for the
+architecture it was captured on. The scorecard refuses a capture from
+another CPU family, so each host family needs its own: run this recipe on
+one host of the family, then copy the tree to the others.
 
 ## Native Windows bootstrap
 

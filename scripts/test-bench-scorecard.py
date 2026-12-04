@@ -328,7 +328,24 @@ def main() -> None:
             repository, excluded_roots=(generated,)
         ) == excluded_before
 
+    check_capture_machine(scorecard)
     print("bench-scorecard: OK")
+
+
+def check_capture_machine(scorecard) -> None:
+    """A capture's architecture is its first object file's ELF machine."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        header = bytearray(64)
+        header[:6] = b"\x7fELF\x02\x01"
+        header[18:20] = (183).to_bytes(2, "little")
+        (root / "input.o").write_bytes(bytes(header))
+        run_with = root / "run-with"
+        run_with.write_text('#!/usr/bin/env bash\nD=$(dirname $BASH_SOURCE)\n'
+                            'exec "${L[@]}" \\\n  -shared \\\n  $D/input.o \\\n  "$@"\n')
+        assert scorecard.capture_machine(run_with) == scorecard.HOST_MACHINES["aarch64"]
+        (root / "input.o").unlink()
+        assert scorecard.capture_machine(run_with) is None
 
 
 if __name__ == "__main__":

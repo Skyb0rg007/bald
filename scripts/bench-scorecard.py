@@ -212,6 +212,13 @@ def prepare() -> dict[str, str]:
             raise SystemExit(
                 f"scorecard: unusable held-out capture {workload.run_with}: {error}"
             ) from error
+        captured, host = capture_machine(workload.run_with), HOST_MACHINES.get(platform.machine())
+        if captured is not None and host is not None and captured != host:
+            raise SystemExit(
+                f"scorecard: held-out capture {workload.run_with} is for ELF machine "
+                f"{captured}, not this {platform.machine()} host; capture it here with "
+                f"{workload.capture_tool}"
+            )
     if not BALD.is_file() or not BALD_STAMP.is_file():
         raise SystemExit("scorecard: release Bald build or its stamp is missing")
     if BALD.stat().st_mtime_ns > BALD_STAMP.stat().st_mtime_ns:
@@ -409,6 +416,24 @@ def verify_output(wl: Workload, out: Path) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     raise AssertionError(kind)
+
+
+# ELF machine numbers of the hosts a capture can be made on.
+HOST_MACHINES = {"x86_64": 62, "aarch64": 183, "riscv64": 243}
+
+
+def capture_machine(run_with: Path) -> int | None:
+    """The ELF machine of a capture's first object file: each capture is a
+    native link of the host it was made on, and a row must link and run its
+    own architecture's output."""
+    for argument in rwargs.argv(str(run_with), [], "/dev/null"):
+        path = Path(argument)
+        if path.suffix == ".o" and path.is_file():
+            with path.open("rb") as source:
+                header = source.read(20)
+            if header[:4] == b"\x7fELF" and len(header) == 20:
+                return int.from_bytes(header[18:20], "little" if header[5] == 1 else "big")
+    return None
 
 
 def rustc_driver_loads(out: Path) -> bool:

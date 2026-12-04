@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture and replay the x86-64 Linux rustc_driver shared-library link."""
+"""Capture and replay the Linux rustc_driver shared-library link (x86-64 or AArch64)."""
 
 from __future__ import annotations
 
