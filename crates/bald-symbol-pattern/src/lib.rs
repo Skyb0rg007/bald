@@ -130,10 +130,25 @@ impl Pattern {
     pub fn parse(s: &str) -> Pattern {
         Self::parse_impl::<false>(s)
     }
+    /// [`Self::parse`], keeping `s` as a literal pattern's text.
+    pub fn parse_owned(s: String) -> Pattern {
+        if Self::is_literal::<false>(s.as_bytes()) { Pattern::Exact(s) } else { Self::parse_impl::<false>(&s) }
+    }
+    /// [`Self::parse_lld`], keeping `s` as a literal pattern's text.
+    pub fn parse_lld_owned(s: String) -> Result<Pattern, &'static str> {
+        if Self::is_literal::<true>(s.as_bytes()) && !s.ends_with('\\') {
+            return Ok(Pattern::Exact(s));
+        }
+        Self::parse_lld(&s)
+    }
+    /// Nearly every name is literal: search for the metacharacters with SIMD.
+    #[inline]
+    fn is_literal<const LLVM: bool>(b: &[u8]) -> bool {
+        memchr::memchr3(b'*', b'?', b'[', b).is_none() && (LLVM || memchr::memchr(b'\\', b).is_none())
+    }
     fn parse_impl<const LLVM: bool>(s: &str) -> Pattern {
         let b = s.as_bytes();
-        // Nearly every name is literal: search for the metacharacters with SIMD.
-        if memchr::memchr3(b'*', b'?', b'[', b).is_none() && (LLVM || memchr::memchr(b'\\', b).is_none()) {
+        if Self::is_literal::<LLVM>(b) {
             return Pattern::Exact(s.to_string());
         }
         if !LLVM && let Some(name) = escaped_literal(b) {

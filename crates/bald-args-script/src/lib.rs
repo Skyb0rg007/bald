@@ -440,7 +440,7 @@ pub fn load_version_script(
     let found = find_command_file(root, path, lib_dirs, aux_hash);
     let path = found.as_str();
     aux_files.push(path.into());
-    let bytes = std::fs::read(chroot(root, path))
+    let bytes = bald_script_bytes::ScriptText::read(chroot(root, path).as_ref())
         .map_err(|error| io_context_message(error, format!("cannot read version script {path}")))?;
     *aux_hash = aux_hash.rotate_left(9) ^ bald_args_values::content_hash(&bytes);
     // Check each file's syntax here; validate cross-file inheritance after joining.

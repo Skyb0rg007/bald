@@ -709,6 +709,7 @@ dependencies = [
  "bald-layout-control",
  "bald-script",
  "bald-script-append",
+ "bald-script-bytes",
  "bald-script-clause-policy",
  "bald-script-decls",
  "bald-script-expr",
@@ -17291,6 +17292,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-bytes"
+version = "1.0.0"
+dependencies = [
+ "memmap2",
+]
+
+[[package]]
 name = "bald-script-class-spill"
 version = "1.0.0"
 dependencies = [
@@ -18496,6 +18504,7 @@ dependencies = [
  "bald-demangle",
  "bald-error",
  "bald-error-core",
+ "bald-script-bytes",
  "bald-symbol-pattern",
  "bald-version-collating",
  "bald-version-script-lex",
@@ -18503,6 +18512,8 @@ dependencies = [
  "bald-version-script-scope",
  "bald-version-wildcards",
  "bstr",
+ "hashbrown 0.15.5",
+ "libc",
  "rustc-hash",
 ]
 

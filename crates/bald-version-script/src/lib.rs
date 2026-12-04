@@ -1,10 +1,12 @@
 //! GNU/LLD version scripts and symbol matching, including demangled C++ names.
+mod exact;
 use bald_error::message;
 use bald_error_core::ErrorKind;
 use bald_symbol_pattern::Pattern;
 use bald_version_script_lex::{Tok, tokenize_bytes_for};
 use bald_version_wildcards::Wildcards;
 use bstr::{BStr, BString, ByteSlice};
+use exact::{ExactIndex, List};
 use rustc_hash::{FxHashMap, FxHashSet};
 /// Symbol set for dynamic-list and export-dynamic-symbol policies.
 #[derive(Debug, Clone, Default)]
@@ -128,14 +130,14 @@ impl VersionNode {
 /// that used the link's grammar.
 #[derive(Debug, Clone)]
 pub struct CheckedText {
-    pub bytes: Vec<u8>,
+    pub bytes: bald_script_bytes::ScriptText,
     /// The parse and the grammar (LLD when true) that made it.
     parsed: Option<(VersionScript, bool)>,
 }
 impl CheckedText {
     /// Text whose syntax was checked elsewhere.
     pub fn unparsed(bytes: Vec<u8>) -> Self {
-        CheckedText { bytes, parsed: None }
+        CheckedText { bytes: bald_script_bytes::ScriptText::Owned(bytes), parsed: None }
     }
     /// Parse as a whole script in the `lld` grammar.
     pub fn into_script(self, lld: bool) -> bald_error_core::Result<VersionScript> {
@@ -156,13 +158,11 @@ impl CheckedText {
 pub struct VersionScript {
     pub lld: bool,
     pub nodes: Vec<VersionNode>,
-    exact_global: FxHashMap<Vec<u8>, usize>,
+    exact_global: ExactIndex,
     /// Exact local name to its first version node.
-    exact_local: FxHashMap<Vec<u8>, usize>,
-    exact_cpp_global: FxHashMap<Vec<u8>, usize>,
-    exact_cpp_local: FxHashMap<Vec<u8>, usize>,
-    exact_global_max: usize,
-    exact_local_max: usize,
+    exact_local: ExactIndex,
+    exact_cpp_global: ExactIndex,
+    exact_cpp_local: ExactIndex,
     has_exact: bool,
     has_cpp: bool,
     /// `--default-symver`'s node: the version of globals no node matches.
@@ -243,7 +243,11 @@ impl VersionScript {
     }
     /// [`Self::check_syntax_bytes`], keeping the parse when the link's own
     /// grammar accepts the file so that the merge need not parse it again.
-    pub fn check_syntax_owned(bytes: Vec<u8>, lld: bool) -> bald_error_core::Result<CheckedText> {
+    pub fn check_syntax_owned(
+        bytes: impl Into<bald_script_bytes::ScriptText>,
+        lld: bool,
+    ) -> bald_error_core::Result<CheckedText> {
+        let bytes = bytes.into();
         let parsed = match Self::parse_inner(&bytes, false, lld) {
             Ok(script) => Some((script, lld)),
             Err(own) => match Self::parse_inner(&bytes, false, !lld) {
@@ -319,7 +323,7 @@ impl VersionScript {
         if !lld && bald_version_collating::needed_bytes(text) {
             bald_version_collating::normalize(&mut toks);
         }
-        let mut p = Parser { toks: &toks, pos: 0, dynamic_list, lld };
+        let mut p = Parser { toks: &mut toks, pos: 0, dynamic_list, lld };
         let mut nodes = Vec::new();
         while p.peek().is_some() {
             let mut node = p.node()?;
@@ -340,50 +344,23 @@ impl VersionScript {
         Ok(Self::indexed(nodes))
     }
     fn indexed(nodes: Vec<VersionNode>) -> Self {
-        // Index exact patterns, with the first node winning.
-        let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
-        exact_global.reserve(nodes.iter().map(|node| node.globals.len()).sum());
-        let mut exact_local: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
-        let mut exact_cpp_global = FxHashMap::default();
-        let mut exact_cpp_local = FxHashMap::default();
-        let mut has_cpp = false;
-        for (i, n) in nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.name.is_none())
-            .chain(nodes.iter().enumerate().filter(|(_, n)| n.name.is_some()))
-        {
-            has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
-            for pattern in &n.cpp_globals {
-                if let Some(name) = pattern.exact_name() {
-                    exact_cpp_global.entry(name.to_vec()).or_insert(i);
-                }
-            }
-            for pattern in &n.cpp_locals {
-                if let Some(name) = pattern.exact_name() {
-                    exact_cpp_local.entry(name.to_vec()).or_insert(i);
-                }
-            }
-            for p in &n.globals {
-                if let Some(s) = p.exact_name() {
-                    exact_global.entry(s.to_vec()).or_insert(i);
-                }
-            }
-            for p in &n.locals {
-                if let Some(s) = p.exact_name() {
-                    exact_local.entry(s.to_vec()).or_insert(i);
-                }
-            }
-        }
+        // Index exact patterns, with the first node winning; anonymous nodes
+        // come first.
+        let order: Vec<usize> = (0..nodes.len())
+            .filter(|&i| nodes[i].name.is_none())
+            .chain((0..nodes.len()).filter(|&i| nodes[i].name.is_some()))
+            .collect();
+        let index = |cpp, local| ExactIndex::build(&nodes, List { cpp, local }, &order);
+        let (exact_global, exact_local) = (index(false, false), index(false, true));
+        let (exact_cpp_global, exact_cpp_local) = (index(true, false), index(true, true));
+        let has_cpp = nodes.iter().any(|n| !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty());
         VersionScript {
             lld: false,
-            nodes,
-            exact_global_max: exact_global.keys().map(Vec::len).max().unwrap_or(0),
-            exact_local_max: exact_local.keys().map(Vec::len).max().unwrap_or(0),
             has_exact: !(exact_global.is_empty()
                 && exact_local.is_empty()
                 && exact_cpp_global.is_empty()
                 && exact_cpp_local.is_empty()),
+            nodes,
             exact_global,
             exact_local,
             exact_cpp_global,
@@ -477,7 +454,7 @@ impl VersionScript {
     }
     /// First node listing `name` as an exact global pattern.
     pub fn exact_global_node(&self, name: &[u8]) -> Option<usize> {
-        self.exact_global.get(name).copied()
+        self.exact_global.get(&self.nodes, List { cpp: false, local: false }, name)
     }
     /// LLD's explicit script globals, including anonymous nodes, override exclusion.
     /// Unmatched symbols and GNU scripts retain ordinary exclusion policy.
@@ -545,11 +522,14 @@ impl VersionScript {
         let demangled = self.demangle(name);
         // Wildcard-only scripts need none of the exact precedence work.
         if self.has_exact {
-            let raw_global =
-                (name.len() <= self.exact_global_max).then(|| self.exact_global.get(name)).flatten().copied();
+            let raw_global = self.exact_global.get(&self.nodes, List { cpp: false, local: false }, name);
             let raw_local = self.exact_local_node(name);
-            let cpp_global = demangled.as_deref().and_then(|name| self.exact_cpp_global.get(name)).copied();
-            let cpp_local = demangled.as_deref().and_then(|name| self.exact_cpp_local.get(name)).copied();
+            let cpp_global = demangled
+                .as_deref()
+                .and_then(|name| self.exact_cpp_global.get(&self.nodes, List { cpp: true, local: false }, name));
+            let cpp_local = demangled
+                .as_deref()
+                .and_then(|name| self.exact_cpp_local.get(&self.nodes, List { cpp: true, local: true }, name));
             if self.lld && [raw_local, cpp_local].into_iter().flatten().any(|i| self.nodes[i].name.is_none()) {
                 return None;
             }
@@ -634,10 +614,10 @@ impl VersionScript {
     /// It has no patterns; unmatched globals use it instead of the base version.
     pub fn with_default_version(mut self, name: &str) -> VersionScript {
         self.nodes.insert(0, VersionNode { name: Some(name.into()), ..VersionNode::default() });
-        self.exact_global.values_mut().for_each(|node| *node += 1);
-        self.exact_cpp_global.values_mut().for_each(|node| *node += 1);
-        self.exact_local.values_mut().for_each(|node| *node += 1);
-        self.exact_cpp_local.values_mut().for_each(|node| *node += 1);
+        self.exact_global.shift_nodes();
+        self.exact_cpp_global.shift_nodes();
+        self.exact_local.shift_nodes();
+        self.exact_cpp_local.shift_nodes();
         self.default_node = Some(0);
         self
     }
@@ -686,7 +666,7 @@ impl VersionScript {
     }
     /// The first node whose `local:` list names `name` literally.
     pub fn exact_local_node(&self, name: &[u8]) -> Option<usize> {
-        (name.len() <= self.exact_local_max).then(|| self.exact_local.get(name).copied()).flatten()
+        self.exact_local.get(&self.nodes, List { cpp: false, local: true }, name)
     }
     /// C++ match spelling: frontend demangling, or original bytes on failure.
     /// Thus `extern "C++" { main; }` still matches `main`.
@@ -698,7 +678,7 @@ impl VersionScript {
     }
     /// First exact assignment's node name, for duplicate-assignment warnings.
     pub fn first_exact_version(&self, name: &[u8]) -> Option<&BStr> {
-        self.nodes.get(*self.exact_global.get(name)?)?.name()
+        self.nodes.get(self.exact_global.get(&self.nodes, List { cpp: false, local: false }, name)?)?.name()
     }
     /// Every exact `global:` name with its node's version name, for
     /// `--no-undefined-version`, and whether a plain definition of the name
@@ -708,7 +688,11 @@ impl VersionScript {
         self.nodes.iter().enumerate().flat_map(move |(index, node)| {
             node.globals.iter().filter_map(move |pattern| {
                 let name = pattern.exact_name()?;
-                Some((name, node.name(), self.exact_global.get(name) == Some(&index)))
+                Some((
+                    name,
+                    node.name(),
+                    self.exact_global.get(&self.nodes, List { cpp: false, local: false }, name) == Some(index),
+                ))
             })
         })
     }
@@ -741,7 +725,8 @@ impl From<&str> for ParseError {
     }
 }
 struct Parser<'a> {
-    toks: &'a [Tok],
+    /// Owned by the parse: a word's bytes move into its pattern.
+    toks: &'a mut [Tok],
     pos: usize,
     dynamic_list: bool,
     lld: bool,
@@ -757,6 +742,19 @@ impl Parser<'_> {
     }
     fn semicolon(&mut self) -> Result<(), ParseError> {
         if self.next() == Some(&Tok::Semi) { Ok(()) } else { Err("expected ';' in version script".into()) }
+    }
+    /// The pattern of the word at `pos`, taking the word's bytes for it.
+    fn take_word_pattern(&mut self) -> Result<Pattern, ParseError> {
+        let Some(Tok::Word(word)) = self.toks.get_mut(self.pos) else {
+            return Err("expected a version-script pattern".into());
+        };
+        let word = std::mem::take(word);
+        if !word.is_ascii() {
+            return self.word_pattern(&word);
+        }
+        // SAFETY: ASCII is valid UTF-8.
+        let text = unsafe { String::from_utf8_unchecked(word.into()) };
+        if self.lld { Pattern::parse_lld_owned(text).map_err(Into::into) } else { Ok(Pattern::parse_owned(text)) }
     }
     #[inline]
     fn word_pattern(&self, word: &[u8]) -> Result<Pattern, ParseError> {
@@ -857,7 +855,8 @@ impl Parser<'_> {
                         self.extern_block(&mut node, scope.global())?;
                         continue;
                     }
-                    Self::push_pattern(&mut node, scope.global(), false, self.word_pattern(w)?);
+                    let pattern = self.take_word_pattern()?;
+                    Self::push_pattern(&mut node, scope.global(), false, pattern);
                     self.pos += 1;
                     self.semicolon()?;
                 }
