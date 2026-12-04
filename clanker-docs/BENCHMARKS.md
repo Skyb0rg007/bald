@@ -232,17 +232,16 @@ release and debug builds, and the instruction gate were unchanged.
 On 2026-12-05, `103232eafc` prepared the output during input loading for
 links whose leading inputs are heavy and whose trailing ones are light. This is
 the driver's shape: its own codegen units come first, its crate rlibs last.
-The same replay, with the host's load average between 10 and 13 from other
-work, gave:
+The same replay was run twice for this commit and twice for its parent,
+interleaved. Memory was compacted first: with no free 2 MiB blocks, Mold's
+default-thread median drifted from 265 ms to 314 ms between runs.
 
-| Threads | Bald | Mold | Mold/Bald |
-|---|---:|---:|---:|
-| 4 each | 243 ms | 310 ms | 1.272 [1.231, 1.313] |
-| Linker defaults | 154 ms | 338 ms | 2.186 [2.088, 2.290] |
+| Threads | Bald | Mold | Mold/Bald | Parent's Mold/Bald |
+|---|---:|---:|---:|---:|
+| 4 each | 237, 241 ms | 310, 306 ms | 1.293 [1.252, 1.335], 1.290 [1.264, 1.317] | 1.179, 1.160 |
+| Linker defaults | 151, 156 ms | 274, 271 ms | 1.871 [1.789, 1.955], 1.797 [1.735, 1.861] | 1.282, 1.301 |
 
-Mold's default-thread median was 265 ms in the earlier run, so the
-default-thread ratio partly reflects that load. In a same-host A/B
-against its parent commit, the change made the driver link 1.50
+In a paired A/B against its parent commit, the change made the driver link 1.50
 [1.44, 1.57] times faster at default threads and 1.20 [1.13, 1.28] times
 faster at 4 threads. The gate workloads, the large C++ release and debug
 builds, and the 144 captured application links are unchanged; none of them
