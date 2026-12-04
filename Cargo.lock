@@ -836,6 +836,7 @@ dependencies = [
  "bald-input-script",
  "bald-layout-control",
  "bald-lto-control",
+ "twox-hash",
 ]
 
 [[package]]

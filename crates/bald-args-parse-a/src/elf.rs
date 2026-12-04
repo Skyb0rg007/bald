@@ -51,7 +51,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             &mut state.common.aux_files,
             (state.common.chroot.as_deref(), state.lib_dirs),
             next(arg)?,
-            &mut state.elf_dynamic.version_text,
+            (&mut state.elf_dynamic.version_text, state.common.lld),
             &mut state.common.aux_hash,
         )?,
         // Both families feed one list; only --dynamic-list* also makes a

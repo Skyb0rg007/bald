@@ -22,6 +22,7 @@ bald-args-elf.workspace = true
 bald-args-state.workspace = true
 bald-elf-types.workspace = true
 bald-layout-control.workspace = true
+twox-hash.workspace = true
 
 [lints]
 workspace = true

@@ -54,7 +54,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             &mut state.common.aux_files,
             (state.common.chroot.as_deref(), &state.input.lib_dirs),
             &s["--version-script=".len()..],
-            &mut state.elf_dynamic.version_text,
+            (&mut state.elf_dynamic.version_text, state.common.lld),
             &mut state.common.aux_hash,
         )?,
         s if s.starts_with("--dynamic-list=") => {

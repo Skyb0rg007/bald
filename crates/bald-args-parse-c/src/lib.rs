@@ -13,7 +13,7 @@ use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState, OptimizationState,
     ScriptState,
 };
-use bald_args_values::{check_oformat, fnv1a, parse_hash_style, parse_section_address, parse_u64, push_defsym};
+use bald_args_values::{check_oformat, parse_hash_style, parse_section_address, parse_u64, push_defsym};
 use std::path::PathBuf;
 pub struct State<'state, 'arg> {
     pub input: &'state mut InputState<'arg>,

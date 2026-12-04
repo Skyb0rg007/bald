@@ -132,7 +132,8 @@ impl Pattern {
     }
     fn parse_impl<const LLVM: bool>(s: &str) -> Pattern {
         let b = s.as_bytes();
-        if !b.iter().any(|c| matches!(c, b'*' | b'?' | b'[') || (!LLVM && *c == b'\\')) {
+        // Nearly every name is literal: search for the metacharacters with SIMD.
+        if memchr::memchr3(b'*', b'?', b'[', b).is_none() && (LLVM || memchr::memchr(b'\\', b).is_none()) {
             return Pattern::Exact(s.to_string());
         }
         if !LLVM && let Some(name) = escaped_literal(b) {

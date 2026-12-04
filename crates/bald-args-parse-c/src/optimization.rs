@@ -1,6 +1,4 @@
-use super::{
-    CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result, check_oformat, fnv1a,
-};
+use super::{CommonState, DiagnosticsState, ElfLayoutState, IcfArg, OptimizationState, PathBuf, Result, check_oformat};
 use anyhow::Context as _;
 use bald_call_graph_types::CallGraphProfileSort;
 use bald_error::implementation::{io_context_message, literal, message};
@@ -64,7 +62,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             let root = state.common.chroot.as_deref();
             let bytes = std::fs::read(bald_chroot::resolve(root, path.as_ref()))
                 .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
-            state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(&bytes);
+            state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ bald_args_values::content_hash(&bytes);
             state.optimization.balanced_order.traces =
                 Some(bald_temporal_profile::read(&bytes).with_context(|| format!("{path}: invalid temporal profile"))?);
         }
@@ -171,7 +169,7 @@ pub fn call_graph_file(path: &str, common: &mut CommonState, optimization: &mut 
     common.aux_files.push(path.into());
     let text = std::fs::read(bald_chroot::resolve(common.chroot.as_deref(), path.as_ref()))
         .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
-    common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(&text);
+    common.aux_hash = common.aux_hash.rotate_left(5) ^ bald_args_values::content_hash(&text);
     optimization.call_graph_order_file = true;
     optimization.call_graph_order.clear();
     for (n, line) in text.split(|&byte| byte == b'\n').enumerate() {

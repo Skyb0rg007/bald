@@ -104,7 +104,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     /// `--enable-linker-version` came before the script.
     pub linker_version: bool,
     pub inhibit_common: &'a mut bool,
-    pub version_text: &'a mut Vec<Vec<u8>>,
+    pub version_text: &'a mut Vec<bald_version_script::CheckedText>,
     pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
     pub inputs: &'a mut Vec<Input<'arg>>,
     pub no_input_scripts: &'a mut usize,
@@ -163,7 +163,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     state.aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
         .map_err(|error| io_context_message(error, format!("cannot read linker script {path}")))?;
-    *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+    *state.aux_hash = state.aux_hash.rotate_left(9) ^ bald_args_values::content_hash(&bytes);
     let text = bytes;
     let dirs = state.lib_dirs.clone();
     let parsed_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
@@ -188,7 +188,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         let bytes = std::fs::read(chroot(root, &found))
             .map_err(|error| io_context_message(error, format!("cannot read INCLUDEd script {}", found.display())))
             .with_kind(ErrorKind::Environment)?;
-        include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
+        include_hash.set(include_hash.get().rotate_left(9) ^ bald_args_values::content_hash(&bytes));
         let text = bytes;
         texts.borrow_mut().push(text.clone());
         Ok(text)
@@ -220,7 +220,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             memory = prior;
             for (file, bytes) in files {
                 state.aux_files.push(file);
-                include_hash.set(include_hash.get().rotate_left(9) ^ fnv1a(&bytes));
+                include_hash.set(include_hash.get().rotate_left(9) ^ bald_args_values::content_hash(&bytes));
             }
             parsed_dirs.borrow_mut().clear();
             parsed = bald_script_parse::parse_linking_bytes_with_context(
@@ -344,7 +344,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
-        bald_version_script::VersionScript::check_syntax_bytes(&text)
+        let text = bald_version_script::VersionScript::check_syntax_owned(text, state.lld)
             .map_err(|error| boundary_context_message(error, format!("{path}: VERSION")))?;
         state.version_text.push(text);
     }
@@ -434,7 +434,7 @@ pub fn load_version_script(
     aux_files: &mut Vec<PathBuf>,
     (root, lib_dirs): (Option<&Path>, &[PathBuf]),
     path: &str,
-    text_out: &mut Vec<Vec<u8>>,
+    (text_out, lld): (&mut Vec<bald_version_script::CheckedText>, bool),
     aux_hash: &mut u64,
 ) -> Result<()> {
     let found = find_command_file(root, path, lib_dirs, aux_hash);
@@ -442,11 +442,11 @@ pub fn load_version_script(
     aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
         .map_err(|error| io_context_message(error, format!("cannot read version script {path}")))?;
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+    *aux_hash = aux_hash.rotate_left(9) ^ bald_args_values::content_hash(&bytes);
     // Check each file's syntax here; validate cross-file inheritance after joining.
-    bald_version_script::VersionScript::check_syntax_bytes(&bytes)
+    let text = bald_version_script::VersionScript::check_syntax_owned(bytes, lld)
         .map_err(|error| boundary_context_message(error, path.to_string()))?;
-    text_out.push(bytes);
+    text_out.push(text);
     Ok(())
 }
 pub fn load_dynamic_list(
@@ -462,7 +462,7 @@ pub fn load_dynamic_list(
     aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
         .map_err(|error| io_context_message(error, format!("cannot read dynamic list {path}")))?;
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&bytes);
+    *aux_hash = aux_hash.rotate_left(9) ^ bald_args_values::content_hash(&bytes);
     list.get_or_insert_with(Default::default)
         .add_bytes_for(&bytes, lld)
         .map_err(|error| boundary_context_message(error, path.to_string()))?;

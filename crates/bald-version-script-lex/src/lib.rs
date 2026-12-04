@@ -49,6 +49,21 @@ const IMPLICIT_SPECIAL: [bool; 256] = {
     }
     table
 };
+/// GNU's pattern state also ends a word at a byte that cannot continue one.
+const GNU_PATTERN_SPECIAL: [bool; 256] = {
+    let mut table = SPECIAL;
+    let mut at = 0;
+    while at < table.len() {
+        table[at] |= implicit::WORD[at] == 0;
+        at += 1;
+    }
+    table
+};
+/// The end of a run of bytes the word loop below only steps over.
+#[inline]
+fn plain_run_end(b: &[u8], start: usize, stop: &[bool; 256]) -> usize {
+    b[start..].iter().position(|&byte| stop[byte as usize]).map_or(b.len(), |run| start + run)
+}
 pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
     tokenize_bytes_for(text.as_bytes(), lld)
 }
@@ -204,7 +219,13 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 } else {
                     &SPECIAL
                 };
+                // Bytes that pass both of the loop's first two checks.
+                let plain = if lld || tag || IMPLICIT { special } else { &GNU_PATTERN_SPECIAL };
                 while i < b.len() {
+                    i = plain_run_end(b, i, plain);
+                    if i == b.len() {
+                        break;
+                    }
                     if !lld && !tag && implicit::WORD[b[i] as usize] == 0 && b[i] != b':' {
                         break;
                     }

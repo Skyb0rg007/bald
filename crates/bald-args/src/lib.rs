@@ -506,8 +506,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     state.take_script_entry();
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
-            bald_args_implicit_directives::version_files(&state.elf_dynamic.version_text, state.common.lld)
-                .map_err(|e| context_error_literal(e, "version script"))?,
+            bald_args_implicit_directives::version_files(
+                std::mem::take(&mut state.elf_dynamic.version_text),
+                state.common.lld,
+            )
+            .map_err(|e| context_error_literal(e, "version script"))?,
         );
     }
     if state.elf_link.default_symver {

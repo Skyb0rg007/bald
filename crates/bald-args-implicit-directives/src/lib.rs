@@ -182,17 +182,21 @@ pub fn replay(common: &CommonArgs<'_>, elf: &ElfArgs, scripts: &[ImplicitScript]
 }
 
 /// LLD validates each --version-script file before merging node indexes.
-pub fn version_files(texts: &[Vec<u8>], lld: bool) -> anyhow::Result<bald_version_script::VersionScript> {
-    if !lld {
+pub fn version_files(
+    texts: Vec<bald_version_script::CheckedText>,
+    lld: bool,
+) -> anyhow::Result<bald_version_script::VersionScript> {
+    if !lld && texts.len() != 1 {
+        let texts: Vec<&[u8]> = texts.iter().map(|text| text.bytes.as_slice()).collect();
         return Ok(bald_version_script::VersionScript::parse_bytes_with(&texts.join(b"\n".as_slice()), false)?);
     }
-    let mut files = texts.iter();
+    let mut files = texts.into_iter();
     let mut script = match files.next() {
-        Some(text) => bald_version_script::VersionScript::parse_bytes_with(text, true)?,
+        Some(text) => text.into_script(lld)?,
         None => return Ok(Default::default()),
     };
     for text in files {
-        script.append_bytes(text)?;
+        text.append_to(&mut script)?;
     }
     Ok(script)
 }

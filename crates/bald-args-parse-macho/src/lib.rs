@@ -250,7 +250,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
             // file there could cache output made from a different version.
             let bytes =
                 std::fs::read(&path).map_err(|error| io_msg(error, format!("cannot read {arg} {}", path.display())))?;
-            state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
+            state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ bald_args_values::content_hash(&bytes);
             state.macho.sectcreate_paths.push(path.clone());
             state.common.aux_files.push(path);
             state.macho.sectcreate.push((seg, sect, bytes));
@@ -446,7 +446,7 @@ fn read_symbol_list(
     let path = PathBuf::from(file);
     common.aux_files.push(path.clone());
     let bytes = std::fs::read(&path).map_err(|error| io_msg(error, format!("cannot read {flag} {file}")))?;
-    common.aux_hash = common.aux_hash.rotate_left(rotate) ^ fnv1a(&bytes);
+    common.aux_hash = common.aux_hash.rotate_left(rotate) ^ bald_args_values::content_hash(&bytes);
     Ok(bytes
         .split(|&b| b == b'\n')
         .filter_map(|line| {

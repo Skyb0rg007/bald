@@ -521,7 +521,7 @@ pub struct ElfDynamicState {
     pub auxiliary: Vec<String>,
     pub version_script: Option<bald_version_script::VersionScript>,
     pub version_exports_section: Option<String>,
-    pub version_text: Vec<Vec<u8>>,
+    pub version_text: Vec<bald_version_script::CheckedText>,
     pub dynamic_list: Option<bald_version_script::DynamicList>,
     pub dynamic_list_symbolic: bool,
     pub dynamic_data: bool,

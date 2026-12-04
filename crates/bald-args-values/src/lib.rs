@@ -833,7 +833,14 @@ pub fn parse_address(text: &str) -> Result<u64> {
     parse_c_u64(text.trim()).ok_or_else(|| msg(format!("cannot parse address `{text}`")))
 }
 
-/// Plain FNV-1a, for aux-input content folded into the args hash.
+/// An aux input's contents, folded into the args hash: XXH3-128 folded to 64
+/// bits, as a multi-megabyte version script makes byte-serial FNV-1a slow.
+pub fn content_hash(bytes: &[u8]) -> u64 {
+    let wide = twox_hash::XxHash3_128::oneshot(bytes);
+    (wide as u64) ^ ((wide >> 64) as u64)
+}
+
+/// Plain FNV-1a, for names folded into the args hash.
 pub fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h = 0xCBF2_9CE4_8422_2325u64;
     for &b in bytes {

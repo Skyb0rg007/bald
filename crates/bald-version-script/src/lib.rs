@@ -124,6 +124,34 @@ impl VersionNode {
         }
     }
 }
+/// A version-script file's bytes, with the parse made while checking it when
+/// that used the link's grammar.
+#[derive(Debug, Clone)]
+pub struct CheckedText {
+    pub bytes: Vec<u8>,
+    /// The parse and the grammar (LLD when true) that made it.
+    parsed: Option<(VersionScript, bool)>,
+}
+impl CheckedText {
+    /// Text whose syntax was checked elsewhere.
+    pub fn unparsed(bytes: Vec<u8>) -> Self {
+        CheckedText { bytes, parsed: None }
+    }
+    /// Parse as a whole script in the `lld` grammar.
+    pub fn into_script(self, lld: bool) -> bald_error_core::Result<VersionScript> {
+        match self.parsed.filter(|&(_, grammar)| grammar == lld) {
+            Some((script, _)) => VersionScript::finish_parse(Ok(script), lld),
+            None => VersionScript::parse_bytes_with(&self.bytes, lld),
+        }
+    }
+    /// Append as a further `lld`-grammar file of `script`.
+    pub fn append_to(self, script: &mut VersionScript) -> bald_error_core::Result<()> {
+        match self.parsed.filter(|&(_, grammar)| grammar == script.lld) {
+            Some((parsed, _)) => script.append_parsed(parsed),
+            None => script.append_bytes(&self.bytes),
+        }
+    }
+}
 #[derive(Debug, Clone, Default)]
 pub struct VersionScript {
     pub lld: bool,
@@ -192,7 +220,10 @@ impl VersionScript {
     }
     /// Reuse tokens checked before an implicit script expands its INPUTs.
     pub fn parse_tokenized(text: &[u8], tokens: Vec<Tok>, lld: bool) -> bald_error_core::Result<VersionScript> {
-        Self::parse_tokens(text, tokens, false, lld)
+        Self::finish_parse(Self::parse_tokens(text, tokens, false, lld), lld)
+    }
+    fn finish_parse(parsed: Result<VersionScript, ParseError>, lld: bool) -> bald_error_core::Result<VersionScript> {
+        parsed
             .map(|script| VersionScript { lld, ..script })
             .and_then(|script| {
                 script.validate_anonymous()?;
@@ -209,6 +240,22 @@ impl VersionScript {
             .or_else(|_| Self::parse_inner(text, false, true))
             .map(drop)
             .map_err(|error| message(error.kind(), error.message()))
+    }
+    /// [`Self::check_syntax_bytes`], keeping the parse when the link's own
+    /// grammar accepts the file so that the merge need not parse it again.
+    pub fn check_syntax_owned(bytes: Vec<u8>, lld: bool) -> bald_error_core::Result<CheckedText> {
+        let parsed = match Self::parse_inner(&bytes, false, lld) {
+            Ok(script) => Some((script, lld)),
+            Err(own) => match Self::parse_inner(&bytes, false, !lld) {
+                Ok(_) => None,
+                // Both grammars reject it: report LLD's error, as the check does.
+                Err(other) => {
+                    let error = if lld { own } else { other };
+                    return Err(message(error.kind(), error.message()));
+                }
+            },
+        };
+        Ok(CheckedText { bytes, parsed })
     }
     /// GNU checks anonymous nodes, names, preceding parents and pattern scope.
     fn validate_anonymous(&self) -> Result<(), ParseError> {
@@ -295,6 +342,7 @@ impl VersionScript {
     fn indexed(nodes: Vec<VersionNode>) -> Self {
         // Index exact patterns, with the first node winning.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+        exact_global.reserve(nodes.iter().map(|node| node.globals.len()).sum());
         let mut exact_local: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut exact_cpp_global = FxHashMap::default();
         let mut exact_cpp_local = FxHashMap::default();
@@ -357,6 +405,9 @@ impl VersionScript {
     pub fn append_tokenized(&mut self, text: &[u8], tokens: Vec<Tok>) -> bald_error_core::Result<()> {
         let extra = Self::parse_tokens(text, tokens, false, self.lld)
             .map_err(|error| message(error.kind(), error.message()))?;
+        self.append_parsed(extra)
+    }
+    fn append_parsed(&mut self, extra: VersionScript) -> bald_error_core::Result<()> {
         extra.validate_anonymous().map_err(|error| message(error.kind(), error.message()))?;
         let default_node = self.default_node;
         let lld = self.lld;

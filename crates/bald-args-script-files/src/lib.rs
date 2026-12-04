@@ -1,7 +1,7 @@
 pub mod opening;
 use anyhow::{Context, Result};
 pub mod memory;
-use bald_args_values::{fnv1a, parse_remap_bytes, parse_remap_bytes_for};
+use bald_args_values::{parse_remap_bytes, parse_remap_bytes_for};
 use std::path::{Path, PathBuf};
 pub mod named;
 
@@ -17,7 +17,7 @@ pub fn read_symbol_list(
     let text = std::fs::read(bald_chroot::resolve(root, Path::new(path)))
         .with_context(|| format!("reading symbol list {path}"))?;
     // The null-link fast path must relink when the content changes.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(&text);
+    *aux_hash = aux_hash.rotate_left(9) ^ bald_args_values::content_hash(&text);
     let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
     if gnu_tokens {
         return Ok(text.split(space).filter(|name| !name.is_empty()).map(<[u8]>::to_vec).collect());
@@ -56,7 +56,7 @@ fn read_remap_file_for(
     aux_files.push(path.into());
     let text =
         std::fs::read(bald_chroot::resolve(root, Path::new(path))).with_context(|| format!("cannot read {path}"))?;
-    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(&text);
+    *aux_hash = aux_hash.rotate_left(7) ^ bald_args_values::content_hash(&text);
     for line in text.split(|b| *b == b'\n') {
         if !lld {
             if let Some(rule) = gnu_remap(line)? {
