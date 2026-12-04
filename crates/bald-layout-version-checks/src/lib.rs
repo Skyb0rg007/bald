@@ -184,7 +184,7 @@ pub fn check(
     } else {
         FxHashSet::default()
     };
-    let answers = std::cell::OnceCell::new();
+    let answers = std::sync::OnceLock::new();
     let answer = |name: &[u8]| {
         let answers = answers.get_or_init(|| {
             expected_definitions((&resolution.lazy_definitions, &resolution.lazy_default_versions), &expected)
@@ -193,7 +193,7 @@ pub fn check(
     };
     // Few other names are ever looked up, so the lazy definitions (and their
     // unversioned bases) are only indexed, in parallel, on the first lookup.
-    let lazy = std::cell::OnceCell::new();
+    let lazy = std::sync::OnceLock::new();
     let lazy_definition = |name: &[u8]| {
         if script.lld
             && resolution
@@ -249,40 +249,72 @@ pub fn check(
     }
     // Duplicate exact assignments retain the first node in LLD, even with
     // --no-undefined-version. GNU requires a definition of each version.
-    for (name, version, assigned) in script.exact_globals() {
-        let live = resolution.lookup_idx(name);
-        if script.lld
-            && (live.is_some_and(|id| explicit(id, name))
-                || (live.is_none_or(|id| !defined(resolution.globals[id.index()].def))
-                    || !assigned
-                    || version.is_none())
-                    && lazy_definition(name) == LazyDefinition::Versioned)
-        {
-            continue;
-        }
-        if script.lld && version.is_none() && plain(name) && script.classify(name).is_none() {
-            anonymous_warning(diagnostics, name);
-            continue;
-        }
-        if script.lld && !assigned && plain(name) {
-            if let Some(diagnostics) = diagnostics {
-                diagnostics.warn(format_args!(
-                    "attempt to reassign symbol '{}' of version '{}' to version '{}'",
-                    String::from_utf8_lossy(name),
-                    label(script.first_exact_version(name)),
-                    label(version)
-                ));
+    // Each name's verdict is independent: decide them in parallel (a large
+    // shared library's script lists tens of thousands), then report in order.
+    #[derive(Clone, Copy)]
+    enum Verdict {
+        Defined,
+        Anonymous,
+        Reassigned,
+        Missing,
+    }
+    // The answers are needed below; build them here, outside the parallel
+    // loop, so no worker waits on another's initialization.
+    if !expected.is_empty() {
+        answer(b"");
+    }
+    let exact: Vec<(&[u8], Option<&BStr>, bool)> = script.exact_globals().collect();
+    let verdicts: Vec<Verdict> = {
+        use rayon::prelude::*;
+        exact
+            .par_iter()
+            .with_min_len(256)
+            .map(|&(name, version, assigned)| {
+                let live = resolution.lookup_idx(name);
+                if script.lld
+                    && (live.is_some_and(|id| explicit(id, name))
+                        || (live.is_none_or(|id| !defined(resolution.globals[id.index()].def))
+                            || !assigned
+                            || version.is_none())
+                            && lazy_definition(name) == LazyDefinition::Versioned)
+                {
+                    return Verdict::Defined;
+                }
+                if script.lld && version.is_none() && plain(name) && script.classify(name).is_none() {
+                    return Verdict::Anonymous;
+                }
+                if script.lld && !assigned && plain(name) {
+                    return Verdict::Reassigned;
+                }
+                let versioned = |separator: &[u8]| {
+                    version.is_some_and(|version| has(&[name, separator, version.as_ref()].concat()))
+                };
+                if strict
+                    && !(assigned && (if script.lld { has(name) } else { plain(name) }))
+                    && !versioned(b"@")
+                    && !versioned(b"@@")
+                {
+                    return Verdict::Missing;
+                }
+                Verdict::Defined
+            })
+            .collect()
+    };
+    for (&(name, version, _), verdict) in exact.iter().zip(verdicts) {
+        match verdict {
+            Verdict::Defined => {}
+            Verdict::Anonymous => anonymous_warning(diagnostics, name),
+            Verdict::Reassigned => {
+                if let Some(diagnostics) = diagnostics {
+                    diagnostics.warn(format_args!(
+                        "attempt to reassign symbol '{}' of version '{}' to version '{}'",
+                        String::from_utf8_lossy(name),
+                        label(script.first_exact_version(name)),
+                        label(version)
+                    ));
+                }
             }
-            continue;
-        }
-        let versioned =
-            |separator: &[u8]| version.is_some_and(|version| has(&[name, separator, version.as_ref()].concat()));
-        if strict
-            && !(assigned && (if script.lld { has(name) } else { plain(name) }))
-            && !versioned(b"@")
-            && !versioned(b"@@")
-        {
-            report_missing(name, version)?;
+            Verdict::Missing => report_missing(name, version)?,
         }
     }
     // Exact C++ checks index definitions once, rather than rescanning all
