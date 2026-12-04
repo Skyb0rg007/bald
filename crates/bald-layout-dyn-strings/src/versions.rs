@@ -47,7 +47,7 @@ pub fn build_definitions(
     define_undeclared: bool,
 ) -> Result<Definitions> {
     let named_definition_count =
-        script.into_iter().flat_map(|script| &script.nodes).filter(|node| node.name.is_some()).count();
+        script.into_iter().flat_map(|script| script.nodes.iter()).filter(|node| node.name.is_some()).count();
     validate_version_count(
         named_definition_count.checked_add(2).context("ELF version-definition count overflows usize")?,
     )?;
@@ -72,7 +72,7 @@ pub fn build_definitions(
             });
             let mut next = 2u16;
             let mut name_offsets = FxHashMap::default();
-            for node in &script.nodes {
+            for node in script.nodes.iter() {
                 match &node.name {
                     Some(name) => {
                         let offset = append_string(dynstr, name.as_slice());

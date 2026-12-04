@@ -22,7 +22,8 @@ struct Entry {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExactIndex {
-    table: HashTable<Entry>,
+    /// Shared by clones, as the patterns it points at are.
+    table: std::sync::Arc<HashTable<Entry>>,
     longest: usize,
 }
 
@@ -39,24 +40,25 @@ fn spelling<'a>(nodes: &'a [VersionNode], list: List, entry: &Entry) -> &'a [u8]
 impl ExactIndex {
     /// Index `list` across `order`'s nodes; the first node to name a pattern owns it.
     pub(crate) fn build(nodes: &[VersionNode], list: List, order: &[usize]) -> Self {
-        let mut index = ExactIndex::default();
+        let mut table = HashTable::new();
+        let mut longest = 0;
         let count = order.iter().map(|&node| nodes[node].patterns(list.cpp, list.local).len()).sum();
-        index.table.reserve(count, |entry| hash(spelling(nodes, list, entry)));
+        table.reserve(count, |entry| hash(spelling(nodes, list, entry)));
         for &node in order {
             for (pattern, name) in nodes[node].patterns(list.cpp, list.local).iter().enumerate() {
                 let Some(name) = name.exact_name() else {
                     continue;
                 };
                 let key = hash(name);
-                if index.table.find(key, |entry| spelling(nodes, list, entry) == name).is_some() {
+                if table.find(key, |entry| spelling(nodes, list, entry) == name).is_some() {
                     continue;
                 }
                 let entry = Entry { node: node as u32, pattern: pattern as u32, owner: node as u32 };
-                index.table.insert_unique(key, entry, |entry| hash(spelling(nodes, list, entry)));
-                index.longest = index.longest.max(name.len());
+                table.insert_unique(key, entry, |entry| hash(spelling(nodes, list, entry)));
+                longest = longest.max(name.len());
             }
         }
-        index
+        ExactIndex { table: std::sync::Arc::new(table), longest }
     }
 
     pub(crate) fn get(&self, nodes: &[VersionNode], list: List, name: &[u8]) -> Option<usize> {
@@ -73,7 +75,7 @@ impl ExactIndex {
 
     /// Follow the nodes after one is inserted at the front.
     pub(crate) fn shift_nodes(&mut self) {
-        for entry in self.table.iter_mut() {
+        for entry in std::sync::Arc::make_mut(&mut self.table).iter_mut() {
             entry.node += 1;
             entry.owner += 1;
         }

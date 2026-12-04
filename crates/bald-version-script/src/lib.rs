@@ -35,7 +35,7 @@ impl DynamicList {
     pub fn parse_file_for(text: &str, lld: bool) -> bald_error_core::Result<Vec<Pattern>> {
         let script = VersionScript::parse_inner(text.as_bytes(), true, lld)
             .map_err(|error| message(error.kind(), error.message()))?;
-        Ok(script.nodes.into_iter().flat_map(|node| node.globals).collect())
+        Ok(std::sync::Arc::unwrap_or_clone(script.nodes).into_iter().flat_map(|node| node.globals).collect())
     }
     pub fn add_file(&mut self, text: &str) -> bald_error_core::Result<()> {
         self.add_file_for(text, false)
@@ -47,7 +47,7 @@ impl DynamicList {
         let script =
             VersionScript::parse_inner(text, true, lld).map_err(|error| message(error.kind(), error.message()))?;
         self.lld = lld;
-        for node in script.nodes {
+        for node in std::sync::Arc::unwrap_or_clone(script.nodes) {
             node.globals.into_iter().for_each(|pattern| self.add(pattern));
             self.cpp.extend(node.cpp_globals);
         }
@@ -157,7 +157,8 @@ impl CheckedText {
 #[derive(Debug, Clone, Default)]
 pub struct VersionScript {
     pub lld: bool,
-    pub nodes: Vec<VersionNode>,
+    /// Shared by clones: a link copies its arguments, script included.
+    pub nodes: std::sync::Arc<Vec<VersionNode>>,
     exact_global: ExactIndex,
     /// Exact local name to its first version node.
     exact_local: ExactIndex,
@@ -276,7 +277,7 @@ impl VersionScript {
         self.validate_anonymous()?;
         // Validate dependencies in linear time, including large scripts.
         let mut earlier: FxHashSet<&BStr> = FxHashSet::default();
-        for node in &self.nodes {
+        for node in self.nodes.iter() {
             if let Some(name) = node.name().filter(|name| earlier.contains(name)) {
                 return Err(format!("duplicate version tag `{name}'").into());
             }
@@ -360,7 +361,7 @@ impl VersionScript {
                 && exact_local.is_empty()
                 && exact_cpp_global.is_empty()
                 && exact_cpp_local.is_empty()),
-            nodes,
+            nodes: std::sync::Arc::new(nodes),
             exact_global,
             exact_local,
             exact_cpp_global,
@@ -388,8 +389,9 @@ impl VersionScript {
         extra.validate_anonymous().map_err(|error| message(error.kind(), error.message()))?;
         let default_node = self.default_node;
         let lld = self.lld;
-        self.nodes.extend(extra.nodes);
-        *self = Self::indexed(std::mem::take(&mut self.nodes));
+        let mut nodes = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.nodes));
+        nodes.extend(std::sync::Arc::unwrap_or_clone(extra.nodes));
+        *self = Self::indexed(nodes);
         self.default_node = default_node;
         self.lld = lld;
         self.validate().map_err(|error| message(error.kind(), error.message()))
@@ -613,7 +615,8 @@ impl VersionScript {
     /// Insert the soname's default version before script nodes, as GNU ld numbers it.
     /// It has no patterns; unmatched globals use it instead of the base version.
     pub fn with_default_version(mut self, name: &str) -> VersionScript {
-        self.nodes.insert(0, VersionNode { name: Some(name.into()), ..VersionNode::default() });
+        std::sync::Arc::make_mut(&mut self.nodes)
+            .insert(0, VersionNode { name: Some(name.into()), ..VersionNode::default() });
         self.exact_global.shift_nodes();
         self.exact_cpp_global.shift_nodes();
         self.exact_local.shift_nodes();
