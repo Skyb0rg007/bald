@@ -203,6 +203,17 @@ impl MemoryPolicy {
         index < GIANT_HEAD_INPUTS
     }
 
+    #[inline]
+    pub fn giant_tail_sample(self, inputs: usize, index: usize) -> bool {
+        index >= inputs.saturating_sub(self.giant_endpoint_inputs)
+    }
+
+    /// Whether a priced giant link qualified by its head, its tail being light.
+    #[inline]
+    pub fn giant_light_tail(self, tail_bytes: u64) -> bool {
+        tail_bytes < self.giant_min_tail_bytes
+    }
+
     fn layout_prepopulate_mib(self, total_input_bytes: u64) -> usize {
         let predicted_mib = total_input_bytes
             .saturating_div(4)
@@ -372,6 +383,17 @@ impl MemoryPolicy {
             link_workers.min(8)
         }
     }
+
+    /// Whether a hybrid (P/E-core) host prepares a fresh output early.
+    /// There the faults compete with input expansion: on the i9, reservations
+    /// below 1 GiB (release links up to 520 MB) linked 7-14% faster without
+    /// it on ext4, while ClickHouse release (1.5 GiB of a 1.9 GB image) gained.
+    /// Links admitted by a heavy head (librustc_driver) were not measured on
+    /// a hybrid host and keep their preparation.
+    #[inline]
+    pub fn hybrid_fresh_prepopulate(self, mib: usize) -> bool {
+        mib >= 1_024
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +413,23 @@ mod deferred_preparation_tests {
         }
         assert!(!PRODUCTION.defer_layout_prepopulate(6000, 8, 1, None));
         assert!(PRODUCTION.defer_layout_prepopulate(19000, 8, 1, None));
+    }
+
+    #[test]
+    fn hybrid_hosts_prepare_only_large_fresh_outputs() {
+        assert!(!PRODUCTION.hybrid_fresh_prepopulate(768));
+        assert!(!PRODUCTION.hybrid_fresh_prepopulate(1_023));
+        assert!(PRODUCTION.hybrid_fresh_prepopulate(1_024));
+        assert!(PRODUCTION.hybrid_fresh_prepopulate(2_048));
+    }
+
+    #[test]
+    fn a_light_giant_tail_marks_the_heavy_head_route() {
+        assert!(!PRODUCTION.giant_tail_sample(300, 203));
+        assert!(PRODUCTION.giant_tail_sample(300, 204));
+        assert!(PRODUCTION.giant_tail_sample(50, 0));
+        assert!(PRODUCTION.giant_light_tail((96 << 20) - 1));
+        assert!(!PRODUCTION.giant_light_tail(96 << 20));
     }
 }
 

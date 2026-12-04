@@ -97,6 +97,8 @@ pub fn start_layout_prepopulate(
     if inputs.len() >= 200 && estimated_input_bytes.is_some_and(|bytes| bytes <= 4 << 20) {
         return Ok(None);
     }
+    // Set for a route not measured on hybrid hosts.
+    let mut hybrid_exempt = false;
     let (mib, held_mib) = if let Some(route) = compact_layout_prepopulate_mib(inputs, primed, gc_sections) {
         route
     } else {
@@ -109,14 +111,19 @@ pub fn start_layout_prepopulate(
         // head of the link's own codegen units.
         // Only a positive endpoint gate pays to price the middle.
         let mut head_input_bytes = 0u64;
+        let mut tail_input_bytes = 0u64;
         if let Some(total_input_bytes) = MEMORY_POLICY.layout_prepopulate_input_bytes(inputs.len(), |index| {
             let bytes = input_size_estimate(primed, &inputs[index]);
             if MEMORY_POLICY.giant_head_sample(index) {
                 head_input_bytes = head_input_bytes.saturating_add(bytes);
             }
+            if MEMORY_POLICY.giant_tail_sample(inputs.len(), index) {
+                tail_input_bytes = tail_input_bytes.saturating_add(bytes);
+            }
             bytes
         }) {
             let mib = MEMORY_POLICY.layout_prepopulate_mib_for_shape(inputs.len(), total_input_bytes, head_input_bytes);
+            hybrid_exempt = MEMORY_POLICY.giant_light_tail(tail_input_bytes);
             (mib, None)
         } else {
             let Some(mib) = gc_sections.then(|| moderate_gc_prepopulate_mib(inputs, primed)).flatten() else {
@@ -128,6 +135,17 @@ pub fn start_layout_prepopulate(
     // Large predicted mappings spend otherwise-idle layout cores prefaulting
     // more of the output. Smaller links retain the established width.
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
+    // A reused output keeps its preparation; it was not measured on hybrid hosts.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if !hybrid_exempt
+        && !MEMORY_POLICY.hybrid_fresh_prepopulate(mib)
+        && bald_pool_topology::linux_hybrid_host()
+        && std::fs::symlink_metadata(output).is_err()
+    {
+        return Ok(None);
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = hybrid_exempt;
     let len = mib << 20;
     // Without GC, COMDAT dedup prices the live input before resolution, and
     // the reservation settles there: until then, prepare only a quarter. A
