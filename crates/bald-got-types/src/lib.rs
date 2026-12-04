@@ -273,23 +273,32 @@ impl GotTable {
     /// Reserve for a known per-file demand set before the serial merge. Using
     /// the largest set bounds spare capacity when many files share their GOT.
     pub fn reserve(&mut self, sample: &[GotEntry], num_globals: usize) {
-        self.reserve_with_hint(sample, num_globals, (sample.len(), sample.len()));
+        self.reserve_with_hint(sample, num_globals, (sample.len(), sample.len()), sample.len());
     }
     /// As [`Self::reserve`], sized for `total` slots across every file's table:
-    /// the merge otherwise regrows the map.
+    /// the merge otherwise regrows the map. The total also decides the dense
+    /// table: Rust code reaches every other crate's function through the GOT,
+    /// so a debug build's many small tables add up to most of its globals.
     pub fn reserve_total(&mut self, sample: &[GotEntry], num_globals: usize, total: usize) {
         let total = total.max(sample.len());
-        self.reserve_with_hint(sample, num_globals, (total, total));
+        self.reserve_with_hint(sample, num_globals, (total, total), total);
     }
     /// Layout already proved the deferred stream has at least this many unique keys.
     pub fn reserve_deferred_global_addresses(&mut self, sample: &[GotEntry], num_globals: usize) {
-        self.reserve_with_hint(sample, num_globals, (num_globals.div_ceil(4).max(64), sample.len()));
+        self.reserve_with_hint(sample, num_globals, (num_globals.div_ceil(4).max(64), sample.len()), sample.len());
     }
-    /// `hint` sizes the dense table's entries; `sparse` the hashed or local slots.
-    fn reserve_with_hint(&mut self, sample: &[GotEntry], num_globals: usize, (hint, sparse): (usize, usize)) {
+    /// `hint` sizes the dense table's entries; `sparse` the hashed or local
+    /// slots. A dense table needs `demand` entries for every four globals.
+    fn reserve_with_hint(
+        &mut self,
+        sample: &[GotEntry],
+        num_globals: usize,
+        (hint, sparse): (usize, usize),
+        demand: usize,
+    ) {
         if self.entries.is_empty()
             && sample.len() >= 64
-            && num_globals <= sample.len().saturating_mul(4)
+            && num_globals <= demand.saturating_mul(4)
             && sample.iter().all(|key| matches!(key, GotEntry::Addr(GotTarget::Global(_))))
         {
             // Four 8-byte cells use the same per-demand bound as two
