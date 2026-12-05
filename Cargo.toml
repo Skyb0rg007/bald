@@ -1062,7 +1062,7 @@ bald-resolve-group-growing = { path = "crates/bald-resolve-group-growing", versi
 bald-resolve-group-libraries = { path = "crates/bald-resolve-group-libraries", version = "1.0.0" }
 bald-resolve-group-passes = { path = "crates/bald-resolve-group-passes", version = "1.0.0" }
 bald-resolve-group-queries = { path = "crates/bald-resolve-group-queries", version = "1.0.0" }
-bald-resolve-lazy-buffers = { path = "crates/bald-resolve-lazy-buffers", version = "1.0.0" }
+bald-resolve-lazy-buffers = { path = "crates/bald-resolve-lazy-buffers", version = "1.1.0" }
 bald-resolve-lazy-providers = { path = "crates/bald-resolve-lazy-providers", version = "1.0.0" }
 bald-resolve-lazy-table = { path = "crates/bald-resolve-lazy-table", version = "1.0.0" }
 bald-resolve-load-order = { path = "crates/bald-resolve-load-order", version = "1.0.0" }
