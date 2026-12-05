@@ -134,6 +134,34 @@ costs about as much as the lookups. Only a unified table, which reads flags
 from the table, avoids that: ~0.3-0.4 s of CPU on Zed (~20-25 ms at 16
 threads, ~75-100 ms at 4).
 
+## Diagnosis: memory traffic, not work (2026-12-05)
+
+Whole Zed links with `--no-fork`, hardware counters:
+
+| | Instructions | User cycles | IPC | DRAM fills | L2-miss fills | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| Bald, 4 threads | 32.4 G | 23.5 G | 1.37 | 13.5 GB | 56 GB | |
+| Wild, 4 threads | 30.5 G | 24.3 G | 1.25 | 10.0 GB | 39 GB | |
+| Bald, 16 threads | 32.9 G | 57 G | 0.58 | 17.5 GB | 61 GB | 8.35 GB |
+| Wild, 16 threads | 30.7 G | 37 G | 0.82 | 11.9 GB | 41 GB | 6.32 GB |
+
+Bald executes no more instructions than Wild. Its IPC collapses at 16 threads
+in every function, simple input-streaming routines (`memchr`, `strlen`)
+included, which points to saturated memory bandwidth. Bald moves ~50% more
+data through the caches and DRAM. The largest single DRAM consumer is the
+kernel zeroing fresh anonymous pages (`clear_page_erms`, 1.9 GB, 11%). Bald's
+peak RSS is ~2 GB above Wild's, with 37% more minor faults.
+
+Pinning shows the same thing. At 8 threads on the 96 MB V-cache chiplet, Wild
+leads by 11%. Wild's best placement (16 threads on that chiplet with SMT
+siblings, 848 ms) makes Bald slower than spreading across both chiplets.
+
+So the lever is bytes: how much fresh memory Bald allocates and how long it
+lives. Fusing passes or shaving per-item work does not move it. Next step: a
+census of Bald's anonymous memory by structure and lifetime on Zed. Then
+shrink or recycle the largest transient structures between phases, and
+measure DRAM fills and 16-thread wall time.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
