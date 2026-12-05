@@ -632,6 +632,33 @@ only if it also removes that work (one record per name built during
 extraction, no second walk over every loaded global), which is Wild's
 model rather than a lookup shortcut.
 
+### Stacking small steps (2026-12-06)
+
+Landed: `6a91151721` takes GC's global target cache (17.5 MB on Zed) from
+virgin arena pages. Since shared large-block recycling, a large zeroed Vec
+can come from a recycled block that the allocator clears serially; this
+one was a ~5 ms single-threaded stretch at GC start. Zed GC 57 -> 52.6 ms,
+whole link -4.4 ms median over 25 pairs. A memset shim
+(/root/scratch/rustlinks/shim/memlog.so, logs callers of large memsets)
+found four more such sites of 2-9 MB (`diagnose_undefined`,
+`relocation_globals`, GOT address offsets, `build_jobs`), each under 1 ms.
+
+Measured and dropped (Zed, paired or 2x6 phase runs):
+
+| Change | Result |
+|---|---|
+| Section headers prefetched 40 ahead in `scan_sections` | noise (+3 ms, sd 17) |
+| 64 archive-table shards instead of 32 at 16 threads | extract +3 to +9 ms |
+| Parallel DSO seed probes from 4096 names (was 16384) | noise |
+| 32 resolution shards | noise |
+| Output preparation deferred to the end of GC (4, 8, 12 workers) | front end -58 ms, layout +32, write +76: +39 ms net |
+| Parallel `gc_relocation_candidates` (a 5 ms serial window) | noise: not on the critical path |
+
+Preparation costs each phase it overlaps about 0.17 ms of worker time per
+ms, wherever it runs, so moving it does not help; the write must then fault
+what is left, which costs more. Its kernel time is page-cache lock
+contention (17% of its samples) and ext4's per-page bookkeeping.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
