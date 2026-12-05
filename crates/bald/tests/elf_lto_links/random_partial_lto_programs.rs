@@ -82,10 +82,9 @@ fn gnu_strip_all_non_pie_with_an_undefined_weak_reference_links_and_runs() {
 fn gnu_lto_partitions_untyped_reference_to_a_tls_variable_links() {
     // Ask the configured compiler for its plugin so relocated LLVM installs
     // exercise the same regression as the conventional system prefix.
-    let llvm_gold = std::env::var_os("BALD_TEST_LLVM_GOLD").map(PathBuf::from).or_else(|| {
-        let out = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().ok()?;
-        out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
-    });
+    let llvm_gold = std::env::var_os("BALD_TEST_LLVM_GOLD")
+        .map(PathBuf::from)
+        .or_else(bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path);
     if !available("clang") || !llvm_gold.is_some_and(|path| path.is_file()) {
         eprintln!("skipping: clang or LLVMgold 18 not found");
         return;

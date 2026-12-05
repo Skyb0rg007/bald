@@ -123,9 +123,7 @@ fn relocatable_lto_with_the_llvm_plugin() {
         eprintln!("skipping: clang + LLVMgold.so not available");
         return;
     }
-    let queried = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().unwrap();
-    let plugin = PathBuf::from(String::from_utf8_lossy(&queried.stdout).trim());
-    assert!(queried.status.success() && plugin.is_file());
+    let plugin = bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path().unwrap();
     let t = TestDir::new();
     let mk = |name: &str, src: &str| compile_with(&t, "clang", &["-O2", "-flto"], name, src);
     let a = mk(

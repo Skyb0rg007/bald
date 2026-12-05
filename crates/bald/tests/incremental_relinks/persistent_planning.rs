@@ -133,14 +133,7 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
 }
 #[test]
 fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
-    let plugin = Command::new("clang")
-        .arg("-print-file-name=LLVMgold.so")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| std::path::PathBuf::from(s.trim()))
-        .filter(|p| p.is_file());
+    let plugin = bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path();
     for (partial, lto) in [(false, false), (true, false), (false, true)] {
         if lto && plugin.is_none() {
             eprintln!("skipping: ELF LTO incremental proof check requires clang's LLVMgold.so");

@@ -350,10 +350,7 @@ impl LtoCase {
 }
 
 fn llvm_gold() -> bool {
-    Command::new("clang")
-        .arg("-print-file-name=LLVMgold.so")
-        .output()
-        .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file())
+    bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path().is_some()
 }
 
 pub(crate) struct ProvideCase {
