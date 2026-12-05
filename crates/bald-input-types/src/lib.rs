@@ -370,6 +370,28 @@ impl GsymMeta {
     pub const PLUGIN_HAS_COMMON: u32 = 1 << 14;
     /// First archive-summary row: a member name holds `@`, so definitions may be versioned.
     pub const MEMBER_NAMES_HOLD_AT: u32 = 1 << 16;
+    /// The row's [`LazyKind`] (bits 21-23), recorded by archive scans so
+    /// extraction's hot loops need not read the summary's [`LazySym`] row.
+    /// Zero (older relink caches, plugin summaries): read the row instead.
+    const KIND_SHIFT: u32 = 21;
+    const KIND_MASK: u32 = 7 << Self::KIND_SHIFT;
+    #[inline]
+    pub fn with_kind(mut self, kind: LazyKind) -> Self {
+        self.flags = (self.flags & !Self::KIND_MASK) | (kind as u32) << Self::KIND_SHIFT;
+        self
+    }
+    /// The recorded [`LazyKind`], if the producer recorded one.
+    #[inline(always)]
+    pub fn lazy_kind(&self) -> Option<LazyKind> {
+        match (self.flags & Self::KIND_MASK) >> Self::KIND_SHIFT {
+            1 => Some(LazyKind::StrongUndef),
+            2 => Some(LazyKind::WeakUndef),
+            3 => Some(LazyKind::Def),
+            4 => Some(LazyKind::StrongDef),
+            5 => Some(LazyKind::Common),
+            _ => None,
+        }
+    }
 }
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;
@@ -423,6 +445,32 @@ impl SectionNameLength {
 
 const _: [(); 4] = [(); std::mem::size_of::<SectionNameLength>()];
 
+/// A [`LazySym`]'s variant without its name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum LazyKind {
+    StrongUndef = 1,
+    WeakUndef = 2,
+    Def = 3,
+    StrongDef = 4,
+    Common = 5,
+}
+impl LazyKind {
+    /// The kind of summary row `index`: from its metadata when the producer
+    /// recorded it, else from the row itself.
+    #[inline(always)]
+    pub fn of(syms: &[LazySym<'_>], meta: &[GsymMeta], index: usize) -> Option<Self> {
+        match meta.get(index).and_then(GsymMeta::lazy_kind) {
+            Some(kind) => Some(kind),
+            None => syms.get(index).map(|symbol| symbol.kind()),
+        }
+    }
+    #[inline(always)]
+    pub fn is_definition(self) -> bool {
+        matches!(self, Self::Def | Self::StrongDef | Self::Common)
+    }
+}
+
 /// Global-symbol facts needed by the extraction fixpoint, produced by a
 /// cheap unaligned scan without fully parsing (or realigning) the member.
 #[derive(Clone, Copy)]
@@ -437,6 +485,18 @@ pub enum LazySym<'link> {
     /// Real (non-weak, non-common) definition — upgrades commons.
     StrongDef(&'link [u8]),
     Common(&'link [u8]),
+}
+impl<'link> LazySym<'link> {
+    #[inline(always)]
+    pub fn kind(self) -> LazyKind {
+        match self {
+            Self::StrongUndef(_) => LazyKind::StrongUndef,
+            Self::WeakUndef(_) => LazyKind::WeakUndef,
+            Self::Def(_) => LazyKind::Def,
+            Self::StrongDef(_) => LazyKind::StrongDef,
+            Self::Common(_) => LazyKind::Common,
+        }
+    }
 }
 
 impl<'link> LazySym<'link> {

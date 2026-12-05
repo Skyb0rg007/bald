@@ -15,7 +15,7 @@
 //!   that depends on it is taken up.
 
 use anyhow::Result;
-use bald_input_types::{FileId, GsymMeta, LazySym};
+use bald_input_types::{FileId, GsymMeta, LazyKind, LazySym};
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::{Cause, QueueEntry, ReadDefinition};
 use bald_resolve_extract_types::WhyReferrer;
@@ -496,9 +496,12 @@ where
     let refs_of = |member: usize| -> &[MemberRef<'table>] {
         member_refs[member].get_or_init(|| {
             let Some((symbols, metadata, resolved)) = members(member) else { return Box::default() };
-            (symbols.iter().zip(resolved).enumerate())
-                .filter_map(|(index, (symbol, entry))| {
-                    let (LazySym::StrongUndef(_), Some(entry)) = (symbol, *entry) else { return None };
+            (resolved.iter().enumerate().take(symbols.len()))
+                .filter_map(|(index, entry)| {
+                    let (Some(LazyKind::StrongUndef), Some(entry)) = (LazyKind::of(symbols, metadata, index), *entry)
+                    else {
+                        return None;
+                    };
                     let local = hidden(metadata, index);
                     let flags = (u8::from(local) * MemberRef::LOCAL)
                         | (u8::from(met(entry, local)) * MemberRef::MET)
@@ -639,12 +642,13 @@ where
         (loaded.par_iter()).for_each(|&member| {
             {
                 if let Some((symbols, metadata, resolved)) = members(member) {
-                    for (index, (symbol, entry)) in symbols.iter().zip(resolved).enumerate() {
-                        let state = match symbol {
-                            LazySym::Common(_) => Definition::Common,
-                            LazySym::Def(_) => Definition::Weak,
-                            LazySym::StrongDef(_) => Definition::Real,
-                            LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
+                    for (index, entry) in resolved.iter().enumerate().take(symbols.len()) {
+                        let Some(kind) = LazyKind::of(symbols, metadata, index) else { continue };
+                        let state = match kind {
+                            LazyKind::Common => Definition::Common,
+                            LazyKind::Def => Definition::Weak,
+                            LazyKind::StrongDef => Definition::Real,
+                            LazyKind::StrongUndef | LazyKind::WeakUndef => continue,
                         };
                         match entry {
                             // Shared states, including a default version's plain spelling.
@@ -655,7 +659,7 @@ where
                             None if metadata.get(index).is_some_and(|meta| lazy.definition_is_unused(meta)) => {}
                             None => missing.store(true, Relaxed),
                         }
-                        if matches!(symbol, LazySym::Common(_)) && entry.is_some_and(|entry| entry.dup()) {
+                        if kind == LazyKind::Common && entry.is_some_and(|entry| entry.dup()) {
                             contested.store(true, Relaxed);
                         }
                     }

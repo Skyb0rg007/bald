@@ -213,10 +213,13 @@ impl DefinitionRoutes {
     fn matching(syms: &[LazySym<'_>], meta: &[GsymMeta], shards: usize, keep: &impl Fn(&GsymMeta) -> bool) -> Self {
         assert!(shards.is_power_of_two());
         let mut counts = vec![0usize; shards];
-        let is_definition =
-            |sym: &LazySym<'_>| matches!(sym, LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_));
-        for (sym, m) in syms.iter().zip(meta) {
-            if is_definition(sym) && keep(m) {
+        // The scan records each row's kind in its metadata: read only that.
+        let rows = syms.len().min(meta.len());
+        let is_definition = |index: usize| {
+            bald_input_types::LazyKind::of(syms, meta, index).is_some_and(bald_input_types::LazyKind::is_definition)
+        };
+        for (index, m) in meta[..rows].iter().enumerate() {
+            if is_definition(index) && keep(m) {
                 counts[m.h as usize & (shards - 1)] += 1;
             }
         }
@@ -226,8 +229,8 @@ impl DefinitionRoutes {
         }
         let mut indices = vec![0; offsets[shards]];
         counts.copy_from_slice(&offsets[..shards]);
-        for (index, (sym, m)) in syms.iter().zip(meta).enumerate() {
-            if is_definition(sym) && keep(m) {
+        for (index, m) in meta[..rows].iter().enumerate() {
+            if is_definition(index) && keep(m) {
                 let shard = m.h as usize & (shards - 1);
                 indices[counts[shard]] = index;
                 counts[shard] += 1;

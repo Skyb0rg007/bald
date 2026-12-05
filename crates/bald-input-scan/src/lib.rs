@@ -619,6 +619,7 @@ fn scan_member_impl<'link>(
             } else {
                 LazySym::StrongDef(nm)
             };
+            globals[gi] = globals[gi].with_kind(summary.kind());
             sym_slots[gi].write(summary);
         }
         // SAFETY: the validated typed table yields exactly `nglobals` records,

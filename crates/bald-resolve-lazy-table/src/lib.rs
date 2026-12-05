@@ -502,13 +502,17 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                         ahead.step();
                     }
                     let meta = &metadata[index];
+                    // The row's kind is in its metadata (archive scans record
+                    // it), so most rows never read the summary itself.
+                    let kind = bald_input_types::LazyKind::of(syms, metadata, index);
                     let real = if PARTITION {
-                        matches!(syms[index], LazySym::StrongDef(_))
+                        kind == Some(bald_input_types::LazyKind::StrongDef)
                     } else {
-                        match syms[index] {
-                            LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
-                            LazySym::Def(_) | LazySym::Common(_) => false,
-                            LazySym::StrongDef(_) => true,
+                        match kind {
+                            Some(bald_input_types::LazyKind::StrongUndef | bald_input_types::LazyKind::WeakUndef)
+                            | None => continue,
+                            Some(bald_input_types::LazyKind::Def | bald_input_types::LazyKind::Common) => false,
+                            Some(bald_input_types::LazyKind::StrongDef) => true,
                         }
                     };
                     // Only a strong data definition upgrades COMMON. A

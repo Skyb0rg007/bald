@@ -2,7 +2,7 @@
 
 pub mod metadata;
 use bald_input_name::NameHashKeys;
-use bald_input_types::{GsymMeta, LazySym};
+use bald_input_types::{GsymMeta, LazyKind, LazySym};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_shadows::DsoShadows;
@@ -83,33 +83,48 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         slots: &mut [Option<EntryRef<'table>>],
     ) {
         let metadata = self.lazy_metadata[index].0;
-        for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
-            *slot = match *symbol {
-                LazySym::WeakUndef(name) if self.lazy.order().is_lld() => self.lazy.entry(meta.h, meta.c, name.len()),
-                LazySym::WeakUndef(_) => None,
-                LazySym::StrongUndef(_) if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 => None,
-                LazySym::StrongUndef(name) if self.has_wrap => match (self.rename)(name) {
-                    Some(renamed) => {
-                        self.lazy.entry(name_hash(renamed), name_confirm(self.name_hash_keys, renamed), renamed.len())
+        let rows = slots.len().min(syms.len()).min(metadata.len());
+        for (row, (slot, meta)) in slots[..rows].iter_mut().zip(metadata).enumerate() {
+            // An archive scan records each row's kind and name length in its
+            // metadata: the summary row is read only for a --wrap rename.
+            let kind = match meta.lazy_kind() {
+                Some(kind) => kind,
+                None => syms[row].kind(),
+            };
+            let len = || match meta.lazy_kind() {
+                Some(_) => meta.len as usize,
+                None => syms[row].name().len(),
+            };
+            *slot = match kind {
+                LazyKind::WeakUndef if self.lazy.order().is_lld() => self.lazy.entry(meta.h, meta.c, len()),
+                LazyKind::WeakUndef => None,
+                LazyKind::StrongUndef if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 => None,
+                LazyKind::StrongUndef if self.has_wrap => {
+                    let name = syms[row].name();
+                    match (self.rename)(name) {
+                        Some(renamed) => {
+                            self.lazy.entry(name_hash(renamed), name_confirm(self.name_hash_keys, renamed), renamed.len())
+                        }
+                        None => self.lazy.entry(meta.h, meta.c, name.len()),
                     }
-                    None => self.lazy.entry(meta.h, meta.c, name.len()),
-                },
-                LazySym::Def(_) | LazySym::StrongDef(_) if FILTER && self.lazy.definition_is_unused(meta) => None,
-                LazySym::StrongUndef(name) | LazySym::Common(name) | LazySym::Def(name) | LazySym::StrongDef(name) => {
-                    self.lazy.entry(meta.h, meta.c, name.len())
+                }
+                LazyKind::Def | LazyKind::StrongDef if FILTER && self.lazy.definition_is_unused(meta) => None,
+                LazyKind::StrongUndef | LazyKind::Common | LazyKind::Def | LazyKind::StrongDef => {
+                    self.lazy.entry(meta.h, meta.c, len())
                 }
             };
+            let symbol_is_strong_undef = kind == LazyKind::StrongUndef;
             // Neither claimed IR nor its embedded native payload can reopen
             // an archive already passed by GNU's original scan.
             if PLUGIN
-                && matches!(symbol, LazySym::StrongUndef(_))
+                && symbol_is_strong_undef
                 && slot
                     .is_some_and(|entry| self.lazy.order().common_backward(self.lazy.pick(entry, index).index(), index))
             {
                 *slot = None;
             }
             if SHADOWS
-                && matches!(symbol, LazySym::StrongUndef(_))
+                && symbol_is_strong_undef
                 && slot.is_some_and(|entry| {
                     let reference = QueueEntry {
                         local: meta.flags & GsymMeta::LOCAL_REFERENCE != 0,
@@ -212,3 +227,4 @@ fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
 mod tests;
 
 pub mod symbols;
+
