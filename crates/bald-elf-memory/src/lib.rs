@@ -62,7 +62,6 @@ pub fn start_layout_prepopulate(
     relocatable: bool,
     gc_sections: bool,
     link_workers: usize,
-    strip_debug: bool,
     early_liveness: bool,
 ) -> Result<Option<LayoutPrepopulate>> {
     if !cfg!(target_os = "linux") || relocatable {
@@ -163,7 +162,7 @@ pub fn start_layout_prepopulate(
     }
     let foreground = (link_workers, defer_output_until_inputs(link_workers));
     let prepared =
-        start_scheduled_preparation(output_transaction, output, held, prepopulate_workers, !strip_debug, foreground)?;
+        start_scheduled_preparation(output_transaction, output, held, prepopulate_workers, true, foreground)?;
     if let Some(prepared) = &prepared
         && held.1 == len
         && let Some(hold) = MEMORY_POLICY.fast_prepopulate_hold(len, gc_sections)

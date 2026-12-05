@@ -191,14 +191,16 @@ impl LayoutPrepopulate {
             cleanup();
             return Ok(None);
         };
-        // tmpfs reservation eagerly zeroes pages. Only large estimates have
-        // enough subsequent layout work to hide sparse page population; keep
-        // normal copy scheduling because these pages need no disk ordering.
+        // tmpfs reservation eagerly zeroes pages, so tmpfs prepares half the
+        // estimate sparsely; keep normal copy scheduling because these pages
+        // need no disk ordering. Unprepared, the write faults every page under
+        // the file's page-cache lock: on a 96-thread EPYC that doubled
+        // libmergedlo release's write (128 MiB estimates and up still gain).
         #[cfg(target_os = "linux")]
         let streaming_supported = prepopulate_supported_on_file_system(&file);
         #[cfg(not(target_os = "linux"))]
         let streaming_supported = true;
-        if !streaming_supported && (reused || !allow_tmpfs || len < 512 << 20) {
+        if !streaming_supported && (reused || !allow_tmpfs || len < 128 << 20) {
             cleanup();
             return Ok(None);
         }
