@@ -15,6 +15,23 @@ measured tree and builds Wild and Mold, all as plain release builds (no PGO
 for any linker). Results recorded before 2026-10-09 compared PGO builds and are
 not comparable.
 
+## Cargo workspace rebuilds on Linux
+
+Run `scripts/bench-cargo-workspace.py target/release/bald --jobs 4` with
+Cargo, rustc, Clang, GNU date and strip on PATH. The harness generates an
+offline workspace with a shared library and 16 integration-test executables.
+It builds from scratch, edits one target twice, then edits the shared library
+twice. Each job count starts with an empty target directory and linker cache.
+The run uses one CPU first, then the requested number of CPUs and Cargo jobs.
+
+The TSV reports the number of driver invocations, elapsed time from Cargo
+launch to the last link, elapsed time through process teardown, and total
+child CPU seconds. These measurements include compilation. Outside the timed
+interval the harness checks every executable's result after each edit. It
+also exercises link-then-rename, strip-in-place and delete-before-link with
+successive edits. Use `--targets` to change the fan-out, and
+`--linker-threads N` to pass `--threads=N` to the measured linker.
+
 ## Development iteration
 
 Use a short, targeted comparison while changing code. With frozen baseline

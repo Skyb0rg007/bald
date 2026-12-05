@@ -680,21 +680,8 @@ fn run(
             input_estimate,
             automatic_route,
         };
-        let link_result = match initial_pool {
-            Some(pool) => input_context.retain_executor(pool).install(|| {
-                backend.link(LinkRequest {
-                    input_context: &input_context,
-                    diagnostics: &diagnostics,
-                    output_transaction: &output_transaction,
-                    args: &mut parsed,
-                    timer: &mut timer,
-                    input_format,
-                    pe_route,
-                    execution,
-                    cache_commit: cache_handles.commit(),
-                })
-            }),
-            None => backend.link(LinkRequest {
+        let mut link = || {
+            backend.link(LinkRequest {
                 input_context: &input_context,
                 diagnostics: &diagnostics,
                 output_transaction: &output_transaction,
@@ -704,7 +691,11 @@ fn run(
                 pe_route,
                 execution,
                 cache_commit: cache_handles.commit(),
-            }),
+            })
+        };
+        let link_result = match initial_pool {
+            Some(pool) => input_context.retain_executor(pool).install(link),
+            None => link(),
         };
         #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
         let mut handoff = Completion::default();
