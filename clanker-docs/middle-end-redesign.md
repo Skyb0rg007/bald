@@ -162,6 +162,36 @@ census of Bald's anonymous memory by structure and lifetime on Zed. Then
 shrink or recycle the largest transient structures between phases, and
 measure DRAM fills and 16-thread wall time.
 
+## Memory census (2026-12-05)
+
+Fresh pages on Zed at 16 threads, from `kmem:mm_page_alloc` with call stacks
+(tools: /root/scratch/rustlinks/tools/census2.py):
+
+| | Anonymous | Page cache (mostly the output) |
+|---|---:|---:|
+| Bald | 3.25 GB | 1.35 GB |
+| Wild | 0.52 GB (+0.46 GB uncategorized) | 1.39 GB |
+
+Bald's anonymous memory is spread flat over about 30 structures, none above
+7%. Largest, in GB: write jobs 0.22, archive summaries (`scan_member_impl`)
+0.22, GC precompute 0.19, local symbol tables 0.18, address assignment 0.18
+(+0.09 fast global records), resolution shards 0.17 (+0.07 phase 1, +0.09
+merge), archive name table 0.17 (+0.13 provider metadata, +0.06 providers),
+section packing 0.11 (+0.08 bins), `.eh_frame` records 0.09, relocation
+tables 0.08, code fill 0.08.
+
+Every structure lives until the link ends, because arenas never free. About
+1.4 GB belongs to extraction, resolution and GC and is dead before layout. A
+similar ~1.2 GB is then freshly allocated by layout and write. Two directions
+follow:
+
+1. Recycling: let layout and write reuse memory that front-end structures no
+   longer need. This saves about a third of the fresh pages (kernel zeroing,
+   faults). It needs those structures to stop borrowing for the whole link.
+2. Diet: give the largest structures Wild-like compact forms (dense IDs,
+   no copies of input data). This is per structure, and each is worth a few
+   percent of the total.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
