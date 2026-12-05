@@ -49,6 +49,7 @@ Each script's `--help` (or docstring) has its options.
 | Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#large-c-corpus). |
 | Measure the Rust compiler link | `scripts/bench-rustc.py prepare\|replay` | See [Rust compiler link](#rust-compiler-link). |
 | Record the Zed, Bevy and Mold debug links | `scripts/bench-apps.py build\|save` | See [Application links](#application-links). |
+| Replay a whole build's links | `scripts/bench-build.py build\|save\|run` | See [Whole-build links](#whole-build-links). |
 | ARM64 smoke runtime | `scripts/fetch-arm64-runtime.sh DIR` | For `bench-large-cpp.py --arm64-runtime DIR`. |
 | Qualify a build on one host | `scripts/bench-qualify.sh OUT BALD MOLD INPUTS REFERENCE` | |
 | Diagnose a candidate on large C++ | `scripts/bench-article.py` | |
@@ -391,6 +392,35 @@ scorecard runs `zed --help` (with `ZED_ALLOW_ROOT=true`) on Zed's output, so
 the host needs Zed's runtime libraries; it loads Bevy's library with the
 saved `libstd` and resolves the export `save` recorded; it runs
 `mold --version` on Mold's output.
+
+### Whole-build links
+
+`scripts/bench-build.py` replays all 497 links of Firedancer's `make all`
+(Clang, -g; mostly unit and fuzz tests sharing library objects) the way the
+build runs them: each round is a clean build, J links at a time on the
+first J CPUs, each link writing `$@.tmp` that is then renamed, with every
+linker's defaults (Bald's relink cache on). It reports the time until the
+last link returns, the time until every process the links left has exited,
+and the round's cgroup CPU time, as paired ratios against the first
+`--linker`; `--edits` adds an edit-relink loop on three outputs. This is
+where per-link fixed costs, contention between concurrent links and the
+default cache's work show; the single-link harnesses run cold with the
+cache off. It needs root (a cgroup per round) and a Clang toolchain, and
+the links still read the host's crt files, libc and libgcc, whose hashes
+the save records.
+
+```sh
+scripts/bench-build.py build --work-dir "$work/firedancer" \
+  --cc "$(command -v clang)" --cxx "$(command -v clang++)"
+scripts/bench-build.py save --work-dir "$work/firedancer" \
+  --output-dir /home/user/reference/bench/firedancer
+scripts/bench-build.py run --linker bald=target/release/bald \
+  --linker mold=/home/user/reference/mold/target/release/mold --edits
+```
+
+The build needs the packages Firedancer's `./deps.sh check` names and Mold
+on PATH (its Makefile then selects `-fuse-ld=mold`; the shim keeps the
+recorded arguments). The saved corpus is 178 MiB.
 
 ## Native Windows bootstrap
 
