@@ -62,6 +62,9 @@ struct SectionScan<'link> {
     name_facts: bald_section_class::features::NameFacts,
     has_deplibs: bool,
     attributes_section: Option<NonZeroU32>,
+    /// Each section's name length, measured while this walk had the name in
+    /// cache (`LAZY` for types whose names are read only on demand).
+    name_lengths: &'link [SectionNameLength],
 }
 #[derive(Clone, Copy)]
 struct SymbolTables<'link> {
@@ -153,7 +156,12 @@ fn scan_sections<'link>(
         name_facts: Default::default(),
         has_deplibs: false,
         attributes_section: None,
+        name_lengths: &[],
     };
+    let name_lengths = storage.with_arena(|arena| {
+        // SAFETY: one four-byte length per much larger, already-valid Shdr.
+        unsafe { arena.slice_zeroed_trusted_len::<SectionNameLength>(headers.sections.len()) }
+    });
     for (i, shdr) in headers.sections.iter().enumerate() {
         if let Some(ahead) = headers.sections.get(i + 16)
             && let Some(byte) = headers.shstrtab.get(ahead.sh_name as usize)
@@ -171,6 +179,9 @@ fn scan_sections<'link>(
             return Err(bad_section_header(name, i, shdr, headers.shstrtab.len()));
         }
         let nm = name_at(headers.shstrtab, shdr.sh_name);
+        if !bald_input_section_classify::section_name_is_lazy(shdr.sh_type) {
+            name_lengths[i] = SectionNameLength::from_validated_length(c_str(headers.shstrtab, shdr.sh_name).len());
+        }
         scan.section_features.observe(shdr, nm);
         scan.name_facts.observe(shdr, nm);
         if nm.get(1) == Some(&b'g') {
@@ -226,6 +237,7 @@ fn scan_sections<'link>(
         }
     }
     scan.section_features.finish_names(scan.name_facts);
+    scan.name_lengths = name_lengths;
     Ok(Some((headers, scan)))
 }
 #[cold]
@@ -578,26 +590,6 @@ fn parse_comdat_tables<'link>(
         signatures: &sig_out[..n.min(sig_out.len())],
     })
 }
-fn section_name_lengths<'link>(
-    storage: &'link LinkStorage,
-    headers: Headers<'link>,
-    lookup: CacheLookup<'link>,
-) -> &'link [SectionNameLength] {
-    match lookup.tables {
-        // The cached lengths derive from shstrtab + sh_name, both
-        // pinned by the probe; the count check is defensive.
-        Some(tables) if tables.section_name_lengths.len() == headers.sections.len() => tables.section_name_lengths,
-        _ => {
-            let lengths = storage.with_arena(|arena| {
-                // SAFETY: one four-byte length corresponds to each much
-                // larger Shdr in this already-valid section table.
-                unsafe { arena.slice_zeroed_trusted_len::<SectionNameLength>(headers.sections.len()) }
-            });
-            bald_input_section_classify::name_lengths(headers.sections, headers.shstrtab, lengths);
-            lengths
-        }
-    }
-}
 /// Parse an arena-boxed object in place, avoiding moves of the wide `ObjectFile` through result rewraps.
 fn object_parse_impl<'link>(
     storage: &'link LinkStorage,
@@ -651,7 +643,16 @@ fn object_parse_impl<'link>(
     };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(storage, name_hash_keys, symbols, lookup, options.prehashed_globals);
-    let versioned_globals = bald_byte_search::find(b'@', symbols.strtab).is_some();
+    // An archive member's scan already searched this string table for `@`
+    // and noted the answer on its first metadata row: reuse it rather than
+    // read every symbol name again.
+    let scanned = options.prehashed_globals.filter(|metadata| {
+        !metadata.is_empty() && std::ptr::eq(metadata.as_ptr(), gsym_meta.as_ptr()) && metadata.len() == gsym_meta.len()
+    });
+    let versioned_globals = match scanned {
+        Some(metadata) => metadata[0].flags & GsymMeta::MEMBER_NAMES_HOLD_AT != 0,
+        None => bald_byte_search::find(b'@', symbols.strtab).is_some(),
+    };
     // Records with versioned spellings use full classification at emission;
     // preparing unused codes here only duplicates that work.
     let version_codes = if versioned_globals { &[] } else { version_codes(storage, symbols, gsym_meta) };
@@ -666,7 +667,8 @@ fn object_parse_impl<'link>(
         lookup,
         options.cache_key.is_some(),
     )?;
-    let sec_name_lens = section_name_lengths(storage, headers, lookup);
+    // Measured by the section walk; a relink cache's lengths are the same.
+    let sec_name_lens = scan.name_lengths;
     let sec_class = storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
     let hinter = storage.section_hinter();
     let place_hints: &mut [u32] =

@@ -26,7 +26,9 @@ fn chunk_len(sections: usize) -> Option<usize> {
     (sections >= PARALLEL_SECTIONS && threads > 1).then(|| sections.div_ceil(threads * 4).max(1024))
 }
 
-fn section_name_is_lazy(sh_type: u32) -> bool {
+/// Section types whose names are read only on demand, so their length is
+/// not measured.
+pub fn section_name_is_lazy(sh_type: u32) -> bool {
     matches!(sh_type, SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG)
 }
 
