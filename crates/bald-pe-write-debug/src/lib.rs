@@ -6,9 +6,7 @@ use bald_binary_read::{read_u16_le, read_u32_le};
 use bald_coff::CoffObject;
 #[cfg(test)]
 use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
-use bald_coff_types::{
-    IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
-};
+use bald_coff_types::{CodeViewTypeSections, IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{C13Patch, Module, PublicSymbol};
 use bald_pe_comdat::{Comdat, comdat_info};
@@ -163,17 +161,13 @@ fn collect_pdb_module<'a>(
             break;
         }
     }
+    let mut types = CodeViewTypeSections::default();
     let mut debug = Vec::new();
     for (section_index, section) in object.sections.iter().enumerate() {
-        if is_codeview_type_section(object.section_name_at(section_index)) {
-            if !module.types.is_empty() {
-                bail!("{}: multiple CodeView type sections", object.name);
-            }
-            module.types = object.section_data(section);
-            continue;
-        }
-        let fpo = object.section_name_at(section_index) == b".debug$F";
-        if object.section_name_at(section_index) != b".debug$S" && !fpo {
+        let name = object.section_name_at(section_index);
+        let fpo = name == b".debug$F";
+        if name != b".debug$S" && !fpo {
+            types.observe(&object.name, name, || object.section_data(section))?;
             continue;
         }
         // Metadata itself is marked droppable from the PE image. Follow its
@@ -235,6 +229,7 @@ fn collect_pdb_module<'a>(
             })
         }));
     }
+    module.types = types.selected();
     Ok(module)
 }
 

@@ -97,7 +97,8 @@ def invocations(output, linker):
 def verdict(output, code, name, links):
     if code == 124:
         return "TIMEOUT"
-    if code < 0 or "A fatal signal was received:" in output or "--- Fatal Exception ---" in output:
+    wine_crash = code and re.search(r"^wine: Unhandled (?:exception|page fault)", output, re.IGNORECASE | re.MULTILINE)
+    if wine_crash or code < 0 or "A fatal signal was received:" in output or "--- Fatal Exception ---" in output:
         return "CRASH"
     statuses = STATUS.findall(output)
     if "CRASH" in statuses:
@@ -114,7 +115,11 @@ def verdict(output, code, name, links):
     return "PASS" if links else "UNTESTED"
 
 
-def check(tree, work, side, linker, names, available, timeout, tools):
+def check(tree, work, side, linker, names, available, timeout, tools, *,
+          runner=None, guest_path=str, env=None):
+    runner = runner or [tree / "build" / ("torture" + EXE)]
+    environment = dict(os.environ if env is None else env, BALD_CACHE="0")
+    linker_arg = guest_path(linker)
     results = {}
     for name in names:
         key = "linker/" + name
@@ -126,14 +131,12 @@ def check(tree, work, side, linker, names, available, timeout, tools):
             shutil.rmtree(directory)
         directory.mkdir(parents=True)
         artifacts = directory / "artifacts"
-        command = [tree / "build" / ("torture" + EXE), "-verbose", f"-linker:{linker}",
-                   f"-out:{artifacts}", *[f"-{name}:{path}" for name, path in tools.items()], key]
+        command = [*runner, "-verbose", f"-linker:{linker_arg}",
+                   f"-out:{guest_path(artifacts)}", *[f"-{name}:{path}" for name, path in tools.items()], key]
         log = directory / "torture.log"
-        # Use the same PE image defaults on every host for these layout assertions.
-        env = dict(os.environ, BALD_CACHE="0")
-        code = run(command, tree / "build", log, env=env, timeout=timeout)
+        code = run(command, tree / "build", log, env=environment, timeout=timeout)
         output = log.read_text(errors="replace")
-        trace = invocations(output, linker)
+        trace = invocations(output, linker_arg)
         (directory / "links.json").write_text(json.dumps(trace, indent=2) + "\n")
         result = {"status": verdict(output, code, name, len(trace)), "returncode": code,
                   "links": len(trace), "log": str(log.relative_to(work)),

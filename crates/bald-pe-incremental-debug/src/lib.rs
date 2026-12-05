@@ -776,13 +776,8 @@ pub fn prepare(module: usize, o: &CoffObject<'_>, encoded: &[u8], image: &[u8]) 
         context.sections[si].len = len;
     }
     let old_state = context.state.clone();
-    let types = o
-        .sections
-        .iter()
-        .enumerate()
-        .find(|(i, _)| bald_coff_types::is_codeview_type_section(o.section_name_at(*i)))
-        .map_or(&[][..], |(_, s)| o.section_data(s));
     if !old_state.is_empty() {
+        let types = o.codeview_types().map_err(|error| error.to_string())?;
         context.state = bald_pdb_incremental_state::state::advance_state(&old_state, types)
             .ok_or("its type records changed beyond the recorded proof")?;
     }

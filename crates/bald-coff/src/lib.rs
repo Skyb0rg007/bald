@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
 use bald_coff_directive_option::DirectiveOption;
 use bald_coff_types::{
-    FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
+    CodeViewTypeSections, FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
     IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,
     IMAGE_SYM_CLASS_WEAK_EXTERNAL, ObjectHeader, Reloc, RelocationTable, RelocationTableError, SYMBOL_SIZE,
     SectionHeader, Symbol, SymbolId, SymbolRecord,
@@ -43,6 +43,7 @@ pub struct CoffObject<'a> {
 use bald_coff_directive_sources::SourceDirective as Directive;
 use raw_sections::RawSectionsCache;
 mod raw_sections;
+
 #[derive(Clone, Copy)]
 struct SectionName {
     start: usize,
@@ -488,6 +489,16 @@ impl<'a> CoffObject<'a> {
         self.compile_flags().is_some_and(|flags| matches!(flags & 0xff, 0x00 | 0x01 | 0x15))
     }
 
+    /// Select one CodeView type source for full links, cache probes and relinks.
+    pub fn codeview_types(&self) -> Result<&'a [u8]> {
+        let mut types = CodeViewTypeSections::default();
+        for (i, section) in self.sections.iter().enumerate() {
+            let name = if section.name[0] == b'/' { self.section_name_at(i) } else { &section.name };
+            types.observe(&self.name, name, || self.section_data(section))?;
+        }
+        Ok(types.selected())
+    }
+
     /// COFF linker options in input order, with Windows quoting undone.
     pub fn directives(&self) -> impl ExactSizeIterator<Item = (&[u8], Option<&[u8]>)> + '_ {
         (self.directives[self.directive_start..].iter()).map(|directive| (directive.name(), directive.value()))
@@ -671,6 +682,33 @@ mod tests {
         Le::put_at::<u32>(&mut bytes, 8, symbol_offset);
         Le::put_at::<u32>(&mut bytes, 12, symbols);
         bytes
+    }
+
+    #[test]
+    fn codeview_types_choose_pch_records_before_local_records() {
+        let pch = b"\x04\0\0\0pch".as_slice();
+        let local = b"\x04\0\0\0local".as_slice();
+        let signature = &pch[..4];
+        for (first, second, expected) in [
+            ((b".debug$P", pch), (b".debug$T", local), Some(pch)),
+            ((b".debug$T", local), (b".debug$P", pch), Some(pch)),
+            ((b".debug$P", signature), (b".debug$T", local), Some(local)),
+            ((b".debug$T", local), (b".debug$P", &[][..]), Some(local)),
+            ((b".debug$T", local), (b".debug$T", local), None),
+            ((b".debug$P", pch), (b".debug$P", pch), None),
+        ] {
+            let mut bytes = object(100, 2, 0, 0);
+            for (i, (name, data)) in [first, second].into_iter().enumerate() {
+                let header = 20 + i * 40;
+                let start = bytes.len() as u32;
+                bytes[header..header + 8].copy_from_slice(name);
+                Le::put_at(&mut bytes, header + 16, data.len() as u32);
+                Le::put_at(&mut bytes, header + 20, start);
+                bytes.extend_from_slice(data);
+            }
+            let obj = CoffObject::parse("types.obj", &bytes).unwrap();
+            assert_eq!(obj.codeview_types().ok(), expected);
+        }
     }
 
     fn archive_member(name: &str, body: &[u8], declared_size: usize) -> Vec<u8> {

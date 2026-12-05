@@ -521,20 +521,16 @@ pub fn finish<'link>(
     };
     // Compiler PDBs are read during PDB writing: record them for the cache
     // and for reports such as `/reproduce`, which must ship them too.
-    if input_context.cache_recorder().is_enabled() || input_context.record_dependencies {
+    if pe_args.pdb.is_some() && (input_context.cache_recorder().is_enabled() || input_context.record_dependencies) {
         for object in &objects {
-            for section in &object.sections {
-                if bald_coff_types::is_codeview_type_section(object.section_name(section)) {
-                    for path in bald_pe_pdb::type_server_search_paths(
-                        object.section_data(section),
-                        &object.name,
-                        opts.type_server_dir.as_deref(),
-                    )? {
-                        if bald_input_probe::is_file(input_context.cache_recorder(), &path) {
-                            mmap_input(input_context, &path)?;
-                            break;
-                        }
-                    }
+            let types = object.codeview_types()?;
+            if types.is_empty() {
+                continue;
+            }
+            for path in bald_pe_pdb::type_server_search_paths(types, &object.name, opts.type_server_dir.as_deref())? {
+                if bald_input_probe::is_file(input_context.cache_recorder(), &path) {
+                    mmap_input(input_context, &path)?;
+                    break;
                 }
             }
         }

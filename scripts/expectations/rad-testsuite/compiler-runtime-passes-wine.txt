@@ -1,0 +1,3 @@
+linker/delay_import_user32
+linker/icf_cpp_multihop_functions_do_not_fold
+linker/icf_llvm_addrsig_external_symbol

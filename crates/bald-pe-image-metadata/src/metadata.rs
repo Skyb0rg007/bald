@@ -221,16 +221,7 @@ pub fn type_sources<'a>(
     objects
         .par_iter()
         .filter(|object| !(omit_lto_summaries && object.lto_summary))
-        .map(|object| {
-            let mut types = &[][..];
-            for (index, section) in object.sections.iter().enumerate() {
-                if bald_coff_types::is_codeview_type_section(object.section_name_at(index)) {
-                    ensure!(types.is_empty(), "{}: multiple CodeView type sections", object.name);
-                    types = object.section_data(section);
-                }
-            }
-            Ok(bald_pdb_model::TypeSource { name: &object.name, types })
-        })
+        .map(|object| Ok(bald_pdb_model::TypeSource { name: &object.name, types: object.codeview_types()? }))
         .collect()
 }
 

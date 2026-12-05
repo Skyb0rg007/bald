@@ -40,6 +40,7 @@ class RadSuiteChecks(unittest.TestCase):
                 (output(), -11, 1, "CRASH"),
                 ("A fatal signal was received: Illegal instruction (4).", 1, 0, "CRASH"),
                 ("--- Fatal Exception ---\nA\n", 1, 0, "CRASH"),
+                ("wine: Unhandled page fault on read access", 5, 0, "CRASH"),
                 (output(), 3, 1, "FAIL"),
                 (output("FAIL"), 0, 1, "FAIL"),
                 (output("CRASH"), 0, 1, "CRASH"),

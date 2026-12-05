@@ -282,15 +282,14 @@ pub fn update(
     let advanced: Vec<(usize, Vec<u8>)> = objects
         .iter()
         .map(|(index, object)| {
-            let types = (0..object.sections.len())
-                .find(|&i| bald_coff_types::is_codeview_type_section(object.section_name_at(i)))
-                .map_or(&[][..], |i| object.section_data(&object.sections[i]));
             let next = match new_states.remove(&(index - hidden)) {
                 Some(next) => next,
                 None if detail_state(*index).is_empty() => Vec::new(),
                 None => bald_pdb_incremental_state::state::advance_state(
                     detail_state(*index),
-                    &bald_pdb_incremental_edits::edits::type_digest(types),
+                    &bald_pdb_incremental_edits::edits::type_digest(
+                        object.codeview_types().map_err(|error| error.to_string())?,
+                    ),
                 )
                 .ok_or("unreadable PDB type state")?,
             };

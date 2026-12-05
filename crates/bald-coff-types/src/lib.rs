@@ -26,6 +26,39 @@ pub fn is_codeview_type_section(name: &[u8]) -> bool {
     matches!(name, b".debug$T" | b".debug$P")
 }
 
+/// Stack-local selection for callers already walking an object's debug sections.
+#[derive(Default)]
+pub struct CodeViewTypeSections<'a> {
+    local: &'a [u8],
+    precompiled: &'a [u8],
+}
+
+impl<'a> CodeViewTypeSections<'a> {
+    #[inline]
+    pub fn observe(&mut self, object: &str, name: &[u8], data: impl FnOnce() -> &'a [u8]) -> Result<()> {
+        let stream = match name {
+            b".debug$P" => &mut self.precompiled,
+            b".debug$T" => &mut self.local,
+            _ => return Ok(()),
+        };
+        if !stream.is_empty() {
+            anyhow::bail!("{object}: multiple CodeView type sections");
+        }
+        *stream = data();
+        Ok(())
+    }
+
+    pub fn selected(self) -> &'a [u8] {
+        // lld-link uses the PCH provider first. A C13 signature without
+        // records cannot supply a PCH when local type records are available.
+        if self.precompiled.is_empty() || (!self.local.is_empty() && self.precompiled == 4u32.to_le_bytes()) {
+            self.local
+        } else {
+            self.precompiled
+        }
+    }
+}
+
 pub const IMAGE_SCN_TYPE_NO_PAD: u32 = 0x0000_0008;
 pub const IMAGE_SCN_CNT_CODE: u32 = 0x0000_0020;
 pub const IMAGE_SCN_CNT_INITIALIZED_DATA: u32 = 0x0000_0040;

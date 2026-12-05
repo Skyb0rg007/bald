@@ -124,7 +124,7 @@ pub fn handle(
             *reserve_field = reserve;
             *commit_field = commit.unwrap_or(0x1000);
         }
-        "timestamp" => {
+        "timestamp" | "rad_time_stamp" => {
             state.pe.timestamp = u32::try_from(number(required()?)?)?;
             state.pe.repro = false;
         }

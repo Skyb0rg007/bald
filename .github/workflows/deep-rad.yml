@@ -81,8 +81,26 @@ jobs:
         run: |
           [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', 'C:\Program Files\LLVM', 'User')
           . .\scripts\windows-env.ps1 -Quiet
-          uv run --managed-python --script scripts/difftest-rad-testsuite.py "$env:RUNNER_TEMP/rad-suite" --bald target/ci-test/bald-pe.exe --report-only
+          uv run --managed-python --script scripts/difftest-rad-testsuite.py "$env:RUNNER_TEMP/rad-suite" --bald target/ci-test/bald-pe.exe --expect scripts/expectations/rad-testsuite/bald-passes-windows.txt
           exit $LASTEXITCODE
+      - name: Check the mixed CodeView fixture's link and PDB
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          case = "debug_p_and_debug_t_in_obj"
+          directory = Path(os.environ["RUNNER_TEMP"]) / "rad-suite" / "bald" / case
+          links = json.loads((directory / "links.json").read_text())
+          if [link["returncode"] for link in links] != [0]:
+              raise SystemExit(f"Expected Bald to link {case} successfully: {links}")
+          pdb = directory / "artifacts" / case / "a.pdb"
+          pdbutil = Path(os.environ["ProgramFiles"]) / "LLVM/bin/llvm-pdbutil.exe"
+          types = subprocess.check_output([pdbutil, "dump", "-types", pdb], text=True)
+          if not all(field in types for field in ("Showing 1 records", "0x1000 | LF_POINTER", "referent = 0x0003 (void)")):
+              raise SystemExit(f"Expected one void pointer from .debug$P in {pdb}:\n{types}")
       - name: Preserve RAD Windows suite evidence
         if: always()
         uses: actions/upload-artifact@v7
