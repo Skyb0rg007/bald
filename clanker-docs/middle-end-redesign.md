@@ -504,6 +504,39 @@ and 3.5G), and more user cycles. Wild draws even by running 32 hardware
 threads, where Bald's latency-bound loops already use what 16 cores
 offer.
 
+### Thread scaling against Wild (2026-12-06)
+
+Zed, fresh outputs, ms:
+
+| Threads | 4 | 8 | 16 | 32 |
+|---|---:|---:|---:|---:|
+| Wild | 1687 | 1064 | 921 | 899 |
+| Bald | 1435 | 1004 | 913 | 903 |
+
+Bald is more efficient per thread, and both flatten at the same ~900 ms
+floor. Per phase, Bald gains only 1.04-1.18x from 8 to 16 threads while
+its CPU use doubles.
+
+Placement (16 threads, `taskset`):
+
+| Placement | Wild | Bald |
+|---|---:|---:|
+| Default | 907 | 905 |
+| Physical cores 0-15 | 926 | 944 |
+| V-cache chiplet with SMT siblings | **838** | 967 |
+| The other chiplet with SMT siblings | 909 | 1061 |
+
+Wild's best placement keeps every thread on one 96 MB L3. Bald loses
+there: under a restricted mask its host policies stop pre-faulting arena
+blocks on spare siblings (extract faults 224k -> 323k).
+
+Pinning only Bald's worker pool to that chiplet (helpers free) is worse
+still: 1061 ms with SMT siblings, 1212 ms with two workers per core.
+Turning off all software prefetching changes neither (1077 vs 1081 ms
+pinned), nor the 31-thread results (front end 640 vs 643 ms). So Bald's
+loss when threads share cores is not its prefetching. Its cause is
+unexplained.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
