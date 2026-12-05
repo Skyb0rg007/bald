@@ -43,6 +43,12 @@ If you are only linking a particular format (eg ELF) you can install a smaller b
 | `@bald-linker/bald-wasm` | `bald-wasm` | WebAssembly |
 
 
+### Cargo Binstall
+
+```sh
+cargo binstall --git https://github.com/kevinheavey/bald bald
+```
+
 ### Building from source
 
 

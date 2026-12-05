@@ -8,6 +8,10 @@ version = "1.0.1"
 edition.workspace = true
 rust-version.workspace = true
 
+[package.metadata.binstall]
+pkg-fmt = "tgz"
+bin-dir = "package/bin/{ bin }{ binary-ext }"
+
 [features]
 default = ["lto"]
 lto = ["bald-lto/lto"]

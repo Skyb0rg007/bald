@@ -118,6 +118,11 @@ Windows Server 2025 with MSYS2 CLANG64, and Windows 11 on Arm with MSYS2 CLANGAR
 It smoke-tests LTO on each and attaches nine tarballs per selected frontend
 plus `npm-release.json` (SHA-512 integrity) to the release. **npm publication runs
 only when the Actions variable `NPM_PUBLISH_ENABLED` is exactly `true`**.
+The eight native tarballs per frontend also serve Cargo Binstall. Their release
+asset names use `<crate>-<rust-target>-v<crate-version>.tgz`, and Binstall
+extracts the commands from `package/bin/`. They are available as soon as the
+GitHub assets are attached, independently of npm publication.
+
 Publishing verifies those bytes and publishes payloads before installer packages.
 Each package uses its own version to determine the npm dist-tag. Stable package
 versions use `latest` and prerelease package versions use `next`.

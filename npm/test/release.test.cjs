@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -50,6 +51,15 @@ test('real npm packs all prepared packages from paths with spaces', t => {
       .concat(frontends.map(command => versions[command]));
     assert.deepEqual(entries.map(entry => entry.version), packageVersions);
     for (const command of frontends) {
+      for (const [key, platform] of Object.entries(platforms)) {
+        const asset = `${command}-${platform.target}-v${versions[command]}.tgz`;
+        const entry = entries.find(entry => entry.name === `@bald-linker/${command}-${key}`);
+        assert.equal(entry.file, asset);
+        const members = execFileSync('tar', ['-tzf', path.join(output, asset)], { encoding: 'utf8' }).split(/\r?\n/);
+        for (const binary of binaries(command, key)) {
+          assert.ok(members.includes(`package/bin/${binary}${platform.os === 'win32' ? '.exe' : ''}`));
+        }
+      }
       const installer = JSON.parse(fs.readFileSync(path.join(input, command, 'package.json')));
       assert.deepEqual(installer.optionalDependencies, Object.fromEntries(Object.keys(platforms)
         .map(key => [`@bald-linker/${command}-${key}`, versions[command]])));

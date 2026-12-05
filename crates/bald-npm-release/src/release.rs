@@ -9,7 +9,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 
-use bald_npm_build::distribution::{frontend_names, platform_names};
+use bald_npm_build::distribution::{frontend_names, platform_targets};
 
 use crate::npm;
 use crate::plan::{ReleaseAsset, Versions, npm_tag, parse_version};
@@ -30,11 +30,15 @@ struct Package {
     integrity: String,
 }
 
-fn package_directories(frontends: &[&'static str]) -> impl Iterator<Item = (String, &'static str)> {
+fn package_directories(
+    frontends: &[&'static str],
+) -> impl Iterator<Item = (String, &'static str, Option<&'static str>)> {
     frontends
         .iter()
-        .flat_map(|&frontend| platform_names().map(move |platform| (format!("{frontend}-{platform}"), frontend)))
-        .chain(frontends.iter().map(|&frontend| (frontend.to_owned(), frontend)))
+        .flat_map(|&frontend| {
+            platform_targets().map(move |(platform, target)| (format!("{frontend}-{platform}"), frontend, Some(target)))
+        })
+        .chain(frontends.iter().map(|&frontend| (frontend.to_owned(), frontend, None)))
 }
 
 fn tarball_path(directory: &Path, file: &str) -> Result<PathBuf> {
@@ -68,13 +72,22 @@ pub(crate) fn pack(input: &Path, output: &Path, frontends: &[&'static str]) -> R
     let output = std::path::absolute(output)?;
     let mut packages = Vec::new();
     // Publish order: all the native packages, then the installer packages.
-    for (package, _) in package_directories(frontends) {
+    for (package, frontend, target) in package_directories(frontends) {
         let input = input.join(package);
         let manifest_path = input.join("package.json");
         let manifest: Manifest = serde_json::from_reader(File::open(&manifest_path)?)
             .with_context(|| format!("Reading {}", manifest_path.display()))?;
         let file = npm::pack(&input, &output)?;
-        let integrity = integrity(&tarball_path(&output, &file)?)?;
+        let packed = tarball_path(&output, &file)?;
+        let file = if let Some(target) = target {
+            let version = parse_version(&manifest.version, frontend)?;
+            let asset = format!("{frontend}-{target}-v{version}.tgz");
+            fs::rename(&packed, output.join(&asset))?;
+            asset
+        } else {
+            file
+        };
+        let integrity = integrity(&output.join(&file))?;
         packages.push(Package { name: manifest.name, version: manifest.version, file, integrity });
     }
     let mut inventory = serde_json::to_vec_pretty(&packages)?;
@@ -99,7 +112,7 @@ fn validate_packages<'a>(
     packages
         .iter()
         .zip(expected)
-        .map(|(package, (name, frontend))| {
+        .map(|(package, (name, frontend, _))| {
             let version = &versions[frontend];
             ensure!(package.name == format!("{scope}/{name}"), "Expected {scope}/{name}, found {}", package.name);
             ensure!(
@@ -191,7 +204,7 @@ mod tests {
     fn inventory(directory: &Path, versions: &Versions) -> Result<Vec<Package>> {
         let frontends: Vec<_> = frontend_names().filter(|name| versions.contains_key(name)).collect();
         let mut packages = Vec::new();
-        for (package, frontend) in package_directories(&frontends) {
+        for (package, frontend, _) in package_directories(&frontends) {
             let name = format!("{SCOPE}/{package}");
             let file = format!("{package}.tgz");
             let path = directory.join(&file);

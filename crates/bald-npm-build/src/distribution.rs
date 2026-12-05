@@ -69,6 +69,6 @@ pub fn release_frontends(value: &str) -> Result<Vec<&'static str>> {
     Ok(frontend_names().filter(|name| selected.contains(name)).collect())
 }
 
-pub fn platform_names() -> impl Iterator<Item = &'static str> {
-    DISTRIBUTION.platforms.iter().map(|platform| platform.key.as_str())
+pub fn platform_targets() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DISTRIBUTION.platforms.iter().map(|platform| (platform.key.as_str(), platform.target.as_str()))
 }
