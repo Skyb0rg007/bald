@@ -328,6 +328,15 @@ Measured and dropped:
 | Doubling the layout `.eh_frame` parse | 0, so sharing GC's parse would not pay |
 | 128 MiB magazine limit | Zed -1%, Chrome release -1.6%, Bevy dylib +2% |
 
+A batch of serial-stretch fixes was measured as one change and dropped:
+skipping `alloc_zeroed`'s memset for fresh magazine carves, zeroing GC's
+target cache in parallel, allocating extracted members' object copies in
+per-worker arenas instead of the shared retained list, and splitting the
+drain's raise loop into symbol ranges. Zed 0.997x, Bevy 1.000x, and small
+links up to 6% slower (shared-dso 0.936x). Wild's own harness median moves
+by ~2% between sessions (898-921 ms), so single changes below 1% cannot be
+told apart there.
+
 The doubled layout relocation scan costs +26 ms, so the scan is worth
 ~25-35 ms. It cannot move into GC mark: it needs final global flags,
 output-section facts and `.eh_frame` liveness, and GC mark reads only
