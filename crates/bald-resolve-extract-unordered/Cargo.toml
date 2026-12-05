@@ -1,0 +1,24 @@
+[package]
+name = "bald-resolve-extract-unordered"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-error.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-chosen.workspace = true
+bald-resolve-extract-queue.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-env.workspace = true
+
+[lints]
+workspace = true

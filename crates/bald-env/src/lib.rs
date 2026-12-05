@@ -58,6 +58,12 @@ vars! {
     InternalReplaceSpacing = "BALD_INTERNAL_REPLACE_SPACING",
     /// Prints where lazily built shared-library definition maps are first needed.
     InternalDefsTrace = "BALD_INTERNAL_DEFS_TRACE",
+    /// `1`: extract archive members in LLD's order even where the order-free
+    /// plan would apply.
+    InternalOrderedDrain = "BALD_INTERNAL_ORDERED_DRAIN",
+    /// `1`: compute the order-free extraction plan, then check it against the
+    /// ordered drain's member set instead of using it.
+    InternalVerifyUnordered = "BALD_INTERNAL_VERIFY_UNORDERED",
     /// Names one section whose ICF equivalence hash is explained on stderr.
     InternalEquivExplain = "BALD_INTERNAL_EQUIV_EXPLAIN",
     /// `0`: the incremental layout only when asked for, for tests and
@@ -547,6 +553,17 @@ pub fn defs_trace() -> bool {
 
 fn defs_trace_value() -> Parsed<bool> {
     Ok(switch(Var::InternalDefsTrace)?.unwrap_or(false))
+}
+
+/// `BALD_INTERNAL_ORDERED_DRAIN=1`: never plan archive extraction out of order.
+pub fn ordered_drain() -> bool {
+    checked(switch(Var::InternalOrderedDrain).map(|value| value.unwrap_or(false)))
+}
+
+/// `BALD_INTERNAL_VERIFY_UNORDERED=1`: check an order-free extraction plan
+/// against the ordered drain.
+pub fn verify_unordered() -> bool {
+    checked(switch(Var::InternalVerifyUnordered).map(|value| value.unwrap_or(false)))
 }
 
 /// The section whose ICF equivalence hash is explained on stderr.

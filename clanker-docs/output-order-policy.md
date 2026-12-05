@@ -19,7 +19,15 @@ output. Behaviour compatibility and determinism are.
 2. **Runtime-visible orders keep their defined rules.** These are semantics, not
    layout:
    - `DT_NEEDED` order and shared-library search order;
-   - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors` and `.dtors` order;
+   - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors` and `.dtors` order.
+     Exception (decided 2026-11-10): where Bald extracts archive members
+     without LLD's order, the order between sections of *different archive
+     members* follows Bald's member load order (the time lld would take up
+     the member's first extracting reference, then input position), not
+     LLD's depth-first extraction order. Command-line objects keep their
+     order, and order within one input is unchanged. C++ leaves dynamic
+     initialization order across translation units unspecified, and GNU ld,
+     LLD and mold already differ here;
    - IRELATIVE (ifunc resolver) order. Resolvers can call back into the
      program, so one must find what it calls already bound. Resolvers the
      output defines follow LLD's symbol insertion order, since one may call

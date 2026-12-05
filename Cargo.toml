@@ -1054,6 +1054,7 @@ bald-resolve-extract-seed-inputs = { path = "crates/bald-resolve-extract-seed-in
 bald-resolve-extract-seeds = { path = "crates/bald-resolve-extract-seeds", version = "1.0.0" }
 bald-resolve-extract-shadows = { path = "crates/bald-resolve-extract-shadows", version = "1.0.0" }
 bald-resolve-extract-types = { path = "crates/bald-resolve-extract-types", version = "1.0.0" }
+bald-resolve-extract-unordered = { path = "crates/bald-resolve-extract-unordered", version = "1.0.0" }
 bald-resolve-extract-waiting = { path = "crates/bald-resolve-extract-waiting", version = "1.0.0" }
 bald-resolve-extract-worklist = { path = "crates/bald-resolve-extract-worklist", version = "1.0.0" }
 bald-resolve-extract-wrap = { path = "crates/bald-resolve-extract-wrap", version = "1.0.0" }

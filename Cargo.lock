@@ -16649,6 +16649,7 @@ dependencies = [
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
+ "bald-resolve-extract-unordered",
  "bald-resolve-extract-worklist",
  "bald-resolve-extract-wrap",
  "bald-resolve-group-libraries",
@@ -16859,6 +16860,22 @@ dependencies = [
  "bald-parallel-write",
  "bald-script-expr",
  "bald-script-name",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-unordered"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-env",
+ "bald-error",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-resolve-extract-chosen",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
  "rustc-hash",
 ]
 

@@ -53,6 +53,18 @@ impl<T: Copy + Send + Sync> Slots<T> {
     pub fn state(&self, index: usize) -> &StatePair {
         &self.states[index]
     }
+    /// The byte offset of one of the state cells, unique among them and
+    /// below [`Self::state_offset_bound`]; None for any other cell.
+    #[inline]
+    pub fn state_offset(&self, state: &AtomicU8) -> Option<usize> {
+        let base = self.states.as_ptr() as usize;
+        let at = std::ptr::from_ref(state) as usize;
+        let offset = at.checked_sub(base)?;
+        (offset < self.state_offset_bound()).then_some(offset)
+    }
+    pub fn state_offset_bound(&self) -> usize {
+        self.states.len() * std::mem::size_of::<StatePair>()
+    }
     #[inline]
     pub fn metadata(&self, index: usize) -> &T {
         self.metadata[index].as_ref().expect("initialized archive-name slot")

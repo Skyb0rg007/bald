@@ -89,7 +89,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         excluded_libraries,
         record_load_order,
     } = roots;
-    let forced_roots = early_undefined_roots(files, forced, wrap.is_empty() && lto.count == 0);
+    let forced_roots =
+        bald_resolve_extract_types::roots::early_undefined_roots(files, forced, wrap.is_empty() && lto.count == 0);
     let forced = forced_roots.as_deref().unwrap_or(forced);
     let wrap_rename = build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
@@ -810,18 +811,48 @@ fn drain<'link, 'table, T, R, S>(
     (mut why, chosen): (Option<&mut Vec<WhyExtract<'link>>>, &mut Chosen<'link>),
     worklist: &mut Worklist<'link, 'table>,
     own_pool: &Cell<bool>,
-    mut spawn: S,
+    spawn: S,
 ) -> Result<()>
 where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     S: FnMut(usize, &'link str, &'link [u8]),
 {
+    // Scheduling a parse is idempotent: early starts and extraction share it.
+    let spawn = std::cell::RefCell::new(spawn);
+    let schedule = |member: usize| {
+        if let ExtractionView::Summary { name, data, lazy: true, .. } = files[member].extraction_view() {
+            (spawn.borrow_mut())(member, name, data);
+        }
+    };
     let members = |index: usize| match files[index].extraction_view() {
         ExtractionView::Summary { syms, meta, lazy: true, .. } => Some((syms, meta, resolved.member(index))),
         ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
     };
-    bald_resolve_extract_drain::drain(
+    let mut on_extract = |member: usize, cause: Option<bald_resolve_extract_queue::Cause<'link>>| {
+        worklist.order.push(member);
+        if let Some(records) = why.as_deref_mut()
+            && let Some((symbol, referrer)) = cause
+        {
+            records.push(WhyExtract { member: FileId::from_usize_unchecked(member), referrer, symbol });
+        }
+        schedule(member);
+    };
+    // lld's member set without lld's order, when that can be proved.
+    if bald_resolve_extract_unordered::drain(
+        worklist.lazy,
+        chosen,
+        &members,
+        rename,
+        want_why,
+        (&worklist.queue, &worklist.causes),
+        &mut worklist.live,
+        (&worklist.read_definitions, Some(&mut |member| schedule(member))),
+        &mut on_extract,
+    )? {
+        return Ok(());
+    }
+    let drained = bald_resolve_extract_drain::drain(
         &members,
         rename,
         want_why,
@@ -834,46 +865,11 @@ where
             own_pool,
             read_definitions: &worklist.read_definitions,
         },
-        |member, cause| {
-            worklist.order.push(member);
-            if let Some(records) = why.as_deref_mut()
-                && let Some((symbol, referrer)) = cause
-            {
-                records.push(WhyExtract { member: FileId::from_usize_unchecked(member), referrer, symbol });
-            }
-            if let ExtractionView::Summary { name, data, lazy: true, .. } = files[member].extraction_view() {
-                spawn(member, name, data);
-            }
-        },
-    )
-}
-/// `-u` names that a regular object read before any archive member already
-/// defines cannot extract anything: by the time GNU ld or LLD reaches an
-/// archive the name is defined. Drop them so an implicit entry root such as
-/// crt1.o's `_start` keeps the unforced extraction route. None keeps all.
-fn early_undefined_roots<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    forced: &[bald_script_name::Name],
-    allowed: bool,
-) -> Option<Vec<bald_script_name::Name>> {
-    if !allowed || forced.is_empty() {
-        return None;
-    }
-    let mut defined = rustc_hash::FxHashSet::default();
-    for file in files {
-        match file.extraction_view() {
-            ExtractionView::Object(object) => defined.extend(
-                object.symbols[object.first_global..]
-                    .iter()
-                    .filter(|symbol| !symbol.is_undef() && !symbol.is_common())
-                    .map(|symbol| object.sym_name(symbol)),
-            ),
-            ExtractionView::Dso(_) => {}
-            ExtractionView::Summary { .. } => break,
-        }
-    }
-    let kept: Vec<_> = forced.iter().filter(|name| !defined.contains(name.as_bytes())).cloned().collect();
-    (kept.len() < forced.len()).then_some(kept)
+        on_extract,
+    );
+    // A verified plan must match what the ordered drain loaded.
+    bald_resolve_extract_unordered::check_plan(&worklist.live);
+    drained
 }
 /// Whether a selected member may lose its extraction to shadows added since
 /// the selection was extracted. Activation only adds shadows, and a member

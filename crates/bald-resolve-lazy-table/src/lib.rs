@@ -84,6 +84,15 @@ impl<'table> EntryRef<'table> {
             raise_definition_state(&table.slots.state(ordinal.index()).regular, state);
         }
     }
+    /// [`Self::raise_definition`] for several concurrent writers of one
+    /// name: an atomic maximum, so the result does not depend on their order.
+    #[inline]
+    pub fn raise_definition_shared(self, table: &'table LazyTable, state: Definition) {
+        self.state(table).fetch_max(state as u8, Ordering::Relaxed);
+        if let Some(ordinal) = table.default_plain.get(&self.key()) {
+            table.slots.state(ordinal.index()).regular.fetch_max(state as u8, Ordering::Relaxed);
+        }
+    }
     #[inline]
     pub fn shared_state(self, table: &'table LazyTable) -> &'table AtomicU8 {
         &table.slots.state(self.ordinal.index()).shared
@@ -132,6 +141,8 @@ pub struct LazyMatch<'table> {
 pub struct LazyTable {
     default_guards: FxHashMap<(usize, usize), NameOrdinal>,
     default_plain: FxHashMap<usize, NameOrdinal>,
+    /// Each plain spelling's default-version entries (`default_plain` reversed).
+    plain_versions: FxHashMap<usize, Vec<NameOrdinal>>,
     queries: Option<NameQueries>,
     slots: Slots<ProviderMetadata>,
     shards: Vec<hashbrown::HashTable<LazyEntry>>,
@@ -143,6 +154,15 @@ pub struct LazyTable {
 }
 impl LazyTable {
     /// Exclusive bound for immutable name keys, including version aliases.
+    /// A dense index for this table's definition-state cells (regular and
+    /// shared alike), below [`Self::state_cell_bound`].
+    #[inline]
+    pub fn state_cell(&self, state: &AtomicU8) -> Option<usize> {
+        self.slots.state_offset(state)
+    }
+    pub fn state_cell_bound(&self) -> usize {
+        self.slots.state_offset_bound()
+    }
     pub fn name_key_bound(&self) -> usize {
         self.slots.key_bound()
     }
@@ -236,6 +256,25 @@ impl LazyTable {
 
     /// GNU checks an armap default's explicit version before its plain alias.
     #[inline]
+    /// Visit every member providing a default version of `plain`, whose
+    /// definition also defines `plain`.
+    pub fn for_each_version_provider(&self, plain: EntryRef<'_>, mut visit: impl FnMut(usize)) {
+        for &ordinal in self.plain_versions.get(&plain.key()).map_or(&[][..], Vec::as_slice) {
+            self.for_each_provider(EntryRef { ordinal, marker: PhantomData }, &mut visit);
+        }
+    }
+
+    /// Whether some default-version definition also defines `plain`.
+    pub fn has_version_providers(&self, plain: EntryRef<'_>) -> bool {
+        self.plain_versions.contains_key(&plain.key())
+    }
+
+    /// Some default-version definition guards a plain spelling, so
+    /// `default_blocked` depends on states raised during extraction.
+    pub fn has_default_guards(&self) -> bool {
+        !self.default_guards.is_empty()
+    }
+
     pub fn default_blocked(&self, entry: EntryRef<'_>, member: usize) -> bool {
         if self.default_guards.is_empty() {
             return false;
@@ -529,6 +568,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
     let mut table = LazyTable {
         default_guards: FxHashMap::default(),
         default_plain: FxHashMap::default(),
+        plain_versions: FxHashMap::default(),
         queries,
         slots,
         shard_mask: shards.len() - 1,
@@ -550,8 +590,11 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         };
         if let (Some(version), Some(plain)) = (table.entry_by_name(keys, name), table.entry_by_name(keys, &name[..at]))
         {
-            let (version_key, plain_key, plain_ordinal) = (version.key(), plain.key(), plain.ordinal);
-            table.default_plain.insert(version_key, plain_ordinal);
+            let (version_key, version_ordinal, plain_key, plain_ordinal) =
+                (version.key(), version.ordinal, plain.key(), plain.ordinal);
+            if table.default_plain.insert(version_key, plain_ordinal).is_none() {
+                table.plain_versions.entry(plain_key).or_default().push(version_ordinal);
+            }
             if !table.order.is_lld() {
                 let mut single = name.to_vec();
                 single.remove(at);

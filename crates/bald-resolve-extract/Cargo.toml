@@ -19,6 +19,7 @@ bald-resolve-extract-expressions.workspace = true
 bald-script-name.workspace = true
 rustc-hash.workspace = true
 bald-resolve-extract-worklist.workspace = true
+bald-resolve-extract-unordered.workspace = true
 bald-resolve-queries.workspace = true
 bald-resolve-extract-members.workspace = true
 bald-resolve-extract-chosen.workspace = true
