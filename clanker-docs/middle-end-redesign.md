@@ -371,6 +371,87 @@ GOTPCREL forms from cold instruction bytes. Running the scan twice costs
 
 The scan is not a lever worth a rework.
 
+## Plan: one relocation traversal for GC and layout demand (2026-12-06)
+
+### What Wild does, from its source
+
+Studied in /home/user/reference/wild/libwild/src.
+
+**Symbol database.**
+- Every archive member is parsed up front, but only by `sh_type`: no
+  section names, no relocations.
+- Only defined globals are named and hashed, once each (foldhash), into
+  one hash map per thread. A second definition of a name goes into an
+  `alternative_definitions` list.
+- Every symbol gets 12 bytes in dense arrays indexed by a global
+  `SymbolId`: definition, file and a 4-byte flags word.
+- An undefined reference is hashed and looked up once, and only in
+  members that load.
+- The member that loads is the first definer in command-line order; there
+  is no order proof. Bald must keep LLD's behaviour (its drain proof
+  stays).
+
+**Layout.**
+- `traverse_reference_graph` is one work-stealing walk over groups of
+  files. A newly reached section's raw relocations are read once
+  (`load_object_section_relocations`).
+- Per relocation, the walk:
+  - maps the symbol through a dense array;
+  - reads its flags;
+  - decides GOTPCREL relaxation from the instruction bytes there and
+    then;
+  - ORs liveness and GOT/PLT/dynamic-relocation demand into the symbol's
+    flags word with one atomic `fetch_or`.
+- A first reference queues the symbol's section, so there is no edge
+  precompute and no later rescan.
+- GOT and PLT are sized afterwards by a linear walk over the flags in
+  `SymbolId` order. That is deterministic regardless of traversal order.
+
+### What Bald does instead
+
+Bald reads each allocated relocation cold twice before write:
+1. the GC precompute (edges, 4 bytes per edge, ~86 MB on Zed);
+2. the layout scan (raw relocations again, plus instruction bytes).
+
+GC mark only walks the edges. Costs on Zed:
+
+| Step | Cost |
+|---|---|
+| Precompute | ~0.27 CPU-s, in the parse pipeline |
+| GC phase | ~50 ms |
+| Layout scan | ~25-35 ms (doubling: +26 ms) |
+
+### Target
+
+GC mark walks live sections' raw relocations once and records demand in
+the same walk, as Wild does. The edge precompute and the layout rescan go.
+Expected ~25-40 ms on Zed (3-4%), and less fresh memory (edges, FDE
+tables).
+
+### Stages, each with byte-identical outputs and paired timings
+
+1. **Flags before GC.** Compute global flags, preemptibility and exports
+   right after resolution. Prove, in a checking build, that they equal
+   layout's for every global referenced from a live allocated section on
+   Zed, Bevy and the README suite. GC-time changes (dropped definitions,
+   start/stop rebinding, export checks) should only touch globals no live
+   relocation references.
+2. **Per-section demand slots.** The scan's per-section results
+   (`Demands`) go into slots keyed by section and are concatenated in
+   section order, the order the layout scan's `finish()` sees today. A
+   checking build compares them with the existing scan.
+3. **Mark over raw relocations.** GC expansion reads a section's raw
+   relocations through a dense per-file target table (kept from today's
+   precompute) and runs the arch scan for allocated live sections in the
+   same loop.
+4. **Remove the edge precompute** for links whose GC runs uncached.
+   Warm relinks that hit the relink cache keep cached edges.
+5. **Fall back** to the separate scan where the fused walk lacks facts:
+   - `.eh_frame` liveness;
+   - link-wide rescans (x86 TLS merge, shared IFUNC);
+   - far-GOT relayout;
+   - linker scripts that change output-section alloc flags.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
