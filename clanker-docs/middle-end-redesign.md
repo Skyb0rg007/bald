@@ -452,6 +452,34 @@ tables).
    - far-GOT relayout;
    - linker scripts that change output-section alloc flags.
 
+### Stage 1 results (2026-12-06)
+
+- **Overlap.** Running GC after resolution instead of overlapped with its
+  finish costs nothing on Zed (-2 ms, noise; outputs identical). A
+  traversal that needs final resolution loses nothing.
+- **Changes after resolution.** A checking build snapshotted every
+  global's definition, rank, type, visibility and TLS bits right after
+  resolution and diffed them at the layout scan. 0 globals changed, and
+  so 0 scanned relocations reach a changed global, on:
+  - Zed and Bevy dylib;
+  - Chrome, ClickHouse, Godot, Firefox, Blender, Clang, LibreOffice
+    merged, PyTorch and TensorFlow release (all `--gc-sections`).
+
+  So the scan's inputs can be computed before GC for these links. A link
+  where the snapshot differs falls back to today's path.
+- **Per-relocation costs today**, from the Zed profiles:
+
+  | Pass | CPU |
+  |---|---|
+  | Precompute | ~27 ns per allocated relocation (0.27 s) |
+  | Mark | ~16 ns per edge (0.16 s), plus target tables (0.1 s) |
+  | Layout scan | ~65 ns per relocation (0.65 s) |
+
+  A fused walk keeps the scan's work, plus a target lookup through
+  `file_globals` and a dense per-global section array, and drops the
+  precompute and edge reads. Estimate: ~0.3 CPU-s less, ~20 ms at 16
+  threads, plus the edge and FDE memory (~130 MB fresh).
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
