@@ -112,6 +112,20 @@ read of live relocations and per-section setup: ~0.2 s of CPU, ~12 ms at 16
 threads. Wild's equivalent pass ("merge strings and traverse reference graph",
 ~96 ms at ~30 threads) spends comparable CPU.
 
+Measured afterwards (pass run twice, paired wall-time delta, Zed): layout
+scan +80 ms at 16 threads and +47 ms at 4; GC precompute +48 ms at 16 (its
+pipelining is already worth ~42 ms). In place, the scan runs ~35-45 ms at
+full width with no serial tail. So fusion's ceiling is the scan's whole cost,
+~40-50 ms, and it saves only part of that. A real prototype also has to move
+global-flag computation, and the output-section facts the scan needs, ahead
+of GC, and restore GOT order after GC's nondeterministic traversal: well over
+a week before a first measurement.
+
+The same scan costs ~3x the CPU at 16 threads (~648 ms) as at 4 (~190 ms).
+Bald's passes inflate under high thread counts (fresh-memory faults, lock
+and cache contention). That, rather than pass count, looks like the
+structural difference from Wild, which scales to all 32 threads.
+
 A cheaper variant of stage A was also examined. It would record each
 definition's archive-table entry during the build to skip its later lookup.
 It fails because entries carry provider flags (multi, duplicate) that change
