@@ -144,6 +144,8 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    // Keep the bounds check at the field use, including in both table specializations.
+    #[inline(always)]
     fn field<const N: usize>(&self, at: usize) -> std::result::Result<[u8; N], String> {
         let bytes = self.bytes.get(at..at + N).ok_or("truncated table")?;
         let mut field: [u8; N] = bytes.try_into().unwrap();
@@ -153,14 +155,17 @@ impl Reader<'_> {
         Ok(field)
     }
 
+    #[inline]
     fn u8(&self, at: usize) -> std::result::Result<u8, String> {
         Ok(self.field::<1>(at)?[0])
     }
 
+    #[inline]
     fn u16(&self, at: usize) -> std::result::Result<u16, String> {
         Ok(u16::from_le_bytes(self.field(at)?))
     }
 
+    #[inline]
     fn u32(&self, at: usize) -> std::result::Result<usize, String> {
         Ok(u32::from_le_bytes(self.field(at)?) as usize)
     }
@@ -228,7 +233,9 @@ fn parse(
 ) -> Result<std::result::Result<Input, String>> {
     let shndx = section.section().index();
     let bytes = file.section_bytes(shndx)?;
-    let relas = file.relas_for(shndx)?;
+    // Descriptors visit their relocation sites in increasing section-offset order.
+    let mut scratch = Vec::new();
+    let mut relas = file.relas_for(shndx)?.in_offset_order(&mut scratch).iter();
     let r = Reader { bytes, big_endian: file.big_endian };
     let version = bytes.get(2).copied().unwrap_or(0);
     let v3 = version == VERSION_3;
@@ -250,8 +257,8 @@ fn parse(
         while start < bytes.len() {
             let keep = |at, fde: Fde| {
                 let rela = relas
-                    .get(relas.partition_point(|rela| (rela.r_offset as usize) < at))
-                    .filter(|rela| rela.r_offset as usize == at)
+                    .find(|rela| rela.r_offset >= at as u64)
+                    .filter(|rela| rela.r_offset == at as u64)
                     .ok_or("an FDE without a start relocation")?;
                 if rela.rtype() == 0 {
                     return Ok(None);
@@ -379,7 +386,9 @@ fn table<const STRIDE: usize>(
             sym: 0,
             addend: 0,
         };
-        fdes.extend(keep(at, fde)?);
+        if let Some(kept) = keep(at, fde)? {
+            fdes.push(kept);
+        }
     }
     let table = Table {
         abi: [r.u8(start + 4)?, r.u8(start + 5)?, r.u8(start + 6)?],
