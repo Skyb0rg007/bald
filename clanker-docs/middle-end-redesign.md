@@ -608,6 +608,30 @@ it, and then interns the same names again into resolution shards. The
 duplicated table and its second lookup pass are the clearest structural
 target.
 
+### One symbol table, step 1: archive-table keys in resolution (dropped, 2026-12-06)
+
+Extraction resolves every lazy member's global rows to archive-table
+entries. This step published those rows in link storage (keyed by the
+member's global-metadata slice, which a parsed member reuses verbatim) and
+let the resolution shards take a name's global from a dense array indexed
+by table key, probing the shard map only on a key's first occurrence.
+Output stayed byte-identical.
+
+On Zed, 2.23M of 4.48M global occurrences took the array (each name occurs
+about twice), 2.17M were first occurrences, 84k had no key. Resolve still
+got slower: +9 ms against a control built from the same base, and +8 to
++12 ms with the key cells prefetched 12 occurrences ahead. The shard walk
+already prefetches its map probes and names (`Lookahead`), so a skipped
+probe saves little, while keeping the rows for the link stops ~61 MB from
+being recycled (+20-25k faults in resolve) and adds a key read per
+occurrence. Patch: /root/scratch/name-keys-stage1.patch.
+
+This confirms stage A's no-go from the other side: the shard walk's cost
+is its per-symbol record work, not finding names. A unified table pays
+only if it also removes that work (one record per name built during
+extraction, no second walk over every loaded global), which is Wild's
+model rather than a lookup shortcut.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
