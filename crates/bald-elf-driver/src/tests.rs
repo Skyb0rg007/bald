@@ -156,7 +156,8 @@ fn moderate_gc_fallback_covers_the_restored_corpus_gap() {
 
 #[test]
 fn compact_archive_links_use_a_bounded_reservation() {
-    assert_eq!(MEMORY_POLICY.compact_archive_prepopulate_mib((192 << 20) - 1), None);
+    assert_eq!(MEMORY_POLICY.compact_archive_prepopulate_mib((160 << 20) - 1), None);
+    assert_eq!(MEMORY_POLICY.compact_archive_prepopulate_mib(169 << 20), Some(96));
     assert_eq!(MEMORY_POLICY.compact_archive_prepopulate_mib(268 << 20), Some(128));
     assert_eq!(MEMORY_POLICY.compact_archive_prepopulate_mib(558 << 20), Some(192));
     assert_eq!(MEMORY_POLICY.compact_archive_prepopulate_mib(1060 << 20), Some(192));

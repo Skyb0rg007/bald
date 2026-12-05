@@ -56,6 +56,7 @@ pub fn compact_wide_arena(input_count: usize, estimate: InputEstimate, expansion
 pub fn start_layout_prepopulate(
     inputs: &[Input<'_>],
     primed: Option<&PrimedSizes>,
+    lib_dirs: &[std::path::PathBuf],
     estimated_input_bytes: Option<u64>,
     output_transaction: &bald_output_io::OutputTransaction,
     output: &std::path::Path,
@@ -98,7 +99,7 @@ pub fn start_layout_prepopulate(
     }
     // Set for a route not measured on hybrid hosts.
     let mut hybrid_exempt = false;
-    let (mib, held_mib) = if let Some(route) = compact_layout_prepopulate_mib(inputs, primed, gc_sections) {
+    let (mib, held_mib) = if let Some(route) = compact_layout_prepopulate_mib(inputs, primed, lib_dirs, gc_sections) {
         route
     } else {
         // Starting early reserves disk space and adds faulting traffic to
@@ -281,6 +282,7 @@ fn defer_output_until_inputs(foreground: usize) -> bool {
 fn compact_layout_prepopulate_mib(
     inputs: &[Input<'_>],
     primed: Option<&PrimedSizes>,
+    lib_dirs: &[std::path::PathBuf],
     gc_sections: bool,
 ) -> Option<(usize, Option<usize>)> {
     match MEMORY_POLICY.compact_prepopulate(inputs.len(), gc_sections)? {
@@ -296,7 +298,10 @@ fn compact_layout_prepopulate_mib(
                 let path = match &input.kind {
                     InputKind::File(path) => std::path::Path::new(path.as_ref()),
                     InputKind::ScriptFile(file) => &file.path,
-                    InputKind::NativeFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => {
+                    InputKind::Lib(name) => {
+                        return bytes.saturating_add(library_archive_bytes(name, input.link_static, lib_dirs));
+                    }
+                    InputKind::NativeFile(_) | InputKind::Framework(_) => {
                         return bytes;
                     }
                 };
@@ -314,6 +319,26 @@ fn compact_layout_prepopulate_mib(
             }
         }
     }
+}
+
+/// The archive a `-l` names, priced as GNU ld and ld.lld search for it:
+/// each directory in turn, a shared library first unless linking statically.
+/// Zero when it names a shared library or nothing.
+fn library_archive_bytes(name: &str, link_static: bool, dirs: &[std::path::PathBuf]) -> u64 {
+    let archive = |path: std::path::PathBuf| std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file);
+    if let Some(file) = name.strip_prefix(':') {
+        let is_archive = std::path::Path::new(file).extension().is_some_and(|extension| extension == "a");
+        return dirs.iter().find_map(|dir| archive(dir.join(file))).filter(|_| is_archive).map_or(0, |m| m.len());
+    }
+    for dir in dirs {
+        if !link_static && archive(dir.join(format!("lib{name}.so"))).is_some() {
+            return 0;
+        }
+        if let Some(metadata) = archive(dir.join(format!("lib{name}.a"))) {
+            return metadata.len();
+        }
+    }
+    0
 }
 
 /// GC links just above the compact route can still emit 100-140 MiB while
@@ -508,6 +533,22 @@ pub fn build_primed_route_pool(workers: usize, empty_checks: bool) -> anyhow::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn libraries_price_the_archive_the_search_finds() {
+        let (shared, archives) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(shared.path().join("libboth.so"), b"").unwrap();
+        for name in ["libboth.a", "libplain.a", "exact.a"] {
+            std::fs::write(archives.path().join(name), [0; 7]).unwrap();
+        }
+        let dirs = [shared.path().to_path_buf(), archives.path().to_path_buf()];
+        assert_eq!(library_archive_bytes("plain", false, &dirs), 7);
+        // A shared library earlier in the search wins unless linking statically.
+        assert_eq!(library_archive_bytes("both", false, &dirs), 0);
+        assert_eq!(library_archive_bytes("both", true, &dirs), 7);
+        assert_eq!(library_archive_bytes(":exact.a", false, &dirs), 7);
+        assert_eq!(library_archive_bytes("missing", false, &dirs), 0);
+    }
 
     #[test]
     fn compact_riscv_seed_prices_actual_pool_width() {

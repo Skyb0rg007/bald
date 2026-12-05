@@ -24,7 +24,10 @@ pub const PRODUCTION: MemoryPolicy = MemoryPolicy {
     compact_gc_max_inputs: 176,
     compact_archive_max_inputs: 100,
     compact_gc_min_bytes: 64 << 20,
-    compact_archive_min_bytes: 192 << 20,
+    // The LLVM driver against LLVM's static libraries (w6: 169 MiB through
+    // `-l`, a 69 MB image) wrote 1.32x faster at default threads, 1.16x at
+    // 4, prepared. Of the captured links, doxygen's 143 MiB stays below.
+    compact_archive_min_bytes: 160 << 20,
     moderate_gc_max_inputs: 512,
     moderate_gc_min_bytes: 320 << 20,
     sparse_min_files: 256,

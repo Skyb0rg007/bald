@@ -29,6 +29,7 @@ rayon.workspace = true
 workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 bald-input-arena-seed = { path = "../bald-input-arena-seed" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

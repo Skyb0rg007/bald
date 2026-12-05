@@ -320,9 +320,11 @@ fn link_full<'arg: 'link, 'link>(
         .flatten();
     let workers = rayon::current_num_threads();
     let start_preparation = || {
+        let lib_dirs: Vec<_> = args.common.lib_dirs.iter().cloned().chain(input_context.search_dirs()).collect();
         start_layout_prepopulate(
             &args.common.inputs,
             runtime.primed_sizes,
+            &lib_dirs,
             input_estimate.bytes,
             output_transaction,
             &args.common.output,
@@ -494,9 +496,11 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         timer.phase("fast-relink");
     }
     let start_preparation = || {
+        let lib_dirs: Vec<_> = args.common.lib_dirs.iter().cloned().chain(input_context.search_dirs()).collect();
         start_layout_prepopulate(
             &args.common.inputs,
             runtime.primed_sizes,
+            &lib_dirs,
             input_estimate.bytes,
             output_transaction,
             &args.common.output,
