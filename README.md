@@ -45,18 +45,8 @@ If you are only linking a particular format (eg ELF) you can install a smaller b
 
 ### Cargo Binstall
 
-For a release with Binstall assets, set `tag` to the GitHub release tag and run:
-
 ```sh
-cargo binstall --strategies crate-meta-data --git https://github.com/kevinheavey/bald --tag "$tag" bald
-```
-
-The same release can include a single-format linker with its own crate version.
-For example, if the release includes `bald-elf`, point Binstall at that tag:
-
-```sh
-cargo binstall --strategies crate-meta-data --git https://github.com/kevinheavey/bald --tag "$tag" \
-  --pkg-url "{repo}/releases/download/$tag/{name}-{target}-v{version}.tgz" bald-elf
+cargo binstall --git https://github.com/kevinheavey/bald bald
 ```
 
 ### Building from source
