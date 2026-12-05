@@ -486,6 +486,8 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
             notes.iter().filter(|n| !n.racy && n.content_hash.is_none()).map(|n| n.data.len()),
         )
     });
+    // What other links hashed already: the objects a build's links share.
+    let shared = (!foreground).then(bald_input_shared_digests::Store::open_default).flatten();
     let note_hashes = parallel_map(
         threads,
         &notes,
@@ -509,6 +511,13 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
                             .filter(|&hash| hash != UNKNOWN_CONTENT_HASH)
                             .filter(|_| !note.stable || current())
                     })
+                    .or_else(|| {
+                        // The file the link mapped, as it still is.
+                        let mapped = !note.stable && !note.racy && note.data.len() as u64 == note.size;
+                        let path = source_path(read, &note.path);
+                        let store = shared.as_ref().filter(|_| mapped)?;
+                        store.digest(&path, note.size, note.time, || probe_hash(note.data))
+                    })
                     .unwrap_or_else(|| probe_hash(note.data));
                 if note.stable || current() || bald_input_cache_io::vanished(source_path(read, &note.path)) {
                     hash
@@ -518,6 +527,9 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
             })
         },
     );
+    if let Some(shared) = shared {
+        shared.publish();
+    }
     let mut plans = Vec::with_capacity(count);
     for (r, blob) in records.iter().zip(&blobs) {
         let meta = layout.take(std::mem::size_of_val(r.meta))?;

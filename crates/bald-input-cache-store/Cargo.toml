@@ -31,6 +31,7 @@ bald-input-cache-format.workspace = true
 bald-input-cache-io.workspace = true
 bald-input-member-hashes.workspace = true
 bald-input-cache-state.workspace = true
+bald-input-shared-digests.workspace = true
 bald-input-types.workspace = true
 
 [dev-dependencies]

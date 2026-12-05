@@ -34,6 +34,15 @@ impl Generation {
         let _ = metadata;
         None
     }
+    /// The identity as words, to keep beyond this invocation (see
+    /// `bald_input_shared_digests`).
+    pub fn words(self) -> [u64; 7] {
+        self.0
+    }
+    /// [`Self::words`] read back.
+    pub fn from_words(words: [u64; 7]) -> Self {
+        Self(words)
+    }
     fn current(self, path: &Path) -> bool {
         std::fs::metadata(path).ok().and_then(|m| Self::opened(&m)) == Some(self)
     }

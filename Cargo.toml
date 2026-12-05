@@ -397,6 +397,7 @@ bald-input-ppc64-opd = { path = "crates/bald-input-ppc64-opd", version = "1.0.0"
 bald-input-prefetch = { path = "crates/bald-input-prefetch", version = "1.0.0" }
 bald-input-probe = { path = "crates/bald-input-probe", version = "1.0.0" }
 bald-input-probe-digests = { path = "crates/bald-input-probe-digests", version = "1.0.0" }
+bald-input-shared-digests = { path = "crates/bald-input-shared-digests", version = "1.0.0" }
 bald-input-rank = { path = "crates/bald-input-rank", version = "1.0.0" }
 bald-input-relocations = { path = "crates/bald-input-relocations", version = "1.0.0" }
 bald-input-scan = { path = "crates/bald-input-scan", version = "1.0.0" }

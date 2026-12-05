@@ -1860,6 +1860,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-member-hashes",
  "bald-input-name",
+ "bald-input-shared-digests",
  "bald-input-snapshots",
  "bald-input-types",
  "bald-output-stage",
@@ -2256,6 +2257,17 @@ dependencies = [
  "bald-input-types",
  "bald-rayon",
  "bald-section-class",
+]
+
+[[package]]
+name = "bald-input-shared-digests"
+version = "1.0.0"
+dependencies = [
+ "bald-env",
+ "bald-input-name",
+ "bald-input-probe-digests",
+ "libc",
+ "rustc-hash",
 ]
 
 [[package]]
