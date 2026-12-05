@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use bald_input_cache_state::{CacheHandles, open_for_output, published_seal};
 use bald_output_retain::{path_beside, published, restore, retain_sealed};
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 #[test]
 fn retain_the_published_generation_or_decline_a_conflicting_writer() {
@@ -43,4 +43,33 @@ fn retain_the_published_generation_or_decline_a_conflicting_writer() {
             assert_eq!(std::fs::read(&peer).unwrap(), b"modified");
         }
     }
+}
+
+/// A rustc link's output without a content seal is copied, under a read
+/// lease, over the output before it once cargo has dropped that file's names.
+#[test]
+fn a_large_snapshot_writes_over_the_previous_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let (output, cache) = (dir.path().join("bin"), dir.path().join("cache"));
+    let kept = path_beside(&cache);
+    let spare = std::path::PathBuf::from(format!("{}.spare", kept.display()));
+    let link = |byte: u8| {
+        // As cargo does: the old output's names go, a new file is published.
+        let _ = std::fs::remove_file(&output);
+        std::fs::write(&output, vec![byte; (64 << 20) + 4096]).unwrap();
+        let storage = bald_input_storage::LinkStorage::new();
+        let mode = bald_env::CacheMode::Path(cache.clone());
+        let session = open_for_output(&storage, &mode, &output, 1, 1, 0, false).unwrap();
+        let commit = CacheHandles::new(Some(&session)).commit();
+        let snapshot = published(commit, true);
+        let leased = snapshot.as_ref().is_some_and(|s| s.method() == "read lease");
+        retain_sealed(&output, &cache, published_seal(commit.read(), &output), &[], snapshot);
+        leased.then(|| std::fs::metadata(&output).unwrap().ino())
+    };
+    let Some(first) = link(1) else { return }; // No read lease here.
+    assert_eq!(std::fs::metadata(&spare).unwrap().ino(), first);
+    let second = link(2).unwrap();
+    assert_eq!(std::fs::metadata(&kept).unwrap().ino(), first);
+    assert!(std::fs::read(&kept).unwrap().iter().all(|&b| b == 2));
+    assert_eq!(std::fs::metadata(&spare).unwrap().ino(), second);
 }

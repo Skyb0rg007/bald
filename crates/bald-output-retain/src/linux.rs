@@ -71,9 +71,7 @@ pub(super) fn copy(
     // what a new file costs (`bald_output_spare`). A forked link's parent
     // has gone, and cargo drops its name for the old output about now.
     let spare = bald_output_spare::beside(to);
-    let wait = std::time::Duration::from_millis(if bald_input_cache_io::output_digest::forked() { 250 } else { 0 });
-    let again = (len >= bald_output_spare::LEAST).then(|| bald_output_spare::claim(&spare, &source, wait)).flatten();
-    if let Some(file) = again {
+    if let Some(file) = claim_spare(&spare, &source, len) {
         // Only what the patch changed, where the link's record of the
         // output's digests tells that from what the file has.
         let id = expected.and_then(|seal| seal.digest()).and_then(|id| Some((id.build_id_at()? as usize, id.bytes())));
@@ -137,6 +135,18 @@ pub(super) fn reflink(source: &File, destination: &File) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// The previous output's file at `spare`, to write over, when a copy of
+/// `len` bytes is worth it and nobody else can have that file.
+pub(super) fn claim_spare(spare: &Path, source: &File, len: u64) -> Option<File> {
+    let wait = std::time::Duration::from_millis(if bald_input_cache_io::output_digest::forked() { 250 } else { 0 });
+    (len >= bald_output_spare::LEAST).then(|| bald_output_spare::claim(spare, source, wait)).flatten()
+}
+
+/// Write `source`'s written bytes over a claimed spare.
+pub(super) fn fill_spare(source: &File, spare: &File, len: u64, unwritten: &[(u64, u64)]) -> io::Result<()> {
+    bald_output_spare::fill(source, spare, &written(data_extents(source, len), unwritten), len)
 }
 
 pub(super) fn copy_guarded(source: &File, destination: &File, len: u64, unwritten: &[(u64, u64)]) -> io::Result<()> {
