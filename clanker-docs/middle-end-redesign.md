@@ -534,8 +534,60 @@ Pinning only Bald's worker pool to that chiplet (helpers free) is worse
 still: 1061 ms with SMT siblings, 1212 ms with two workers per core.
 Turning off all software prefetching changes neither (1077 vs 1081 ms
 pinned), nor the 31-thread results (front end 640 vs 643 ms). So Bald's
-loss when threads share cores is not its prefetching. Its cause is
-unexplained.
+loss when threads share cores is not its prefetching.
+
+### Where the time goes at equal width (2026-12-06)
+
+The placement loss is not a placement problem. Forcing the full-affinity
+helper policies under the pinned mask changed nothing (972 vs 968 ms).
+Pinned, Bald and Wild spend the same user time (8.1 vs 8.3 s), and Bald's
+extra kernel time is output pre-population faulting on the workers' own
+cores plus ~350k more faults, roughly its ~1.5 GB of extra fresh memory.
+Wild's anonymous memory is ~1.0 GB against Bald's 2.5 GB (`kmem` census).
+
+Wild's own `--time` output shows that the two linkers split the work very
+differently (default threads, ms):
+
+| | Wild | Bald |
+|---|---:|---:|
+| Up to the end of layout | ~355 | ~600 |
+| Write (Wild: + build ID + unmap) | ~560 | ~285 |
+
+Bald's write is fast because it pre-populates the output during the front
+end. Turned off (experiment), the front end gets 67 ms faster and the
+write 178 ms slower, so pre-population pays. Wider write pools (24, 32)
+and lazily measured `.text.*` section names were noise.
+
+At 16 threads with no helpers, per phase (`perf stat -I 5`, summed over
+each phase's window; G cycles or instructions, GB of cache-line fills):
+
+| Phase (Bald / Wild) | User instructions | User cycles | All fills | DRAM fills | Kernel cycles |
+|---|---:|---:|---:|---:|---:|
+| expand / open + load | 2.5 / 2.2 | 5.5 / 3.3 | 7.1 / 4.2 | 2.1 / 1.4 | 4.4 / 2.4 |
+| extract + resolve / resolve + sections | **10.5 / 4.3** | **17.2 / 7.5** | **21.6 / 6.2** | 5.3 / 2.3 | **9.5 / 0.7** |
+| GC + layout / layout | 8.9 / 8.9 | 13.6 / 12.1 | 12.2 / 9.2 | 3.8 / 2.7 | 3.6 / 1.9 |
+| write / write | 9.1 / 15.3 | 14.6 / 12.7 | 12.5 / 20.5 | 4.7 / 5.1 | 6.7 / 20.9 |
+
+Whole link: the same user instructions (30.9 vs 30.6 G) but 49.6 against
+35.6 G user cycles (IPC 0.62 vs 0.86), 16.7 against 12.5 GB from DRAM.
+The gap is memory traffic, and nearly all of it is in extraction and
+resolution: 2.4x Wild's instructions, 3.5x its cache fills. In wall time
+that stretch is 228 ms against Wild's 124 (no helpers).
+
+Fill samples there (`ls_any_fills_from_sys.all`): the symbol pipeline is
+about 6.8 GB, more than Wild's whole resolve + sections. In order:
+`resolve_mid_exclusions` (re-interning every loaded global into shard
+tables, ~1.9 GB), `MemberResolver` (~1.6 GB), archive table
+`build_table` (~1.3 GB), `select_live_inputs` (~0.8 GB),
+`DefinitionRoutes` and lookahead (~0.7 GB), resolution phase 1 (~0.3 GB).
+Member parsing (names, headers, hints, classification) is ~3 GB, and GC
+precompute ~1.1 GB.
+
+Wild builds one name map in its load phase and gives every symbol its ID
+there. Bald builds the archive name table, resolves loaded members against
+it, and then interns the same names again into resolution shards. The
+duplicated table and its second lookup pass are the clearest structural
+target.
 
 ### Out of scope for now
 
