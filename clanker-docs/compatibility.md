@@ -248,7 +248,17 @@ without reusing saved state. With caching enabled, an unchanged ELF, Mach-O,
 or Wasm link can reuse the previous output even with `--no-incremental`.
 
 An output `out` keeps its cache in `out.bald-cache.d/` beside it, unless
-`--cache=PATH` or `BALD_CACHE` names another file. A link that is incremental
+`--cache=PATH` or `BALD_CACHE` names another file. For Cargo outputs in
+`build/<package>/<unit-hash>/out/`, the cache directory lives one level above
+`out/` so it survives Cargo recreating that directory.
+
+On Linux, a forked ELF link driven by rustc can take a copy-on-write snapshot
+before releasing Cargo. This preserves the linked bytes when Cargo creates
+its hard link. A content-hash build ID lets Bald verify the copy in the
+background, including on filesystems without reflinks. With a Clang driver,
+`-C link-arg=-Wl,--build-id=sha1` requests the supported 20-byte ID.
+
+A link that is incremental
 only by default (no `--incremental`, `BALD_INCREMENTAL` or named cache) and
 reads at most 256 MiB prepares no cache on its output's first link: a build
 from scratch links most outputs once, and preparing a cache costs CPU. The

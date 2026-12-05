@@ -36,7 +36,7 @@ fn sweep_at(output: &Path, cache: &Path, now: SystemTime) -> Option<()> {
     let name = output.file_name()?.to_str()?;
     let (stem, hash) = parts(name)?;
     if bald_default_cache::default_cache_path(output).as_deref() == Some(cache) {
-        return sweep_directories(output, stem, hash, now);
+        return sweep_directories(cache.parent()?, stem, hash, now);
     }
     let directory = output.parent().filter(|_| cache.parent() == output.parent())?;
     let directory = if directory.as_os_str().is_empty() { Path::new(".") } else { directory };
@@ -69,8 +69,8 @@ fn sweep_at(output: &Path, cache: &Path, now: SystemTime) -> Option<()> {
 /// [`sweep_at`] for the default caches: each in a directory of its own
 /// beside its binary (`<name>-<hash>.bald-cache.d`), last written when its
 /// cache file was.
-fn sweep_directories(output: &Path, stem: &str, hash: &str, now: SystemTime) -> Option<()> {
-    let directory = output.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+fn sweep_directories(cache_directory: &Path, stem: &str, hash: &str, now: SystemTime) -> Option<()> {
+    let directory = cache_directory.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let suffix = bald_default_cache::CACHE_DIRECTORY_SUFFIX;
     let prefix = format!("{stem}-");
     let other = |entry: std::fs::DirEntry| {

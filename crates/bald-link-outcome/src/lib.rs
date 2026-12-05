@@ -20,7 +20,7 @@ pub fn complete_link(
     done_fd: Option<i32>,
     redirect: Option<&bald_special_output::Redirect>,
     elf: bool,
-) -> bald_error_core::Result<()> {
+) -> bald_error_core::Result<Option<bald_output_retain::snapshot::Snapshot>> {
     use bald_error::ResultExt as _;
 
     bald_input_cache_state::validate_recording(cache_commit).with_kind(ErrorKind::InternalInvariant)?;
@@ -47,16 +47,17 @@ pub fn complete_link(
         redirect.finish(!args.common.relocatable).with_kind(ErrorKind::Environment)?;
     }
     bald_input_cache_store::settle_output_before_release(cache_commit, done_fd.is_some());
-    if elf
+    let snapshot = if elf
         && bald_output_retain::driven_by_rustc(args.common.inputs.iter().filter_map(|input| {
             match (&input.kind, input.direct) {
                 (bald_args_common::InputKind::File(std::borrow::Cow::Borrowed(path)), true) => Some(*path),
                 _ => None,
             }
-        }))
-    {
-        bald_output_retain::published(cache_commit);
-    }
+        })) {
+        bald_output_retain::published(cache_commit, done_fd.is_some())
+    } else {
+        None
+    };
     // What a link in full took, for the patch that would stand in for it
     // next time to be measured against.
     if elf && args.elf.linking.incremental {
@@ -70,7 +71,7 @@ pub fn complete_link(
     if let Some(redirect) = redirect {
         redirect.discard();
     }
-    Ok(())
+    Ok(snapshot)
 }
 
 pub fn rollback_output_reporting(

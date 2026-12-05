@@ -14,6 +14,7 @@ pub mod digest;
 mod linux;
 #[cfg(target_os = "linux")]
 mod seal;
+pub mod snapshot;
 
 use bald_input_cache_format::CacheOutputIdentity;
 use bald_input_cache_state::{CacheRead, mark_output_restored, output_restored};
@@ -97,16 +98,20 @@ pub fn driven_by_rustc<'a>(mut inputs: impl Iterator<Item = &'a str>) -> bool {
 /// hard link of the output, whose own identity the cache checks).
 fn stamp(path: &Path) -> Option<[u8; 40]> {
     let metadata = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
-    let identity = bald_input_name::metadata_identity(&metadata);
+    Some(metadata_stamp(&metadata))
+}
+
+fn metadata_stamp(metadata: &std::fs::Metadata) -> [u8; 40] {
+    let identity = bald_input_name::metadata_identity(metadata);
     let mut bytes = [0u8; 40];
     for (i, value) in
-        [identity.size, identity.mtime_ns, identity.inode, identity.device, bald_input_name::change_time_ns(&metadata)]
+        [identity.size, identity.mtime_ns, identity.inode, identity.device, bald_input_name::change_time_ns(metadata)]
             .into_iter()
             .enumerate()
     {
         Le::put_at::<u64>(&mut bytes, i * 8, value);
     }
-    Some(bytes)
+    bytes
 }
 
 fn stamp_path(kept: &Path) -> PathBuf {
@@ -161,17 +166,30 @@ pub fn retain_through_links(output: &Path, cache: &Path) {
 /// [`digest::retain_recorded`] as a forked link's teardown does it, with the
 /// seal already read: the copy can then run beside the cache's writing.
 /// `unwritten` are ranges the link left unwritten in the output, ascending.
-pub fn retain_sealed(output: &Path, cache: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)]) {
-    keep(output, &path_beside(cache), seal, unwritten, false);
+pub fn retain_sealed(
+    output: &Path,
+    cache: &Path,
+    seal: Option<CacheOutputIdentity>,
+    unwritten: &[(u64, u64)],
+    snapshot: Option<snapshot::Snapshot>,
+) {
+    if !snapshot.is_some_and(|snapshot| snapshot.retain(cache).is_ok()) {
+        keep(output, &path_beside(cache), seal, unwritten, false);
+    }
 }
 
-/// Capture a content-hash build ID before releasing rustc/Cargo. A later hard
-/// link can change ctime during copying without changing the published bytes.
-pub fn published(cache: bald_input_cache_state::CacheCommit<'_>) {
+/// Record the published output before releasing rustc/Cargo. Without a
+/// content digest, a forked ELF link tries to snapshot the bytes now.
+pub fn published(cache: bald_input_cache_state::CacheCommit<'_>, releasing: bool) -> Option<snapshot::Snapshot> {
     #[cfg(target_os = "linux")]
-    seal::published(cache);
+    {
+        seal::published(cache, releasing)
+    }
     #[cfg(not(target_os = "linux"))]
-    let _ = cache;
+    {
+        let _ = (cache, releasing);
+        None
+    }
 }
 
 /// Put the kept copy back at `output`, which must be gone, if it is the

@@ -724,9 +724,7 @@ fn run(
                     input_context.record_cached_dependencies();
                 }
                 let dependencies = input_context.dependencies();
-                // Marked before the build is released, and so can link again.
-                // By the path the next link looks under: a first link has
-                // no cache yet to ask.
+                // Register teardown where the next link will look, before releasing the build.
                 let tearing_down = done_fd.and(cache_file.as_deref()).and_then(|cache| {
                     // A first link's output is not under its name yet: the
                     // time the link took says what its teardown is worth.
@@ -750,13 +748,15 @@ fn run(
                 let outputs = output_transaction.paths();
                 // Only a committed generation may reach the cache below.
                 let committed = match completion {
-                    Ok(()) => output_transaction.commit().map_err(|failure| {
-                        let error = bald_error::categorize(ErrorKind::Environment, failure.error);
-                        (error, *failure.transaction)
-                    }),
+                    Ok(snapshot) => {
+                        output_transaction.commit().map(|committed| (committed, snapshot)).map_err(|failure| {
+                            let error = bald_error::categorize(ErrorKind::Environment, failure.error);
+                            (error, *failure.transaction)
+                        })
+                    }
                     Err(error) => Err((error, output_transaction)),
                 };
-                let committed = match committed {
+                let (committed, snapshot) = match committed {
                     Ok(committed) => committed,
                     Err((error, transaction)) => {
                         bald_link_outcome::rollback_output_reporting(color, transaction, redirect.as_ref());
@@ -784,7 +784,7 @@ fn run(
                         let unwritten = bald_input_cache_state::output_digests(input_context.cache_read())
                             .map_or_else(Vec::new, |digests| digests.unwritten().to_vec());
                         retain = Some(Box::new(move || {
-                            bald_output_retain::retain_sealed(&output, &cache, seal, &unwritten);
+                            bald_output_retain::retain_sealed(&output, &cache, seal, &unwritten, snapshot);
                             bald_output_superseded::sweep(&output, &cache);
                         }));
                     } else {

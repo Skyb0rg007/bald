@@ -16,6 +16,7 @@ bald-input-cache-state.workspace = true
 bald-atomic-write.workspace = true
 libc.workspace = true
 memmap2.workspace = true
+tempfile.workspace = true
 bald-input-cache-io.workspace = true
 bald-input-name.workspace = true
 
@@ -26,7 +27,6 @@ workspace = true
 bald-env = { path = "../bald-env" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-output-digest = { path = "../bald-output-digest" }
-tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bald-output-spare.workspace = true

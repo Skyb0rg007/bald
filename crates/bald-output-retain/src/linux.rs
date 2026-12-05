@@ -38,20 +38,34 @@ pub(super) fn copy(
 ) -> io::Result<()> {
     let source = File::open(from)?;
     let before = source.metadata()?;
+    if !before.is_file() {
+        return Err(io::Error::other("output is not a regular file"));
+    }
     let modified = before.modified()?;
-    if expected.is_none() && (before.len() < SPARSE_ABOVE || !before.is_file()) {
-        std::fs::copy(from, to)?;
-        verify(&source, &File::open(to)?, &before, expected, links)?;
-        File::options().write(true).open(to)?.set_modified(modified)?;
-        return Ok(());
+    let has_digest = expected.and_then(|seal| seal.digest()).is_some();
+    if !has_digest
+        && expected
+            .is_some_and(|seal| seal != CacheOutputIdentity::of(&before, bald_input_name::metadata_identity(&before)))
+    {
+        return Err(io::Error::other("published output changed before retention"));
+    }
+    let copy_dense = || {
+        // Use the descriptor already checked, including for the kernel's
+        // copy_file_range fast path. The published name can be replaced.
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut destination = File::options().write(true).create(true).truncate(true).mode(0o600).open(to)?;
+        io::copy(&mut &source, &mut destination)?;
+        verify(&source, &destination, &before, expected, links)?;
+        destination.set_permissions(before.permissions())?;
+        destination.set_modified(modified)
+    };
+    if !has_digest && before.len() < SPARSE_ABOVE {
+        return copy_dense();
     }
     let len = before.len();
     let extents = written(data_extents(&source, len), unwritten);
-    if expected.is_none() && extents.as_slice() == [(0, len)] {
-        std::fs::copy(from, to)?;
-        verify(&source, &File::open(to)?, &before, expected, links)?;
-        File::options().write(true).open(to)?.set_modified(modified)?;
-        return Ok(());
+    if !has_digest && extents.as_slice() == [(0, len)] {
+        return copy_dense();
     }
     // The file the output before this one was, written over: a third of
     // what a new file costs (`bald_output_spare`). A forked link's parent
@@ -197,6 +211,22 @@ mod tests {
     use std::fs::File;
     use std::os::unix::fs::{FileExt as _, MetadataExt as _, PermissionsExt as _};
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn deferred_copy_without_a_digest_checks_the_published_generation() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("output");
+        let kept = directory.path().join("kept");
+        std::fs::write(&output, b"original").unwrap();
+        let md = std::fs::metadata(&output).unwrap();
+        let seal = bald_input_cache_format::CacheOutputIdentity::of(&md, bald_input_name::metadata_identity(&md));
+        copy(&output, &kept, Some(seal), &[], false).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&output, b"modified").unwrap();
+        File::options().write(true).open(&output).unwrap().set_modified(md.modified().unwrap()).unwrap();
+        assert!(copy(&output, &kept, Some(seal), &[], false).is_err());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"original");
+    }
 
     #[test]
     fn sparse_snapshots_keep_bytes_mode_time_and_independent_storage() {
