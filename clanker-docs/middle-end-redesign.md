@@ -261,6 +261,52 @@ Merging shard globals into one table copies ~100 MB. A non-contiguous global
 table would avoid it, but every user of `resolution.globals` indexes it as
 one slice. Each remaining item is worth ~0.3-0.7% on Zed.
 
+## Front-end gap to Wild, re-measured (2026-12-05, late)
+
+The scorecard compares fresh outputs, where Bald trails Wild by ~4% on Zed
+(929 vs 893 ms). Rebuilds usually overwrite the previous binary, and there
+the gap is 19% (835 vs 701 ms). Both linkers reuse the old output's inode,
+but overwriting makes the write cheap and exposes the front end. Per phase,
+overwriting, in ms:
+
+| Work | Wild | Bald |
+|---|---:|---:|
+| Open inputs, read symbols | ~80 | ~95 (expand) |
+| Archive selection, symbol resolution | ~54 | ~170 (extract) |
+| Section resolution | ~57 | ~77 (resolve) |
+| GC and layout | ~163 | ~225 |
+| Write | ~323 | ~240 |
+
+Instructions (user, G) in extract + resolve: Bald 10.9, Wild 4.4 (resolve
+plus sections). Bald's write executes fewer than Wild's, so whole-link
+counts looked equal earlier. Wild also runs every phase on all 32 hardware
+threads (~110 G cycles/s against Bald's ~70). Bald gains nothing past 16:
+at 31 threads expand, resolve and GC take the same time on twice the CPU,
+and extract, layout and write get slower, even with output prefaulting off.
+DRAM fill bandwidth stays at 12-21 GB/s in every phase, so the limit is
+miss latency and shared-core contention, not bandwidth.
+
+Inside extract (Zed, 16 threads), from 100 to 285 ms:
+
+- 110-150: archive table build.
+- 150-170: member resolution.
+- 170-285: member parsing (1.67 CPU-s) and the order-free drain on its own
+  8-thread pool (0.5 CPU-s after `57e2c414af`), sharing 16 cores.
+
+Of 2.24M strong references in loaded members, 133 are on names with several
+providers and 506 depend on shared-library events; the rest are
+order-independent. `57e2c414af` resolves each member's references once and
+takes definers from the table build (-1.1%).
+
+Tried and dropped as noise:
+- Splitting large members in metadata counting and member resolution.
+- Longer section-name prefetch.
+- Conditional `fetch_min` in the drain.
+
+The section-name first touch in `scan_sections` is the hottest parse line
+(~60 ns per name, 1.1 GB of names in Zed's members). Doubling the
+classification passes costs only ~7 ms.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
