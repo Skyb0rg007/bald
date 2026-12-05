@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use bald_input_cache_state::{CacheHandles, open_for_output, published_seal};
 use bald_output_retain::{path_beside, published, restore, retain_sealed};
+use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 #[test]
@@ -45,8 +46,9 @@ fn retain_the_published_generation_or_decline_a_conflicting_writer() {
     }
 }
 
-/// A rustc link's output without a content seal is copied, under a read
-/// lease, over the output before it once cargo has dropped that file's names.
+/// A rustc link's output without a content seal is cloned, or else copied,
+/// under a read lease, over the output before it once cargo has dropped that
+/// file's names.
 #[test]
 fn a_large_snapshot_writes_over_the_previous_output() {
     let dir = tempfile::tempdir().unwrap();
@@ -68,8 +70,15 @@ fn a_large_snapshot_writes_over_the_previous_output() {
     };
     let Some(first) = link(1) else { return }; // No read lease here.
     assert_eq!(std::fs::metadata(&spare).unwrap().ino(), first);
+    // Closed again at once: an open old output is never written over.
+    let (probe, source) =
+        (std::fs::File::create(dir.path().join("probe")).unwrap(), std::fs::File::open(&output).unwrap());
+    // SAFETY: FICLONE takes two live descriptors and no pointers.
+    let clones = unsafe { libc::ioctl(probe.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) } == 0;
+    drop((probe, source));
     let second = link(2).unwrap();
-    assert_eq!(std::fs::metadata(&kept).unwrap().ino(), first);
+    // A clone costs nothing; only without one is the old file written over.
+    assert!(clones || std::fs::metadata(&kept).unwrap().ino() == first);
     assert!(std::fs::read(&kept).unwrap().iter().all(|&b| b == 2));
     assert_eq!(std::fs::metadata(&spare).unwrap().ino(), second);
 }
