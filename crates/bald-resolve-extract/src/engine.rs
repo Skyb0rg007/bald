@@ -839,10 +839,14 @@ where
         schedule(member);
     };
     // lld's member set without lld's order, when that can be proved.
+    let summaries = |index: usize| match files[index].extraction_view() {
+        ExtractionView::Summary { syms, lazy: true, .. } => Some(syms),
+        ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
+    };
     if bald_resolve_extract_unordered::drain(
         worklist.lazy,
         chosen,
-        &members,
+        (&members, &summaries),
         rename,
         want_why,
         (&worklist.queue, &worklist.causes),

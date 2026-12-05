@@ -276,15 +276,21 @@ const EXPOSED_DEPTH: usize = 32;
 /// are many, as in large C++ links, the members they extract keep the link's
 /// workers parsing while the drain walks, and planning costs more than it
 /// saves (Chrome: 1.4M references, 512k roots, 3% slower).
-fn exposed_drain<'a, 'link: 'a, 'table: 'a, M>(members: &M, end: usize, roots: usize) -> bool
-where
-    M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
-{
+fn exposed_drain<'link>(
+    summaries: &(dyn Fn(usize) -> Option<&'link [LazySym<'link>]> + Sync),
+    end: usize,
+    roots: usize,
+) -> bool {
+    // Every reference is a symbol: most links stop at this bound.
+    let symbols: usize = (0..end).filter_map(summaries).map(<[LazySym<'link>]>::len).sum();
+    if symbols < EXPOSED_REFERENCES || symbols < roots.saturating_mul(EXPOSED_DEPTH) {
+        return false;
+    }
     let references: usize = (0..end)
         .into_par_iter()
         .with_min_len(256)
-        .filter_map(members)
-        .map(|(symbols, _, _)| symbols.iter().filter(|symbol| matches!(symbol, LazySym::StrongUndef(_))).count())
+        .filter_map(summaries)
+        .map(|symbols| symbols.iter().filter(|symbol| matches!(symbol, LazySym::StrongUndef(_))).count())
         .sum();
     references >= EXPOSED_REFERENCES && references >= roots.saturating_mul(EXPOSED_DEPTH)
 }
@@ -296,7 +302,7 @@ where
 pub fn drain<'a, 'link, 'table, M, R, E>(
     lazy: &'table LazyTable,
     chosen: &mut Chosen<'link>,
-    members: &M,
+    (members, summaries): (&M, &(dyn Fn(usize) -> Option<&'link [LazySym<'link>]> + Sync)),
     rename: &R,
     want_why: bool,
     (queue, causes): (&[QueueEntry<'table>], &[Cause<'link>]),
@@ -311,7 +317,11 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     E: FnMut(usize, Option<Cause<'link>>),
 {
-    if !settle(lazy, chosen, members, rename, want_why, (queue, causes), live, 0, plan, on_extract)? {
+    // Count the members' references from their summaries: resolving every
+    // member to price this gate cost a small link (musl's libc.a) 11%.
+    let end = live.len();
+    let exposed = || exposed_drain(summaries, end, queue.len());
+    if !settle(lazy, chosen, members, rename, want_why, (queue, causes), live, 0, plan, on_extract, exposed)? {
         return Ok(false);
     }
     chosen.start_drain(queue.len());
@@ -336,6 +346,7 @@ fn settle<'a, 'link, 'table, M, R, E>(
     head: usize,
     (read_definitions, mut early): (&[ReadDefinition<'table>], Option<&mut (dyn FnMut(usize) + '_)>),
     on_extract: &mut E,
+    exposed: impl FnOnce() -> bool,
 ) -> Result<bool>
 where
     'link: 'a,
@@ -356,7 +367,7 @@ where
     let end = live.len();
     // A shared library's reference to an archive name binds by lld's order
     // (a weak first reference extracts nothing): left to the ordered drain.
-    if read_definitions.iter().any(|event| event.reference) || !exposed_drain(members, end, queue.len() - head) {
+    if read_definitions.iter().any(|event| event.reference) || !exposed() {
         return Ok(false);
     }
     let events = Events::new(lazy, read_definitions);
