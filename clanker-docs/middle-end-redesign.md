@@ -480,6 +480,30 @@ tables).
   precompute and edge reads. Estimate: ~0.3 CPU-s less, ~20 ms at 16
   threads, plus the edge and FDE memory (~130 MB fresh).
 
+### Fresh-memory diet, priced (2026-12-06)
+
+Landed:
+- `10190b36b1`: section names and symbol strings are touched once in
+  member parsing; symbol-order temporaries are 4-byte.
+- `3381a971df`: archive summary kinds live in `GsymMeta` flag bits, so
+  extraction's hot loops skip the `LazySym` rows. Zed: -2.3% user cycles,
+  -1.9% DRAM fills.
+
+Writing a second copy of every member's `LazySym` summary (106 MB fresh,
+in the DRAM-bound expand phase) costs only +2.4 ms on Zed (+0.26%, noise)
+and 9k page faults. Removing the array itself, a ~900-site refactor, is
+worth about that much. Measured this way, fresh memory costs ~20-25 ms per
+GB, half the earlier estimate from touching memory at layout start.
+Bald's whole fresh-memory excess over Wild (~1.7 GB) is then worth ~40 ms,
+spread over ~30 structures. Most cannot be shrunk without changing core
+types, so the diet cannot produce a clear margin.
+
+Bald already executes fewer cycles than Wild: on Zed, Wild spends ~31G
+kernel cycles faulting inputs and ~31G faulting the output (Bald: 6.7G
+and 3.5G), and more user cycles. Wild draws even by running 32 hardware
+threads, where Bald's latency-bound loops already use what 16 cores
+offer.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
