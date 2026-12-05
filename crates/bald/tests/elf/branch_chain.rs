@@ -16,7 +16,7 @@ fn first_start_instruction(disassembly: &str) -> &str {
 }
 
 fn python_check(script: &str, image: &Path) {
-    output_ok(bald_test_support_base::python::command().arg("-c").arg(script).arg(image), "python check");
+    output_ok(bald_test_support_python::command().arg("-c").arg(script).arg(image), "python check");
 }
 
 #[test]

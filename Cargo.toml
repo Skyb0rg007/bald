@@ -1161,6 +1161,7 @@ bald-teardown-marker = { path = "crates/bald-teardown-marker", version = "1.0.0"
 bald-temporal-profile = { path = "crates/bald-temporal-profile", version = "1.0.0" }
 bald-temporal-text = { path = "crates/bald-temporal-text", version = "1.0.0" }
 bald-test-support-base = { path = "crates/bald-test-support-base", version = "1.0.0" }
+bald-test-support-python = { path = "crates/bald-test-support-python", version = "1.0.0" }
 bald-test-support-lld = { path = "crates/bald-test-support-lld", version = "1.0.0" }
 bald-test-support-relink = { path = "crates/bald-test-support-relink", version = "1.0.0" }
 bald-test-support-relink-program = { path = "crates/bald-test-support-relink-program", version = "1.0.0" }

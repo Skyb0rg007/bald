@@ -2,12 +2,12 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{bald_ok, readelf, readelf_stdout, sym_addr};
-use bald_test_support_base::python;
 use bald_test_support_dynamic::driver::with_bald;
 use bald_test_support_elf::elf_debug::{
     DEBUG_PROG, RELR_PROG, RELR_SHIFT_ASM, readelf_dynamic, readelf_sections, relr_places, relr_prereqs,
     run_aslr_times, section_line,
 };
+use bald_test_support_python as python;
 use std::{path::Path, process::Command};
 
 /// `driver -B<bald> <flags> -o <out> <src> <extra>`, asserting success.

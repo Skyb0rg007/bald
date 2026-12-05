@@ -13,7 +13,7 @@ fn profdata_merge(input: &Path, output: &Path) {
 }
 
 fn python_check(script: &str, args: &[&Path], what: &str) -> String {
-    let out = output_ok(bald_test_support_base::python::command().arg("-c").arg(script).args(args), what);
+    let out = output_ok(bald_test_support_python::command().arg("-c").arg(script).args(args), what);
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 

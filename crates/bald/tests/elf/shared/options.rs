@@ -295,7 +295,7 @@ __asm__(".symver version_impl,version_api@@V1");
         let names = String::from_utf8_lossy(&output_ok(Command::new("nm").arg(&so), "nm").stdout).into_owned();
         assert!(!names.contains("unused_local"), "{names}");
         assert!(names.contains("live_local"), "{names}");
-        let result = bald_test_support_base::python::command().args(["-c",
+        let result = bald_test_support_python::command().args(["-c",
             "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); assert lib.public_api()==42; assert lib.version_api()==23"])
             .arg(&so).output().unwrap();
         assert_success(&result);

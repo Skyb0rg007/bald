@@ -36,9 +36,8 @@ impl CoarseMount {
         std::fs::create_dir(&mountpoint).ok()?;
         // /proc reports the kernel path, resolving a symlinked TMPDIR.
         let mountpoint = mountpoint.canonicalize().ok()?;
-        // The uv the repository's uv.toml requires.
-        let child = Command::new("uvx")
-            .args(["uv@0.12.8", "run", "--quiet", "--managed-python", "--script"])
+        let child = bald_test_support_python::uv()
+            .args(["run", "--quiet", "--managed-python", "--script"])
             .arg(script)
             .args([&source, &mountpoint])
             .args(options)

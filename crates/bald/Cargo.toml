@@ -64,6 +64,7 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-test-support-base = { path = "../bald-test-support-base" }
+bald-test-support-python = { path = "../bald-test-support-python" }
 bald-test-support-dynamic = { path = "../bald-test-support-dynamic" }
 bald-test-support-elf = { path = "../bald-test-support-elf" }
 bald-test-support-macho = { path = "../bald-test-support-macho" }

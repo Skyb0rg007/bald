@@ -76,15 +76,12 @@ fn runner(arch: &str) -> Option<Vec<OsString>> {
     if let Some(qemu) = names.into_iter().find(|name| available(name)) {
         return Some(vec![qemu.into()]);
     }
-    if available("uv") {
+    if bald_test_support_python::available() {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/execute-elf-probe.py");
-        return Some(
-            ["uv", "run", "--managed-python", "--script"]
-                .map(OsString::from)
-                .into_iter()
-                .chain([script.into()])
-                .collect(),
-        );
+        let uv = bald_test_support_python::uv();
+        let program = std::iter::once(uv.get_program()).chain(uv.get_args()).map(OsString::from);
+        let run = ["run", "--managed-python", "--script"].map(OsString::from);
+        return Some(program.chain(run).chain([script.into()]).collect());
     }
     eprintln!("skipping: no way to run an {arch} ELF carrier (no native host, qemu or uv)");
     None

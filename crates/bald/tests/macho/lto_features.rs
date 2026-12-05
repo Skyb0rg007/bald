@@ -317,7 +317,7 @@ fn bundle_output_loads_through_dlopen() {
         assert_ne!(c.cmd, LC_ID_DYLIB, "a bundle must not carry LC_ID_DYLIB");
     }
 
-    let py = bald_test_support_base::python::run(
+    let py = bald_test_support_python::run(
         "import ctypes,sys; sys.exit(ctypes.CDLL(sys.argv[1]).plugin_entry())",
         &[bundle.as_os_str()],
     );

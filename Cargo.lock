@@ -85,6 +85,7 @@ dependencies = [
  "bald-test-support-macho",
  "bald-test-support-output-edits",
  "bald-test-support-pe",
+ "bald-test-support-python",
  "bald-test-support-relink",
  "bald-test-support-relink-program",
  "bald-test-support-verdict",
@@ -18345,10 +18346,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-python"
+version = "1.0.0"
+
+[[package]]
 name = "bald-test-support-relink"
 version = "1.0.0"
 dependencies = [
  "bald-test-support-base",
+ "bald-test-support-python",
  "bald-test-support-relink-program",
  "bald-test-support-verdict",
  "serde_json",

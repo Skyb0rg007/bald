@@ -6,7 +6,6 @@ pub mod elf_libc;
 pub mod elf_tools;
 pub mod fs;
 pub mod i386;
-pub mod python;
 
 /// Locate the `bald` binary Cargo builds alongside its integration tests.
 pub fn bald_executable() -> PathBuf {
