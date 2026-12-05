@@ -63,6 +63,12 @@ as opposed to writing `Global` records and applying precedence. Global-ID
 order must stay first-occurrence order within each shard, because output
 order depends on it.
 
+Result (2026-12-05): no-go. On Zed, `resolve_mid_exclusions` is ~500 ms of
+CPU in total, 342 ms of it the loop's own code. The hash probe is ~25% of that
+(~84 ms), and rebuilding names from the string table another ~21%. Even
+removing both is ~100 ms of CPU: ~6 ms of wall time at 16 threads, ~25 ms at
+4, before the cost of the extra archive-table lookup per symbol.
+
 ### B. Decode relocations on demand
 
 Keep relocations in their input form until GC reaches a section. Then decode
@@ -72,10 +78,29 @@ time (64 to 122 ms): its per-relocation target resolution lost to
 precompute's dense target table. A retry has to keep a dense per-file target
 table and decode in the GC worker that first reaches each section.
 
-### C. One GC walk sets layout demand
+Measured 2026-12-05 on Zed: loaded members carry 32.3M relocations, and only
+2.95M (9%) are in sections GC discards. Debug-section relocations are already
+left until write. "Decoding" is in fact `bald-input-relocations` mapping
+tables and validating symbol indices for allocated sections. Laziness alone
+saves at most that 9%, so B is folded into C.
 
-Fold the GOT/PLT/dynamic-relocation demand scan (`bald-reloc-scan-*`) into
-the GC walk, as Wild does with read-before-write atomics. This depends on B.
+### C. One read of each allocated relocation before write
+
+Bald reads each allocated relocation three times before write:
+
+- validation at extraction: 0.65 s of CPU on Zed;
+- GC precomputation of dense per-file targets: 0.49 s;
+- the layout demand scan for GOT, PLT and dynamic relocations
+  (`bald-reloc-scan-*`): ~0.35 s.
+
+Wild reads them once, in its GC walk. The layout scan needs resolution
+results (preemptibility, global flags), so it cannot simply move to
+extraction. Instead, the extraction pass would emit one compact record per
+allocated relocation: type class, dense target, offset. GC and the layout
+scan would then read that record instead of the input tables. Go/no-go: build
+the record in the existing validation pass, port the layout scan's x86-64
+path to read it, and measure. Upper bound on Zed is ~0.6-0.8 s of CPU, about
+40-50 ms of wall time at 16 threads.
 
 ### Out of scope for now
 
