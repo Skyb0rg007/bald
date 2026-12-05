@@ -131,7 +131,7 @@ impl<'a, 'link> GcGraphView<'a, 'link> {
 /// helpers) are named by many files, and a hit skips the definition and the
 /// defining symbol's section index, two dependent misses. Words: 0 unknown,
 /// `NO_TARGET` for a global with no input section, else the `GcTarget`.
-struct TargetCache(Vec<AtomicU64>);
+struct TargetCache<'link>(&'link [AtomicU64]);
 
 const NO_TARGET: u64 = u64::MAX;
 
@@ -140,16 +140,15 @@ const _: () = assert!(
         && std::mem::align_of::<u64>() == std::mem::align_of::<AtomicU64>()
 );
 
-impl TargetCache {
-    fn new(len: usize) -> Self {
-        // A zeroed vector comes from zeroed pages; only referenced globals'
+impl<'link> TargetCache<'link> {
+    fn new(storage: &'link LinkStorage, len: usize) -> Self {
+        // Arena slices are virgin zeroed pages, never recycled heap blocks
+        // that would first be cleared serially: only referenced globals'
         // words are touched.
-        let mut words = std::mem::ManuallyDrop::new(vec![0u64; len]);
-        let (pointer, length, capacity) = (words.as_mut_ptr(), words.len(), words.capacity());
+        let words = storage.with_arena(|arena| arena.slice_zeroed::<u64>(len));
         // SAFETY: AtomicU64 has u64's size, alignment and bit validity
-        // (checked above), so the allocation is a valid Vec<AtomicU64> of the
-        // same layout; `words` is never dropped.
-        Self(unsafe { Vec::from_raw_parts(pointer.cast::<AtomicU64>(), length, capacity) })
+        // (checked above), and the words are reached only through this view.
+        Self(unsafe { &*(std::ptr::from_mut(words) as *const [AtomicU64]) })
     }
 
     #[inline]
@@ -185,7 +184,7 @@ where
 {
     let live = Live::recording(files, record);
     let mut worklist = Vec::new();
-    let cache = TargetCache::new(keys);
+    let cache = TargetCache::new(storage, keys);
     // DENSE packed table (one slot per referenced global, in bit order —
     // matching the dense indices the edge words carry). A couple of MB total,
     // so the drain's random lookups stay cache-resident.
@@ -260,7 +259,6 @@ where
             targets[file].get(index).and_then(|target| target.section())
         });
     }
-    rayon::spawn(move || drop(cache));
     let rings = files.par_iter().map(|obj| group_ring(obj)).collect();
     for &section in &pre.pinned {
         if discarded[section.file().index()].as_ref().is_some_and(|mask| mask[section.section().index()]) {
