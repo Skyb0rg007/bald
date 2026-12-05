@@ -15,7 +15,6 @@ bald-input-archive.workspace = true
 bald-wasm-resolution.workspace = true
 bald-wasm-variants.workspace = true
 bald-wasm-values.workspace = true
-bald-wasm-parse.workspace = true
 bald-wasm-object.workspace = true
 bald-wasm-names.workspace = true
 bald-wasm-lto.workspace = true
@@ -28,10 +27,11 @@ bald-args-diagnostics.workspace = true
 hashbrown.workspace = true
 bald-arithmetic.workspace = true
 bald-input-storage.workspace = true
-bald-pool.workspace = true
 bald-env.workspace = true
 
 [dev-dependencies]
+bald-pool.workspace = true
+bald-wasm-parse.workspace = true
 bald-wasm-inputs.workspace = true
 
 [lints]
