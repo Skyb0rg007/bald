@@ -1,14 +1,25 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The work worth a thread of its own: hashing or copying this much takes
+/// a few hundred microseconds, against tens to start and join a thread.
+const BYTES_PER_THREAD: usize = 4 << 20;
+
 /// Map `items` on scoped threads, largest first. The teardown child hashes
 /// every input byte twice; on one thread that took seconds on debug links.
-/// Capped so the child leaves room for a link that starts while it runs.
+/// Capped so the child leaves room for a link that starts while it runs,
+/// and by the bytes to do: a helper per [`BYTES_PER_THREAD`] of `weight`.
+/// A small link's cache took four rounds of fifteen fresh threads for
+/// under a millisecond of hashing and copying each, and in a parallel build
+/// the exits of those threads contend on one kernel lock with every other
+/// link's (Firedancer's 497 links at -j96 took 1.4 s instead of 0.75 s).
 pub(super) fn parallel_map<T: Sync, R: Send>(
     threads: usize,
     items: &[T],
     weight: impl Fn(&T) -> usize,
     map: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
-    let threads = threads.min(items.len());
+    let bytes = items.iter().fold(0usize, |bytes, item| bytes.saturating_add(weight(item)));
+    let threads = threads.min(items.len()).min(bytes / BYTES_PER_THREAD + 1);
     if threads <= 1 {
         return items.iter().map(map).collect();
     }
