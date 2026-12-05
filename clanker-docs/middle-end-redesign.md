@@ -224,6 +224,17 @@ What is still fresh after GC: the 32 MiB class (~135 MB; idle 16 MiB blocks
 cannot be joined into it) and the arena blocks (~0.55 GB), which must be
 zeroed and are never freed.
 
+### Recycling, step 2: arena blocks from idle heap blocks (rejected)
+
+Arena blocks were taken from the shared idle lists before mapping new ones,
+zeroed in 2 MiB steps ahead of use and given back on teardown. Zed got
+slower: +9 ms (+1.1%) at default threads twice, neutral at 4 threads. Page
+faults rose by ~22k and DRAM fills slightly. The idle pool is not spare.
+After step 1 the heap reuses it for layout and write, so arenas taking it
+only force the heap onto fresh pages, and the arena's memset is extra work.
+The remaining fresh memory has to shrink at its source (the "diet"
+direction), not be shuffled between allocators.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
