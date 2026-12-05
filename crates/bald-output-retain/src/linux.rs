@@ -64,6 +64,7 @@ pub(super) fn copy(
     }
     let len = before.len();
     let extents = written(data_extents(&source, len), unwritten);
+    (&mut &source).rewind()?; // Probing moved the offset; a dense copy reads from it.
     if !has_digest && extents.as_slice() == [(0, len)] {
         return copy_dense();
     }

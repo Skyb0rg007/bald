@@ -60,8 +60,7 @@ impl Snapshot {
         if let Some((source, lease)) = self.guarded {
             let (len, interrupted) =
                 (self.metadata.len(), || io::Error::other("a writer interrupted output retention"));
-            // Clone if we can, else write over the previous output as `linux::copy`
-            // does: cheaper than new blocks, and cargo's unlink then frees nothing.
+            // Clone if possible, else write over the previous output as `linux::copy` does.
             let cloned = super::linux::reflink(&source, self.copy.as_file()).is_ok();
             if !cloned && let Some(file) = super::linux::claim_spare(&spare, &source, len) {
                 // Dropping an unfinished lease releases a waiting writer too.
