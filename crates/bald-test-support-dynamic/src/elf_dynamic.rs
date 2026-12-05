@@ -60,11 +60,24 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
     (plain.status.code().unwrap(), preloaded.status.code().unwrap())
 }
 
+/// A library `name` of the Clang selected by PATH (`LLVMgold.so`,
+/// `libLTO.so`). Clang's own search finds one only where a distribution links
+/// it into a shared `lib` (Ubuntu's unversioned `llvm` package); otherwise it
+/// is in that Clang's installation (`/usr/lib/llvm-18/bin/clang` → `lib/`).
+pub fn clang_file(name: &str) -> Option<PathBuf> {
+    let output = Command::new("clang").arg(format!("-print-file-name={name}")).output().ok()?;
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    if output.status.success() && path.is_file() {
+        return Some(path);
+    }
+    let clang = std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join("clang")).find(|p| p.is_file())?;
+    let beside = clang.canonicalize().ok()?.parent()?.parent()?.join("lib").join(name);
+    beside.is_file().then_some(beside)
+}
+
 /// The gold plugin belonging to the Clang selected by PATH.
 pub fn clang_llvmgold_path() -> Option<PathBuf> {
-    let output = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().ok()?;
-    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    (output.status.success() && path.is_file()).then_some(path)
+    clang_file("LLVMgold.so")
 }
 
 /// Query clang's own gold plugin so extracted SDKs exercise raw-bitcode LTO.

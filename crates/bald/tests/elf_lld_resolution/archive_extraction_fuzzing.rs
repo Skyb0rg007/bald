@@ -8,9 +8,7 @@ use std::process::Command;
 fn have_lto() -> bool {
     available("clang")
         && available("llvm-ar")
-        && Command::new("clang").arg("-print-file-name=LLVMgold.so").output().is_ok_and(|out| {
-            out.status.success() && std::str::from_utf8(&out.stdout).is_ok_and(|path| Path::new(path.trim()).is_file())
-        })
+        && bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path().is_some()
 }
 
 impl Case {

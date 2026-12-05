@@ -90,10 +90,9 @@ fn an_unchanged_lto_relink_reuses_the_output_and_any_edit_links_in_full() {
 #[test]
 fn a_replaced_plugin_links_in_full() {
     let t = TestDir::new();
-    let found = output_ok(Command::new("clang").arg("-print-file-name=LLVMgold.so"), "find LLVMgold");
-    let found = String::from_utf8(found.stdout).unwrap();
+    let found = bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path().expect("clang's LLVMgold.so");
     let plugin = t.path("LLVMgold.so");
-    std::fs::copy(found.trim(), &plugin).unwrap();
+    std::fs::copy(found, &plugin).unwrap();
     compile(&t, "a", "int entry(void){return 0;}\n", &["-flto"]);
     let ld = t.path("ld.bfd");
     std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();

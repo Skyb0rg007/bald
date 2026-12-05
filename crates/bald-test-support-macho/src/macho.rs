@@ -23,7 +23,11 @@ pub fn llvm_tool(name: &str) -> Command {
         command.arg(name);
         command
     } else {
-        Command::new(name)
+        // Ubuntu puts unversioned LLVM tools on PATH only with its `llvm` package, else beside Clang's.
+        let found =
+            |name: &str| std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file());
+        let beside = || found("clang")?.canonicalize().ok()?.parent().map(|bin| bin.join(name)).filter(|p| p.is_file());
+        Command::new(found(name).or_else(beside).map_or_else(|| name.into(), std::path::PathBuf::into_os_string))
     }
 }
 

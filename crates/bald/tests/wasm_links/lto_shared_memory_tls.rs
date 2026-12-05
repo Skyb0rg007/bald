@@ -16,7 +16,7 @@ fn wasm_link(reference: Option<&Path>, args: &[&str], object: &Path, out: &Path)
             .env("BALD_CACHE", "0")
             .args(["-flavor", "wasm"])
             .arg("--lto-library")
-            .arg(clang_path("-print-file-name=libLTO.so"));
+            .arg(bald_test_support_dynamic::elf_dynamic::clang_file("libLTO.so").expect("clang's libLTO.so"));
         command
     };
     command.args(args).arg(object).arg("-o").arg(out).output().unwrap()
