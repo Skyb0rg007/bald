@@ -279,7 +279,9 @@ fails naming the release to install (Debian/Ubuntu:
 `llvm-<major>-linker-tools`).
 
 Set `BALD_LLVM_PLUGIN` to the absolute UTF-8 path of `LLVMgold.so` to replace
-that search. A missing, unloadable, or known-too-old plugin stops the link.
+that search. A missing or unloadable plugin stops the link. If its ELF
+dependencies name a libLLVM release, Bald checks that release against the
+link's minimum. Otherwise it lets the plugin read the bitcode.
 In GNU mode an explicit `-plugin` takes precedence. Use `--verbose` to see
 which plugin Bald selected.
 

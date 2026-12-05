@@ -1,3 +1,4 @@
+//! ELF dynamic dependencies and search paths used by linker plugins.
 use bald_binary_read::endian::{Endian, Int};
 pub struct Dynamic<'a> {
     pub needed: Vec<&'a [u8]>,
@@ -59,10 +60,11 @@ pub fn read(data: &[u8]) -> Option<Dynamic<'_>> {
     // (type, offset, vaddr, filesz)
     let header = |index: usize| -> Option<(u32, u64, u64, u64)> {
         let at = phoff.checked_add(index.checked_mul(usize::from(phentsize))?)?;
+        let r = Reader { data: data.get(at..)?, wide, big };
         if wide {
-            Some((r.u32(at)?, r.u64(at + 8)?, r.u64(at + 16)?, r.u64(at + 32)?))
+            Some((r.u32(0)?, r.u64(8)?, r.u64(16)?, r.u64(32)?))
         } else {
-            Some((r.u32(at)?, u64::from(r.u32(at + 4)?), u64::from(r.u32(at + 8)?), u64::from(r.u32(at + 16)?)))
+            Some((r.u32(0)?, u64::from(r.u32(4)?), u64::from(r.u32(8)?), u64::from(r.u32(16)?)))
         }
     };
     let headers = (0..usize::from(phnum)).map(header).collect::<Option<Vec<_>>>()?;
@@ -72,7 +74,7 @@ pub fn read(data: &[u8]) -> Option<Dynamic<'_>> {
     for index in 0..size / entry {
         let at = usize::try_from(offset.checked_add(index * entry)?).ok()?;
         let tag = r.word(at)?;
-        let value = r.word(at + usize::try_from(entry / 2).ok()?)?;
+        let value = r.word(at.checked_add(usize::try_from(entry / 2).ok()?)?)?;
         match tag {
             0 => break,
             DT_NEEDED => needed.push(value),
@@ -86,7 +88,7 @@ pub fn read(data: &[u8]) -> Option<Dynamic<'_>> {
     let strtab = strtab?;
     let (_, load_offset, vaddr, filesz) =
         *headers.iter().find(|h| h.0 == PT_LOAD && strtab >= h.2 && strtab - h.2 < h.3)?;
-    let table = data.get(usize::try_from(load_offset + (strtab - vaddr)).ok()?..)?;
+    let table = data.get(usize::try_from(load_offset.checked_add(strtab - vaddr)?).ok()?..)?;
     let table = &table[..table.len().min(usize::try_from(filesz - (strtab - vaddr)).ok()?)];
     let string = |at: u64| -> Option<&[u8]> {
         let rest = table.get(usize::try_from(at).ok()?..)?;

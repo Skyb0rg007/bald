@@ -96,7 +96,7 @@ fn llvm_plugin_override_only_applies_to_automatic_bitcode_links() {
     let gnu = t.bald("ld.bfd");
     t.link_ok(&gnu, &["-shared", "-plugin", &plugin, &ir]);
 
-    let args = ["--incremental", "-shared", "-o", "out.so", &ir];
+    let args = ["--incremental", "--stats", "-shared", "-o", "out.so", &ir];
     let error = t.run_cached(&lld, &args, "cache");
     assert!(!error.status.success());
     assert!(String::from_utf8_lossy(&error.stderr).contains("absolute UTF-8 path"));
@@ -104,6 +104,10 @@ fn llvm_plugin_override_only_applies_to_automatic_bitcode_links() {
     t.set_env("BALD_LLVM_PLUGIN", &plugin);
     let linked = t.run_cached(&lld, &args, "cache");
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+
+    let again = t.run_cached(&lld, &args, "cache");
+    let stats = String::from_utf8_lossy(&again.stderr);
+    assert!(again.status.success() && stats.contains("null-link"), "{stats}");
 
     t.set_env("BALD_LLVM_PLUGIN", t.path("missing.so").to_str().unwrap());
     let changed = t.run_cached(&lld, &args, "cache");

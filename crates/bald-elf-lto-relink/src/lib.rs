@@ -8,7 +8,6 @@
 //! vetoes reuse as before.
 // Recording runs on Unix only; Windows links keep the vetoes.
 #![cfg_attr(windows, allow(dead_code))]
-mod dynamic;
 mod gcc;
 mod options;
 
@@ -156,7 +155,7 @@ pub fn thinlto_cache(
 #[cfg(unix)]
 fn runtime(context: &InputContext<'_>, binary: &Path, data: &[u8], wanted: impl Fn(&[u8]) -> bool) -> Option<()> {
     use std::os::unix::ffi::OsStrExt;
-    let dynamic = dynamic::read(data)?;
+    let dynamic = bald_gcc_lto_discovery::dynamic::read(data)?;
     let cache = context.cache_recorder();
     note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(&[bald_env::Var::LdLibraryPath])));
     let origin = binary.parent()?.as_os_str().as_bytes();

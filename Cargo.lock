@@ -2602,8 +2602,6 @@ name = "bald-elf-lto-relink"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
- "bald-binary-read",
- "bald-elf-abi",
  "bald-env",
  "bald-gcc-lto-discovery",
  "bald-gcc-lto-route",
@@ -4223,8 +4221,11 @@ name = "bald-gcc-lto-discovery"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
+ "bald-elf-abi",
  "bald-llvm-irsymtab",
  "bald-llvm-locate",
+ "memmap2",
  "tempfile",
 ]
 
