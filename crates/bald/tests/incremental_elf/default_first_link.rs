@@ -11,8 +11,9 @@ fn entry(status: u8) -> String {
 /// A link that keeps its relink cache unasked (the incremental layout and
 /// the cache both defaults) prepares none on its output's first link: a
 /// build from scratch links most outputs once. The next link of it prepares
-/// the cache, and the one after patches, also where the build renames each
-/// output away after linking it. Asked for, a first link prepares at once.
+/// the cache, and the one after patches, unless the build moved the output
+/// away after its last link, which leaves nothing to patch. Asked for, a
+/// first link prepares at once.
 #[test]
 fn a_first_link_defers_an_unasked_cache_to_the_output_s_next_link() {
     if !x86_64_host() {
@@ -47,12 +48,16 @@ fn a_first_link_defers_an_unasked_cache_to_the_output_s_next_link() {
     t.compile("entry.s", &entry(43), &["-g"]);
     link(&t, "out", &[], 43);
     assert!(cache(&t, "out"));
-    // A build that links each output under a temporary name and renames it:
-    // the next link of that name is not a first link.
+    // A build that links each output under a temporary name and renames it
+    // leaves nothing to patch: its next link prepares no cache either. One
+    // that leaves the output where it was prepares again.
     link(&t, "renamed.tmp", &[], 43);
     std::fs::rename(t.path("renamed.tmp"), t.path("renamed")).unwrap();
     let again = link(&t, "renamed.tmp", &[], 43);
-    assert!(!again.contains("deferred") && cache(&t, "renamed.tmp"), "{again}");
+    assert!(again.contains("deferred (its last output was moved or changed)"), "{again}");
+    assert!(!cache(&t, "renamed.tmp"));
+    let kept = link(&t, "renamed.tmp", &[], 43);
+    assert!(!kept.contains("deferred") && cache(&t, "renamed.tmp"), "{kept}");
     // Asked for, by option or variable, a cache is prepared at once.
     let asked = link(&t, "asked", &["--incremental"], 43);
     assert!(!asked.contains("deferred") && cache(&t, "asked"), "{asked}");

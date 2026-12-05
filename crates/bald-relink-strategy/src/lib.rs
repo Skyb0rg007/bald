@@ -6,6 +6,7 @@ use bald_input_cache_format::recorded::RecordedCommand;
 use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_cache_state::{CacheCommit, CacheHandles};
 use bald_input_format::InputFormat;
+use bald_input_name::MetadataIdentity;
 use bald_relink_cost::{Cost, ENCODED_LEN, History, work};
 use std::io::Read;
 use std::path::PathBuf;
@@ -119,6 +120,17 @@ impl<'link> Strategy<'link> {
             }
             return strategy;
         }
+        if let Some(why) = speculative_cold(cache, args, format, input_bytes)
+            && bald_input_cache_store::disown_output(cache).is_ok()
+        {
+            strategy.route = Route::Cold { inputs: Vec::new() };
+            strategy.first = true;
+            strategy.first_records = args.common.inputs.len() >= 129;
+            if args.common.stats {
+                eprintln!("bald: relink strategy: cold execution; cache preparation deferred ({why})");
+            }
+            return strategy;
+        }
         if let Some(recovery) = cache.read().recovery() {
             strategy.before_null = cache.output_path().and_then(inputs::output_identity);
             strategy.path = Some(bald_input_cache_io::side_file(&recovery.path, ".relink-policy"));
@@ -130,18 +142,6 @@ impl<'link> Strategy<'link> {
             strategy.work = recovery.work;
             strategy.route = Route::Recovery;
             strategy.started = Some(Snapshot::now());
-            return strategy;
-        }
-        if first_link_cold(cache, args, format, input_bytes) && bald_input_cache_store::disown_output(cache).is_ok() {
-            strategy.route = Route::Cold { inputs: Vec::new() };
-            strategy.first = true;
-            if let Some(path) = cache.cache_path() {
-                let _ = std::fs::File::create(first_mark(path));
-            }
-            strategy.first_records = args.common.inputs.len() >= 129;
-            if args.common.stats {
-                eprintln!("bald: relink strategy: cold execution; cache preparation deferred (first link)");
-            }
             return strategy;
         }
         // Preserve expensive transforms and unknown input classes. Small links
@@ -386,6 +386,11 @@ impl<'link> Strategy<'link> {
             }
         };
         bald_input_cache_store::finalize_output_best_effort(cache);
+        if self.first
+            && let (Some(path), Some(output)) = (self.cache.cache_path(), self.cache.output_path())
+        {
+            mark(path, output);
+        }
         input.run_deferred();
         result?;
         if let Some((before, after)) = self.rebound.take() {
@@ -427,34 +432,88 @@ impl<'link> Strategy<'link> {
 /// Inputs past this many bytes are prepared for at once, as asked or not.
 const FIRST_COLD_MOST: u64 = 256 << 20;
 
-/// Whether a link that keeps a relink cache unasked (the incremental layout
-/// and the cache both its defaults), the first of its output (no
-/// [`first_mark`] yet), defers its preparation as a cold link does: it
-/// records the inputs it read for a null proof, and the output's next link
-/// prepares the cache. A build from scratch links most of its outputs once (a test
-/// suite's hundreds of binaries): preparing their caches took Firedancer's
-/// 497 links 30% more CPU than linking them, and lost them a parallel build
-/// to Mold. A rebuilt output relinks in full once more. A large one, whose
-/// relinks a cache saves most on, prepares at once.
-fn first_link_cold(cache: CacheCommit<'_>, args: &Args<'_>, format: InputFormat, input_bytes: Option<u64>) -> bool {
-    cfg!(unix)
+/// Why a link that keeps a relink cache unasked (the incremental layout and
+/// the cache both its defaults) defers its preparation as a cold link does,
+/// recording only the inputs it read for a null proof, if it does. A cache
+/// pays only through a later link that finds this link's output where it
+/// left it, to patch in place:
+///
+/// - The first link of an output (no [`first_mark`] yet) cannot tell. A
+///   build from scratch links most of its outputs once (a test suite's
+///   hundreds of binaries): preparing their caches took Firedancer's 497
+///   links 30% more CPU than linking them, and lost them a parallel build to
+///   Mold. Its next link prepares. One past [`FIRST_COLD_MOST`] of inputs,
+///   whose full relinks cost most, prepares at once.
+/// - A link whose output's last link left it elsewhere, or changed (a build
+///   that links to a temporary name and renames it, or strips it after):
+///   no patch could have used a cache then, and preparing one took
+///   Firedancer's relinks 11-17% more CPU for nothing. rustc deletes its
+///   output before each link, and the copy kept beside the cache stands
+///   for it: its links prepare.
+fn speculative_cold(
+    cache: CacheCommit<'_>,
+    args: &Args<'_>,
+    format: InputFormat,
+    input_bytes: Option<u64>,
+) -> Option<&'static str> {
+    let unasked = cfg!(unix)
         && format == InputFormat::Elf
         && args.elf.linking.incremental
         && !args.common.relocatable
         && args.common.chroot.is_none()
         && !args.elf.linking.incremental_requested
-        && matches!(bald_env::cache(args.common.cache.as_deref(), false), bald_env::CacheMode::Default)
-        && cache.read().loaded().is_none()
-        && cache.read().recovery().is_none()
-        && cache.cache_path().is_some_and(|path| std::fs::symlink_metadata(first_mark(path)).is_err())
-        && input_bytes.or_else(|| few_input_bytes(args)).is_some_and(|bytes| bytes <= FIRST_COLD_MOST)
+        && matches!(bald_env::cache(args.common.cache.as_deref(), false), bald_env::CacheMode::Default);
+    if !unasked {
+        return None;
+    }
+    match previous_output_kept(cache)? {
+        None => input_bytes
+            .or_else(|| few_input_bytes(args))
+            .is_some_and(|bytes| bytes <= FIRST_COLD_MOST)
+            .then_some("first link"),
+        Some(false)
+            if !bald_output_retain::driven_by_rustc(bald_fast_relink_probe::direct_input_paths(
+                &args.common.inputs,
+            )) =>
+        {
+            Some("its last output was moved or changed")
+        }
+        Some(_) => None,
+    }
 }
 
-/// The mark a cold first link leaves beside its cache: a later link of the
-/// output finds it. Not the output, which a build may link under another
-/// name and then rename (Firedancer's `-o $@.tmp && mv $@.tmp $@`).
+/// Whether the output is as its last link left it: by the identity its cache
+/// recorded, or a cold link's [`first_mark`]. `Some(None)` for its first link.
+fn previous_output_kept(cache: CacheCommit<'_>) -> Option<Option<bool>> {
+    let current = bald_input_cache_io::stat_path(cache.output_path()?).map(|(_, identity)| identity);
+    // A cold link disowns the cache it found: the mark it left is newer.
+    if let Some(loaded) =
+        cache.read().loaded().map(|loaded| loaded.output().identity()).filter(|id| id.size != u64::MAX)
+    {
+        return Some(Some(current == Some(loaded)));
+    }
+    let Ok(mark) = std::fs::read(first_mark(cache.cache_path()?)) else {
+        return Some(None);
+    };
+    let word = |at: usize| mark.get(at..at + 8).and_then(|bytes| Some(u64::from_le_bytes(bytes.try_into().ok()?)));
+    let left =
+        (|| Some(MetadataIdentity { size: word(0)?, mtime_ns: word(8)?, inode: word(16)?, device: word(24)? }))();
+    Some(Some(left.is_some() && left == current))
+}
+
+/// The mark a cold link leaves beside its cache: the identity of the output
+/// it left, empty if a build moved it away before the mark was made. Not the
+/// output itself, which a build may link under another name and then rename
+/// (Firedancer's `-o $@.tmp && mv $@.tmp $@`).
 fn first_mark(cache: &std::path::Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".linked")
+}
+
+fn mark(cache: &std::path::Path, output: &std::path::Path) {
+    let bytes = bald_input_cache_io::stat_path(output).map_or_else(Vec::new, |(_, id)| {
+        [id.size, id.mtime_ns, id.inode, id.device].into_iter().flat_map(u64::to_le_bytes).collect()
+    });
+    let _ = std::fs::write(first_mark(cache), bytes);
 }
 
 /// What a link of a few inputs, which samples none for its pool, reads.
