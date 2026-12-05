@@ -137,7 +137,9 @@ the `LIB` search path.
 Links with debug information are incremental by default, except optimized
 ones, such as those using `-O1` or LTO. To choose, pass `--incremental` or
 `--no-incremental`. With `--cache=0`, Bald reuses nothing from earlier
-links, not even the output of an unchanged one. See the
+links, not even the output of an unchanged one. Unless asked for with
+`--incremental`, a link's cache is first written on its output's second
+link. See the
 [incremental linking settings](clanker-docs/compatibility.md#incremental-layout)
 for details.
 
