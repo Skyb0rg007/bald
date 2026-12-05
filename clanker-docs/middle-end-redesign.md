@@ -102,6 +102,24 @@ the record in the existing validation pass, port the layout scan's x86-64
 path to read it, and measure. Upper bound on Zed is ~0.6-0.8 s of CPU, about
 40-50 ms of wall time at 16 threads.
 
+Result (2026-12-05): no-go before building. Split by pass on Zed (CPU):
+validation 376 ms, GC precompute 573 ms, GC mark 389 ms, layout scan 648 ms,
+almost all user time (file-page faults ~90 ms in total). The cost is
+per-relocation logic: classification, instruction checks and GOT bookkeeping,
+which need resolution results and stay in any fused design. GC mark and the
+layout scan both already run after resolution, so fusion saves only the second
+read of live relocations and per-section setup: ~0.2 s of CPU, ~12 ms at 16
+threads. Wild's equivalent pass ("merge strings and traverse reference graph",
+~96 ms at ~30 threads) spends comparable CPU.
+
+A cheaper variant of stage A was also examined. It would record each
+definition's archive-table entry during the build to skip its later lookup.
+It fails because entries carry provider flags (multi, duplicate) that change
+as later members insert, so the recorded copies would need a fix-up pass that
+costs about as much as the lookups. Only a unified table, which reads flags
+from the table, avoids that: ~0.3-0.4 s of CPU on Zed (~20-25 ms at 16
+threads, ~75-100 ms at 4).
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
