@@ -4,6 +4,7 @@ use bald_input_name::{MetadataIdentity, NoteTime, change_time_ns, changed_recent
 
 pub mod namespace;
 pub mod output_digest;
+pub mod spare_note;
 
 /// Whether the file's mtime can still move when its dirty pages are written
 /// back. Local Linux filesystems stamp mtime at the write fault, so a
@@ -98,15 +99,20 @@ pub fn stat_id(md: &std::fs::Metadata) -> MetadataIdentity {
 /// put the mtime back (`touch -r`, a tool preserving timestamps); it is zero
 /// where the platform has none. A `restored` output, the cache's validated
 /// image copied to a fresh inode, matches on size and mtime alone.
+/// `cache`, if known, lets a ctime moved only by naming the output's spare
+/// (`spare_note`) through.
 pub fn is_loaded_output(
     loaded: &bald_input_cache_format::Loaded<'_>,
     metadata: &std::fs::Metadata,
     identity: MetadataIdentity,
     restored: bool,
+    cache: Option<&std::path::Path>,
 ) -> bool {
+    let recorded = [loaded.out_ino, loaded.out_dev, loaded.out_size, loaded.out_mtime_ns, loaded.out_ctime_ns];
     let same_file = restored
         || ((identity.inode, identity.device) == (loaded.out_ino, loaded.out_dev)
-            && change_time_ns(metadata) == loaded.out_ctime_ns);
+            && (change_time_ns(metadata) == loaded.out_ctime_ns
+                || cache.is_some_and(|cache| spare_note::moved_by_spare(cache, recorded, metadata))));
     same_file && (identity.size, identity.mtime_ns) == (loaded.out_size, loaded.out_mtime_ns)
 }
 

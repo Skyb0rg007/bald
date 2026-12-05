@@ -80,7 +80,13 @@ pub fn patch(
     let (metadata, identity) =
         bald_input_cache_io::stat_file_with_metadata(&file).ok_or("the output cannot be read")?;
     // A restored copy of the output is a new file with the old contents.
-    if !bald_input_cache_io::is_loaded_output(loaded, &metadata, identity, changes.cache.output_restored) {
+    if !bald_input_cache_io::is_loaded_output(
+        loaded,
+        &metadata,
+        identity,
+        changes.cache.output_restored,
+        request.context.cache_read().cache_path(),
+    ) {
         return Err("the output changed".into());
     }
     let image = OutputImage::read(&file).ok_or("the output is not an incremental image bald wrote")?;

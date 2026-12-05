@@ -303,7 +303,7 @@ fn prove_inputs<P: Send>(
         || cache.cache_path().is_some_and(|cache_path| {
             bald_output_retain::restore_in_link(cache, output, cache_path, loaded.output().identity())
         });
-    if !output_restored && !output_is_current(loaded, output) {
+    if !output_restored && !output_is_current(loaded, output, cache.cache_path()) {
         return Err(FastRelinkMiss::OutputChanged);
     }
     // Coarse timestamps leave an in-place rewrite within their tick
@@ -330,9 +330,10 @@ fn prove_inputs<P: Send>(
     Ok((plan, inspection.patch_files))
 }
 
-fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
-    stat_path(output)
-        .is_some_and(|(metadata, identity)| metadata.is_file() && is_loaded_output(loaded, &metadata, identity, false))
+fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path, cache: Option<&std::path::Path>) -> bool {
+    stat_path(output).is_some_and(|(metadata, identity)| {
+        metadata.is_file() && is_loaded_output(loaded, &metadata, identity, false, cache)
+    })
 }
 
 /// Whether the previous invocation completed a null or patch relink.

@@ -70,7 +70,7 @@ fn select<'a>(
         &args.common.output,
         session.arguments().args_hash(),
         paths,
-        session.cache_path(),
+        (session.cache_path(), main.cache_path()),
     )?;
     Some((session.with_recovery(Recovery { path: main.cache_path().to_owned(), arguments, work, lazy }), broad))
 }
@@ -80,7 +80,7 @@ fn prefilter(
     output: &Path,
     arguments: u64,
     paths: Option<&bald_cache_path_policy::CachePaths>,
-    compact: &Path,
+    (compact, cache): (&Path, &Path),
 ) -> Option<(u64, bool, bool)> {
     // A compact proof records only the strict command.
     if !matches!(proof.recorded_command(), RecordedCommand::Strict(strict) if strict.get() == arguments)
@@ -137,7 +137,7 @@ fn prefilter(
         }
     }
     let (metadata, identity) = bald_input_cache_io::stat_path(output)?;
-    if !metadata.is_file() || !bald_input_cache_io::is_loaded_output(proof, &metadata, identity, false) {
+    if !metadata.is_file() || !bald_input_cache_io::is_loaded_output(proof, &metadata, identity, false, Some(cache)) {
         return None;
     }
     Some((work, !changed.is_empty(), changed.len() >= 128))

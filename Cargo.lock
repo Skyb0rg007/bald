@@ -12615,6 +12615,8 @@ dependencies = [
 name = "bald-output-spare"
 version = "1.0.0"
 dependencies = [
+ "bald-input-cache-io",
+ "bald-input-name",
  "libc",
  "tempfile",
 ]

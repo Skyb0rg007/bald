@@ -9,9 +9,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+bald-input-cache-io.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+bald-input-name.workspace = true
 tempfile.workspace = true
 
 [lints]

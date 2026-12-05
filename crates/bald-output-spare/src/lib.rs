@@ -34,10 +34,20 @@ pub const LEAST: u64 = 64 << 20;
 
 const PIECE: u64 = 4 << 20;
 
-/// Name `output`'s file once more, at `spare`, in place of what was there.
+/// Name `output`'s file once more, at `spare`, in place of what was there,
+/// noting the ctime the new name gives the output for its next link's proof
+/// (`bald_input_cache_io::spare_note`).
 pub fn name(output: &Path, spare: &Path) {
     let _ = std::fs::remove_file(spare);
-    let _ = std::fs::hard_link(output, spare);
+    let _ = std::fs::remove_file(bald_input_cache_io::spare_note::spare_note(spare));
+    let Ok(before) = std::fs::metadata(output) else {
+        return;
+    };
+    if std::fs::hard_link(output, spare).is_ok()
+        && let Ok(after) = std::fs::metadata(output)
+    {
+        bald_input_cache_io::spare_note::note_spare_name(spare, &before, &after);
+    }
 }
 
 /// The file at `spare`, if it is this process's alone to write over and is

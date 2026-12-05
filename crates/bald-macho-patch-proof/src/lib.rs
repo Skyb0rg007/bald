@@ -93,7 +93,13 @@ fn prove_with<'link>(
     let (metadata, identity) =
         bald_input_cache_io::stat_file_with_metadata(&file).ok_or_else(|| String::from("the output cannot be read"))?;
     // Retention restores the cache's validated image to a fresh inode.
-    if !bald_input_cache_io::is_loaded_output(loaded, &metadata, identity, changes.cache.output_restored) {
+    if !bald_input_cache_io::is_loaded_output(
+        loaded,
+        &metadata,
+        identity,
+        changes.cache.output_restored,
+        context.cache_read().cache_path(),
+    ) {
         return Err("the output changed".into());
     }
     let image = OutputImage::read(&file).ok_or_else(|| String::from("the output is not a signed image bald wrote"))?;
