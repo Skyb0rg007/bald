@@ -583,6 +583,25 @@ tables, ~1.9 GB), `MemberResolver` (~1.6 GB), archive table
 Member parsing (names, headers, hints, classification) is ~3 GB, and GC
 precompute ~1.1 GB.
 
+By IBS op samples (instructions), extraction and resolution split
+differently: per-section passes 36% (classify prepass 9%, `scan_sections`
+9%, `classify_range` 8%, `object_parse_impl` 6%, section hints 5%), GC
+precompute 15%, resolution shards 12%. Zed's inputs hold 6.5M sections
+(3.8M `PROGBITS`, 2.6M relocation sections), so the section passes cost
+~570 ops per section against Wild's ~450 for its whole sections phase.
+Inside each pass the ops spread over contract lookups, output-name
+interning and name compares; trimming them is worth a few ms.
+
+Measured and dropped (Zed, paired runs of 5):
+
+| Change | Result |
+|---|---|
+| Full-affinity helper policies under a pinned mask | 972 -> 968 ms |
+| `.text.*`-style section names left unmeasured, hints from the prefix | noise (strlen moves, no stall saved) |
+| Same without prefix hints | resolve +34 ms (the prepass reads names) |
+| Write pool of 24 or 32 workers | noise |
+| 64 resolution shards instead of 16 (finer stealing) | resolve +20 ms, extract -8 ms |
+
 Wild builds one name map in its load phase and gives every symbol its ID
 there. Bald builds the archive name table, resolves loaded members against
 it, and then interns the same names again into resolution shards. The
