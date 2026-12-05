@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from script_support import load_script
+import rad_windows_results
 import upstream_testsuite
 
 rad = load_script("difftest-rad-testsuite.py", "rad_suite_test")
@@ -107,6 +108,48 @@ class RadSuiteChecks(unittest.TestCase):
         trace = json.loads((self.work / "bald/case/links.json").read_text())
         self.assertEqual(trace[0]["returncode"], 7)
         self.assertIn(str(linker), trace[0]["command"])
+
+    def test_windows_failures_require_a_verified_outcome(self):
+        def check(name, assertion, code, diagnostic):
+            case = self.work / "bald" / name
+            case.mkdir(parents=True, exist_ok=True)
+            (case / "links.json").write_text(json.dumps([{"returncode": code}]))
+            (case / "torture.log").write_text(f'{diagnostic}\n  ERROR: tree/linker_tests.c:42: condition: "{assertion}"\n')
+            rad_windows_results.check_case(self.work, name, {"status": "PASS"}, {"status": "FAIL"}, {})
+
+        error_code = "g_last_exit_code == LNK_Error_UnresolvedSymbol"
+        check("link_undef", error_code, 1, "undefined symbol `undef`")
+        for name, assertion, code, diagnostic in [
+            ("new_case", error_code, 1, "undefined symbol `undef`"),
+            ("link_undef", error_code, 0, "undefined symbol `undef`"),
+            ("link_undef", error_code, 1, "invalid input"),
+            ("link_undef", "something_else", 1, "undefined symbol `undef`"),
+        ]:
+            with self.subTest(name=name, assertion=assertion, code=code, diagnostic=diagnostic):
+                with self.assertRaises(ValueError):
+                    check(name, assertion, code, diagnostic)
+
+        stale = "debug_p_sig_mismatch"
+        reason = "PCH signature mismatch for `a.obj`: expected 0xdeadbeef, got 0xcafebabe"
+        check(stale, "g_last_exit_code == 0", 1, reason)
+        with self.assertRaises(ValueError):
+            check(stale, "found_error", 0, "")
+        artifacts = self.work / "bald" / stale / "artifacts" / stale
+        artifacts.mkdir(parents=True)
+        (artifacts / "a.pdb").touch()
+        with self.assertRaisesRegex(ValueError, "produced a PDB"):
+            check(stale, "g_last_exit_code == 0", 1, reason)
+
+    def test_windows_gate_rejects_lost_coverage_and_bad_reference(self):
+        for name, reference, candidate in [
+            ("new_case", "SKIP", "SKIP"), ("new_case", "PASS", "UNTESTED"),
+            ("new_case", "FAIL", "PASS"), ("link_undef", "PASS", "CRASH"),
+            ("link_undef", "PASS", "TIMEOUT"), ("link_undef", "PASS", "MISSING"),
+        ]:
+            with self.subTest(name=name, reference=reference, candidate=candidate):
+                with self.assertRaises(ValueError):
+                    rad_windows_results.check_case(self.work, name, {"status": reference}, {"status": candidate}, {})
+        rad_windows_results.check_case(self.work, "patch_cv_symbol_tree", {"status": "UNTESTED"}, {"status": "UNTESTED"}, {})
 
     def test_windows_timeout_terminates_the_process_tree_and_is_not_success(self):
         child = Mock(pid=42)

@@ -155,6 +155,8 @@ def main():
     parser.add_argument("--test", action="append", default=[], help="case name glob; repeatable")
     parser.add_argument("--check-pe-compatibility", action="store_true",
                         help="check the PE behavior of fixtures with divergent RAD expectations")
+    parser.add_argument("--check-windows-results", action="store_true",
+                        help="require a pass or a verified Windows outcome for every selected case")
     parser.add_argument("--timeout", type=int, default=60, help="seconds per test process")
     parser.add_argument("--build-timeout", type=int, default=1800)
     args = parser.parse_args()
@@ -200,20 +202,27 @@ def main():
                 "runner_edits": ["flush redirected test list"] if os.name == "nt" else [],
                 "trace": "upstream torture -verbose CMDL/WDIR/Exit records"}
     status = report(work, baseline, candidate, metadata, args)
-    if args.check_pe_compatibility:
+    if args.check_pe_compatibility or args.check_windows_results:
         from rad_pe_compatibility import CASES, check as check_pe
 
         selected = CASES.keys() & set(names)
-        missing = sorted(name for name in selected if baseline["linker/" + name]["status"] != "PASS")
-        if missing:
-            raise SystemExit("RAD reference failed the compatibility fixtures: " + ", ".join(missing))
-        invalid = sorted(name for name in selected if candidate["linker/" + name]["status"] not in ("PASS", "FAIL"))
-        if invalid:
-            raise SystemExit("Bald did not complete the compatibility fixtures: " + ", ".join(invalid))
-        if selected:
-            pe_status = check_pe(work, bald, selected, args.timeout,
+        runnable = {
+            name for name in selected
+            if baseline["linker/" + name]["status"] == "PASS"
+            and candidate["linker/" + name]["status"] in ("PASS", "FAIL")
+        }
+        for name in sorted(selected - runnable):
+            print(f"PE compatibility fixture did not complete: {name}", flush=True)
+            status = 1
+        if runnable:
+            pe_status = check_pe(work, bald, runnable, args.timeout,
                                  dict(os.environ, BALD_CACHE="0"))
             status = status or pe_status
+    if args.check_windows_results:
+        from rad_windows_results import check as check_windows
+
+        windows_status = check_windows(work, names, baseline, candidate)
+        status = status or windows_status
     return status
 
 

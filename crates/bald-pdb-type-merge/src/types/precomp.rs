@@ -46,7 +46,10 @@ impl Plan {
                 ensure!(record.len() == 8, "{}: invalid LF_ENDPRECOMP record", source.name);
                 let signature = u32_at(record, 4)?;
                 if signature != 0 {
-                    ensure!(signatures.insert(signature, module).is_none(), "duplicate PCH signature {signature:#x}");
+                    ensure!(
+                        signatures.insert(signature, plan.providers.len()).is_none(),
+                        "duplicate PCH signature {signature:#x}"
+                    );
                 }
                 // Shared types must not depend on records private to the provider.
                 let limit = FIRST.checked_add(u32::try_from(count)?).context("too many precompiled CodeView types")?;
@@ -72,17 +75,23 @@ impl Plan {
             let signature = u32_at(import, 12)?;
             let end = cstring_end(import, 16)?;
             let path = std::str::from_utf8(&import[16..end - 1]).context("invalid PCH object name")?;
-            let provider = if let Some(p) = plan.providers.iter().find(|p| signature != 0 && p.signature == signature) {
-                *p
+            let provider = if let Some(&index) = signatures.get(&signature) {
+                plan.providers[index]
             } else {
-                // link.exe also accepts relocated providers by filename, even
-                // when the signature differs. Reject ambiguous filename matches.
+                // Older records can lack a signature. Only then can a unique
+                // filename identify the provider after relocation.
                 let mut matches = plan
                     .providers
                     .iter()
                     .filter(|p| basename(modules[p.module].name).eq_ignore_ascii_case(basename(path)));
                 let p = *matches.next().with_context(|| format!("{}: no matching PCH object `{path}`", source.name))?;
                 ensure!(matches.next().is_none(), "{}: ambiguous PCH object `{path}`", source.name);
+                ensure!(
+                    signature == 0 || p.signature == 0,
+                    "{}: PCH signature mismatch for `{path}`: expected {signature:#x}, got {:#x}",
+                    source.name,
+                    p.signature
+                );
                 p
             };
             ensure!(provider.count == count, "{}: PCH type count mismatch for `{path}`", source.name);

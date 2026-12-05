@@ -119,7 +119,7 @@ mod tests {
         let states = bald_pdb_incremental_state::state::record(&modules, &merged, &Default::default());
         assert!(states.iter().all(Vec::is_empty));
         // Filename fallback follows Windows spelling after relocation.
-        let fallback = section(&[precomp(2, 99, "C:\\old\\PCH.OBJ"), pointer(FIRST)]);
+        let fallback = section(&[precomp(2, 0, "C:\\old\\PCH.OBJ"), pointer(FIRST)]);
         assert!(
             merge(
                 &[module(&fallback), {
@@ -131,6 +131,20 @@ mod tests {
             )
             .is_ok()
         );
+    }
+    #[test]
+    fn precompiled_types_reject_a_stale_provider_even_with_matching_filename_and_count() {
+        let consumer = section(&[precomp(1, 99, "C:\\old\\PCH.OBJ"), pointer(FIRST)]);
+        let stale = section(&[pointer(0x74), record(0x0014, &42u32.to_le_bytes())]);
+        let mut provider = module(&stale);
+        provider.name = "relocated.lib(pch.obj)".into();
+        let error = merge(&[module(&consumer), provider], None).err().unwrap();
+        assert!(error.to_string().contains("expected 0x63, got 0x2a"), "{error}");
+
+        let unsigned = section(&[pointer(0x74), record(0x0014, &0u32.to_le_bytes())]);
+        let mut provider = module(&unsigned);
+        provider.name = "relocated.lib(pch.obj)".into();
+        assert!(merge(&[module(&consumer), provider], None).is_ok());
     }
     #[test]
     fn precompiled_types_reject_missing_mismatched_and_malformed_providers() {
