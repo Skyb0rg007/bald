@@ -192,6 +192,15 @@ follow:
    no copies of input data). This is per structure, and each is worth a few
    percent of the total.
 
+Cost check: an experimental build that touched N MB of extra fresh memory
+in parallel at the start of layout (written once, sequentially: the
+cheapest pattern) made Zed slower by +33 ms for 512 MB and +52 ms for 1 GB
+at default threads, and +52 ms for 1 GB at 4 threads. Fresh memory costs
+at least ~50 ms per GB, ~5% of the link. Bald's ~2.3-2.7 GB excess over Wild
+alone accounts for ~115-135 ms, more than the whole Zed gap (~70 ms).
+Recycling the ~1.2 GB that layout and write allocate after the front end's
+data is dead should be worth ~60 ms (~6%) or more.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
