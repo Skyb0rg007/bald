@@ -57,6 +57,11 @@ struct LazyEntry {
 }
 const _: [(); 24] = [(); std::mem::size_of::<LazyEntry>()];
 type ProviderShard = FxHashMap<(u64, u32), Vec<Provider>>;
+/// Later definers a table build records for order-free extraction: Rust
+/// links have tens of thousands (Zed: 25k); C++ links' repeated inline
+/// definitions run to millions, which cost the build more than the walk
+/// they would save.
+const LATER_DEFINERS: usize = 1 << 18;
 /// A resolved name ordinal. The lifetime keeps handles inside the table's
 /// immutable phase; state and provider access explicitly receives that table.
 #[repr(transparent)]
@@ -150,6 +155,10 @@ pub struct LazyTable {
     bloom: Vec<u64>,
     /// The providers of names more than one archive provides, by entry key.
     providers: FxHashMap<usize, Box<[Provider]>>,
+    /// `(entry key, member)` for every definition after a name's first
+    /// (the listed provider), in no particular order; None past
+    /// [`LATER_DEFINERS`].
+    later_definers: Option<Vec<(usize, usize)>>,
     order: ScanOrder,
 }
 impl LazyTable {
@@ -262,6 +271,20 @@ impl LazyTable {
         for &ordinal in self.plain_versions.get(&plain.key()).map_or(&[][..], Vec::as_slice) {
             self.for_each_provider(EntryRef { ordinal, marker: PhantomData }, &mut visit);
         }
+    }
+
+    /// `(entry key, member)` for every member defining a name that an
+    /// earlier member already provided, and the first provider of each name
+    /// more than one archive provides: every definer the archive maps do
+    /// not list as the one provider, as `Definers` in extraction wants.
+    /// None where the build stopped recording: C++ archives repeat inline
+    /// definitions in many members, and only order-free extraction asks.
+    pub fn unlisted_definers(&self) -> Option<Vec<(usize, usize)>> {
+        let mut definers = self.later_definers.clone()?;
+        for (&key, providers) in &self.providers {
+            definers.extend(providers.iter().map(|provider| (key, provider.member.index())));
+        }
+        Some(definers)
     }
 
     /// Whether some default-version definition also defines `plain`.
@@ -463,6 +486,8 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
             let mut versioned = Vec::new();
             // Names more than one archive provides: rare too.
             let mut providers = FxHashMap::default();
+            let mut later_definers = Some(Vec::new());
+            let later_limit = LATER_DEFINERS / shard_count + 1;
             let mut ahead = PARTITION.then(|| DefinitionLookahead::new(files, lazy_metadata, &routes, shard));
             for (file_index, &(metadata, _)) in lazy_metadata.iter().enumerate() {
                 let ExtractionView::Summary { syms, lazy: true, .. } = files[file_index].extraction_view() else {
@@ -509,6 +534,15 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                         hashbrown::hash_table::Entry::Occupied(mut occupied) => {
                             let entry = occupied.get_mut();
                             let provider = metadata_slots[entry.ordinal.index() - start].as_mut().unwrap();
+                            if provider.any_member.index() != file_index
+                                && let Some(list) = &mut later_definers
+                            {
+                                if list.len() < later_limit {
+                                    list.push((entry.ordinal.key(), file_index));
+                                } else {
+                                    later_definers = None;
+                                }
+                            }
                             if real && provider.real_member.is_none() {
                                 provider.real_member =
                                     // SAFETY: extraction checked all compact file indexes.
@@ -540,11 +574,14 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                     }
                 }
             }
-            (table, (versioned, providers))
+            (table, ((versioned, providers), later_definers))
         })
         .collect::<Vec<_>>();
     let (mut shards, rare): (Vec<_>, Vec<_>) = shards.into_iter().unzip();
+    let (rare, later_definers): (Vec<_>, Vec<_>) = rare.into_iter().unzip();
     let (versioned, mut providers): (Vec<_>, Vec<_>) = rare.into_iter().unzip();
+    let later_definers: Option<Vec<(usize, usize)>> =
+        later_definers.into_iter().collect::<Option<Vec<_>>>().map(|lists| lists.into_iter().flatten().collect());
     let mut versioned: Vec<_> = versioned.into_iter().flatten().collect();
     if !versioned.is_empty() {
         versioned.sort_unstable();
@@ -575,6 +612,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         shards,
         bloom: bloom.into_iter().map(|word| word.into_inner()).collect(),
         providers,
+        later_definers,
         order,
     };
     let mut independent_names: FxHashMap<usize, FxHashSet<&[u8]>> = FxHashMap::default();

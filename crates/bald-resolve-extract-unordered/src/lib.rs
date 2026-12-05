@@ -26,6 +26,24 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 const UNLOADED: usize = usize::MAX;
 
+/// `cell.fetch_min(value)` that leaves the line shared when it would not
+/// lower the value: popular providers are proposed by thousands of
+/// references, and an unconditional read-modify-write bounces their line
+/// between every planning worker. Returns the previous value.
+#[inline]
+fn lower(cell: &AtomicUsize, value: usize) -> usize {
+    let current = cell.load(Relaxed);
+    if current <= value { current } else { cell.fetch_min(value, Relaxed) }
+}
+
+/// [`lower`] for 64-bit ranks.
+#[inline]
+fn lower_rank(cell: &AtomicU64, value: u64) {
+    if cell.load(Relaxed) > value {
+        cell.fetch_min(value, Relaxed);
+    }
+}
+
 /// Run planning work on its own workers: the link pool is busy parsing the
 /// members the plan has proposed, and its workers would take those tasks
 /// first, leaving each relaxation round waiting.
@@ -100,6 +118,17 @@ impl Events {
         Self(first, read_definitions.iter().any(|event| event.reference), cells)
     }
 
+    /// Whether some event might define `entry` at any read point: when not,
+    /// [`Self::defined`] is `Some(false)` at every point.
+    fn may_define(&self, lazy: &LazyTable, entry: EntryRef<'_>, local: bool) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        let exact = self.2.0.is_empty();
+        let marked = |state: &std::sync::atomic::AtomicU8| lazy.state_cell(state).is_some_and(|cell| self.2.get(cell));
+        exact || marked(entry.state(lazy)) || (!local && marked(entry.shared_state(lazy)))
+    }
+
     /// Whether an event defines `entry` when lld takes up a reference at
     /// `at`; None when that depends on the order of one input's references.
     /// A hidden reference needs a regular definition.
@@ -143,33 +172,37 @@ struct Definers {
 }
 
 impl Definers {
+    /// The table records each name's definers past its listed provider
+    /// while it is built; where it stopped, walk every member's definitions.
     fn new<'a, 'link: 'a, 'table: 'a, M>(lazy: &'table LazyTable, members: &M, end: usize) -> Self
     where
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
     {
-        let mut unlisted: Vec<(usize, usize)> = (0..end)
-            .into_par_iter()
-            .with_min_len(64)
-            .flat_map_iter(|member| {
-                let mut found = Vec::new();
-                if let Some((symbols, _, resolved)) = members(member) {
-                    for (symbol, entry) in symbols.iter().zip(resolved) {
-                        let (LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_), Some(entry)) =
-                            (symbol, entry)
-                        else {
-                            continue;
-                        };
-                        // A multi-provider name's every definer is recorded
-                        // (visiting a listed one twice is harmless); a
-                        // single-provider name's only if it is not the one.
-                        if entry.multi() || lazy.pick(*entry, member).index() != member {
-                            found.push((entry.key(), member));
+        let mut unlisted = lazy.unlisted_definers().unwrap_or_else(|| {
+            (0..end)
+                .into_par_iter()
+                .with_min_len(64)
+                .flat_map_iter(|member| {
+                    let mut found = Vec::new();
+                    if let Some((symbols, _, resolved)) = members(member) {
+                        for (symbol, entry) in symbols.iter().zip(resolved) {
+                            let (LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_), Some(entry)) =
+                                (symbol, entry)
+                            else {
+                                continue;
+                            };
+                            // A multi-provider name's every definer is recorded
+                            // (visiting a listed one twice is harmless); a
+                            // single-provider name's only if it is not the one.
+                            if entry.multi() || lazy.pick(*entry, member).index() != member {
+                                found.push((entry.key(), member));
+                            }
                         }
                     }
-                }
-                found
-            })
-            .collect();
+                    found
+                })
+                .collect()
+        });
         // Sorted by shard, then name: each shard's map is built from its own
         // run, in parallel, over one flat member list.
         unlisted.par_sort_unstable_by_key(|&(key, member)| (key % SHARDS, key, member));
@@ -227,6 +260,45 @@ struct Reference<'table> {
     at: usize,
     local: bool,
     met: bool,
+    /// [`Definers::shared`] for `entry`.
+    shared: bool,
+    /// [`Events::may_define`] for `entry`.
+    eventful: bool,
+}
+
+/// A member's strong reference as every walk reads it, resolved once: the
+/// archive table's entries are scattered, and each relaxation round and the
+/// fixpoint check would otherwise look them up again.
+#[derive(Clone, Copy)]
+struct MemberRef<'table> {
+    entry: EntryRef<'table>,
+    provider: u32,
+    index: u32,
+    flags: u8,
+}
+
+impl<'table> MemberRef<'table> {
+    const LOCAL: u8 = 1;
+    const MET: u8 = 2;
+    const SHARED: u8 = 4;
+    const EVENTFUL: u8 = 8;
+    #[inline]
+    fn has(self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
+    #[inline]
+    fn reference(self, at: usize) -> Reference<'table> {
+        let provider = self.provider as usize;
+        Reference {
+            entry: self.entry,
+            provider,
+            at: provider.max(at),
+            local: self.has(Self::LOCAL),
+            met: self.has(Self::MET),
+            shared: self.has(Self::SHARED),
+            eventful: self.has(Self::EVENTFUL),
+        }
+    }
 }
 
 /// Whether `reference` is still unmet when lld takes it up, given the load
@@ -238,10 +310,10 @@ fn unmet(
     live: &[bool],
     r: Reference<'_>,
 ) -> Option<bool> {
-    if r.met || live[r.provider] || events.defined(lazy, r.entry, r.at, r.local)? {
+    if r.met || live[r.provider] || (r.eventful && events.defined(lazy, r.entry, r.at, r.local)?) {
         return Some(false);
     }
-    if !definers.shared(lazy, r.entry) {
+    if !r.shared {
         // Only its own provider defines the name: loading it settles it.
         return Some(time[r.provider].load(Relaxed) >= r.at);
     }
@@ -408,6 +480,8 @@ where
                     at: taken_up(position),
                     local: entry.local,
                     met: entry.blocked || met(entry.entry, entry.local),
+                    shared: definers.shared(lazy, entry.entry),
+                    eventful: events.may_define(lazy, entry.entry, entry.local),
                 },
             ))
         })
@@ -416,22 +490,36 @@ where
     let roots_end = (head..queue.len()).map(taken_up).max();
     let time: Vec<AtomicUsize> = (0..end).map(|_| AtomicUsize::new(UNLOADED)).collect();
     let live_before: &[bool] = live;
-    // A member's references, as lld takes them up once it loads at `at`.
-    let references = |member: usize, at: usize, visit: &mut dyn FnMut(usize, Reference<'table>)| {
-        if let Some((symbols, metadata, resolved)) = members(member) {
-            for (index, (symbol, entry)) in symbols.iter().zip(resolved).enumerate() {
-                if let (LazySym::StrongUndef(_), Some(entry)) = (symbol, *entry) {
-                    let provider = lazy.pick(entry, member).index();
+    // Each member's strong references, resolved on its first walk.
+    let member_refs: Vec<std::sync::OnceLock<Box<[MemberRef<'table>]>>> =
+        (0..end).map(|_| std::sync::OnceLock::new()).collect();
+    let refs_of = |member: usize| -> &[MemberRef<'table>] {
+        member_refs[member].get_or_init(|| {
+            let Some((symbols, metadata, resolved)) = members(member) else { return Box::default() };
+            (symbols.iter().zip(resolved).enumerate())
+                .filter_map(|(index, (symbol, entry))| {
+                    let (LazySym::StrongUndef(_), Some(entry)) = (symbol, *entry) else { return None };
                     let local = hidden(metadata, index);
-                    visit(index, Reference { entry, provider, at: provider.max(at), local, met: met(entry, local) });
-                }
-            }
+                    let flags = (u8::from(local) * MemberRef::LOCAL)
+                        | (u8::from(met(entry, local)) * MemberRef::MET)
+                        | (u8::from(definers.shared(lazy, entry)) * MemberRef::SHARED)
+                        | (u8::from(events.may_define(lazy, entry, local)) * MemberRef::EVENTFUL);
+                    let provider = lazy.pick(entry, member).index() as u32;
+                    Some(MemberRef { entry, provider, index: index as u32, flags })
+                })
+                .collect()
+        })
+    };
+    // A member's references, as lld takes them up once it loads at `at`.
+    let references = |member: usize, at: usize, visit: &mut dyn FnMut(Reference<'table>)| {
+        for &r in refs_of(member) {
+            visit(r.reference(at));
         }
     };
     // Tentative ties may resolve as times fall; the fixpoint check decides.
     let propose = |r: Reference<'table>| -> Option<usize> {
         match unmet((lazy, &events, &definers), &time, live_before, r) {
-            Some(true) | None => (time[r.provider].fetch_min(r.at, Relaxed) > r.at).then_some(r.provider),
+            Some(true) | None => (lower(&time[r.provider], r.at) > r.at).then_some(r.provider),
             Some(false) => None,
         }
     };
@@ -447,7 +535,7 @@ where
             (frontier.par_iter())
                 .flat_map_iter(|&member| {
                     let mut next = Vec::new();
-                    references(member, time[member].load(Relaxed), &mut |_, r| next.extend(propose(r)));
+                    references(member, time[member].load(Relaxed), &mut |r| next.extend(propose(r)));
                     next
                 })
                 .collect()
@@ -468,9 +556,9 @@ where
             if loaded == UNLOADED {
                 consistent.store(false, Relaxed);
             }
-            best[r.provider].fetch_min(r.at, Relaxed);
+            lower(&best[r.provider], r.at);
             if r.at == loaded {
-                cause_rank[r.provider].fetch_min(rank, Relaxed);
+                lower_rank(&cause_rank[r.provider], rank);
             }
         }
         Some(false) => {}
@@ -490,22 +578,20 @@ where
                 let rank = (queue.len() + member) as u64;
                 let walked = time[member].load(Relaxed);
                 let (mut last, mut unsure) = (0, 0);
-                let Some((symbols, metadata, resolved)) = members(member) else { return (0, 0) };
-                for (index, (symbol, entry)) in symbols.iter().zip(resolved).enumerate() {
-                    let (LazySym::StrongUndef(_), Some(entry)) = (symbol, *entry) else { continue };
-                    let provider = lazy.pick(entry, member).index();
-                    let local = hidden(metadata, index);
-                    check(
-                        Reference { entry, provider, at: provider.max(walked), local, met: met(entry, local) },
-                        (rank << 24) | index.min(0xff_ffff) as u64,
-                    );
-                    let static_met = if local { entry.regular_state(lazy) } else { entry.definition_state(lazy) };
+                for &member_ref in refs_of(member) {
+                    let r = member_ref.reference(walked);
+                    let (entry, provider, local) = (r.entry, r.provider, r.local);
+                    check(r, (rank << 24) | (member_ref.index as usize).min(0xff_ffff) as u64);
                     // Any provider loaded before this walk defines the name.
                     let mut loaded_before = time[provider].load(Relaxed) < walked;
-                    if definers.shared(lazy, entry) {
+                    if r.shared {
                         definers.visit(lazy, entry, |other| loaded_before |= time[other].load(Relaxed) < walked);
                     }
-                    if live_before[provider] || loaded_before || static_met != Definition::None {
+                    if live_before[provider] || loaded_before || r.met {
+                        continue;
+                    }
+                    if !r.eventful {
+                        last = last.max(provider.max(walked));
                         continue;
                     }
                     match events.defined(lazy, entry, walked, local) {
