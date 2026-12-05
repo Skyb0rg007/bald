@@ -252,11 +252,15 @@ An output `out` keeps its cache in `out.bald-cache.d/` beside it, unless
 `build/<package>/<unit-hash>/out/`, the cache directory lives one level above
 `out/` so it survives Cargo recreating that directory.
 
-On Linux, a forked ELF link driven by rustc can take a copy-on-write snapshot
-before releasing Cargo. This preserves the linked bytes when Cargo creates
-its hard link. A content-hash build ID lets Bald verify the copy in the
-background, including on filesystems without reflinks. With a Clang driver,
-`-C link-arg=-Wl,--build-id=sha1` requests the supported 20-byte ID.
+On Linux, a forked ELF link driven by rustc can protect the output with a
+read lease before releasing Cargo. Cargo can hard-link the executable while
+Bald copies it in the background. If a writer requests access, Bald releases
+the lease and discards the unverified copy. Where a lease is unavailable,
+Bald can take a filesystem snapshot before release. Alternatively, a
+20-byte content-hash build ID lets Bald verify a background copy. With a
+Clang driver, `-C link-arg=-Wl,--build-id=sha1` requests that ID.
+See [measuring Cargo relinks](cargo-relink-benchmark.md) for a comparison
+on a particular filesystem or project.
 
 A link that is incremental
 only by default (no `--incremental`, `BALD_INCREMENTAL` or named cache) and

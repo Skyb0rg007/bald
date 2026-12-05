@@ -20,6 +20,7 @@ aho-corasick = "1.1.4"
 anyhow = "1.0.103"
 bytemuck = "1.25.1"
 libc = "0.2.186"
+linux-raw-sys = "0.12.1"
 memmap2 = "0.9.11"
 memchr = "2.8.3"
 rayon = { package = "bald-rayon", version = "1.12.0", path = "third-party/rayon" }
@@ -781,6 +782,7 @@ bald-output-header-layout = { path = "crates/bald-output-header-layout", version
 bald-output-image-edits = { path = "crates/bald-output-image-edits", version = "1.0.0" }
 bald-output-io = { path = "crates/bald-output-io", version = "1.0.0" }
 bald-output-kept = { path = "crates/bald-output-kept", version = "1.0.0" }
+bald-output-lease = { path = "crates/bald-output-lease", version = "1.0.0" }
 bald-output-patch = { path = "crates/bald-output-patch", version = "1.0.0" }
 bald-output-patch-validate = { path = "crates/bald-output-patch-validate", version = "1.0.0" }
 bald-output-patch-windows = { path = "crates/bald-output-patch-windows", version = "1.0.0" }

@@ -29,6 +29,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-output-digest = { path = "../bald-output-digest" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+bald-output-lease.workspace = true
 bald-output-spare.workspace = true
 bald-build-id-ledger.workspace = true
 bald-retained-build-id.workspace = true

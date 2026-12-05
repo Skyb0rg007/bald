@@ -173,8 +173,13 @@ pub fn retain_sealed(
     unwritten: &[(u64, u64)],
     snapshot: Option<snapshot::Snapshot>,
 ) {
-    if !snapshot.is_some_and(|snapshot| snapshot.retain(cache).is_ok()) {
-        keep(output, &path_beside(cache), seal, unwritten, false);
+    match snapshot {
+        Some(snapshot) => {
+            if snapshot.retain(cache, unwritten).is_err() {
+                forget(cache);
+            }
+        }
+        None => keep(output, &path_beside(cache), seal, unwritten, false),
     }
 }
 

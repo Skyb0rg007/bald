@@ -58,6 +58,11 @@ pub fn complete_link(
     } else {
         None
     };
+    if args.common.stats
+        && let Some(snapshot) = &snapshot
+    {
+        eprintln!("bald: output retention: {}", snapshot.method());
+    }
     // What a link in full took, for the patch that would stand in for it
     // next time to be measured against.
     if elf && args.elf.linking.incremental {

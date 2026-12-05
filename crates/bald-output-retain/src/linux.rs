@@ -93,9 +93,7 @@ pub(super) fn copy(
     let _ = std::fs::remove_file(&spare);
     let result = bald_atomic_write::replace_with(to, |destination| {
         // Preserve cheap extent sharing on file systems with reflinks.
-        // SAFETY: FICLONE takes two valid file descriptors and no pointers.
-        let cloned = unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 };
-        if !cloned {
+        if reflink(&source, destination).is_err() {
             // One thread: buffered writes to one file take its lock in turn,
             // and four threads copied no faster.
             for &(start, end) in &extents {
@@ -130,6 +128,31 @@ pub(super) fn copy(
     } else {
         result
     }
+}
+
+pub(super) fn reflink(source: &File, destination: &File) -> io::Result<()> {
+    // SAFETY: FICLONE takes two valid file descriptors and no pointers.
+    if unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+pub(super) fn copy_guarded(source: &File, destination: &File, len: u64, unwritten: &[(u64, u64)]) -> io::Result<()> {
+    if reflink(source, destination).is_ok() {
+        return Ok(());
+    }
+    let extents = written(data_extents(source, len), unwritten);
+    for &(start, end) in &extents {
+        if let Err(error) = copy_extent(source, destination, start, end) {
+            if matches!(error.raw_os_error(), Some(libc::EXDEV | libc::EOPNOTSUPP | libc::ENOSYS | libc::EINVAL)) {
+                return bald_output_spare::fill(source, destination, &extents, len);
+            }
+            return Err(error);
+        }
+    }
+    destination.set_len(len)
 }
 
 fn verify(
