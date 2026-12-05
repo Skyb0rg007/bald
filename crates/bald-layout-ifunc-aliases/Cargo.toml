@@ -16,5 +16,6 @@ bald-resolve-types.workspace = true
 bald-elf-types.workspace = true
 bald-reloc-scan.workspace = true
 rustc-hash.workspace = true
+rayon.workspace = true
 [lints]
 workspace = true

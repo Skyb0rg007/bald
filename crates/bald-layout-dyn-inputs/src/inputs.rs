@@ -256,6 +256,11 @@ pub fn collect(
             })
             .collect()
     };
+    // Plain global-address demands from every file merge on all workers.
+    let merged_got = !per_file_got.iter().any(|scan| scan.deferred_global_addresses) && {
+        let tables: Vec<&[bald_got_types::GotEntry]> = per_file_got.iter().map(|scan| scan.got.as_slice()).collect();
+        bald_layout_ifunc_aliases::got::merge_all_global_addresses(&mut got, &tables, &global_flags)
+    };
     let mut gnu_relaxed_got: Option<Box<Vec<GlobalId>>> = None;
     let mut narrow_got = false;
     for ((file, mut scan), filtered) in per_file_got.into_iter().enumerate().zip(filtered) {
@@ -291,6 +296,9 @@ pub fn collect(
         has_pc_relative_imports |= scan.has_pc_relative_imports;
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
+        if merged_got {
+            continue;
+        }
         bald_layout_ifunc_aliases::got::merge(
             &mut got,
             &scan.got,

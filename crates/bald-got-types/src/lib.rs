@@ -153,7 +153,9 @@ const _: [(); 112] = [(); std::mem::size_of::<GotTable>()];
 // GOT offsets and header shifts are multiples of the target word (4 or 8).
 // MAX is unaligned for both, so it cannot name a valid slot, including at
 // the aligned u64 boundary.
-const NO_ADDRESS: u64 = u64::MAX;
+pub const NO_ADDRESS: u64 = u64::MAX;
+/// [`GotTable::dense_global_parts`]: slots by global, entries, size.
+pub type DenseParts<'a> = (&'a mut [u64], &'a mut Vec<(GotEntry, u64)>, &'a mut u64);
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AddendKind {
     Address,
@@ -423,6 +425,12 @@ impl GotTable {
             }
         }
         true
+    }
+    /// The dense per-global address slots ([`NO_ADDRESS`] when unset), the
+    /// entries and the size, for a caller that allocates slots in bulk.
+    pub fn dense_global_parts(&mut self) -> Option<DenseParts<'_>> {
+        let Some(local::Addresses::Global(slots)) = self.global_addr.as_deref_mut() else { return None };
+        Some((slots, &mut self.entries, &mut self.size))
     }
     /// A typed stream can fuse deduplication and slot allocation in the existing namespace.
     pub fn extend_global_targets(
