@@ -151,3 +151,32 @@ fn malformed_and_truncated_pool_frames_never_create_unchecked_values() {
         }
     }
 }
+
+#[test]
+fn streamed_records_are_laid_out_as_appended_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let raws = [object(4), object(5)];
+    let notes: Vec<Note<'_>> = raws
+        .iter()
+        .enumerate()
+        .map(|(i, raw)| Note {
+            path: format!("{i}.o"),
+            size: raw.len() as u64 - i as u64,
+            time: bald_input_name::NoteTime { mtime_ns: 1, stamp: 1 },
+            racy: false,
+            stable: true,
+            // An odd length shows the padding.
+            data: &raw[..raw.len() - i],
+            content_hash: Default::default(),
+        })
+        .collect();
+    let mut expected = super::MAGIC.to_vec();
+    let records: Vec<_> = notes.iter().map(|note| (note, probe_hash(note.data))).collect();
+    for &(note, hash) in &records {
+        super::store::append(&mut expected, note, hash);
+    }
+    let path = dir.path().join("streamed");
+    let mut file = std::fs::File::create(&path).unwrap();
+    super::store::write_records(&mut file, super::MAGIC, &records).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), expected);
+}
