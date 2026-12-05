@@ -221,8 +221,9 @@ static SHARED_FREE: [std::sync::Mutex<usize>; NCLASS - SHARED_FIRST] =
 #[cfg(target_os = "linux")]
 static SHARED_IDLE: AtomicUsize = AtomicUsize::new(0);
 
+// Cold, as is push_shared, so the per-thread lists inline into alloc/dealloc.
 #[cfg(any(windows, target_os = "linux"))]
-#[inline]
+#[cold]
 fn pop_shared(class: usize) -> usize {
     let mut head = SHARED_FREE[class - SHARED_FIRST].lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let value = *head;
@@ -288,19 +289,24 @@ fn pop_recycled(class: usize) -> usize {
     })
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[cold]
+// SAFETY: as push_recycled.
+unsafe fn push_shared(class: usize, ptr: *mut u8) {
+    let mut head = SHARED_FREE[class - SHARED_FIRST].lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    unsafe { *(ptr as *mut usize) = *head };
+    *head = ptr as usize;
+    #[cfg(target_os = "linux")]
+    SHARED_IDLE.fetch_or(1 << (class - SHARED_FIRST), Ordering::Relaxed);
+}
+
 #[inline]
 // SAFETY: ptr must be an exclusively owned, freed region block in this class.
 unsafe fn push_recycled(class: usize, ptr: *mut u8) {
     #[cfg(any(windows, target_os = "linux"))]
     if class >= SHARED_FIRST {
-        let mut head = SHARED_FREE[class - SHARED_FIRST].lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        unsafe {
-            *(ptr as *mut usize) = *head;
-        }
-        *head = ptr as usize;
-        #[cfg(target_os = "linux")]
-        SHARED_IDLE.fetch_or(1 << (class - SHARED_FIRST), Ordering::Relaxed);
-        return;
+        // SAFETY: the caller's contract.
+        return unsafe { push_shared(class, ptr) };
     }
     FREE.with(|f| {
         let heads = unsafe { &mut *f.get() };
