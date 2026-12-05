@@ -37,7 +37,10 @@ rustPlatform.buildRustPackage {
     "--package=bald-wasm"
     "--package=bald-lto-build"
   ]
-  ++ lib.optional orderedLink ''--config=target.x86_64-unknown-linux-gnu.linker="scripts/link-ordered.sh"'';
+  ++ lib.optionals orderedLink [
+    ''--config=target.x86_64-unknown-linux-gnu.linker="scripts/link-ordered.sh"''
+    ''--config=target.x86_64-unknown-linux-gnu.rustflags=["-Clink-arg=-B${llvmPackages.bintools}/bin","-Clink-arg=-fuse-ld=lld"]''
+  ];
   buildNoDefaultFeatures = !withLto;
 
   nativeBuildInputs = lib.optional (withLto && stdenv.hostPlatform.isLinux) makeBinaryWrapper;
@@ -57,6 +60,14 @@ rustPlatform.buildRustPackage {
     + lib.optionalString withLto (
       lib.concatMapAttrsStringSep "\n" (name: value: "export ${name}=${value}") ltoEnv
     );
+
+  postBuild = lib.optionalString orderedLink ''
+    if ! find target -type f \( -name 'bald-*.symbol-order' -o -name 'bald.symbol-order' \) \
+        -size +0c -print -quit | grep -q .; then
+      echo "Bald linked without the release symbol order" >&2
+      exit 1
+    fi
+  '';
 
   # Guards the file-prefix-map above: the LLVM SDK and clang are build-time only.
   disallowedReferences = lib.optionals withLto [

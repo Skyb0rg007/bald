@@ -4,6 +4,7 @@
   lib,
   stdenv,
   runCommand,
+  nodejs,
   zlib,
   bald,
   bald-unwrapped,
@@ -71,13 +72,18 @@ in
         nativeBuildInputs = [
           llvmPackages.clang-unwrapped
           bald
+          nodejs
         ];
       }
       ''
         echo 'int add(int a, int b) { return a + b; }' > add.c
         clang --target=wasm32 -flto -O1 -c add.c -o add.o
-        bald-wasm --no-entry --export-all add.o -o add.wasm
-        head -c4 add.wasm | grep -q asm
+        bald-wasm --no-entry --export=add add.o -o add.wasm
+        node <<'JS'
+        const moduleBytes = require('node:fs').readFileSync('add.wasm');
+        const instance = new WebAssembly.Instance(new WebAssembly.Module(moduleBytes));
+        require('node:assert/strict').equal(instance.exports.add(2, 3), 5);
+        JS
       '';
 }
 // lib.optionalAttrs isLinux {
