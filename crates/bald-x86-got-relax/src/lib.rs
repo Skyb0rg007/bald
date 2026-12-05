@@ -86,11 +86,7 @@ pub fn classify_gotpcrel_for(rtype: u32, sec: &[u8], offset: u64, addend: i64, e
             return GotUse::RelaxAlu32ToImmediate;
         }
     }
-    if lld && rtype == R_X86_64_GOTPCREL {
-        GotUse::Slot
-    } else {
-        classify_gotpcrel(rtype, sec, offset, addend, executable)
-    }
+    classify_gotpcrel(rtype, sec, offset, addend, executable)
 }
 
 /// Rewrite a relaxable `mov sym@GOTPCREL(%rip), %reg` (legacy REX or APX

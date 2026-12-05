@@ -1,6 +1,5 @@
 use crate::{ApplyInput, got_addr_offset, preemptible_plt_target};
 use anyhow::Result;
-use bald_elf_types::R_X86_64_GOTPCREL;
 use bald_elf_types::SHF_EXECINSTR;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
@@ -91,7 +90,7 @@ pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
             unsafe { write64_at_off(dst, off, sap(sv, a, layout.got_base as i64) as u64) };
         }
         Kind::GotPcRelative => {
-            let may_relax = layout.x86_relax && !(layout.lld && rtype == R_X86_64_GOTPCREL);
+            let may_relax = layout.x86_relax;
             let global = (may_relax && sym_idx >= obj.first_global).then(|| {
                 let file_globals = &resolution.file_globals[job.section.file().index()];
                 layout.global_flags[file_globals[sym_idx - obj.first_global].index()]
