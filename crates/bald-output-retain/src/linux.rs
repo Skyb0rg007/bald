@@ -38,28 +38,40 @@ pub(super) fn copy(
 ) -> io::Result<()> {
     let source = File::open(from)?;
     let before = source.metadata()?;
+    if !before.is_file() {
+        return Err(io::Error::other("output is not a regular file"));
+    }
     let modified = before.modified()?;
-    if expected.is_none() && (before.len() < SPARSE_ABOVE || !before.is_file()) {
-        std::fs::copy(from, to)?;
-        verify(&source, &File::open(to)?, &before, expected, links)?;
-        File::options().write(true).open(to)?.set_modified(modified)?;
-        return Ok(());
+    let has_digest = expected.and_then(|seal| seal.digest()).is_some();
+    if !has_digest
+        && expected
+            .is_some_and(|seal| seal != CacheOutputIdentity::of(&before, bald_input_name::metadata_identity(&before)))
+    {
+        return Err(io::Error::other("published output changed before retention"));
+    }
+    let copy_dense = || {
+        // Use the descriptor already checked, including for the kernel's
+        // copy_file_range fast path. The published name can be replaced.
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut destination = File::options().write(true).create(true).truncate(true).mode(0o600).open(to)?;
+        io::copy(&mut &source, &mut destination)?;
+        verify(&source, &destination, &before, expected, links)?;
+        destination.set_permissions(before.permissions())?;
+        destination.set_modified(modified)
+    };
+    if !has_digest && before.len() < SPARSE_ABOVE {
+        return copy_dense();
     }
     let len = before.len();
     let extents = written(data_extents(&source, len), unwritten);
-    if expected.is_none() && extents.as_slice() == [(0, len)] {
-        std::fs::copy(from, to)?;
-        verify(&source, &File::open(to)?, &before, expected, links)?;
-        File::options().write(true).open(to)?.set_modified(modified)?;
-        return Ok(());
+    if !has_digest && extents.as_slice() == [(0, len)] {
+        return copy_dense();
     }
     // The file the output before this one was, written over: a third of
     // what a new file costs (`bald_output_spare`). A forked link's parent
     // has gone, and cargo drops its name for the old output about now.
     let spare = bald_output_spare::beside(to);
-    let wait = std::time::Duration::from_millis(if bald_input_cache_io::output_digest::forked() { 250 } else { 0 });
-    let again = (len >= bald_output_spare::LEAST).then(|| bald_output_spare::claim(&spare, &source, wait)).flatten();
-    if let Some(file) = again {
+    if let Some(file) = claim_spare(&spare, &source, len) {
         // Only what the patch changed, where the link's record of the
         // output's digests tells that from what the file has.
         let id = expected.and_then(|seal| seal.digest()).and_then(|id| Some((id.build_id_at()? as usize, id.bytes())));
@@ -79,9 +91,7 @@ pub(super) fn copy(
     let _ = std::fs::remove_file(&spare);
     let result = bald_atomic_write::replace_with(to, |destination| {
         // Preserve cheap extent sharing on file systems with reflinks.
-        // SAFETY: FICLONE takes two valid file descriptors and no pointers.
-        let cloned = unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 };
-        if !cloned {
+        if reflink(&source, destination).is_err() {
             // One thread: buffered writes to one file take its lock in turn,
             // and four threads copied no faster.
             for &(start, end) in &extents {
@@ -116,6 +126,43 @@ pub(super) fn copy(
     } else {
         result
     }
+}
+
+pub(super) fn reflink(source: &File, destination: &File) -> io::Result<()> {
+    // SAFETY: FICLONE takes two valid file descriptors and no pointers.
+    if unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The previous output's file at `spare`, to write over, when a copy of
+/// `len` bytes is worth it and nobody else can have that file.
+pub(super) fn claim_spare(spare: &Path, source: &File, len: u64) -> Option<File> {
+    let wait = std::time::Duration::from_millis(if bald_input_cache_io::output_digest::forked() { 250 } else { 0 });
+    (len >= bald_output_spare::LEAST).then(|| bald_output_spare::claim(spare, source, wait)).flatten()
+}
+
+/// Write `source`'s written bytes over a claimed spare.
+pub(super) fn fill_spare(source: &File, spare: &File, len: u64, unwritten: &[(u64, u64)]) -> io::Result<()> {
+    bald_output_spare::fill(source, spare, &written(data_extents(source, len), unwritten), len)
+}
+
+pub(super) fn copy_guarded(source: &File, destination: &File, len: u64, unwritten: &[(u64, u64)]) -> io::Result<()> {
+    if reflink(source, destination).is_ok() {
+        return Ok(());
+    }
+    let extents = written(data_extents(source, len), unwritten);
+    for &(start, end) in &extents {
+        if let Err(error) = copy_extent(source, destination, start, end) {
+            if matches!(error.raw_os_error(), Some(libc::EXDEV | libc::EOPNOTSUPP | libc::ENOSYS | libc::EINVAL)) {
+                return bald_output_spare::fill(source, destination, &extents, len);
+            }
+            return Err(error);
+        }
+    }
+    destination.set_len(len)
 }
 
 fn verify(
@@ -199,6 +246,22 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
+    fn deferred_copy_without_a_digest_checks_the_published_generation() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("output");
+        let kept = directory.path().join("kept");
+        std::fs::write(&output, b"original").unwrap();
+        let md = std::fs::metadata(&output).unwrap();
+        let seal = bald_input_cache_format::CacheOutputIdentity::of(&md, bald_input_name::metadata_identity(&md));
+        copy(&output, &kept, Some(seal), &[], false).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&output, b"modified").unwrap();
+        File::options().write(true).open(&output).unwrap().set_modified(md.modified().unwrap()).unwrap();
+        assert!(copy(&output, &kept, Some(seal), &[], false).is_err());
+        assert_eq!(std::fs::read(&kept).unwrap(), b"original");
+    }
+
+    #[test]
     fn sparse_snapshots_keep_bytes_mode_time_and_independent_storage() {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("output");
@@ -248,7 +311,9 @@ mod tests {
         std::fs::write(&source, &bytes).unwrap();
         copy(&source, &destination, None, &[(room.start, room.end)], false).unwrap();
         assert!(std::fs::read(&destination).unwrap() == bytes);
-        assert!(std::fs::metadata(&destination).unwrap().blocks() * 512 < len / 2);
+        // A clone shares every block, so its count says nothing of holes.
+        let clones = super::reflink(&File::open(&source).unwrap(), &File::create(directory.path().join("p")).unwrap());
+        assert!(clones.is_ok() || std::fs::metadata(&destination).unwrap().blocks() * 512 < len / 2);
     }
 
     #[test]

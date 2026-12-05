@@ -1,5 +1,5 @@
 //! Where a link keeps its relink cache when nothing names one: a directory
-//! of its own beside the output.
+//! of its own beside the output or outside Cargo's disposable unit out directory.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -16,15 +16,27 @@ pub fn holds_cache(path: &Path) -> bool {
 /// output's name.
 pub const CACHE_DIRECTORY_SUFFIX: &str = ".bald-cache.d";
 
+/// Cargo's layout is `build/<package>/<16-hex-unit>/out/<artifact>`.
+/// Recent Cargo versions remove the entire out directory on every build.
+fn cargo_unit(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        let bytes = name.as_encoded_bytes();
+        bytes.len() == 16 && bytes.iter().all(u8::is_ascii_hexdigit)
+    }) && path.parent().and_then(Path::parent).and_then(Path::file_name) == Some(OsStr::new("build"))
+}
+
 /// The relink cache of `output` when nothing names one:
 /// `<output>.bald-cache.d/<name>.bald-cache`, unless a device or FIFO sits
-/// at either name. The cache and the side files named after it (a dozen
+/// at either name. In a Cargo unit the directory lives one level above `out/`.
+/// The cache and the side files named after it (a dozen
 /// of them, each written to a temporary and renamed) have a directory of
 /// their own: in the output's, a parallel build's links queued on its lock
 /// (Firedancer's 497 links at -j96 took 1.29 s instead of 0.92).
 pub fn default_cache_path(output: &Path) -> Option<PathBuf> {
     let name = output.file_name()?;
-    let mut directory = output.as_os_str().to_owned();
+    let parent = output.parent()?;
+    let unit = parent.parent().filter(|unit| parent.file_name() == Some(OsStr::new("out")) && cargo_unit(unit));
+    let mut directory = unit.map_or_else(|| output.as_os_str().to_owned(), |unit| unit.join(name).into_os_string());
     directory.push(CACHE_DIRECTORY_SUFFIX);
     let directory = PathBuf::from(directory);
     let mut file = name.to_owned();
@@ -53,6 +65,11 @@ pub fn prepare_cache_directory(cache: &Path) {
         return;
     }
     let parent = directory.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // The old caches of Cargo's unit outputs lived inside out/. Files at
+    // the unit root are not ours to migrate.
+    if cargo_unit(parent) {
+        return;
+    }
     let earlier = format!("{output}.bald-cache");
     if !std::fs::symlink_metadata(parent.join(&earlier)).is_ok_and(|metadata| metadata.is_file()) {
         return;
@@ -83,6 +100,32 @@ pub fn prepare_cache_directory(cache: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cargo_cache_survives_recreating_the_unit_output_directory() {
+        let root = tempfile_directory("bald-cargo-unit");
+        let unit = root.join("target/custom/build/demo/0123456789abcdef");
+        let out = unit.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let cache = default_cache_path(&out.join("demo")).unwrap();
+        assert_eq!(cache, unit.join("demo.bald-cache.d/demo.bald-cache"));
+        let unrelated = unit.join("demo.bald-cache");
+        std::fs::write(&unrelated, b"unrelated").unwrap();
+        prepare_cache_directory(&cache);
+        std::fs::write(&cache, b"state").unwrap();
+        std::fs::remove_dir_all(&out).unwrap();
+        std::fs::create_dir(&out).unwrap();
+        assert_eq!(std::fs::read(default_cache_path(&out.join("demo")).unwrap()).unwrap(), b"state");
+        assert!(unrelated.is_file());
+        for path in ["build/demo/short/out/demo", "tmp/demo/0123456789abcdef/out/demo"] {
+            let output = root.join(path);
+            assert_eq!(
+                default_cache_path(&output).unwrap(),
+                output.parent().unwrap().join("demo.bald-cache.d/demo.bald-cache")
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[cfg(unix)]
     #[test]

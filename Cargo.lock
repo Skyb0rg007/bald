@@ -12185,6 +12185,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-lease"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "linux-raw-sys",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-output-patch"
 version = "1.0.0"
 dependencies = [
@@ -12588,6 +12598,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-output-digest",
+ "bald-output-lease",
  "bald-output-spare",
  "bald-retained-build-id",
  "libc",

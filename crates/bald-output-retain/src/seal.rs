@@ -1,14 +1,33 @@
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, OUTPUT_DIGEST_LEN, OutputDigest};
 use bald_input_cache_io::{open_loaded_cache, read_exact_at};
-use bald_input_cache_state::{CacheCommit, fast_relink_committed, record_published_seal, recorded_build_id};
+use bald_input_cache_state::{
+    CacheCommit, fast_relink_committed, record_published_seal, recorded_build_id, settled_output,
+};
 use bald_input_name::metadata_identity;
 use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};
 
 /// Record the seal in the link's own cache session, so that no other link
 /// in this process can retain its output against it.
-pub(super) fn published(cache: CacheCommit<'_>) {
-    record_published_seal(cache, capture(cache));
+pub(super) fn published(cache: CacheCommit<'_>, releasing: bool) -> Option<super::snapshot::Snapshot> {
+    let output = cache.output_path()?;
+    let cache_path = cache.cache_path()?;
+    let settled = settled_output(cache.read());
+    let seal = settled.filter(|id| id.digest().is_some()).map(|id| (output.to_owned(), id)).or_else(|| capture(cache));
+    if seal.is_some() || !releasing {
+        record_published_seal(cache, seal);
+        return None;
+    }
+    let identity = settled.or_else(|| {
+        let (metadata, id) = bald_input_cache_io::stat_path(output)?;
+        Some(CacheOutputIdentity::of(&metadata, id))
+    })?;
+    // Network filesystems may already have a whole-output digest from release.
+    let digest = bald_input_cache_state::output_digests(cache.read()).and_then(|d| d.released()).flatten();
+    record_published_seal(cache, Some((output.to_owned(), identity.with_digest(digest))));
+    // If cloning fails, the deferred copy must still prove that it copied
+    // this generation, even when a writer restored the original mtime.
+    if digest.is_some() { None } else { super::snapshot::Snapshot::capture(output, cache_path, identity).ok() }
 }
 
 fn capture(cache: CacheCommit<'_>) -> Option<(PathBuf, CacheOutputIdentity)> {
