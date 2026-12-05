@@ -97,6 +97,7 @@ fn post_codegen_selection_keeps_original_ir_barriers_and_independent_helper_dema
                         None,
                         None,
                         None,
+                        None,
                     )
                     .unwrap();
                     // Actual generated strong references remain real demands. A

@@ -9,7 +9,8 @@ use anyhow::Result;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_materialize::PreParsed;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{GsymMeta, LazySym, ObjectFile};
+use bald_input_types::{LazySym, ObjectFile};
+use bald_resolve_extract_types::input_ref::{InputRef, InputSummary};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, Roots, Selection, WhyExtract};
 use bald_resolve_scan_order::ScanOrder;
 use rustc_hash::FxHashMap;
@@ -135,61 +136,11 @@ fn references<'link, T: ExtractionInput<'link>>(files: &[T]) -> Facts<'link> {
     Facts { external: names, providers }
 }
 
-struct Summary<'link> {
-    name: &'link str,
-    data: &'link [u8],
-    syms: &'link [LazySym<'link>],
-    meta: &'link [GsymMeta],
-    lazy: bool,
-}
-struct View<'a, 'link, T> {
-    original: &'a T,
-    summary: Option<Summary<'link>>,
-}
-impl<'link, T: ExtractionInput<'link>> ExtractionInput<'link> for View<'_, 'link, T> {
-    fn group_input_kept(&self) -> bool {
-        self.original.group_input_kept()
-    }
-    fn group_event_pass(&self) -> u32 {
-        self.original.group_event_pass()
-    }
-    fn is_plugin_input(&self) -> bool {
-        self.original.is_plugin_input()
-    }
-    fn grouped(&self) -> bool {
-        self.original.grouped()
-    }
-    fn extraction_queries_complete(&self) -> bool {
-        self.original.extraction_queries_complete()
-    }
-    fn archive_name_len(&self) -> u32 {
-        self.original.archive_name_len()
-    }
-    fn rank(&self) -> u32 {
-        self.original.rank()
-    }
-    fn read_until(&self) -> u32 {
-        self.original.read_until()
-    }
-    fn extraction_view(&self) -> ExtractionView<'_, 'link> {
-        match &self.summary {
-            Some(summary) => ExtractionView::Summary {
-                name: summary.name,
-                data: summary.data,
-                syms: summary.syms,
-                meta: summary.meta,
-                lazy: summary.lazy,
-            },
-            None => self.original.extraction_view(),
-        }
-    }
-}
-
-fn object<'link, T: ExtractionInput<'link>>(
+fn object<'link>(
     storage: &'link LinkStorage,
     pre: &PreParsed<'link>,
     index: usize,
-    file: &T,
+    file: &InputRef<'_, 'link>,
 ) -> Option<&'link ObjectFile<'link>> {
     match file.extraction_view() {
         ExtractionView::Object(object) => {
@@ -207,12 +158,12 @@ fn object<'link, T: ExtractionInput<'link>>(
     }
 }
 
-fn filtered<'link, T: ExtractionInput<'link>>(
+fn filtered<'link>(
     storage: &'link LinkStorage,
-    original: &T,
+    original: &InputRef<'_, 'link>,
     object: &ObjectFile<'link>,
     dead: &[bool],
-) -> Option<Summary<'link>> {
+) -> Option<InputSummary<'link>> {
     let (mut syms, mut meta) = (Vec::new(), Vec::new());
     let (name, data, lazy) = match original.extraction_view() {
         ExtractionView::Summary { name, data, syms: old, meta: rows, lazy } => {
@@ -256,21 +207,16 @@ fn filtered<'link, T: ExtractionInput<'link>>(
         }
         ExtractionView::Dso(_) => return None,
     };
-    Some(Summary {
-        name,
-        data,
-        lazy,
-        // SAFETY: every symbol name borrows the link's retained input data.
-        syms: unsafe { storage.retain_borrowed(syms) }.as_slice(),
-        meta: storage.retain(meta).as_slice(),
-    })
+    // SAFETY: every symbol name borrows the link's retained input data.
+    let syms = unsafe { storage.retain_borrowed(syms) }.as_slice();
+    Some(InputSummary::new(*original, name, data, (syms, storage.retain(meta).as_slice()), lazy))
 }
 
 #[expect(clippy::too_many_arguments, reason = "rare replay preserves the selector's existing phase inputs")]
-pub fn replay<'link, T: ExtractionInput<'link>>(
+pub fn replay<'link>(
     storage: &'link LinkStorage,
     cache: CacheRecorder<'link>,
-    files: &[T],
+    files: &[InputRef<'_, 'link>],
     roots: Roots<'_>,
     selected: &Selection,
     pre: &PreParsed<'link>,
@@ -300,7 +246,7 @@ pub fn replay<'link, T: ExtractionInput<'link>>(
     let Some(earliest) = earliest else {
         return Ok(None);
     };
-    let mut views = Vec::with_capacity(files.len());
+    let mut summaries = Vec::with_capacity(files.len());
     let mut changed = false;
     for (index, file) in files.iter().enumerate() {
         let summary = if selected.live[index] && order.common_backward(earliest, index) {
@@ -319,7 +265,7 @@ pub fn replay<'link, T: ExtractionInput<'link>>(
             None
         };
         changed |= summary.is_some();
-        views.push(View { original: file, summary });
+        summaries.push(summary);
     }
     if !changed {
         return Ok(None);
@@ -328,6 +274,8 @@ pub fn replay<'link, T: ExtractionInput<'link>>(
         records.clear();
     }
     // The final materializer still owns `files`, not these temporary views.
+    let views: Vec<_> =
+        files.iter().zip(&summaries).map(|(&file, summary)| summary.as_ref().map_or(file, InputRef::Summary)).collect();
     bald_resolve_extract::select_live_pipelined_globs(storage, &views, roots, None, None, why, globs).map(Some)
 }
 

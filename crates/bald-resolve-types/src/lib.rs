@@ -825,6 +825,13 @@ impl<'link> WrapRenames<'link> {
         if name.len() > self.max_len || self.lengths & (1 << (name.len() % 64)) == 0 {
             return None;
         }
+        self.lookup(name)
+    }
+
+    /// Out of line, so the length filter above inlines into hot name loops
+    /// and the hash lookup does not.
+    #[inline(never)]
+    fn lookup(&self, name: &[u8]) -> Option<&&'link [u8]> {
         self.names.get(name)
     }
 

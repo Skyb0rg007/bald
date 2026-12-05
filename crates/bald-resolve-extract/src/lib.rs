@@ -1,7 +1,7 @@
 mod engine;
 use anyhow::Result;
 use bald_input_materialize::PreParsed;
-use bald_input_types::{LoadedFile, ObjectFile, RawInput};
+use bald_input_types::{ObjectFile, RawInput};
 use bald_resolve_extract_demand::DemandCatalog;
 use bald_resolve_extract_types::{LtoObjects, Roots, Selection, WhyExtract};
 pub fn select_live_raw<'link>(
@@ -54,13 +54,15 @@ pub fn select_live_raw_pipelined<'link>(
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
+    globs: Option<(&[String], usize)>,
 ) -> Result<Selection> {
-    debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
-    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None, None)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None, globs)
 }
-pub fn select_live_pipelined<'link>(
+// Generic: only tests call it, and the archive driver owns the one
+// LoadedFile copy of the engine.
+pub fn select_live_pipelined<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
     storage: &'link bald_input_storage::LinkStorage,
-    files: &[LoadedFile<'link>],
+    files: &[T],
     roots: Roots<'_>,
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,

@@ -15,6 +15,7 @@ use bald_link_lto_plugin::Plugins;
 use bald_output_io::OutputTransaction;
 use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_extract as resolve;
+use bald_resolve_extract_types::input_ref::{InputRef, input_refs};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract};
 use bald_timing::Timer;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator};
@@ -64,6 +65,7 @@ pub struct PreparationOptions<'a> {
 
 trait ArchivePopulation<'link>: Sized + Sync {
     type Unit: Sync + ExtractionInput<'link>;
+    fn refs(&self) -> Vec<InputRef<'_, 'link>>;
 
     fn units(&self) -> &[Self::Unit];
     fn lazy_bytes(unit: &Self::Unit) -> usize;
@@ -98,6 +100,23 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
         &self.0
     }
 
+    fn refs(&self) -> Vec<InputRef<'_, 'link>> {
+        input_refs(&self.0)
+    }
+
+    fn select_live(
+        &self,
+        storage: &'link LinkStorage,
+        roots: bald_resolve_extract_types::Roots<'_>,
+        pre: Option<&PreParsed<'link>>,
+        on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+        why: Option<&mut Vec<WhyExtract<'link>>>,
+        globs: Option<(&[String], usize)>,
+    ) -> Result<bald_resolve_extract_types::Selection> {
+        // The engine's RawInput copy lives in its own crate.
+        resolve::select_live_raw_pipelined(storage, &self.0, roots, pre, on_parsed, why, globs)
+    }
+
     fn lazy_bytes(unit: &Self::Unit) -> usize {
         match unit {
             RawInput::Member(member) => member.data.len(),
@@ -124,18 +143,6 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
         raw_unit_name(unit)
     }
 
-    fn select_live(
-        &self,
-        storage: &'link LinkStorage,
-        roots: bald_resolve_extract_types::Roots<'_>,
-        pre: Option<&PreParsed<'link>>,
-        on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
-        why: Option<&mut Vec<WhyExtract<'link>>>,
-        globs: Option<(&[String], usize)>,
-    ) -> Result<bald_resolve_extract_types::Selection> {
-        resolve::select_live_pipelined_globs(storage, &self.0, roots, pre, on_parsed, why, globs)
-    }
-
     fn materialize(
         self,
         storage: &'link LinkStorage,
@@ -153,6 +160,23 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
 
     fn units(&self) -> &[Self::Unit] {
         &self.0
+    }
+
+    fn refs(&self) -> Vec<InputRef<'_, 'link>> {
+        input_refs(&self.0)
+    }
+
+    fn select_live(
+        &self,
+        storage: &'link LinkStorage,
+        roots: bald_resolve_extract_types::Roots<'_>,
+        pre: Option<&PreParsed<'link>>,
+        on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+        why: Option<&mut Vec<WhyExtract<'link>>>,
+        globs: Option<(&[String], usize)>,
+    ) -> Result<bald_resolve_extract_types::Selection> {
+        // This crate holds the engine's one LoadedFile copy.
+        resolve::select_live_pipelined_globs(storage, &self.0, roots, pre, on_parsed, why, globs)
     }
 
     fn lazy_bytes(unit: &Self::Unit) -> usize {
@@ -178,18 +202,6 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
 
     fn unit_name(unit: &Self::Unit) -> bald_input_origin::Source<'_> {
         loaded_unit_name(unit)
-    }
-
-    fn select_live(
-        &self,
-        storage: &'link LinkStorage,
-        roots: bald_resolve_extract_types::Roots<'_>,
-        pre: Option<&PreParsed<'link>>,
-        on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
-        why: Option<&mut Vec<WhyExtract<'link>>>,
-        globs: Option<(&[String], usize)>,
-    ) -> Result<bald_resolve_extract_types::Selection> {
-        resolve::select_live_pipelined_globs(storage, &self.0, roots, pre, on_parsed, why, globs)
     }
 
     fn materialize(
@@ -369,7 +381,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         if let Some(corrected) = bald_elf_gc_backrefs::replay(
             storage,
             cache,
-            population.units(),
+            &population.refs(),
             bald_resolve_extract_types::Roots { undefined: &roots, ..root_options },
             &selection,
             parsed,
