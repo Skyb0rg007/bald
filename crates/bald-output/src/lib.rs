@@ -835,6 +835,7 @@ fn write_inner(
         streaming_write,
         upfront: &upfront,
         upfront_code: (&upfront_code, layout.target.arch, layout.target.lld),
+        stored: &bald_output_prepare::stored_ranges(&layout.sections.outsecs, (symtab_off, total_size)),
     })?;
     let out: &mut [u8] = &mut map[..total_size as usize];
 

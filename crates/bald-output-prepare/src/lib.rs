@@ -435,7 +435,36 @@ pub struct MapRequest<'a> {
     pub streaming_write: bool,
     pub upfront: &'a [(u64, u64)],
     pub upfront_code: (&'a [(u64, u64)], bald_elf_types::Arch, bool),
+    /// What a fresh image stores, sorted (see [`stored_ranges`]): the
+    /// preparation faults only these pages. Empty: the whole file.
+    pub stored: &'a [(u64, u64)],
 }
+
+/// The file ranges an image of these sections stores: its headers, each
+/// section's bytes and the tail tables from `tail`, sorted, with gaps under
+/// [`STORED_GAP`] closed. The rest (an `--incremental` link's room after
+/// its unwind tables and debug sections) is padding no writer stores to,
+/// and a page prepared there is one more to fault, dirty and write out.
+pub fn stored_ranges(outsecs: &[bald_layout_merge_types::OutputSection], tail: (u64, u64)) -> Vec<(u64, u64)> {
+    let mut ranges: Vec<(u64, u64)> = (outsecs.iter())
+        .filter(|section| !section.is_nobits() && section.size != 0)
+        .map(|section| (section.offset.get(), section.offset.get().saturating_add(section.size)))
+        .chain([(0, 4096), tail])
+        .collect();
+    ranges.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        match merged.last_mut() {
+            Some(last) if start <= last.1.saturating_add(STORED_GAP) => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+/// Padding narrower than this between stored ranges is prepared with them:
+/// the least room a link leaves is 64 KiB.
+const STORED_GAP: u64 = 32 << 10;
 
 pub struct Population {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -472,6 +501,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         streaming_write,
         upfront,
         upfront_code: (upfront_code, arch, lld),
+        stored,
     } = request;
     let mapped_len = usize::try_from(total_size).map_err(|e| int_context(e, "output file exceeds address space"))?;
     let content_len = usize::try_from(symtab_off).map_err(|e| int_context(e, "symbol table exceeds address space"))?;
@@ -525,6 +555,16 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         && !sparse
         && bald_output_policy::output::PRODUCTION.populate_output(total_size, streaming_write);
     let compare_reused = populate && compare_reused;
+    // A fresh image's stored pages, page-aligned and inside the mapping; for
+    // a reused one (or none given), the whole file.
+    let stored: Vec<(usize, usize)> = if reused || stored.is_empty() {
+        vec![(0, mapped_len)]
+    } else {
+        (stored.iter())
+            .map(|&(start, end)| ((start as usize) & !4095, (end as usize).min(mapped_len)))
+            .filter(|&(start, end)| start < end)
+            .collect()
+    };
     let handle = if compare_reused && !arch.big_endian() {
         // Selected little-endian links compare table units before stores.
         // Retain readable pages without dirtying the symbol/string tail.
@@ -542,7 +582,10 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         // avoid starting and joining a competing preparation thread. Larger
         // images retain cancellable preparation instead of faulting all their
         // padding before the writer starts.
-        populate_write(map.as_mut_ptr().cast(), mapped_len);
+        let base = map.as_mut_ptr() as usize;
+        for &(start, end) in &stored {
+            populate_write((base + start) as *mut _, end - start);
+        }
         None
     } else {
         // Nothing is stored in a large gap (an `--incremental` link's room):
@@ -572,8 +615,15 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
                     true
                 };
                 let page_floor = content_len & !4095;
-                if run(page_floor, len) {
-                    run(0, page_floor);
+                let clip = |from: usize, to: usize| {
+                    stored.iter().map(move |&(start, end)| (start.max(from), end.min(to))).filter(|&(s, e)| s < e)
+                };
+                if clip(page_floor, len).all(|(from, to)| run(from, to)) {
+                    for (from, to) in clip(0, page_floor) {
+                        if !run(from, to) {
+                            break;
+                        }
+                    }
                 }
             })
         })
@@ -707,6 +757,7 @@ mod tests {
                 streaming_write: false,
                 upfront: &[],
                 upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+                stored: &[],
             })
             .unwrap();
             assert!(population.handle.is_none());
@@ -750,6 +801,7 @@ mod tests {
             streaming_write: true,
             upfront: &[],
             upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+            stored: &[],
         })
         .unwrap();
         assert_eq!(map[8191], 42);
@@ -777,6 +829,7 @@ mod tests {
             streaming_write: true,
             upfront: &[],
             upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+            stored: &[],
         });
         assert!(result.is_err());
     }
@@ -806,6 +859,7 @@ mod tests {
                     streaming_write: false,
                     upfront: &ranges.map(|(start, end)| (start as u64, end as u64)),
                     upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+                    stored: &[],
                 })
                 .unwrap();
                 population.stop().unwrap();
@@ -848,6 +902,7 @@ mod tests {
             streaming_write: false,
             upfront: &[(range.0 as u64, range.1 as u64)],
             upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+            stored: &[],
         })
         .unwrap();
         population.stop().unwrap();

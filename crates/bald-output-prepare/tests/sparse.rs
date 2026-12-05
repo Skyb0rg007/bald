@@ -24,6 +24,7 @@ fn explicit_sparse_output_keeps_unwritten_pages_unallocated() {
                 streaming_write: false,
                 upfront: &[],
                 upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+                stored: &[],
             })
             .unwrap();
             mapped.population.stop().unwrap();
