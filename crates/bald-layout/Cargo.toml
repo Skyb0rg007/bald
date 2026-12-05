@@ -53,6 +53,7 @@ bald-layout-types.workspace = true
 bald-layout-retain.workspace = true
 bald-layout-settle.workspace = true
 bald-reloc.workspace = true
+bald-layout-relr-plan.workspace = true
 bald-layout-options.workspace = true
 bald-output-io.workspace = true
 bald-layout-merge-types.workspace = true

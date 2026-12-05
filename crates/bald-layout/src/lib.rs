@@ -158,8 +158,10 @@ fn compute_untyped<'link>(
             let layout = finish_with(prepared, false, resolution)?;
             return settle(diagnostics, cache, &plan, resolution, layout, None);
         };
-        let planning = finish_with(prepared.duplicate(b.storage), true, resolution)?;
-        let size = bald_reloc::relr_size(b.files, resolution, &planning, retry.arch.word_size())?;
+        let full = |res: &mut Resolution<'link>| finish_with(prepared.duplicate(b.storage), true, res);
+        let planner = bald_layout_relr_plan::Planner::new(diagnostics, cache, b.storage, retry.arch.word_size());
+        let sections = assign_options(&plan, true).sections;
+        let size = planner.relr_size((b.files, b.folds), sections, resolution, &prepared, full)?;
         prepared.bin.outsecs.secs[relr].size = size;
         prepared.bin.outsecs.secs[relr].set_generated_alignment(retry.arch.word_size());
         let layout = finish_with(prepared, false, resolution)?;
@@ -320,7 +322,7 @@ fn compute_retry<'link>(
     if let (Some(relr), Some(prepared), 0) = (relr, retained.prepared.as_mut(), hints.relr) {
         let word = retry.arch.word_size();
         prepared.bin.outsecs.secs[relr].size =
-            bald_reloc::relr_size(plan.build_inputs.files, resolution, &layout, word)?;
+            bald_reloc::relr_words(plan.build_inputs.files, resolution, &layout, word)?.len() as u64 * word;
         prepared.bin.outsecs.secs[relr].set_generated_alignment(word);
     }
     let mut patches = errata::Patches::default();

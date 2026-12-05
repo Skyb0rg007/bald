@@ -5514,6 +5514,7 @@ dependencies = [
  "bald-layout-relax",
  "bald-layout-relax-drift",
  "bald-layout-relax-loongarch64",
+ "bald-layout-relr-plan",
  "bald-layout-retain",
  "bald-layout-script-merge",
  "bald-layout-script-regions",
@@ -7253,6 +7254,27 @@ dependencies = [
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loongarch64",
+ "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-layout-relr-plan"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-folded-sections",
+ "bald-input-cache-state",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-assign-link-order",
+ "bald-layout-assign-sections",
+ "bald-layout-assign-state",
+ "bald-layout-placement",
+ "bald-layout-retain",
+ "bald-layout-types",
+ "bald-relink-reuse",
+ "bald-reloc",
  "bald-resolve-types",
 ]
 

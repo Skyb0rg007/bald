@@ -495,6 +495,7 @@ bald-layout-records = { path = "crates/bald-layout-records", version = "1.0.0" }
 bald-layout-relax = { path = "crates/bald-layout-relax", version = "1.0.0" }
 bald-layout-relax-drift = { path = "crates/bald-layout-relax-drift", version = "1.0.0" }
 bald-layout-relax-loongarch64 = { path = "crates/bald-layout-relax-loongarch64", version = "1.0.0" }
+bald-layout-relr-plan = { path = "crates/bald-layout-relr-plan", version = "1.0.0" }
 bald-layout-retain = { path = "crates/bald-layout-retain", version = "1.0.0" }
 bald-layout-script-body-index = { path = "crates/bald-layout-script-body-index", version = "1.0.0" }
 bald-layout-script-bounds = { path = "crates/bald-layout-script-bounds", version = "1.0.0" }

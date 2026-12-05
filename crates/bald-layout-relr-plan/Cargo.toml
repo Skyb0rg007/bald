@@ -1,0 +1,29 @@
+[package]
+name = "bald-layout-relr-plan"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-diagnostics.workspace = true
+bald-folded-sections.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-assign-sections.workspace = true
+bald-layout-assign-link-order.workspace = true
+bald-layout-assign-state.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-retain.workspace = true
+bald-layout-types.workspace = true
+bald-relink-reuse.workspace = true
+bald-reloc.workspace = true
+bald-resolve-types.workspace = true
+
+[lints]
+workspace = true

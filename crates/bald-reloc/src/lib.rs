@@ -598,20 +598,22 @@ pub fn got_target(obj: &ObjectFile, resolution: &Resolution, target: InputSymbol
 /// The exact layout state needed to discover RELR relocation sites.
 #[derive(Clone, Copy)]
 pub struct RelrLayout<'view, 'link> {
-    outsecs: &'view [OutputSection],
-    placements: &'view [&'link mut [Placement]],
-    synthetic: &'view bald_layout_types::SyntheticLayout,
-    abs64_sites: &'view [Vec<SectionRelocationId>],
-    global_flags: &'view [u8],
-    glob_dat: &'view [GlobalId],
-    pie: bool,
-    unaligned_words: bool,
-    lld: bool,
-    arch: Arch,
+    pub outsecs: &'view [OutputSection],
+    pub placements: &'view [&'link mut [Placement]],
+    pub got: &'view bald_got_types::GotTable,
+    pub got_addr: u64,
+    pub iplt: &'view bald_layout_types::IpltTable,
+    pub abs64_sites: &'view [Vec<SectionRelocationId>],
+    pub global_flags: &'view [u8],
+    pub glob_dat: &'view [GlobalId],
+    pub pie: bool,
+    pub unaligned_words: bool,
+    pub lld: bool,
+    pub arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
-    word: u64,
-    memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
-    deletions: &'view Deletions,
+    pub word: u64,
+    pub memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
+    pub deletions: &'view Deletions,
 }
 
 /// RELR writes a whole ABI word; x86-64's accepted narrow fields stay RELA.
@@ -667,15 +669,6 @@ pub fn relr_packability_changed(
     }
     Ok(false)
 }
-/// Encoded `.relr.dyn` byte count, with `word`-byte entries.
-pub fn relr_size(
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: &bald_layout_types::Layout,
-    word: u64,
-) -> Result<u64> {
-    Ok(relr_words(files, resolution, layout, word)?.len() as u64 * word)
-}
 /// Encoded `.relr.dyn` entries, each a `word`-byte value.
 pub fn relr_words(
     files: &[FileRef],
@@ -686,13 +679,15 @@ pub fn relr_words(
     let Some(dynamic) = &layout.dynamic.info else {
         bail!("internal error: RELR sizing without dynamic sections");
     };
-    let mut addrs = relr_addresses(
+    relr_words_of(
         files,
         resolution,
         RelrLayout {
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
-            synthetic: &layout.synthetic,
+            got: &layout.synthetic.got,
+            got_addr: layout.synthetic.got_addr,
+            iplt: &layout.synthetic.iplt,
             abs64_sites: &layout.relocations.abs64_sites,
             global_flags: &layout.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
@@ -704,9 +699,13 @@ pub fn relr_words(
             memtag: dynamic.layout.memtag_globals.as_ref().map(|state| &state.tags),
             deletions: &layout.relocations.deletions,
         },
-    )?;
-    let size = if word == 4 { bald_elf_relr::WordSize::Four } else { bald_elf_relr::WordSize::Eight };
-    Ok(bald_elf_relr::encode(&mut addrs, size))
+    )
+}
+/// Encoded `.relr.dyn` entries from the parts of a layout RELR reads, which
+/// exist before symbol values do.
+pub fn relr_words_of(files: &[FileRef], resolution: &Resolution, layout: RelrLayout<'_, '_>) -> Result<Vec<u64>> {
+    let size = if layout.word == 4 { bald_elf_relr::WordSize::Four } else { bald_elf_relr::WordSize::Eight };
+    Ok(bald_elf_relr::encode(&mut relr_addresses(files, resolution, layout)?, size))
 }
 // Select the deletion-aware loop once per link. Ordinary RELR tables can
 // contain millions of sites and must not probe the empty map at each one.
@@ -800,7 +799,7 @@ fn relr_site<const TAGGED: bool>(
         && base_relative_site(
             files[fi],
             resolution,
-            (layout.global_flags, Some(&layout.synthetic.iplt)),
+            (layout.global_flags, Some(layout.iplt)),
             target,
             layout.arch,
             (rtype, rela.r_addend),
@@ -876,14 +875,14 @@ fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout
     };
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
     let glob_dat = GlobalSet::from_slice(layout.glob_dat, layout.global_flags.len());
-    for &(entry, goff) in &layout.synthetic.got.entries {
+    for &(entry, goff) in &layout.got.entries {
         let GotEntry::Addr(target) = entry else {
             continue;
         };
-        if ifunc_got_resolver(layout.arch, files, (layout.global_flags, &layout.synthetic.iplt), target) {
+        if ifunc_got_resolver(layout.arch, files, (layout.global_flags, layout.iplt), target) {
             continue;
         }
-        let slot_at = layout.synthetic.got_addr + goff;
+        let slot_at = layout.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
                 if layout.global_flags[gidx.index()] & GF_BASE_REL != 0
