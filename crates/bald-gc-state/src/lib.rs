@@ -379,9 +379,9 @@ pub fn gnu_frame_roots(
     if pre.fde_groups.is_empty() {
         return;
     }
-    for (file, frames) in pre.fdes.iter().enumerate() {
+    for (file, &frames) in pre.fdes.iter().enumerate() {
         let object = files[file];
-        for &(symbol, _) in frames {
+        for (symbol, _) in bald_gc_pre::FdeRecords::new(frames) {
             if symbol.index() >= object.first_global
                 && object.symbols[symbol.index()].is_undef()
                 && let Some(section) =

@@ -74,8 +74,7 @@ fn each_fde_reaches_only_its_cie_personality_after_its_lsda() {
     let storage = LinkStorage::new();
     let object = bald_input_parse::parse_object(&storage, "personalities.o", &bytes).unwrap();
     let graph = precompute(&storage, CacheRecorder::disabled(), &[object]).unwrap();
-    let fdes: Vec<_> = graph.fdes[0]
-        .iter()
+    let fdes: Vec<_> = bald_gc_pre::FdeRecords::new(graph.fdes[0])
         .map(|(function, deps)| (function.index(), deps.iter().map(|symbol| symbol.index()).collect::<Vec<_>>()))
         .collect();
     assert_eq!(fdes, [(1, vec![4, 5]), (2, vec![6]), (3, vec![5])]);
@@ -101,8 +100,7 @@ fn local_cie_personalities_are_conditional_dependencies_not_pinned_roots() {
     let storage = LinkStorage::new();
     let object = bald_input_parse::parse_object(&storage, "local-personalities.o", &bytes).unwrap();
     let graph = precompute(&storage, CacheRecorder::disabled(), &[object]).unwrap();
-    let fdes: Vec<_> = graph.fdes[0]
-        .iter()
+    let fdes: Vec<_> = bald_gc_pre::FdeRecords::new(graph.fdes[0])
         .map(|(function, deps)| (function.index(), deps.iter().map(|symbol| symbol.index()).collect::<Vec<_>>()))
         .collect();
     assert_eq!(fdes, [(1, vec![4, 5]), (2, vec![6]), (3, vec![5])]);

@@ -79,8 +79,8 @@ pub(super) fn dead_references<'link>(
     mark(graph, &targets, &mut live);
     let (seen, mut used) = references(graph, &symbols, &live, object.symbols.len());
     // Any conditional exception dependency remains a possible live use.
-    for fdes in &pre.fdes {
-        for &(_, dependencies) in fdes {
+    for &fdes in &pre.fdes {
+        for (_, dependencies) in bald_gc_pre::FdeRecords::new(fdes) {
             for symbol in dependencies {
                 used[symbol.index()] = true;
             }

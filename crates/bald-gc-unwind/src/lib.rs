@@ -34,14 +34,15 @@ where
     F: Fn(FileId, SymbolId) -> Option<InputSectionId> + Sync,
 {
     let roots = std::sync::Mutex::new(Vec::new());
-    let arm_group = |file: FileId, fdes: &[(SymbolId, &[SymbolId])]| {
-        let mut out = ArmedFdeGroup { fdes: Vec::with_capacity(fdes.len()), lsdas: Vec::new() };
+    let arm_group = |file: FileId, fdes: bald_gc_pre::FdeRecords<'_>| {
+        let mut out = ArmedFdeGroup { fdes: Vec::new(), lsdas: Vec::new() };
         let mut group_roots = Vec::new();
         let symbols = files.get(file.index()).map_or(&[][..], |object| object.symbols);
-        for (index, &(func_sym, lsda_syms)) in fdes.iter().enumerate() {
+        let mut ahead = fdes.clone().skip(8);
+        for (func_sym, lsda_syms) in fdes {
             // The function symbol eight FDEs ahead: its section index is
             // the first, scattered, load `target_of` takes.
-            if let Some(&(ahead, _)) = fdes.get(index + 8)
+            if let Some((ahead, _)) = ahead.next()
                 && let Some(symbol) = symbols.get(ahead.index())
             {
                 prefetch_read(symbol);
@@ -68,7 +69,7 @@ where
     let groups: Vec<ArmedFdeGroup> = pre
         .fde_groups
         .par_iter()
-        .map(|&group| arm_group(group.file(), &pre.fdes[group.file().index()][group.start()..group.end()]))
+        .map(|&group| arm_group(group.file(), pre.group_fdes(group)))
         .collect();
     ArmedFdes { groups, roots: roots.into_inner().unwrap() }
 }

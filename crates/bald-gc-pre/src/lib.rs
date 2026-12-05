@@ -103,13 +103,15 @@ pub struct GcPre<'link> {
     /// Global edge words carry the dense index already (rewritten at
     /// precompute); this is for the FDE skeleton's raw symbol indices.
     pub rank: Vec<&'link [u32]>,
-    /// Per file: .eh_frame FDE structure — (func sym, LSDA/personality dependencies).
+    /// Per file: .eh_frame FDE structure, the flat precompute stream
+    /// `[func_sym, n_deps, dependency_sym * n]*` read by [`FdeRecords`].
     /// Keeping the file index in the outer vector lets the extraction
     /// pipeline move each member's prepared descriptors into place without
     /// copying and rewriting every FDE after live-file indices are known.
-    pub fdes: Vec<Vec<(SymbolId, &'link [SymbolId])>>,
-    /// (file, start, end) ranges into `fdes`, small enough that one oversized
-    /// codegen object cannot become an indivisible Rayon tail.
+    pub fdes: Vec<&'link [u32]>,
+    /// (file, start, end) word ranges of whole records in `fdes`, small
+    /// enough that one oversized codegen object cannot become an
+    /// indivisible Rayon tail.
     pub fde_groups: Vec<FdeGroup>,
     /// Pinned root sections (name-matched; start/stop roots need
     /// resolution and are handled at gc time — they are rare).
@@ -144,8 +146,8 @@ impl<'link> GcPipeline<'link> {
     }
 }
 
-/// One parallel slice of a file's decoded FDE descriptors: three compact
-/// words, typed so a file ID cannot be used as an FDE boundary.
+/// One parallel slice of a file's FDE stream: three compact words, typed so
+/// a file ID cannot be used as a stream offset.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FdeGroup {
@@ -199,6 +201,44 @@ impl FdeId {
 }
 
 const _: [(); 12] = [(); std::mem::size_of::<FdeGroup>()];
+
+/// `(function symbol, LSDA and personality dependencies)` per FDE of a flat
+/// stream. A truncated record ends the stream, as malformed cache data must.
+#[derive(Clone)]
+pub struct FdeRecords<'a> {
+    words: &'a [u32],
+}
+
+impl<'a> FdeRecords<'a> {
+    pub fn new(words: &'a [u32]) -> Self {
+        Self { words }
+    }
+}
+
+impl<'a> Iterator for FdeRecords<'a> {
+    type Item = (SymbolId, &'a [SymbolId]);
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let [func, n, rest @ ..] = self.words else {
+            self.words = &[];
+            return None;
+        };
+        let Some((deps, tail)) = rest.split_at_checked(*n as usize) else {
+            self.words = &[];
+            return None;
+        };
+        self.words = tail;
+        Some((SymbolId::from_u32(*func), symbol_ids(deps)))
+    }
+}
+
+impl<'link> GcPre<'link> {
+    /// The FDEs of one parallel group.
+    #[inline]
+    pub fn group_fdes(&self, group: FdeGroup) -> FdeRecords<'link> {
+        FdeRecords::new(&self.fdes[group.file().index()][group.start()..group.end()])
+    }
+}
 
 #[inline]
 fn symbol_ids(words: &[u32]) -> &[SymbolId] {
@@ -598,25 +638,21 @@ pub fn precompute<'link>(
         pre.per_file.push(fp.edges);
         pre.referenced.push(fp.referenced);
         pre.rank.push(fp.rank);
-        // Expand the flat FDE stream. The outer vector carries the file.
-        let mut file_fdes = Vec::new();
-        let mut i = 0usize;
-        while i + 2 <= fp.fdes.len() {
-            let func = SymbolId::from_u32(fp.fdes[i]);
-            let nl = fp.fdes[i + 1] as usize;
-            if i + 2 + nl > fp.fdes.len() {
-                break; // defensive: malformed stream reads as truncated
-            }
-            file_fdes.push((func, symbol_ids(&fp.fdes[i + 2..i + 2 + nl])));
-            i += 2 + nl;
-        }
+        // Group the flat FDE stream in place; the outer vector carries the file.
         const FDE_GROUP: usize = 4096;
-        let nfde = file_fdes.len();
-        validate_fde_capacity(nfde).with_context(|| format!("{}: FDE count exceeds u32", files[fi].name))?;
-        pre.fdes.push(file_fdes);
-        for start in (0..nfde).step_by(FDE_GROUP) {
-            pre.fde_groups.push(FdeGroup::new(FileId::from_usize_unchecked(fi), start, (start + FDE_GROUP).min(nfde)));
+        let words = fp.fdes;
+        validate_fde_capacity(words.len()).with_context(|| format!("{}: FDE count exceeds u32", files[fi].name))?;
+        let mut records = FdeRecords::new(words);
+        let (mut start, mut count) = (0, 0);
+        while records.next().is_some() {
+            count += 1;
+            if count == FDE_GROUP || records.words.is_empty() {
+                let end = words.len() - records.words.len();
+                pre.fde_groups.push(FdeGroup::new(FileId::from_usize_unchecked(fi), start, end));
+                (start, count) = (end, 0);
+            }
         }
+        pre.fdes.push(words);
         pre.pinned.extend(
             fp.pinned.iter().map(|&si| InputSectionId::new(FileId::from_usize_unchecked(fi), SectionId::from_u32(si))),
         );
