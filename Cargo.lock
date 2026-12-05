@@ -5612,7 +5612,6 @@ dependencies = [
  "bald-layout-types",
  "bald-layout-user-placement",
  "bald-performance-policy",
- "bald-process-lifetime",
  "bald-rayon",
  "bald-relink-reuse",
  "bald-resolve-types",

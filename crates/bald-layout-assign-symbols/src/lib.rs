@@ -207,11 +207,14 @@ pub enum PrefetchStage {
 /// the narrower giant-table record. `split` projects either representation to
 /// the final symbol plus its optional incremental-cache origin. Records
 /// `local` selects (globals made `STB_LOCAL`) are placed first, as ELF wants
-/// every local before `sh_info`; each group keeps resolution order. Returns
-/// the symbols, their origins and how many are local.
+/// every local before `sh_info`; each group keeps resolution order, or the
+/// order of `order`'s indices into `records` when it is not empty (read in
+/// place, so no reordered copy of every record is made). Returns the
+/// symbols, their origins and how many are local.
 #[inline]
 pub fn compact_global_records<'link, T, F, L>(
     records: &[Option<T>],
+    order: &[usize],
     record_origins: bool,
     local: L,
     split: F,
@@ -222,13 +225,14 @@ where
     L: Fn(&T) -> bool + Sync,
 {
     const CCHUNK: usize = 4096;
-    let counts: Vec<(usize, usize)> = records
-        .par_chunks(CCHUNK)
-        .map(|c| {
-            c.iter()
-                .flatten()
-                .fold((0, 0), |(present, locals), record| (present + 1, locals + usize::from(local(record))))
-        })
+    let len = if order.is_empty() { records.len() } else { order.len() };
+    let chunk = |c: usize| {
+        let positions = c * CCHUNK..((c + 1) * CCHUNK).min(len);
+        positions.filter_map(move |p| records[if order.is_empty() { p } else { order[p] }].as_ref())
+    };
+    let counts: Vec<(usize, usize)> = (0..len.div_ceil(CCHUNK))
+        .into_par_iter()
+        .map(|c| chunk(c).fold((0, 0), |(present, locals), record| (present + 1, locals + usize::from(local(record)))))
         .collect();
     let n_locals: usize = counts.iter().map(|&(_, locals)| locals).sum();
     let mut starts: Vec<(usize, usize)> = Vec::with_capacity(counts.len());
@@ -243,8 +247,8 @@ where
     let mut origins = UninitVec::<CachedSymbolOrigin>::new(if record_origins { n_globals } else { 0 });
     let sym_out = syms.writer();
     let origin_out = origins.writer();
-    records.par_chunks(CCHUNK).zip(starts.par_iter()).for_each(|(chunk, &(mut local_at, mut global_at))| {
-        for entry in chunk.iter().flatten() {
+    starts.par_iter().enumerate().for_each(|(c, &(mut local_at, mut global_at))| {
+        for entry in chunk(c) {
             let is_local = local(entry);
             let i = if is_local {
                 local_at += 1;

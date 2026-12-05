@@ -37,7 +37,6 @@ rustc-hash.workspace = true
 bald-elf-types.workspace = true
 bald-elf-abi.workspace = true
 bald-input-storage.workspace = true
-bald-process-lifetime.workspace = true
 bald-input-types.workspace = true
 bald-layout-bin-types.workspace = true
 bald-layout-assign-state.workspace = true
