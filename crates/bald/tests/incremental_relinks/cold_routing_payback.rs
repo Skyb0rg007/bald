@@ -75,7 +75,11 @@ fn train(dir: &Path) {
     h.outcomes = 0;
     h.cooldown = 0;
     h.full = Cost { wall: 10_000_000, cpu: 10_000_000 };
-    h.refresh = Cost { wall: 100_000_000, cpu: 100_000_000 };
+    // Cold links record their real cost, and one stalled under a loaded
+    // test run (a 25 ms link of these tiny inputs) outweighed a 100 ms
+    // refresh: preparation then looked cheaper and the link stopped
+    // deferring it. At 10 s, real timing cannot reach the trained costs.
+    h.refresh = Cost { wall: 10_000_000_000, cpu: 10_000_000_000 };
     std::fs::write(dir.join("cache.relink-policy"), h.encode()).unwrap();
 }
 fn fresh_equal(dir: &Path) {
