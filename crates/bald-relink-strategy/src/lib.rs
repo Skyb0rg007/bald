@@ -135,6 +135,9 @@ impl<'link> Strategy<'link> {
         if first_link_cold(cache, args, format, input_bytes) && bald_input_cache_store::disown_output(cache).is_ok() {
             strategy.route = Route::Cold { inputs: Vec::new() };
             strategy.first = true;
+            if let Some(path) = cache.cache_path() {
+                let _ = std::fs::File::create(first_mark(path));
+            }
             strategy.first_records = args.common.inputs.len() >= 129;
             if args.common.stats {
                 eprintln!("bald: relink strategy: cold execution; cache preparation deferred (first link)");
@@ -425,10 +428,10 @@ impl<'link> Strategy<'link> {
 const FIRST_COLD_MOST: u64 = 256 << 20;
 
 /// Whether a link that keeps a relink cache unasked (the incremental layout
-/// and the cache both its defaults), of an output that does not exist yet,
-/// defers its preparation as a cold link does: it records the inputs it read
-/// for a null proof, and the link after it, of an output it finds, prepares
-/// the cache. A build from scratch links most of its outputs once (a test
+/// and the cache both its defaults), the first of its output (no
+/// [`first_mark`] yet), defers its preparation as a cold link does: it
+/// records the inputs it read for a null proof, and the output's next link
+/// prepares the cache. A build from scratch links most of its outputs once (a test
 /// suite's hundreds of binaries): preparing their caches took Firedancer's
 /// 497 links 30% more CPU than linking them, and lost them a parallel build
 /// to Mold. A rebuilt output relinks in full once more. A large one, whose
@@ -443,8 +446,15 @@ fn first_link_cold(cache: CacheCommit<'_>, args: &Args<'_>, format: InputFormat,
         && matches!(bald_env::cache(args.common.cache.as_deref(), false), bald_env::CacheMode::Default)
         && cache.read().loaded().is_none()
         && cache.read().recovery().is_none()
-        && cache.output_path().is_some_and(|output| std::fs::symlink_metadata(output).is_err())
+        && cache.cache_path().is_some_and(|path| std::fs::symlink_metadata(first_mark(path)).is_err())
         && input_bytes.or_else(|| few_input_bytes(args)).is_some_and(|bytes| bytes <= FIRST_COLD_MOST)
+}
+
+/// The mark a cold first link leaves beside its cache: a later link of the
+/// output finds it. Not the output, which a build may link under another
+/// name and then rename (Firedancer's `-o $@.tmp && mv $@.tmp $@`).
+fn first_mark(cache: &std::path::Path) -> PathBuf {
+    bald_input_cache_io::side_file(cache, ".linked")
 }
 
 /// What a link of a few inputs, which samples none for its pool, reads.
