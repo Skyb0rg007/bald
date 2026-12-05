@@ -42,7 +42,8 @@ fn only_present_moderate_four_lane_one_shot_caches_recruit_the_caller() {
     }
     run(CacheMode::Disabled, Some(8 << 20), 4, true, false);
     run(CacheMode::Default, Some(8 << 20), 4, true, false);
-    std::fs::write(temp.path().join("out.bald-cache"), b"corrupt cache").unwrap();
+    std::fs::create_dir(temp.path().join("out.bald-cache.d")).unwrap();
+    std::fs::write(temp.path().join("out.bald-cache.d/out.bald-cache"), b"corrupt cache").unwrap();
     run(CacheMode::Default, Some(8 << 20), 4, true, true);
 }
 

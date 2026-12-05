@@ -377,7 +377,7 @@ fn a_fifo_beside_the_output_holds_no_relink_cache() {
         &["-ffreestanding", "-fno-pic"],
     );
     bald_test_support_lld::stage_elf_linker("target.bin", t.path("link")).unwrap();
-    for (output, fifo) in [("out", "out.bald-cache"), ("link", "link.bald-cache")] {
+    for (output, fifo) in [("out", "out.bald-cache.d"), ("link", "link.bald-cache.d")] {
         let made = Command::new("mkfifo").arg(t.path(fifo)).status().is_ok_and(|status| status.success());
         if !made {
             eprintln!("skipping: mkfifo unavailable");
@@ -424,13 +424,13 @@ fn cache_option_matches_the_variable_and_wins_over_it() {
         command.output().unwrap()
     };
     assert_success(&link("joined", &["--cache=joined.cache"], None));
-    assert!(t.path("joined.cache").exists() && !t.path("joined.bald-cache").exists());
+    assert!(t.path("joined.cache").exists() && !t.path("joined.bald-cache.d").exists());
     assert_success(&link("separate", &["--cache", "separate.cache"], None));
     assert!(t.path("separate.cache").exists());
     assert_success(&link("both", &["--cache=option.cache"], Some("variable.cache")));
     assert!(t.path("option.cache").exists() && !t.path("variable.cache").exists());
     assert_success(&link("off", &["--cache=0"], Some("variable.cache")));
-    assert!(!t.path("off.bald-cache").exists() && !t.path("variable.cache").exists());
+    assert!(!t.path("off.bald-cache.d").exists() && !t.path("variable.cache").exists());
     for refused in ["on", "1", "OFF", ""] {
         let output = link("refused", &[&format!("--cache={refused}")], None);
         assert!(!output.status.success(), "--cache={refused:?} accepted");
@@ -606,7 +606,7 @@ fn symbolic_link_outputs_keep_their_name() {
     let rule = std::fs::read_to_string(t.path("dep.d")).unwrap();
     assert!(rule.starts_with("link.out:"), "{rule}");
     assert!(t.path("real/target.out").is_file());
-    assert!(!t.path("real/target.out.bald-cache").exists());
+    assert!(!t.path("real/target.out.bald-cache.d").exists());
 }
 
 /// An input that is the output file itself is refused, as GNU ld refuses it ("input file

@@ -7,6 +7,7 @@ import json
 import os
 import select
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,8 @@ def remove_output(out) -> None:
             os.unlink(path)
         except FileNotFoundError:
             pass
+        except IsADirectoryError:
+            shutil.rmtree(path, ignore_errors=True)
 
 def verify_output(out, expected, environment):
     """Execute a linked fixture after measurement and check its expected result."""

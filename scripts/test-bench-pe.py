@@ -76,6 +76,10 @@ def main() -> None:
         ]
         for path in outputs:
             path.write_bytes(b"output")
+        cache_directory = Path(f"{executable}.bald-cache.d")
+        cache_directory.mkdir()
+        (cache_directory / "image.exe.bald-cache").write_bytes(b"cache")
+        outputs.append(cache_directory)
         BENCH_PE.remove_outputs(executable)
         assert not any(path.exists() for path in outputs)
 

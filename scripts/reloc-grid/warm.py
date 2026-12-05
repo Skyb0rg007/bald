@@ -5,7 +5,7 @@ For a sampled cell, each (edit, mode, personality) gets its own directory
 with private copies of the cell's inputs (t.o, other.o, libdef.so, the
 start objects):
 
-  1. seed: the cell's link with the cache enabled (`<out>.bald-cache*`),
+  1. seed: the cell's link with the cache enabled (`<out>.bald-cache.d/`),
   2. the edit rewrites some inputs in place (or the command line),
   3. warm: the same link again, through the cache,
   4. cold: the same command with BALD_CACHE=0, in `cold/`, so the output's

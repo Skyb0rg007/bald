@@ -87,7 +87,7 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
             );
         }
         fresh_equal(3);
-        let cache = if default_cache { "out.bald-cache" } else { "cache" };
+        let cache = if default_cache { "out.bald-cache.d/out.bald-cache" } else { "cache" };
         std::fs::write(dir.join(cache), b"invalid cache").unwrap();
         stage("base");
         let invalid_cache = link(false);

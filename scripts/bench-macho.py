@@ -243,6 +243,7 @@ def main() -> int:
             for p in outs.values():
                 Path(p).unlink(missing_ok=True)
                 Path(f"{p}.bald-cache").unlink(missing_ok=True)
+                shutil.rmtree(f"{p}.bald-cache.d", ignore_errors=True)
     return 0
 
 

@@ -20,7 +20,7 @@ Caveats: valgrind's cache model has no prefetcher or SMT sharing (trust trends,
 not cycles); it masks AVX-512 from CPUID, so dispatched paths may measure their
 fallback; everything runs at --threads=1.
 """
-import os, re, subprocess, sys, glob, statistics, tempfile
+import os, re, shutil, subprocess, sys, glob, statistics, tempfile
 
 import bench_env
 import bench_exec
@@ -67,6 +67,7 @@ def sim(binary, wl, threads):
     for f in (out, out + ".bald-cache", cg):
         if os.path.exists(f):
             os.unlink(f)
+    shutil.rmtree(out + ".bald-cache.d", ignore_errors=True)
     env = controlled_env(threads)
     r = subprocess.run(
         ["valgrind", "--tool=callgrind", "--cache-sim=yes", "--branch-sim=yes",

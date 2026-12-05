@@ -24,7 +24,7 @@ ln -s "$PWD/target/release/bald" "$STAGE/ld.lld"
 RUSTFLAGS="-C link-self-contained=-linker -C linker=cc -C link-arg=-B$STAGE" \
     cargo build --release --target-dir target-selfhost
 sleep 1  # cache files are written by bald's detached teardown
-find target-selfhost -name "*.bald-cache" | grep -q . \
+find target-selfhost -name "*.bald-cache" -path "*.bald-cache.d/*" | grep -q . \
     || { echo "selfhost: no bald-cache anywhere — bald did not link"; exit 1; }
 OUT=$(mktemp -d)
 BALD_CACHE=0 "$PWD/target/release/bald" -o "$OUT/ref.out" $M/crt1.o $BENCH/musl/main.o $M/libc.a

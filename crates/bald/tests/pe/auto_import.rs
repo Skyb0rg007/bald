@@ -270,7 +270,7 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
     // exactly a fresh link's, whichever supported update path handled it.
     assert!(!log.contains("null-link"), "{log}");
     let rebuilt = std::fs::read(&exe).unwrap();
-    std::fs::remove_file(t.path("auto.exe.bald-cache")).unwrap();
+    std::fs::remove_file(t.path("auto.exe.bald-cache.d/auto.exe.bald-cache")).unwrap();
     run(&mut incremental());
     assert_eq!(std::fs::read(&exe).unwrap(), rebuilt);
     if let Some(mut command) = pe_command(&exe) {

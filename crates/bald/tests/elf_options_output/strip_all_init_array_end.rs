@@ -47,7 +47,7 @@ fn lld_strip_all_with_an_init_array_end_reference_links_and_runs() {
             .args(["a.o", "-o", "a.out"])
             .output()
             .unwrap();
-        let _ = std::fs::remove_file(dir.join("a.out.bald-cache"));
+        let _ = std::fs::remove_file(dir.join("a.out.bald-cache.d/a.out.bald-cache"));
         if !out.status.success() {
             failures.push(format!(
                 "{mode:?}: {}",

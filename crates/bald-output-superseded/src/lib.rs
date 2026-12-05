@@ -35,6 +35,9 @@ pub fn sweep(output: &Path, cache: &Path) {
 fn sweep_at(output: &Path, cache: &Path, now: SystemTime) -> Option<()> {
     let name = output.file_name()?.to_str()?;
     let (stem, hash) = parts(name)?;
+    if bald_env::default_cache_path(output).as_deref() == Some(cache) {
+        return sweep_directories(output, stem, hash, now);
+    }
     let directory = output.parent().filter(|_| cache.parent() == output.parent())?;
     let directory = if directory.as_os_str().is_empty() { Path::new(".") } else { directory };
     // What the cache's name adds to the output's: its side files add more.
@@ -61,6 +64,60 @@ fn sweep_at(output: &Path, cache: &Path, now: SystemTime) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// [`sweep_at`] for the default caches: each in a directory of its own
+/// beside its binary (`<name>-<hash>.bald-cache.d`), last written when its
+/// cache file was.
+fn sweep_directories(output: &Path, stem: &str, hash: &str, now: SystemTime) -> Option<()> {
+    let directory = output.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let suffix = bald_env::CACHE_DIRECTORY_SUFFIX;
+    let prefix = format!("{stem}-");
+    let other = |entry: std::fs::DirEntry| {
+        let entry = entry.file_name().into_string().ok()?;
+        let binary = entry.strip_suffix(suffix)?;
+        let (other_stem, other) = parts(binary)?;
+        (other_stem == stem && other != hash).then_some(())?;
+        let cache = directory.join(&entry).join(format!("{binary}.bald-cache"));
+        let written = std::fs::symlink_metadata(cache).ok().filter(|m| m.is_file())?.modified().ok()?;
+        Some((written, entry))
+    };
+    let mut caches: Vec<(SystemTime, String)> = (std::fs::read_dir(directory).ok()?)
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.starts_with(&prefix)))
+        .filter_map(other)
+        .collect();
+    caches.sort_unstable_by(|a, b| b.cmp(a));
+    for (written, cache) in caches.into_iter().skip(KEPT) {
+        if now.duration_since(written).is_ok_and(|age| age > RECENT) {
+            let _ = std::fs::remove_dir_all(directory.join(cache));
+        }
+    }
+    Some(())
+}
+
+#[test]
+fn default_caches_of_other_hashes_go_but_the_last_used_and_the_recent() {
+    let directory = tempfile::tempdir().unwrap();
+    let at = |name: &str| directory.path().join(name);
+    let now = SystemTime::now();
+    let hash = |n: u32| format!("{n:016x}");
+    for n in 1..=6 {
+        let binary = format!("tool-{}", hash(n));
+        std::fs::write(at(&binary), b"x").unwrap();
+        std::fs::create_dir(at(&format!("{binary}.bald-cache.d"))).unwrap();
+        for side in ["", ".output"] {
+            let file = std::fs::File::create(at(&format!("{binary}.bald-cache.d/{binary}.bald-cache{side}"))).unwrap();
+            file.set_modified(now - Duration::from_secs(3600 * u64::from(10 - n))).unwrap();
+        }
+    }
+    let output = at(&format!("tool-{}", hash(9)));
+    let cache = bald_env::default_cache_path(&output).unwrap();
+    sweep_at(&output, &cache, now);
+    for n in 1..=6 {
+        assert!(at(&format!("tool-{}", hash(n))).exists());
+        assert_eq!(at(&format!("tool-{}.bald-cache.d", hash(n))).exists(), n > 3, "{n}");
+    }
 }
 
 #[test]

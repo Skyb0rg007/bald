@@ -246,7 +246,7 @@ generated the index.
 
 An `--incremental` link that names no `--thinlto-cache-dir` keeps a ThinLTO
 cache at its relink cache's path plus `.thinlto`
-(`<output>.bald-cache.thinlto`; none with `BALD_CACHE=0`), pruned after a week
+(`<output>.bald-cache.d/<name>.bald-cache.thinlto`; none with `BALD_CACHE=0`), pruned after a week
 unused and to at most a tenth of the free space or 8 GiB unless
 `--thinlto-cache-policy` says otherwise. Index-only and emitting links keep
 none. An unchanged relink of an LTO link reuses its output; any changed input

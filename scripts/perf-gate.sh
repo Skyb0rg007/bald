@@ -177,7 +177,7 @@ measure() { # side binary name workdir args...
     local side=$1 bin=$2 name=$3 wd=$4
     shift 4
     local out="$T/$side/out" cg="$T/$side/$name.cg" err="$T/$side/$name.stderr"
-    rm -f "$out" "$out.bald-cache" "$cg" "$err"
+    rm -rf "$out" "$out.bald-cache" "$out.bald-cache.d" "$cg" "$err"
     if ! (cd "$wd" && controlled env BALD_THREADS=1 BALD_CACHE=0 \
         valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
         "$bin" --no-fork "$@" -o "$out" >/dev/null 2>"$err"); then
@@ -193,7 +193,7 @@ measure_null() { # side binary
     local side=$1 bin=$2
     local out="$T/$side/null" cg="$T/$side/w6null.cg"
     local prime_err="$T/$side/w6null-prime.stderr" err="$T/$side/w6null.stderr"
-    rm -f "$out" "$out.bald-cache" "$cg" "$prime_err" "$err"
+    rm -rf "$out" "$out.bald-cache" "$out.bald-cache.d" "$cg" "$prime_err" "$err"
     # Prime under the same instrumented invocation. Native and Valgrind
     # invocations can have different argument identities; priming natively
     # silently measured a full fallback rather than the intended null path.

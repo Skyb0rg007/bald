@@ -19,7 +19,11 @@ fn stdout_link(t: &W, linker: Linker, flags: &[&str], obj: &Path, cached: bool) 
 }
 
 fn no_cache_files(t: &W) -> bool {
-    std::fs::read_dir(t.path("")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".bald-cache"))
+    std::fs::read_dir(t.path("")).unwrap().all(|e| {
+        let name = e.unwrap().file_name();
+        let name = name.to_string_lossy();
+        !name.ends_with(".bald-cache") && !name.ends_with(".bald-cache.d")
+    })
 }
 
 /// The stream must also be a usable input to a later link.

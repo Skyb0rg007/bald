@@ -682,7 +682,7 @@ def probe_invocation(
         try:
             input_paths = bench_manifest.parse_strace_inputs(
                 trace,
-                excluded=(output, Path(f"{output}.bald-cache"), trace),
+                excluded=(output, Path(f"{output}.bald-cache"), Path(f"{output}.bald-cache.d") / f"{output.name}.bald-cache", trace),
             )
             input_files = bench_manifest.file_identities(input_paths)
         except OSError as error:

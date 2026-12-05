@@ -243,7 +243,7 @@ def deep_check(executable: Path, llvm: Path, source: Path, directory: Path) -> s
 
 def sizes(executable: Path) -> dict:
     files = {'image': executable, 'pdb': executable.with_suffix('.pdb'),
-             'state': Path(str(executable) + '.bald-cache.pe-incr')}
+             'state': Path(f'{executable}.bald-cache.d') / f'{executable.name}.bald-cache.pe-incr'}
     return {name: path.stat().st_size for name, path in files.items() if path.exists()}
 
 

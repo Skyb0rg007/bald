@@ -302,7 +302,7 @@ fn cached_x86_liveness_follows_implicit_addend_edits() {
         let object = t.cc_for("x86_64-apple-macos11", "edit.s", &format!(".text\n.globl _main\n_main: movq _ptr(%rip),%rax\nret\n.data\n.globl _ptr\n_ptr: .quad l_base+{addend}\n.cstring\nl_base: .asciz \"abc\"\n.asciz \"XYZ\"\n.asciz \"def\"\n.subsections_via_symbols\n"));
         for name in ["cached", "scratch"] {
             if name == "scratch" {
-                let _ = std::fs::remove_dir_all(t.path("scratch.bald-cache"));
+                let _ = std::fs::remove_dir_all(t.path("scratch.bald-cache.d"));
             }
             let image =
                 linked(&t, name, "x86_64", &[&object], &["-static", "-e", "_main", "--incremental", "-dead_strip"]);

@@ -304,7 +304,7 @@ bald-elf-target-defaults = { path = "crates/bald-elf-target-defaults", version =
 bald-elf-types = { path = "crates/bald-elf-types", version = "1.0.0" }
 bald-elf-x86-64 = { path = "crates/bald-elf-x86-64", version = "1.0.0" }
 bald-elf64-view = { path = "crates/bald-elf64-view", version = "1.0.0" }
-bald-env = { path = "crates/bald-env", version = "1.0.0" }
+bald-env = { path = "crates/bald-env", version = "1.1.0" }
 bald-error = { path = "crates/bald-error", version = "1.0.0" }
 bald-error-core = { path = "crates/bald-error-core", version = "1.0.0" }
 bald-execution = { path = "crates/bald-execution", version = "1.1.0" }
@@ -803,7 +803,7 @@ bald-output-section-bits = { path = "crates/bald-output-section-bits", version =
 bald-output-side = { path = "crates/bald-output-side", version = "1.0.0" }
 bald-output-spare = { path = "crates/bald-output-spare", version = "1.0.0" }
 bald-output-stage = { path = "crates/bald-output-stage", version = "1.0.0" }
-bald-output-superseded = { path = "crates/bald-output-superseded", version = "1.0.0" }
+bald-output-superseded = { path = "crates/bald-output-superseded", version = "1.0.1" }
 bald-output-synthetic = { path = "crates/bald-output-synthetic", version = "1.0.0" }
 bald-output-tail = { path = "crates/bald-output-tail", version = "1.0.0" }
 bald-output-tail-compare = { path = "crates/bald-output-tail-compare", version = "1.0.0" }

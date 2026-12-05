@@ -266,7 +266,7 @@ around them (per-cell edit loop, per-architecture run, stored results, the
 For a cell, every (edit, mode, driver) gets its own directory with
 private copies of `t.o`, `other.o`, `libdef.so` and the start objects:
 
-1. **seed**: the cell's link, cache enabled (`<out>.bald-cache*` beside the
+1. **seed**: the cell's link, cache enabled (`<out>.bald-cache.d/` beside the
    output);
 2. **edit**: the changed inputs are rewritten in place (same inode, as an
    assembler writes), or the command line changes;

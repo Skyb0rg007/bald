@@ -475,12 +475,16 @@ def remove_outputs(executable: Path) -> None:
     targets = [
         executable,
         Path(f"{executable}.bald-cache"),
+        Path(f"{executable}.bald-cache.d"),
         *(
             executable.with_suffix(suffix)
             for suffix in (".pdb", ".ilk", ".lib", ".exp", ".rdi")
         ),
     ]
     for target in targets:
+        if target.is_dir():
+            shutil.rmtree(target)
+            continue
         try:
             target.unlink()
         except FileNotFoundError:

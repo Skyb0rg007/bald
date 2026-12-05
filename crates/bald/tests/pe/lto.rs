@@ -427,7 +427,7 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         assert_eq!(cache_snapshot(&other_cache).len(), if mixed { 2 } else { 3 });
         // Identical arguments keep linker provenance identical too. This pair
         // compares complete EXE and PDB bytes with and without a real cache.
-        let automatic_cache = t.path("app.exe.bald-cache.thinlto");
+        let automatic_cache = t.path("app.exe.bald-cache.d/app.exe.bald-cache.thinlto");
         assert!(!automatic_cache.exists());
         let mut automatic = command(&t, &library, "x64");
         automatic.args([&root, &changing, &stable]).arg("--threads=4").env_remove("BALD_CACHE");

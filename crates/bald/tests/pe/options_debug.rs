@@ -1204,7 +1204,7 @@ fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
         line.expect("a CodeView record").trim().to_owned()
     };
     for style in ["--build-id", "--build-id=0x1234"] {
-        let _ = fs::remove_file(t.path("q.exe.bald-cache"));
+        let _ = fs::remove_file(t.path("q.exe.bald-cache.d/q.exe.bald-cache"));
         for n in 1..=3 {
             // Each edit adds a function, so the patch re-places the object.
             let pads: String = (0..n).map(|i| format!("int p{i}(void){{ return {i}; }}\n")).collect();

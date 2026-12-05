@@ -98,7 +98,7 @@ fn gc_precompute_cache_warm_link_is_identical() {
     let args = ["--no-fork", "--gc-sections"];
     // Cold link: populates the cache (including m.o's gc tables).
     link_image(&t, "out", &args, &[]);
-    assert!(t.path("out.bald-cache").exists(), "no cache written; the warm path cannot be under test");
+    assert!(t.path("out.bald-cache.d/out.bald-cache").exists(), "no cache written; the warm path cannot be under test");
     // Edit n.c so the relink cannot null-link; m.o's tables come from cache.
     t.objects.retain(|o| !o.ends_with("n.o"));
     t.compile("n.c", "extern int used(int); extern void exit(int); void _start(void) { exit(used(41)); }", &flags);

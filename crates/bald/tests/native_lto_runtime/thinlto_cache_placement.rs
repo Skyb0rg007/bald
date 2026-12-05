@@ -65,10 +65,13 @@ fn incremental_pe_macho_and_wasm_thinlto_links_keep_a_cache() {
                 .arg(out));
         };
         link(output, &["--incremental"]);
-        let chosen = path(&format!("{output}.bald-cache.thinlto"));
+        let chosen = path(&format!("{output}.bald-cache.d/{output}.bald-cache.thinlto"));
         assert!(entries(&chosen) >= 2, "{output}: both modules are cached");
         link(&format!("plain-{output}"), &[]);
-        assert!(!path(&format!("plain-{output}.bald-cache.thinlto")).exists(), "only --incremental keeps one");
+        assert!(
+            !path(&format!("plain-{output}.bald-cache.d/plain-{output}.bald-cache.thinlto")).exists(),
+            "only --incremental keeps one"
+        );
         std::fs::create_dir(path("named")).unwrap();
         let extra: &[&str] = match output {
             "out.dll" => &["--incremental", "/lldltocache:named"],
@@ -77,7 +80,10 @@ fn incremental_pe_macho_and_wasm_thinlto_links_keep_a_cache() {
         };
         link(&format!("named-{output}"), extra);
         assert!(entries(&path("named")) >= 2, "{output}: the named cache is used");
-        assert!(!path(&format!("named-{output}.bald-cache.thinlto")).exists(), "{output}: and no other");
+        assert!(
+            !path(&format!("named-{output}.bald-cache.d/named-{output}.bald-cache.thinlto")).exists(),
+            "{output}: and no other"
+        );
     }
 }
 

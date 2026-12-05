@@ -301,7 +301,7 @@ fn grouped_table_entries_stay_between_their_markers() {
     for count in [40, 1, 12] {
         entries(count);
         assert_patched(&link(&t, &[&main, &a]), "reflowed table entries");
-        let bytes = fs::read(t.path("app.exe.bald-cache.pe-incr")).unwrap();
+        let bytes = fs::read(t.path("app.exe.bald-cache.d/app.exe.bald-cache.pe-incr")).unwrap();
         let state = State::decode(&bytes).unwrap();
         let rva = |name: &[u8]| match state.resolve(name) {
             Some(Resolved::Address(rva) | Resolved::Defined { rva, .. }) => rva,
@@ -344,7 +344,10 @@ fn stale_re_placing_states_are_refused() {
     let pad = cc(&t, "pad.c", "int pad(int x){volatile int k=x;for(int i=0;i<9;i++)k+=i*x;return k;}");
     let a = cc(&t, "a.c", "int f(int x){return x+1;}");
     link(&t, &[&main, &a]);
-    let (state, check) = (t.path("app.exe.bald-cache.pe-incr"), t.path("app.exe.bald-cache.pe-incr-check"));
+    let (state, check) = (
+        t.path("app.exe.bald-cache.d/app.exe.bald-cache.pe-incr"),
+        t.path("app.exe.bald-cache.d/app.exe.bald-cache.pe-incr-check"),
+    );
     let (old, old_check) = (fs::read(&state).unwrap(), fs::read(&check).unwrap());
     link(&t, &[&pad, &main, &a]);
     // Restored whole, its checksum with it: only the generation tells.
@@ -817,7 +820,7 @@ fn local_import_pointers_follow_moving_definitions() {
     let inputs: [&Path; 3] = [&m, &a, &c];
     link(&t, &inputs);
     let check_root = |expected| {
-        let bytes = fs::read(t.path("app.exe.bald-cache.pe-incr")).unwrap();
+        let bytes = fs::read(t.path("app.exe.bald-cache.d/app.exe.bald-cache.pe-incr")).unwrap();
         let state = State::decode(&bytes).unwrap();
         let rva = |name: &[u8]| match state.resolve(name) {
             Some(Resolved::Address(rva) | Resolved::Defined { rva, .. }) => rva,

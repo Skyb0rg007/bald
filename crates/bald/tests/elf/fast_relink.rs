@@ -60,7 +60,7 @@ fn fast_relink_null_and_touch() {
     let (exe, out) = t.link(&["--no-fork", "--stats"]);
     assert_verdict(&out, Verdict::Full);
     assert_eq!(run(&exe).status.code(), Some(0x2a));
-    let cache = t.path("out.bald-cache");
+    let cache = t.path("out.bald-cache.d/out.bald-cache");
     assert_eq!(std::fs::read(&cache).unwrap()[102], 0, "full link armed hint");
 
     // Unchanged relink: null.
@@ -159,7 +159,7 @@ fn an_input_rewritten_while_the_cache_is_written_still_relinks() {
     link();
     set_marker(2);
     // Let the teardown child finish writing the cache.
-    let cache = t.path("out.bald-cache");
+    let cache = t.path("out.bald-cache.d/out.bald-cache");
     for _ in 0..100 {
         if cache.exists() {
             break;
@@ -1012,7 +1012,7 @@ msg: .byte 1
     assert_eq!(run(&exe).status.code(), Some(0x2a));
     assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
     // A full link over the patched output writes the same bytes again.
-    std::fs::remove_file(t.path("out.bald-cache")).unwrap();
+    std::fs::remove_file(t.path("out.bald-cache.d/out.bald-cache")).unwrap();
     let (exe, out) = t.link(&args);
     assert_verdict(&out, Verdict::Full);
     assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
@@ -1205,7 +1205,11 @@ fn corrupted_cache_never_changes_output() {
     let exe = t.link_ok(&args);
     let reference = std::fs::read(&exe).unwrap();
     assert_eq!(run(&exe).status.code(), Some(46));
-    let cache_path = std::path::PathBuf::from(format!("{}.bald-cache", exe.display()));
+    let cache_path = std::path::PathBuf::from(format!(
+        "{0}.bald-cache.d/{1}.bald-cache",
+        exe.display(),
+        exe.file_name().unwrap().to_string_lossy()
+    ));
     // The cache is written by a detached teardown pass; force it into
     // existence by relinking until it appears (bounded).
     for _ in 0..50 {
