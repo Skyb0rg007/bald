@@ -249,7 +249,8 @@ fn start_arena_stock(inputs: usize, foreground: usize) {
         && !bald_pool_topology::linux_hybrid_host()
         && bald_pool_topology::affinity_topology() == Some((32, 16));
     let (threads, bytes) = MEMORY_POLICY.smt_arena_stock(inputs, foreground, host, full);
-    bald_arena_stock::stock(threads, bytes.div_ceil(bald_arena_stock::SIZE));
+    // Its helpers fault pages beside the workers: an explicit --threads bounds them.
+    bald_arena_stock::stock(bald_execution::helpers(threads), bytes.div_ceil(bald_arena_stock::SIZE));
 }
 
 fn defer_output_until_inputs(foreground: usize) -> bool {
