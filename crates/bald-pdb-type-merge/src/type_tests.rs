@@ -276,13 +276,36 @@ mod tests {
         assert_eq!(u32_at(&merged.ids[0], 8).unwrap(), merged.maps[0].records[1].value);
     }
     #[test]
-    fn accepts_forward_edges_but_rejects_cycles_and_bad_indices() {
+    fn accepts_forward_edges_but_rejects_bad_indices() {
         let a = section(&[pointer(FIRST + 1), pointer(0x74)]);
         let merged = merge(&[module(&a)], None).unwrap();
         assert_eq!(u32_at(&merged.types[1], 4).unwrap(), FIRST);
-        for bad in [section(&[pointer(FIRST)]), section(&[pointer(FIRST + 7)])] {
-            assert!(merge(&[module(&bad)], None).is_err());
+        assert!(merge(&[module(&section(&[pointer(FIRST + 7)]))], None).is_err());
+    }
+    /// link.exe links MSVC objects whose type graphs contain cycles. Records
+    /// the DFS reaches before a cycle still deduplicate; the rest keep their
+    /// input order and reference each other by their new indices.
+    #[test]
+    fn merges_cyclic_type_graphs_as_link_exe_does() {
+        let int = section(&[pointer(0x74)]);
+        let itself = section(&[pointer(FIRST)]);
+        let merged = merge(&[module(&int), module(&itself)], None).unwrap();
+        assert_eq!(merged.types.len(), 2);
+        assert_eq!(merged.maps[1].records[0].value, FIRST + 1);
+        assert_eq!(u32_at(&merged.types[1], 4).unwrap(), FIRST + 1);
+
+        let mutual = section(&[pointer(0x74), pointer(FIRST + 2), pointer(FIRST + 1), pointer(FIRST)]);
+        let merged = merge(&[module(&int), module(&mutual)], None).unwrap();
+        let map: Vec<u32> = merged.maps[1].records.iter().map(|index| index.value).collect();
+        assert_eq!(map, [FIRST, FIRST + 1, FIRST + 2, FIRST + 3]);
+        assert_eq!(merged.types.len(), 4);
+        for (i, target) in [(1, FIRST + 2), (2, FIRST + 1), (3, FIRST)] {
+            assert_eq!(u32_at(&merged.types[i], 4).unwrap(), target, "type {i}");
         }
+        // A later module still deduplicates against records merged before the cycle.
+        let merged = merge(&[module(&mutual), module(&int)], None).unwrap();
+        assert_eq!(merged.maps[1].records[0].value, FIRST);
+        assert_eq!(merged.types.len(), 4);
     }
     #[test]
     fn rejects_unknown_truncated_and_cross_namespace_records() {

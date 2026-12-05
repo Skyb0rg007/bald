@@ -130,7 +130,7 @@ bald-chroot = { path = "crates/bald-chroot", version = "1.0.0" }
 bald-code-addresses = { path = "crates/bald-code-addresses", version = "1.0.0" }
 bald-code-rewrite = { path = "crates/bald-code-rewrite", version = "1.0.0" }
 bald-codeview-reindex = { path = "crates/bald-codeview-reindex", version = "1.0.0" }
-bald-codeview-types = { path = "crates/bald-codeview-types", version = "1.0.0" }
+bald-codeview-types = { path = "crates/bald-codeview-types", version = "1.1.0" }
 bald-coff = { path = "crates/bald-coff", version = "1.0.0" }
 bald-coff-archive = { path = "crates/bald-coff-archive", version = "1.0.0" }
 bald-coff-directive-option = { path = "crates/bald-coff-directive-option", version = "1.0.0" }
@@ -829,7 +829,7 @@ bald-pdb-sections = { path = "crates/bald-pdb-sections", version = "1.0.0" }
 bald-pdb-symbols = { path = "crates/bald-pdb-symbols", version = "1.0.0" }
 bald-pdb-type-index = { path = "crates/bald-pdb-type-index", version = "1.0.0" }
 bald-pdb-type-merge = { path = "crates/bald-pdb-type-merge", version = "1.0.0" }
-bald-pdb-type-parallel = { path = "crates/bald-pdb-type-parallel", version = "1.0.0" }
+bald-pdb-type-parallel = { path = "crates/bald-pdb-type-parallel", version = "1.0.1" }
 bald-pdb-type-server = { path = "crates/bald-pdb-type-server", version = "1.0.0" }
 bald-pdb-uses = { path = "crates/bald-pdb-uses", version = "1.0.0" }
 bald-pe-auto-export = { path = "crates/bald-pe-auto-export", version = "1.0.0" }

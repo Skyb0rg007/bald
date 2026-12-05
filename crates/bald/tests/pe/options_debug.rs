@@ -140,6 +140,61 @@ fn precompiled_codeview_types_match_lld() {
     assert_eq!(type_dump(&dumps[0]), type_dump(&dumps[1]));
 }
 
+/// link.exe links objects whose CodeView type graphs contain cycles; lld-link
+/// rejects them. Each record of the cycle keeps an index of its own.
+#[test]
+fn cyclic_codeview_types_link() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let source = r#"
+        .text
+        .globl entry
+    entry:
+        mov $42, %eax
+        ret
+        .section .debug$T,"dr"
+        .long 4
+        .short 10, 0x1002
+        .long 0x1001, 0x1000c
+        .short 10, 0x1002
+        .long 0x1000, 0x1000c
+        .section .debug$S,"dr"
+        .long 4, 0xf1, symbols_end-symbols
+    symbols:
+        .short udt_end-udt
+    udt:
+        .short 0x1108
+        .long 0x1000
+        .asciz "CyclicPointer"
+        .p2align 2, 0
+    udt_end:
+    symbols_end:
+    "#;
+    let object = t.cc("cyclic.s", source);
+    let pdb = t.path("cyclic.pdb");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command
+        .args(["--no-fork", "/incremental", "--stats"])
+        .args(["/entry:entry", "/nodefaultlib", "/subsystem:console", "/debug:full"])
+        .arg(format!("/out:{}", t.path("cyclic.exe").display()))
+        .arg(format!("/pdb:{}", pdb.display()))
+        .arg(&object);
+    run(&mut command);
+    let check = || {
+        let text = pdbutil(&["dump", "-types", "-globals"], &pdb);
+        assert_eq!(text.matches("LF_POINTER").count(), 2, "{text}");
+        assert!(text.contains("referent = 0x1001") && text.contains("referent = 0x1000"), "{text}");
+        assert!(text.contains("CyclicPointer"), "{text}");
+    };
+    check();
+    t.cc("cyclic.s", &source.replace("$42, %eax", "$41, %eax\n        inc %eax"));
+    link_log(&mut command);
+    check();
+}
+
 /// The native compiler complements the portable record fixture with real PCHs.
 #[cfg(windows)]
 #[test]

@@ -1,7 +1,8 @@
 //! Parallel structural type grouping, followed by exact remapped-record checks.
 //!
 //! Fingerprints only propose equivalence classes. A mismatch falls back to the
-//! scalar merger; malformed references and cycles remain errors. Postorder ranks
+//! scalar merger, as do cycles, which it alone merges; malformed references remain
+//! errors. Postorder ranks
 //! preserve the scalar merger's first-encounter ordering, including forward edges.
 
 use anyhow::{Context, Result, ensure};
@@ -57,7 +58,8 @@ fn normalized(record: &Record<'_>, bytes: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
+/// False when the graph has a cycle: structural fingerprints need a DAG.
+fn fingerprint(parsed: &mut Parsed<'_>) -> Result<bool> {
     let mut states = vec![0u8; parsed.records.len()];
     parsed.hashes.resize(parsed.records.len(), 0);
     let mut stack = Vec::new();
@@ -82,7 +84,9 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
                 let target = dependency(value, reference.space, parsed.id_start);
                 let target_record = parsed.records.get(target).context("CodeView type index is out of range")?;
                 ensure!(target_record.space == reference.space, "CodeView type/item index namespace mismatch");
-                ensure!(states[target] != 1, "CodeView type graph contains a cycle");
+                if states[target] == 1 {
+                    return Ok(false);
+                }
                 if states[target] == 0 {
                     states[target] = 1;
                     stack.push((target, 0));
@@ -121,7 +125,7 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
             stack.pop();
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn parse<'a>(source: &'a Source<'a>) -> Result<Option<Parsed<'a>>> {
@@ -142,8 +146,7 @@ fn parse<'a>(source: &'a Source<'a>) -> Result<Option<Parsed<'a>>> {
         Input::Server(server) => (server.parse_records(&mut references)?, Some(server.types.len())),
     };
     let mut parsed = Parsed { records, references, id_start, order: Vec::new(), hashes: Vec::new() };
-    fingerprint(&mut parsed)?;
-    Ok(Some(parsed))
+    Ok(fingerprint(&mut parsed)?.then_some(parsed))
 }
 
 fn remap_record(record: &Record<'_>, references: &[Reference], map: &Map, bytes: &mut Vec<u8>) -> Result<()> {
@@ -456,7 +459,12 @@ pub fn merge_with_servers(
     }
     let parsed: Vec<Result<Option<Parsed<'_>>>> = sources
         .par_iter()
-        .map(|source| parse(source).with_context(|| format!("{}: merging CodeView types", source.name)))
+        .map(|source| match parse(source) {
+            // The scalar merger links without a type server it cannot read,
+            // as link.exe does (LNK4099), and names the server in its warning.
+            Err(_) if matches!(source.input, Input::Server(_)) => Ok(None),
+            parsed => parsed.with_context(|| format!("{}: merging CodeView types", source.name)),
+        })
         .collect();
     let parsed: Vec<_> = parsed.into_iter().collect::<Result<_>>()?;
     let Some(parsed) = parsed.into_iter().collect::<Option<Vec<_>>>() else {

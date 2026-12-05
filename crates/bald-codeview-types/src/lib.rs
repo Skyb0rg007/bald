@@ -405,14 +405,25 @@ impl Table {
             }
             current = self.next[current as usize];
         }
-        let index = u32::try_from(self.records.len())
-            .ok()
-            .and_then(|n| n.checked_add(FIRST))
-            .context("PDB type index overflow")?;
+        let index = Self::next_index(&self.records)?;
         *entry = index - FIRST;
         self.next.push(head);
         self.records.push(bytes)?;
         Ok(index)
+    }
+    /// Add a record without deduplicating it. Later inserts can still find it.
+    pub fn append(&mut self, bytes: &[u8]) -> Result<u32> {
+        let mut hash = FxHasher::default();
+        bytes.hash(&mut hash);
+        let index = Self::next_index(&self.records)?;
+        let entry = self.heads.entry(hash.finish()).or_insert(u32::MAX);
+        self.next.push(*entry);
+        *entry = index - FIRST;
+        self.records.push(bytes)?;
+        Ok(index)
+    }
+    fn next_index(records: &Records) -> Result<u32> {
+        u32::try_from(records.len()).ok().and_then(|n| n.checked_add(FIRST)).context("PDB type index overflow")
     }
 }
 /// An embedded object has one mixed namespace. A type-server has two maps,
@@ -476,7 +487,8 @@ pub fn merge_records_seeded(
     // Most input records deduplicate. Reuse one remapping buffer and copy a
     // payload into the packed table only when it is actually new.
     let mut bytes = Vec::new();
-    for root in 0..records.len() {
+    let mut cyclic = false;
+    'roots: for root in 0..records.len() {
         if map[root].is_some() {
             continue;
         }
@@ -501,7 +513,10 @@ pub fn merge_records_seeded(
                 ensure!(target.space == reference.space, "CodeView type/item index namespace mismatch");
                 ensure!(!is_precompiled_end(target.bytes), "removed CodeView type referenced");
                 if map[dependency].is_none() {
-                    ensure!(!visiting[dependency], "CodeView type graph contains a cycle");
+                    if visiting[dependency] {
+                        cyclic = true;
+                        break 'roots;
+                    }
                     visiting[dependency] = true;
                     stack.push((dependency, 0));
                 }
@@ -528,7 +543,64 @@ pub fn merge_records_seeded(
             stack.pop();
         }
     }
+    if cyclic {
+        append_unmapped(records, references, &mut map, dependency, tpi, ipi)?;
+    }
     Ok(map.into_iter().map(|v| v.expect("merged all records")).collect())
+}
+
+/// MSVC objects can contain reference cycles, which link.exe accepts.
+/// Content deduplication needs each record's dependencies first, so give
+/// every record the DFS left unmapped its own index up front, in input
+/// order, and append them all without deduplicating.
+fn append_unmapped(
+    records: &[Record<'_>],
+    references: &[Reference],
+    map: &mut [Option<Index>],
+    dependency: impl Fn(u32, Space) -> usize,
+    tpi: &mut Table,
+    ipi: &mut Table,
+) -> Result<()> {
+    let mut next = [tpi.records.len(), ipi.records.len()];
+    let mut pending = Vec::new();
+    for (index, record) in records.iter().enumerate() {
+        if map[index].is_some() {
+            continue;
+        }
+        if is_precompiled_end(record.bytes) {
+            map[index] = Some(Index { space: Space::Type, value: u32::MAX });
+            continue;
+        }
+        let slot = &mut next[usize::from(record.space == Space::Id)];
+        let value = u32::try_from(*slot).ok().and_then(|n| n.checked_add(FIRST)).context("PDB type index overflow")?;
+        *slot += 1;
+        map[index] = Some(Index { space: record.space, value });
+        pending.push(index);
+    }
+    let mut bytes = Vec::new();
+    for index in pending {
+        let rec = &records[index];
+        bytes.clear();
+        bytes.extend_from_slice(rec.bytes);
+        for reference in rec.references(references) {
+            let value = u32_at(&bytes, reference.at as usize)?;
+            if value < FIRST {
+                ensure!(reference.space == Space::Type || value == 0, "nonzero simple item ID {value:#x}");
+                continue;
+            }
+            let target = dependency(value, reference.space);
+            let record = records.get(target).context("CodeView type index is out of range")?;
+            ensure!(record.space == reference.space, "CodeView type/item index namespace mismatch");
+            ensure!(!is_precompiled_end(record.bytes), "removed CodeView type referenced");
+            Le::put_at::<u32>(&mut bytes, reference.at as usize, map[target].expect("assigned type index").value);
+        }
+        pad_record(&mut bytes);
+        let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
+        Le::put_at::<u16>(&mut bytes, 0, length);
+        let value = if rec.space == Space::Type { tpi.append(&bytes)? } else { ipi.append(&bytes)? };
+        debug_assert_eq!(Some(value), map[index].map(|index| index.value));
+    }
+    Ok(())
 }
 
 /// CodeView types in a PDB must be four-byte aligned, even for producers
