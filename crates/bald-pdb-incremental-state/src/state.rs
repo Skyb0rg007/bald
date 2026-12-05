@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_codeview_types::{self as types, FIRST, Index, Map, Space};
 use bald_pdb_model::Module;
@@ -267,7 +267,7 @@ pub fn rebuild_graph(raw: &[u8], state: &mut State<'_>, old: &[types::Records; 2
     }
     let owned: FxHashSet<_> =
         state.map.records.iter().zip(&state.owned).filter(|(_, b)| **b).map(|(index, _)| position(index)).collect();
-    let mut merged = types::merge_prefix(raw, old, state.before)?;
+    let mut merged = bald_codeview_incremental::merge_prefix(raw, old, state.before)?;
     let after = [merged.records[0].len(), merged.records[1].len()];
     for (space, records) in merged.records.iter_mut().enumerate() {
         ensure!(
@@ -282,8 +282,10 @@ pub fn rebuild_graph(raw: &[u8], state: &mut State<'_>, old: &[types::Records; 2
         for record in old[space].iter().skip(state.after[space]) {
             records.push(record)?;
         }
-        let mut seen = FxHashSet::default();
-        ensure!(records.iter().all(|r| seen.insert(r)), "new type changes later deduplication");
+        let len = records.len();
+        *records = bald_codeview_incremental::indexed(std::mem::take(records), 0..len, true)
+            .context("new type changes later deduplication")?
+            .records;
     }
     state.owned = merged
         .map

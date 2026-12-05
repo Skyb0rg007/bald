@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::endian::{ByteOrder, Le};
-use bald_codeview_types::{FIRST, Map, Records, Reference, Space, Table, embedded_map, parse_record, u32_at};
+use bald_codeview_incremental::{cycle_key, cycles, embedded_map, indexed};
+use bald_codeview_types::{FIRST, Map, Records, Reference, Space, Table, parse_record, u32_at};
 
 pub struct Replay {
     pub local: Map,
@@ -86,24 +87,24 @@ pub fn replay(
         let words = values.len().div_ceil(32);
         values[..words].fill(0);
     }
-    let mut tpi = Table::default();
-    let mut ipi = Table::default();
-    for (space, table) in [&mut tpi, &mut ipi].into_iter().enumerate() {
+    let mut tables = Vec::with_capacity(2);
+    for space in 0..2 {
         ensure!(
             before[space] <= after[space] && after[space] <= previous[space].len(),
             "invalid baseline allocation range"
         );
-        table.records.offsets.reserve(old[space].len());
-        table.records.bytes.reserve(old[space].bytes.len());
-        table.heads.reserve(old[space].len());
-        table.next.reserve(old[space].len());
+        let mut prefix = Records::default();
+        prefix.offsets.reserve(old[space].len());
+        prefix.bytes.reserve(old[space].bytes.len());
         for (i, &index) in previous[space].iter().take(before[space]).enumerate() {
             ensure!(index == FIRST + i as u32, "type prefix moved");
             dense[space][i] = index;
-            let r = old[space].get(i).context("missing baseline prefix")?;
-            ensure!(table.insert(r)? == FIRST + i as u32, "duplicate baseline type");
+            prefix.push(old[space].get(i).context("missing baseline prefix")?)?;
         }
+        // Index the prefix as the full merge did, cycles included.
+        tables.push(indexed(prefix, 0..before[space], true).context("duplicate baseline type")?);
     }
+    let [mut tpi, mut ipi]: [Table; 2] = tables.try_into().ok().context("two type streams")?;
     let local = embedded_map(raw, &mut tpi, &mut ipi)?;
     let new_after = [tpi.records.len(), ipi.records.len()];
     let probe = embedded_map(baseline_raw, &mut tpi, &mut ipi)?;
@@ -129,12 +130,40 @@ pub fn replay(
     let mut refs = Vec::new();
     for (space, table) in [&mut tpi, &mut ipi].into_iter().enumerate() {
         ensure!(mapping[space][..after[space]].iter().all(|v| *v >= FIRST), "incomplete baseline module map");
-        for i in after[space]..previous[space].len() {
-            let current = (previous[space][i] - FIRST) as usize;
+        let allocated = &previous[space];
+        // Later modules' cycles translate as units, as the merge wrote them.
+        let mut tail: Vec<usize> = allocated[after[space]..].iter().map(|&v| (v - FIRST) as usize).collect();
+        tail.sort_unstable();
+        let cycles: rustc_hash::FxHashMap<usize, usize> = cycles(&old[space], &tail)?.into_iter().collect();
+        let mut i = after[space];
+        while i < allocated.len() {
+            let current = (allocated[i] - FIRST) as usize;
+            if let Some(&len) = cycles.get(&current) {
+                ensure!(
+                    allocated.get(i..i + len).is_some_and(|run| run.iter().zip(allocated[i]..).all(|(&v, w)| v == w)),
+                    "baseline type cycle split"
+                );
+                let members: Vec<&[u8]> = (current..current + len).map(|c| &old[space][c]).collect();
+                let (key, encoded) = cycle_key(&members, allocated[i], |reference, value| {
+                    let value = *dense[usize::from(reference.space == Space::Id)]
+                        .get((value - FIRST) as usize)
+                        .context("invalid baseline type reference")?;
+                    ensure!(value >= FIRST, "baseline dependency disappeared");
+                    Ok(value)
+                })?;
+                let first = table.insert_cycle(key, &encoded)?;
+                for k in 0..len {
+                    mapping[space][i + k] = first + k as u32;
+                    dense[space][current + k] = first + k as u32;
+                }
+                i += len;
+                continue;
+            }
             translate_into(old[space].get(current).context("missing baseline type")?, &dense, &mut bytes, &mut refs)?;
             let index = table.insert(&bytes)?;
             mapping[space][i] = index;
             dense[space][current] = index;
+            i += 1;
         }
     }
     let records = [tpi.records, ipi.records];

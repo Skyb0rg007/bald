@@ -8,10 +8,11 @@
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{
-    FIRST, Index, Map, Merged, Record, Records, Reference, Space, components, is_precompiled_end, parse_record,
-    record_iter, u32_at,
+    FIRST, Index, Map, Merged, Record, Records, Reference, Space, is_precompiled_end, parse_record, record_iter,
+    search_components, u32_at,
 };
 use bald_error::implementation::integer_context as int_context;
+use bald_graph_components::Components;
 use bald_parallel_write::{SharedMut, UninitVec};
 use bald_pdb_model::TypeSource;
 use bald_pdb_type_server::type_server::{Dependency, Server};
@@ -116,13 +117,18 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
     parsed.hashes.resize(parsed.records.len(), 0);
     let mut stack = Vec::new();
     let mut bytes = Vec::new();
-    let mut cyclic = false;
-    'roots: for root in 0..parsed.records.len() {
+    // From the first cycle on: the component search, which records it may
+    // treat as finished, and the components of one search, in order.
+    let mut search: Option<(Components, Vec<bool>)> = None;
+    let mut flat = Vec::new();
+    let mut emitted: Vec<(usize, bool)> = Vec::new();
+    for root in 0..parsed.records.len() {
         if states[root] == 2 {
             continue;
         }
         stack.push((root, 0usize));
         states[root] = 1;
+        let mut cyclic = false;
         while let Some((index, next_ref)) = stack.last_mut() {
             let index = *index;
             let record = &parsed.records[index];
@@ -139,7 +145,7 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
                 ensure!(target_record.space == reference.space, "CodeView type/item index namespace mismatch");
                 if states[target] == 1 {
                     cyclic = true;
-                    break 'roots;
+                    break;
                 }
                 if states[target] == 0 {
                     states[target] = 1;
@@ -152,44 +158,56 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
             parsed.hashes[index] = finish(hash.finish(), record.space);
             parsed.order.push(index);
             states[index] = 2;
+            if let Some((_, done)) = search.as_mut() {
+                done[index] = true;
+            }
             stack.pop();
         }
-    }
-    if cyclic {
-        let mut done: Vec<bool> = states.iter().map(|&state| state == 2).collect();
-        let (records, references, id_start) = (&parsed.records, &parsed.references, parsed.id_start);
+        if !cyclic {
+            continue;
+        }
+        // As in the scalar merger: search components from this root only,
+        // continuing its postorder, then return to the DFS.
+        for (index, _) in stack.drain(..) {
+            states[index] = 0;
+        }
+        let (state, done) = search.get_or_insert_with(|| {
+            (Components::new(parsed.records.len()), states.iter().map(|&state| state == 2).collect())
+        });
         // Hashes depend on earlier components' hashes, so record the order
         // first and hash afterwards, in the same order.
-        let mut flat = Vec::new();
-        let mut emitted: Vec<(usize, bool)> = Vec::new();
-        components(records, references, id_start, &mut done, |members, cycle| {
+        flat.clear();
+        emitted.clear();
+        let (records, references, id_start) = (&parsed.records, &parsed.references, parsed.id_start);
+        search_components(state, records, references, id_start, root, done, |members, cycle| {
             flat.extend_from_slice(members);
             emitted.push((flat.len(), cycle));
             Ok(())
         })?;
         let mut start = 0;
-        for (end, cycle) in emitted {
+        for &(end, cycle) in &emitted {
             let members = &flat[start..end];
             start = end;
-            if !cycle {
-                let index = members[0];
+            if cycle {
+                let mut whole = FxHasher::default();
+                members.len().hash(&mut whole);
+                for &member in members {
+                    record_hash(parsed, member, members, &mut bytes, &mut whole)?;
+                }
+                let whole = whole.finish();
+                for (position, &member) in members.iter().enumerate() {
+                    let mut hash = FxHasher::default();
+                    (u64::MAX, whole, position).hash(&mut hash);
+                    parsed.hashes[member] = finish(hash.finish(), parsed.records[member].space);
+                }
+            } else {
                 let mut hash = FxHasher::default();
-                record_hash(parsed, index, &[], &mut bytes, &mut hash)?;
-                parsed.hashes[index] = finish(hash.finish(), parsed.records[index].space);
-                parsed.order.push(index);
-                continue;
+                record_hash(parsed, members[0], &[], &mut bytes, &mut hash)?;
+                parsed.hashes[members[0]] = finish(hash.finish(), parsed.records[members[0]].space);
             }
-            let mut whole = FxHasher::default();
-            members.len().hash(&mut whole);
             for &member in members {
-                record_hash(parsed, member, members, &mut bytes, &mut whole)?;
-            }
-            let whole = whole.finish();
-            for (position, &member) in members.iter().enumerate() {
-                let mut hash = FxHasher::default();
-                (u64::MAX, whole, position).hash(&mut hash);
-                parsed.hashes[member] = finish(hash.finish(), parsed.records[member].space);
                 parsed.order.push(member);
+                states[member] = 2;
             }
         }
     }

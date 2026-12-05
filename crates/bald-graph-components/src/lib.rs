@@ -2,18 +2,33 @@
 
 /// Tarjan's algorithm, iterative so long chains cannot exhaust the call
 /// stack. `order` is a node's visit number, `low` the smallest visit number
-/// it reaches within the component still being formed.
-struct Tarjan {
+/// it reaches within the component still being formed. The state carries
+/// over between roots, so a caller can search from some roots only.
+pub struct Components {
     order: Vec<u32>,
     low: Vec<u32>,
     open: Vec<bool>,
     looped: Vec<bool>,
     pending: Vec<usize>,
     calls: Vec<(usize, usize)>,
+    members: Vec<usize>,
     next: u32,
 }
-impl Tarjan {
+impl Components {
     const UNSEEN: u32 = u32::MAX;
+    /// State for a graph of `n` nodes.
+    pub fn new(n: usize) -> Self {
+        Self {
+            order: vec![Self::UNSEEN; n],
+            low: vec![0; n],
+            open: vec![false; n],
+            looped: vec![false; n],
+            pending: Vec::new(),
+            calls: Vec::new(),
+            members: Vec::new(),
+            next: 0,
+        }
+    }
     fn visit(&mut self, node: usize) {
         self.order[node] = self.next;
         self.low[node] = self.next;
@@ -21,6 +36,59 @@ impl Tarjan {
         self.open[node] = true;
         self.pending.push(node);
         self.calls.push((node, 0));
+    }
+    /// Pass each strongly connected component reachable from `root`
+    /// through nodes not yet `done` to `emit`, as `components` does.
+    pub fn search<E>(
+        &mut self,
+        root: usize,
+        done: &mut [bool],
+        mut edge: impl FnMut(usize, usize) -> Result<Option<Option<usize>>, E>,
+        mut emit: impl FnMut(&[usize], bool) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if done[root] || self.order[root] != Self::UNSEEN {
+            return Ok(());
+        }
+        self.visit(root);
+        while let Some(&mut (node, ref mut cursor)) = self.calls.last_mut() {
+            let i = *cursor;
+            *cursor += 1;
+            if let Some(target) = edge(node, i)? {
+                let Some(target) = target else { continue };
+                if target == node {
+                    self.looped[node] = true;
+                } else if !done[target] {
+                    if self.order[target] == Self::UNSEEN {
+                        self.visit(target);
+                    } else if self.open[target] {
+                        self.low[node] = self.low[node].min(self.order[target]);
+                    }
+                }
+                continue;
+            }
+            self.calls.pop();
+            if let Some(&(parent, _)) = self.calls.last() {
+                self.low[parent] = self.low[parent].min(self.low[node]);
+            }
+            if self.low[node] != self.order[node] {
+                continue;
+            }
+            self.members.clear();
+            loop {
+                let member = self.pending.pop().expect("component root is pending");
+                self.open[member] = false;
+                self.members.push(member);
+                if member == node {
+                    break;
+                }
+            }
+            self.members.sort_unstable();
+            emit(&self.members, self.members.len() > 1 || self.looped[node])?;
+            for &member in &self.members {
+                done[member] = true;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -38,60 +106,9 @@ pub fn components<E>(
     mut edge: impl FnMut(usize, usize) -> Result<Option<Option<usize>>, E>,
     mut emit: impl FnMut(&[usize], bool) -> Result<(), E>,
 ) -> Result<(), E> {
-    let n = done.len();
-    let mut state = Tarjan {
-        order: vec![Tarjan::UNSEEN; n],
-        low: vec![0; n],
-        open: vec![false; n],
-        looped: vec![false; n],
-        pending: Vec::new(),
-        calls: Vec::new(),
-        next: 0,
-    };
-    let mut members = Vec::new();
-    for root in 0..n {
-        if done[root] || state.order[root] != Tarjan::UNSEEN {
-            continue;
-        }
-        state.visit(root);
-        while let Some(&mut (node, ref mut cursor)) = state.calls.last_mut() {
-            let i = *cursor;
-            *cursor += 1;
-            if let Some(target) = edge(node, i)? {
-                let Some(target) = target else { continue };
-                if target == node {
-                    state.looped[node] = true;
-                } else if !done[target] {
-                    if state.order[target] == Tarjan::UNSEEN {
-                        state.visit(target);
-                    } else if state.open[target] {
-                        state.low[node] = state.low[node].min(state.order[target]);
-                    }
-                }
-                continue;
-            }
-            state.calls.pop();
-            if let Some(&(parent, _)) = state.calls.last() {
-                state.low[parent] = state.low[parent].min(state.low[node]);
-            }
-            if state.low[node] != state.order[node] {
-                continue;
-            }
-            members.clear();
-            loop {
-                let member = state.pending.pop().expect("component root is pending");
-                state.open[member] = false;
-                members.push(member);
-                if member == node {
-                    break;
-                }
-            }
-            members.sort_unstable();
-            emit(&members, members.len() > 1 || state.looped[node])?;
-            for &member in &members {
-                done[member] = true;
-            }
-        }
+    let mut state = Components::new(done.len());
+    for root in 0..done.len() {
+        state.search(root, done, &mut edge, &mut emit)?;
     }
     Ok(())
 }

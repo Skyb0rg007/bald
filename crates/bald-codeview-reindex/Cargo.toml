@@ -4,13 +4,15 @@ include.workspace = true
 license.workspace = true
 repository.workspace = true
 description.workspace = true
-version = "1.0.0"
+version = "1.0.1"
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
 bald-binary-read.workspace = true
+bald-codeview-incremental.workspace = true
 bald-codeview-types.workspace = true
+rustc-hash.workspace = true
 anyhow.workspace = true
 
 [dev-dependencies]

@@ -3373,3 +3373,96 @@ fn a_crash_before_the_commit_marker_forces_a_full_link() {
         assert!(null(&relink(&o)), "{context}");
     }
 }
+
+/// Assembly for an object defining `symbol` returning `value`, with these
+/// type records (LF_POINTER target and attributes) and an S_UDT naming the
+/// first.
+fn cyclic_types_object(t: &P, name: &str, symbol: &str, value: u32, pointers: &[(u32, u32)]) -> PathBuf {
+    let mut source =
+        format!(".text\n.globl {symbol}\n{symbol}:\nmov ${value}, %eax\nret\n.section .debug$T,\"dr\"\n.long 4\n");
+    for (target, attributes) in pointers {
+        source.push_str(&format!(".short 10, 0x1002\n.long {target:#x}, {attributes:#x}\n"));
+    }
+    source.push_str(&format!(
+        ".section .debug$S,\"dr\"\n.long 4, 0xf1, 2f-1f\n1:\n.short 4f-3f\n3:\n.short 0x1108\n.long 0x1000\n\
+         .asciz \"{symbol}_type\"\n.p2align 2, 0\n4:\n2:\n"
+    ));
+    t.cc(name, &source)
+}
+
+/// How one sequence of type edits relinks: per step, whether it patched,
+/// whether the PDB is a cacheless full link's, and its LF_POINTER count.
+fn type_edit_steps(
+    replacing: bool,
+    edited_last: bool,
+    mine: fn(u32, u32) -> Vec<(u32, u32)>,
+    theirs: &[(u32, u32)],
+) -> Vec<(bool, bool, usize)> {
+    let t = P::new();
+    let other = cyclic_types_object(&t, "other.s", "other", 1, theirs);
+    let entry = cyclic_types_object(&t, "entry.s", "entry", 42, &mine(0x1000c, 0));
+    let (first, rest) = if edited_last { (&other, &entry) } else { (&entry, &other) };
+    let extra = [rest.to_str().unwrap(), "/pdbaltpath:app.pdb"];
+    let go = || if replacing { link_replacing(&t, first, &extra) } else { link(&t, first, &extra) };
+    go();
+    // A code edit, two that add types, one that changes a type, and code.
+    [(0x1000c, 0), (0x1000c, 1), (0x1000c, 2), (0x1040c, 2), (0x1040c, 2)]
+        .into_iter()
+        .enumerate()
+        .map(|(step, (attributes, added))| {
+            cyclic_types_object(&t, "entry.s", "entry", 50 + step as u32, &mine(attributes, added));
+            let out = go();
+            assert_pdb_matches(&t);
+            assert_ok(&incremental(&t, "scratch").arg(first).args(extra).env("BALD_CACHE", "0").output().unwrap());
+            let same = pdb_streams_without_invocation(&read(&t, "app.pdb"))
+                == pdb_streams_without_invocation(&read(&t, "scratch.pdb"));
+            (patched(&out), same, pdbutil(&["dump", "-types"], &t.path("app.pdb")).matches("LF_POINTER").count())
+        })
+        .collect()
+}
+
+/// Objects whose type graphs have cycles take the same incremental patches
+/// as objects with acyclic graphs of the same size, whether the cycle is
+/// the edited object's, another's before or after it, or shared. In-place
+/// patches reproduce a full link's PDB; re-placing ones grow no faster.
+#[test]
+fn cyclic_type_graphs_patch_like_acyclic_ones() {
+    if !tools() || !has("llvm-pdbutil") {
+        return;
+    }
+    type Shape = fn(u32, u32) -> Vec<(u32, u32)>;
+    // Four pointers (a ring of two, or a chain) with one record's
+    // attributes, then `added` more.
+    let ring: Shape = |a, added| {
+        let more = [(0x75, 0x1000c), (0x76, 0x1000c)].into_iter().take(added as usize);
+        [(0x74, 0x1000c), (0x1002, a), (0x1001, 0x1000c), (0x1000, 0x1000c)].into_iter().chain(more).collect()
+    };
+    let chain: Shape = |a, added| {
+        let more = [(0x75, 0x1000c), (0x76, 0x1000c)].into_iter().take(added as usize);
+        [(0x74, 0x1000c), (0x1000, a), (0x1001, 0x1000c), (0x1002, 0x1000c)].into_iter().chain(more).collect()
+    };
+    let unrelated = [(0x76, 0x1000c), (0x1000, 0x1000c)];
+    // The ring's other records, with the ring broken.
+    let broken = [(0x74, 0x1000c), (0x77, 0x1000c), (0x78, 0x1000c), (0x1000, 0x1000c)];
+    // (edited, other) with a cycle, and the same without.
+    let cases: [((Shape, Vec<(u32, u32)>), (Shape, Vec<(u32, u32)>)); 3] = [
+        ((ring, ring(0x1000c, 0)), (chain, chain(0x1000c, 0))),
+        ((ring, unrelated.to_vec()), (chain, unrelated.to_vec())),
+        ((chain, ring(0x1000c, 0)), (chain, broken.to_vec())),
+    ];
+    for replacing in [false, true] {
+        for edited_last in [false, true] {
+            for (index, ((cyclic, theirs), (acyclic, control))) in cases.iter().enumerate() {
+                let steps = type_edit_steps(replacing, edited_last, *cyclic, theirs);
+                let expected = type_edit_steps(replacing, edited_last, *acyclic, control);
+                let context = format!("case {index}, replacing {replacing}, edited last {edited_last}");
+                let patches = |steps: &[(bool, bool, usize)]| steps.iter().map(|s| s.0).collect::<Vec<_>>();
+                assert_eq!(patches(&steps), patches(&expected), "{context}: {steps:?} {expected:?}");
+                for (step, &(_, same, count)) in steps.iter().enumerate() {
+                    assert!(same || replacing, "{context}, step {step}: not a full link's PDB");
+                    assert!(count <= expected[step].2 || !replacing, "{context}, step {step}: {steps:?} {expected:?}");
+                }
+            }
+        }
+    }
+}

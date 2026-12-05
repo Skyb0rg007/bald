@@ -4,7 +4,7 @@ include.workspace = true
 license.workspace = true
 repository.workspace = true
 description.workspace = true
-version = "1.0.0"
+version = "1.0.1"
 edition.workspace = true
 rust-version.workspace = true
 
@@ -19,6 +19,7 @@ bald-pdb-globals.workspace = true
 bald-pdb-symbols.workspace = true
 bald-pdb-msf.workspace = true
 bald-codeview-reindex.workspace = true
+bald-codeview-incremental.workspace = true
 bald-codeview-types.workspace = true
 bald-pdb-model.workspace = true
 bald-pdb-sections.workspace = true

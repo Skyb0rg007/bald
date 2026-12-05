@@ -4,13 +4,14 @@ include.workspace = true
 license.workspace = true
 repository.workspace = true
 description.workspace = true
-version = "1.0.0"
+version = "1.0.1"
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
 bald-cache-codec.workspace = true
+bald-codeview-incremental.workspace = true
 bald-codeview-types.workspace = true
 bald-pdb-model.workspace = true
 rayon.workspace = true

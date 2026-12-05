@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use bald_binary_read::endian::{ByteOrder, Le};
 use bald_error::implementation::integer_context as int_context;
+use bald_graph_components::Components;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::{
@@ -381,28 +382,6 @@ impl Table {
         let hash = hash.finish();
         self.insert_hashed(bytes, hash)
     }
-    /// A table over existing `records` that deduplicates only against the
-    /// `seeds` (0-based); anything else inserted is appended.
-    fn seeded(records: Records, seeds: impl IntoIterator<Item = usize>) -> Result<Self> {
-        let mut table = Self {
-            next: vec![u32::MAX; records.len()],
-            records,
-            heads: FxHashMap::default(),
-            cycles: FxHashMap::default(),
-        };
-        let mut seeds: Vec<usize> = seeds.into_iter().collect();
-        seeds.sort_unstable();
-        seeds.dedup();
-        for i in seeds {
-            let record = table.records.get(i).context("invalid type seed")?;
-            let mut hash = FxHasher::default();
-            record.hash(&mut hash);
-            let head = table.heads.entry(hash.finish()).or_insert(u32::MAX);
-            table.next[i] = *head;
-            *head = i as u32;
-        }
-        Ok(table)
-    }
     pub fn insert_hashed(&mut self, bytes: &[u8], hash: u64) -> Result<u32> {
         let entry = self.heads.entry(hash).or_insert(u32::MAX);
         let head = *entry;
@@ -511,8 +490,10 @@ pub fn merge_records_seeded(
     // Most input records deduplicate. Reuse one remapping buffer and copy a
     // payload into the packed table only when it is actually new.
     let mut bytes = Vec::new();
-    let mut cyclic = false;
-    'roots: for root in 0..records.len() {
+    // From the first cycle on: the component search, and which records it
+    // may treat as finished.
+    let mut search: Option<(Components, Vec<bool>)> = None;
+    for root in 0..records.len() {
         if map[root].is_some() {
             continue;
         }
@@ -522,88 +503,79 @@ pub fn merge_records_seeded(
         }
         stack.push((root, 0usize));
         visiting[root] = true;
+        let mut cyclic = false;
         while let Some((index, next_ref)) = stack.last_mut() {
             let index = *index;
             let rec = &records[index];
-            if let Some(reference) = rec.references(references).get(*next_ref) {
+            if let Some(&reference) = rec.references(references).get(*next_ref) {
                 *next_ref += 1;
-                let value = u32_at(rec.bytes, reference.at as usize)?;
-                if value < FIRST {
-                    ensure!(reference.space == Space::Type || value == 0, "nonzero simple item ID {value:#x}");
-                    continue;
-                }
-                let dependency = dependency(value, reference.space);
-                let target = records.get(dependency).context("CodeView type index is out of range")?;
-                ensure!(target.space == reference.space, "CodeView type/item index namespace mismatch");
-                ensure!(!is_precompiled_end(target.bytes), "removed CodeView type referenced");
+                let Some(dependency) = target(records, id_start, rec, reference)? else { continue };
                 if map[dependency].is_none() {
                     if visiting[dependency] {
                         cyclic = true;
-                        break 'roots;
+                        break;
                     }
                     visiting[dependency] = true;
                     stack.push((dependency, 0));
                 }
                 continue;
             }
-            bytes.clear();
-            bytes.extend_from_slice(rec.bytes);
-            for reference in rec.references(references) {
-                let value = u32_at(&bytes, reference.at as usize)?;
-                if value >= FIRST {
-                    Le::put_at::<u32>(
-                        &mut bytes,
-                        reference.at as usize,
-                        map[dependency(value, reference.space)].expect("visited type dependency").value,
-                    );
-                }
+            let table = if rec.space == Space::Type { &mut *tpi } else { &mut *ipi };
+            merge_one(rec, references, &dependency, &mut map, table, &mut bytes, index)?;
+            if let Some((_, done)) = search.as_mut() {
+                done[index] = true;
             }
-            pad_record(&mut bytes);
-            let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
-            Le::put_at::<u16>(&mut bytes, 0, length);
-            let value = if rec.space == Space::Type { tpi.insert(&bytes)? } else { ipi.insert(&bytes)? };
-            map[index] = Some(Index { space: rec.space, value });
             visiting[index] = false;
             stack.pop();
         }
-    }
-    if cyclic {
-        // Every record the DFS finished is outside any cycle: a cycle through
-        // it would have been found before it finished. The components of the
-        // rest therefore continue its postorder, as one full pass would.
-        let mut done: Vec<bool> = map.iter().map(Option::is_some).collect();
-        for (index, record) in records.iter().enumerate() {
-            if !done[index] && is_precompiled_end(record.bytes) {
-                map[index] = Some(Index { space: Space::Type, value: u32::MAX });
-                done[index] = true;
-            }
+        if !cyclic {
+            continue;
         }
-        components(records, references, id_start, &mut done, |members, cycle| {
+        // This root reaches a cycle. Every record the DFS finished is outside
+        // any cycle: a cycle through it would have been found first. So the
+        // components reachable from the root continue its postorder, as one
+        // search from the root would have; later roots return to the DFS.
+        for (index, _) in stack.drain(..) {
+            visiting[index] = false;
+        }
+        let (state, done) =
+            search.get_or_insert_with(|| (Components::new(records.len()), map.iter().map(Option::is_some).collect()));
+        search_components(state, records, references, id_start, root, done, |members, cycle| {
             let table = if records[members[0]].space == Space::Type { &mut *tpi } else { &mut *ipi };
             if cycle {
                 merge_cycle(records, references, members, &dependency, &mut map, table)
             } else {
-                let index = members[0];
-                let rec = &records[index];
-                bytes.clear();
-                bytes.extend_from_slice(rec.bytes);
-                for reference in rec.references(references) {
-                    let value = u32_at(&bytes, reference.at as usize)?;
-                    if value >= FIRST {
-                        let target = map[dependency(value, reference.space)].expect("merged type dependency");
-                        Le::put_at::<u32>(&mut bytes, reference.at as usize, target.value);
-                    }
-                }
-                pad_record(&mut bytes);
-                let length =
-                    u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
-                Le::put_at::<u16>(&mut bytes, 0, length);
-                map[index] = Some(Index { space: rec.space, value: table.insert(&bytes)? });
-                Ok(())
+                merge_one(&records[members[0]], references, &dependency, &mut map, table, &mut bytes, members[0])
             }
         })?;
     }
     Ok(map.into_iter().map(|v| v.expect("merged all records")).collect())
+}
+
+/// Merge a record outside any cycle, whose dependencies are merged.
+fn merge_one(
+    rec: &Record<'_>,
+    references: &[Reference],
+    dependency: &impl Fn(u32, Space) -> usize,
+    map: &mut [Option<Index>],
+    table: &mut Table,
+    bytes: &mut Vec<u8>,
+    index: usize,
+) -> Result<()> {
+    bytes.clear();
+    bytes.extend_from_slice(rec.bytes);
+    for reference in rec.references(references) {
+        let value = u32_at(bytes, reference.at as usize)?;
+        if value >= FIRST {
+            let target = map[dependency(value, reference.space)].expect("merged type dependency");
+            Le::put_at::<u32>(bytes, reference.at as usize, target.value);
+        }
+    }
+    pad_record(bytes);
+    let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
+    Le::put_at::<u16>(bytes, 0, length);
+    map[index] = Some(Index { space: rec.space, value: table.insert(bytes)? });
+    Ok(())
 }
 
 /// The record a reference leads to, if any, after checking the reference
@@ -626,17 +598,21 @@ fn target(
     Ok(Some(target))
 }
 
-/// The strongly connected components of the records not yet `done`, in
-/// the order and form `bald_graph_components::components` gives, with every
-/// reference checked as the mergers require.
-pub fn components(
+/// Pass each strongly connected component of the records reachable from
+/// `root` through records not yet `done` to `emit`, as
+/// `bald_graph_components::Components::search` does, with every reference
+/// checked as the mergers require.
+pub fn search_components(
+    state: &mut Components,
     records: &[Record<'_>],
     references: &[Reference],
     id_start: Option<usize>,
+    root: usize,
     done: &mut [bool],
     emit: impl FnMut(&[usize], bool) -> Result<()>,
 ) -> Result<()> {
-    bald_graph_components::components(
+    state.search(
+        root,
         done,
         |index, i| {
             let record = &records[index];
@@ -833,55 +809,6 @@ pub fn stream_after(records: Records, hash_stream: u16, kept: usize, old_hashes:
     Le::put_at::<u32>(&mut out, 48, hash_size);
     hashes.extend_from_slice(&offsets);
     Ok((out, hashes))
-}
-
-pub struct PrefixMerge {
-    pub map: Map,
-    pub records: [Records; 2],
-}
-/// Run the production DFS/interner against exactly the types preceding a module.
-pub fn merge_prefix(raw: &[u8], old: &[Records; 2], before: [usize; 2]) -> Result<PrefixMerge> {
-    let mut tables = [Table::default(), Table::default()];
-    for (space, table) in tables.iter_mut().enumerate() {
-        ensure!(before[space] <= old[space].len(), "invalid type prefix");
-        for (i, record) in old[space].iter().take(before[space]).enumerate() {
-            ensure!(table.insert(record)? == FIRST + i as u32, "duplicate prefix type");
-        }
-    }
-    let [mut tpi, mut ipi] = tables;
-    let map = embedded_map(raw, &mut tpi, &mut ipi)?;
-    Ok(PrefixMerge { map, records: [tpi.records, ipi.records] })
-}
-
-/// Merge an object's embedded `.debug$T` stream (signature included) into
-/// `tpi`/`ipi`, returning its index map.
-pub fn embedded_map(raw: &[u8], tpi: &mut Table, ipi: &mut Table) -> Result<Map> {
-    let mut references = Vec::new();
-    let records = if raw.is_empty() {
-        Vec::new()
-    } else {
-        ensure!(u32_at(raw, 0)? == 4, "unsupported type signature");
-        record_iter(&raw[4..]).map(|r| parse_record(r?, &mut references)).collect::<Result<Vec<_>>>()?
-    };
-    Ok(Map::embedded(merge_records(&records, &references, None, tpi, ipi)?))
-}
-
-/// Append an object's edited type graph to the type streams, reusing only
-/// the records its previous graph mapped to (`previous`); no existing index
-/// changes.
-pub fn append_graph(raw: &[u8], records: [Records; 2], previous: &Map) -> Result<(Map, [Records; 2])> {
-    let [tpi, ipi] = records;
-    let seeds = |space: Space| {
-        previous
-            .records
-            .iter()
-            .filter(move |index| index.space == space && index.value != u32::MAX)
-            .map(|index| (index.value - FIRST) as usize)
-    };
-    let mut tpi = Table::seeded(tpi, seeds(Space::Type))?;
-    let mut ipi = Table::seeded(ipi, seeds(Space::Id))?;
-    let map = embedded_map(raw, &mut tpi, &mut ipi)?;
-    Ok((map, [tpi.records, ipi.records]))
 }
 
 /// Preserve the existing DFS/dedup order only when the input graph is unchanged.

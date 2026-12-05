@@ -170,7 +170,7 @@ fn prepare_checked(
             state.names = std::borrow::Cow::Owned(names(&change.input));
             state.fresh = false;
             let start = [types[0].len(), types[1].len()];
-            let (map, next) = types::append_graph(change.input.types, types, &state.map)?;
+            let (map, next) = bald_codeview_incremental::append_graph(change.input.types, types, &state.map)?;
             types = next;
             if let Some(uses) = uses.as_mut() {
                 retired.extend(uses.move_types(&state.map, &map, types[0].len())?);

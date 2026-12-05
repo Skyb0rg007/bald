@@ -1,0 +1,19 @@
+[package]
+name = "bald-codeview-incremental"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-binary-read.workspace = true
+bald-codeview-types.workspace = true
+bald-graph-components.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
