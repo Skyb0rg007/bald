@@ -5,7 +5,7 @@ pub mod runtime;
 pub mod saved;
 use anyhow::{Result, bail};
 use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
-use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
+use bald_gcc_lto_discovery::{default_lto_wrapper, default_plugin, select_llvm_plugin};
 use bald_gcc_lto_route::{GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options};
 use bald_input_load::InputContext;
 use bald_input_scan::is_slim_lto;
@@ -105,21 +105,19 @@ fn load_plugin<'link>(
         ));
     }
     let llvm = raw.iter().any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
-    let default = || {
-        if llvm {
-            let bitcode = raw.iter().filter_map(|unit| match unit {
-                RawInput::Lto(unit) => Some(unit.data),
-                RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
-            });
-            let minimum = config.arguments.iter().any(|option| Control::is(option, &[Kind::UnifiedLto])).then_some(20);
-            default_llvm_plugin(bitcode, input_context.verbose(), minimum)
-        } else {
-            Ok(default_plugin())
-        }
-    };
-    let plugin_path = match config.path {
-        Some(path) => Some(path.to_owned()),
-        None => default()?,
+    let (plugin_path, named) = if let Some(path) = config.path {
+        (Some(path.to_owned()), true)
+    } else if llvm {
+        let bitcode = raw.iter().filter_map(|unit| match unit {
+            RawInput::Lto(unit) => Some(unit.data),
+            RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+        });
+        let minimum = config.arguments.iter().any(|option| Control::is(option, &[Kind::UnifiedLto])).then_some(20);
+        let configured = bald_elf_lto_relink::llvm_plugin(input_context)?;
+        let named = configured.is_some();
+        (select_llvm_plugin(configured, bitcode, input_context.verbose(), minimum)?, named)
+    } else {
+        (default_plugin(), false)
     };
     let Some(plugin_path) = plugin_path else {
         bail!(
@@ -128,10 +126,11 @@ fn load_plugin<'link>(
         );
     };
     LtoPlugin::prepare_runtime()?;
-    let gcc = Path::new(&plugin_path)
-        .file_name()
-        .and_then(|file| file.to_str())
-        .is_some_and(|file| file.contains("lto_plugin"));
+    let gcc = (config.path.is_some() || !llvm)
+        && Path::new(&plugin_path)
+            .file_name()
+            .and_then(|file| file.to_str())
+            .is_some_and(|file| file.contains("lto_plugin"));
     let mut options = Control::without(config.arguments, &[Kind::SaveTemps]);
     let mut resolution_file = None;
     let mut gcc_wrapper = None;
@@ -236,7 +235,7 @@ fn load_plugin<'link>(
         Ok(plugin) => plugin,
         // A plugin nobody named may decline the link, as GCC's does under
         // -fno-use-linker-plugin; GNU ld then links what machine code there is.
-        Err(error) if config.path.is_none() && error.is::<OnloadFailed>() => return Ok(None),
+        Err(error) if !named && error.is::<OnloadFailed>() => return Ok(None),
         Err(error) => return Err(error),
     };
     if config.save_temps {

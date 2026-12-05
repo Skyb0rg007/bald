@@ -85,6 +85,33 @@ fn a_weak_definition_in_one_plugin_yields_to_the_other_plugins_strong_one() {
 }
 
 #[test]
+fn llvm_plugin_override_only_applies_to_automatic_bitcode_links() {
+    let Some(t) = links() else { return };
+    let lld = t.bald("ld.lld");
+    t.set_env("BALD_LLVM_PLUGIN", "relative");
+    t.link_ok(&lld, &["entry.o"]);
+
+    let Some(plugin) = llvmgold() else { return };
+    let ir = t.compile("clang", "answer.c", &["-flto=thin"], "int answer(void) { return 42; }");
+    let gnu = t.bald("ld.bfd");
+    t.link_ok(&gnu, &["-shared", "-plugin", &plugin, &ir]);
+
+    let args = ["--incremental", "-shared", "-o", "out.so", &ir];
+    let error = t.run_cached(&lld, &args, "cache");
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("absolute UTF-8 path"));
+
+    t.set_env("BALD_LLVM_PLUGIN", &plugin);
+    let linked = t.run_cached(&lld, &args, "cache");
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+
+    t.set_env("BALD_LLVM_PLUGIN", t.path("missing.so").to_str().unwrap());
+    let changed = t.run_cached(&lld, &args, "cache");
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("BALD_LLVM_PLUGIN is not a file"));
+}
+
+#[test]
 fn ld_lld_ignores_a_collect2_plugin_and_its_options() {
     let Some(t) = links() else { return };
     let plugin = gcc_plugin(&t);

@@ -35,6 +35,7 @@ class EnvReadTests(unittest.TestCase):
             "fn f() { unsafe { libc::getenv(name) }; }",
             "fn f() { bald_env::get(bald_env::Var::InternalReplaceSpacing); }",
             "fn f() { bald_env::get_string(Var::Personality); }",
+            "fn f() { bald_env::get(bald_env::Var::LlvmPlugin); }",
         ]:
             with self.subTest(source=source):
                 status, output = self.run_tree({"crates/a/Cargo.toml": "", "crates/a/src/lib.rs": source})

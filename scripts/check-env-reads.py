@@ -33,7 +33,7 @@ EXEMPT_PREFIXES = ("bald-test-support-",)
 RAW_BALD = re.compile(
     r"\bbald_env::(?:get|get_string|is_set)\s*\(\s*(?:bald_env::)?Var::"
     r"(?!InternalGccMakeRoute\b|InternalEarlyExitWorker\b)"
-    r"(?:Cache|Personality|LtoAdapter|LargePages|Threads|Internal\w+)\b"
+    r"(?:Cache|Personality|LtoAdapter|LlvmPlugin|LargePages|Threads|Internal\w+)\b"
 )
 ACCESS = re.compile(
     r"\benv::(?:var|var_os|vars|vars_os|set_var|remove_var)\b"

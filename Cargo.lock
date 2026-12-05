@@ -3948,7 +3948,7 @@ dependencies = [
 
 [[package]]
 name = "bald-env"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bald-default-cache",
  "windows-sys",
@@ -4225,6 +4225,7 @@ dependencies = [
  "anyhow",
  "bald-llvm-irsymtab",
  "bald-llvm-locate",
+ "tempfile",
 ]
 
 [[package]]

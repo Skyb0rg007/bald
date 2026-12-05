@@ -45,7 +45,9 @@ pub fn major_of_file(file: &Path) -> Option<u32> {
     {
         return Some(major);
     }
-    major_of(root)
+    // A store-style prefix (`/nix/store/<hash>-llvm-23.1.5-lib`) names no
+    // release, but the libLLVM the plugin links does.
+    major_of(root).or_else(|| linked_llvm_major(&file))
 }
 
 /// The LLVM major of the installation at `root`: from the clang resource
@@ -366,6 +368,19 @@ mod tests {
         // A static build names no libLLVM: the newest resource directory.
         std::fs::write(&plugin, b"\x7fELF\0libc.so.6\0").unwrap();
         assert_eq!(major_of_file(&plugin), Some(19));
+    }
+
+    /// A store-style prefix names no release; the libLLVM the plugin links
+    /// does, and a static plugin stays unknown.
+    #[test]
+    fn a_prefix_naming_no_release_is_told_by_the_libllvm_its_file_links() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("0abc-llvm-23.1.5-lib/lib")).unwrap();
+        let plugin = t.path().join("0abc-llvm-23.1.5-lib/lib/LLVMgold.so");
+        std::fs::write(&plugin, b"\x7fELF\0libLLVM.so.23.1\0").unwrap();
+        assert_eq!(major_of_file(&plugin), Some(23));
+        std::fs::write(&plugin, b"\x7fELF\0").unwrap();
+        assert_eq!(major_of_file(&plugin), None);
     }
 
     #[cfg(unix)]
