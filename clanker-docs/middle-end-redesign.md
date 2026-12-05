@@ -342,6 +342,35 @@ The doubled layout relocation scan costs +26 ms, so the scan is worth
 output-section facts and `.eh_frame` liveness, and GC mark reads only
 compact edges.
 
+### Layout relocation scan, examined (2026-12-06)
+
+On Zed the x86-64 scan visits 10.25M allocated relocations:
+
+| Type | Count |
+|---|---:|
+| `R_X86_64_GOTPCREL` (rustc's `-Z plt=no` calls and loads) | 5.58M |
+| `PC32` | 2.04M |
+| `PLT32` | 2.01M |
+| `R_X86_64_64` | 0.62M |
+| TLS and `REX_GOTPCRELX` | a few thousand |
+
+Its 0.65 CPU-s split into ~0.29 s of per-relocation logic (relocation
+reads, global-flag lookups, GOT bookkeeping) and 0.19 s classifying
+GOTPCREL forms from cold instruction bytes. Running the scan twice costs
++26 ms. The parts that could go:
+
+- Assume every `-4`-addend GOTPCREL relaxes and let write check it. This
+  is unsound: some Zed sites need slots, and debug sections' GOT
+  references fail without them.
+- Classify forms in the GC precompute (input-only facts) and record the
+  exceptions. Adding those byte reads to the precompute costs ~+6 ms, so
+  the net gain is a few ms.
+- Fuse the scan into GC. It needs final global flags and output-section
+  facts, so the flag lookups and code-byte reads stay. The ceiling is the
+  cold relocation read, ~10 ms less the compact record's fresh memory.
+
+The scan is not a lever worth a rework.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
