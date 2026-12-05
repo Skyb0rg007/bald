@@ -66,6 +66,10 @@ pub struct Strategy<'link> {
     fast: bool,
     previous_fast: bool,
     opened: OpenedInputs<'link>,
+    /// A first link's cold route (see [`first_link_cold`]).
+    first: bool,
+    /// Whether it records its inputs: a null proof needs 129 of them.
+    first_records: bool,
 }
 impl<'link> Strategy<'link> {
     pub fn begin(
@@ -75,6 +79,7 @@ impl<'link> Strategy<'link> {
         paths: Option<&CachePaths>,
         storage: &'link bald_input_storage::LinkStorage,
         continuation: Option<Box<continuation::ColdContinuation<'link>>>,
+        input_bytes: Option<u64>,
     ) -> Self {
         let mut strategy = Self {
             cache,
@@ -94,6 +99,8 @@ impl<'link> Strategy<'link> {
             fast: false,
             previous_fast: false,
             opened: Default::default(),
+            first: false,
+            first_records: false,
         };
         if let Some(continuation) = continuation
             && bald_input_cache_store::disown_output(cache).is_ok()
@@ -123,6 +130,15 @@ impl<'link> Strategy<'link> {
             strategy.work = recovery.work;
             strategy.route = Route::Recovery;
             strategy.started = Some(Snapshot::now());
+            return strategy;
+        }
+        if first_link_cold(cache, args, format, input_bytes) && bald_input_cache_store::disown_output(cache).is_ok() {
+            strategy.route = Route::Cold { inputs: Vec::new() };
+            strategy.first = true;
+            strategy.first_records = args.common.inputs.len() >= 129;
+            if args.common.stats {
+                eprintln!("bald: relink strategy: cold execution; cache preparation deferred (first link)");
+            }
             return strategy;
         }
         // Preserve expensive transforms and unknown input classes. Small links
@@ -241,7 +257,11 @@ impl<'link> Strategy<'link> {
     }
 
     pub fn handles(&self, original: CacheHandles<'link>) -> CacheHandles<'link> {
-        if self.route.cold()
+        if self.first {
+            // The inputs, for the null proof a link unchanged since takes,
+            // where there are enough for one (see `bald_relink_null`).
+            if self.first_records { original.inputs_only() } else { CacheHandles::new(None) }
+        } else if self.route.cold()
             && cfg!(unix)
             && self.work <= 64 << 20
             && self.cache.read().loaded().is_some_and(|l| l.out_size <= 64 << 20)
@@ -399,6 +419,40 @@ impl<'link> Strategy<'link> {
         }
         Ok(())
     }
+}
+
+/// Inputs past this many bytes are prepared for at once, as asked or not.
+const FIRST_COLD_MOST: u64 = 256 << 20;
+
+/// Whether a link that keeps a relink cache unasked (the incremental layout
+/// and the cache both its defaults), of an output that does not exist yet,
+/// defers its preparation as a cold link does: it records the inputs it read
+/// for a null proof, and the link after it, of an output it finds, prepares
+/// the cache. A build from scratch links most of its outputs once (a test
+/// suite's hundreds of binaries): preparing their caches took Firedancer's
+/// 497 links 30% more CPU than linking them, and lost them a parallel build
+/// to Mold. A rebuilt output relinks in full once more. A large one, whose
+/// relinks a cache saves most on, prepares at once.
+fn first_link_cold(cache: CacheCommit<'_>, args: &Args<'_>, format: InputFormat, input_bytes: Option<u64>) -> bool {
+    cfg!(unix)
+        && format == InputFormat::Elf
+        && args.elf.linking.incremental
+        && !args.common.relocatable
+        && args.common.chroot.is_none()
+        && !args.elf.linking.incremental_requested
+        && matches!(bald_env::cache(args.common.cache.as_deref(), false), bald_env::CacheMode::Default)
+        && cache.read().loaded().is_none()
+        && cache.read().recovery().is_none()
+        && cache.output_path().is_some_and(|output| std::fs::symlink_metadata(output).is_err())
+        && input_bytes.or_else(|| few_input_bytes(args)).is_some_and(|bytes| bytes <= FIRST_COLD_MOST)
+}
+
+/// What a link of a few inputs, which samples none for its pool, reads.
+fn few_input_bytes(args: &Args<'_>) -> Option<u64> {
+    let inputs = &args.common.inputs;
+    (inputs.len() < 64).then(|| {
+        (inputs.iter()).map(|input| bald_elf_estimate::input_size_estimate(None, input)).fold(0u64, u64::saturating_add)
+    })
 }
 
 fn fresh_history(cache: CacheCommit<'_>) -> History {

@@ -442,6 +442,9 @@ pub struct LinkingArgs {
     /// --incremental: lay out .text-class sections with growth slack so
     /// future size-drifting edits can be patched in place.
     pub incremental: bool,
+    /// Whether `incremental` was asked for (`--[no-]incremental`,
+    /// `BALD_INCREMENTAL`), not chosen by default for the link.
+    pub incremental_requested: bool,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
     /// GNU `-Ur`: bind encapsulation symbols inside the partial object.

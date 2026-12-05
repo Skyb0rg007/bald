@@ -9,6 +9,8 @@ repository.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-env.workspace = true
+bald-elf-estimate.workspace = true
 bald-atomic-write.workspace = true
 bald-args-elf.workspace = true
 bald-binary-read.workspace = true

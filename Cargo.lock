@@ -16130,6 +16130,8 @@ dependencies = [
  "bald-binary-read",
  "bald-cache-metadata-types",
  "bald-cache-path-policy",
+ "bald-elf-estimate",
+ "bald-env",
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-notes",

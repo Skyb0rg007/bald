@@ -1682,6 +1682,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-script-text",
+ "memchr",
  "rustc-hash",
 ]
 

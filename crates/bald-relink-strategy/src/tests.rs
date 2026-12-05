@@ -23,6 +23,8 @@ fn execution_observations_exclude_separately_charged_inspection() {
         fast: false,
         previous_fast: false,
         opened: Default::default(),
+        first: false,
+        first_records: false,
     };
     strategy.linked(cache);
     assert_eq!(strategy.execution, Cost::default());
