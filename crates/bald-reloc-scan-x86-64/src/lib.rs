@@ -819,11 +819,7 @@ impl X86<'_> {
             | R_X86_64_CODE_5_GOTPCRELX
             | R_X86_64_CODE_6_GOTPCRELX) => {
                 out.relaxable_got = true;
-                // Legacy GOTPCREL relaxes as GNU ld and Wild relax it, in LLD
-                // mode too: rustc emits it for every call to another crate, and
-                // keeping each target's slot cost Zed 500k GOT slots and as many
-                // load-time relocations. `classify_gotpcrel` accepts only
-                // complete call and mov forms in executable sections.
+                // Legacy GOTPCREL relaxes in both drivers (compatibility.md).
                 let relaxable = (s.gidx.is_some() || s.si < obj.first_global)
                     && gotpcrel_relaxable(
                         s.gidx.map(|_| s.flags),
