@@ -262,24 +262,27 @@ pub fn count_got_relative_relocations(
     let loader_slots = glob_dat
         .filter(|imports| !imports.is_empty())
         .map(|imports| GlobalSet::from_slice(imports, global_flags.len()));
-    got.entries
-        .iter()
-        .filter(|&&(entry, _)| {
-            let Some((target, _)) = got.address_entry(entry) else {
-                return false;
-            };
-            match target {
-                GotTarget::Global(gidx) => {
-                    let loader_fills_slot = loader_slots.as_ref().is_some_and(|slots| slots.contains(&gidx));
-                    !loader_fills_slot && global_flags[gidx.index()] & GF_BASE_REL != 0
-                }
-                GotTarget::Local(file, symbol) => {
-                    let symbol = &files[file.index()].symbols[symbol.index()];
-                    !symbol.is_abs() && !symbol.is_undef()
-                }
+    let relative = |&(entry, _): &(GotEntry, u64)| {
+        let Some((target, _)) = got.address_entry(entry) else {
+            return false;
+        };
+        match target {
+            GotTarget::Global(gidx) => {
+                let loader_fills_slot = loader_slots.as_ref().is_some_and(|slots| slots.contains(&gidx));
+                !loader_fills_slot && global_flags[gidx.index()] & GF_BASE_REL != 0
             }
-        })
-        .count() as u64
+            GotTarget::Local(file, symbol) => {
+                let symbol = &files[file.index()].symbols[symbol.index()];
+                !symbol.is_abs() && !symbol.is_undef()
+            }
+        }
+    };
+    // A Rust debug link has a slot for most of its globals (1.4M in Zed's).
+    if got.entries.len() >= 1 << 16 {
+        use rayon::prelude::*;
+        return got.entries.par_iter().with_min_len(1 << 12).filter(|entry| relative(entry)).count() as u64;
+    }
+    got.entries.iter().filter(|entry| relative(entry)).count() as u64
 }
 
 /// GNU backend rules for fixed SHN_ABS assignments' address slots. Run only

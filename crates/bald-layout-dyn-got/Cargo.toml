@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-layout-dyn-select.workspace = true
 rustc-hash.workspace = true
 bald-reloc-scan.workspace = true
