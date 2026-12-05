@@ -42,16 +42,56 @@ fn sframe_section(image: &Path) -> Option<(u64, usize, usize)> {
     Some((hex(2), hex(3) as usize, hex(4) as usize))
 }
 
-fn fde_starts(image: &Path) -> (u8, Vec<u64>) {
-    let (address, offset, size) = sframe_section(image).expect("no .sframe");
+#[derive(Debug)]
+struct Descriptor {
+    start: u64,
+    size: u32,
+    rows: u32,
+    info: u8,
+    repetition: u8,
+}
+
+fn descriptors(image: &Path) -> (u8, Vec<Descriptor>) {
+    let (base, offset, size) = sframe_section(image).expect("no .sframe");
     let file = std::fs::read(image).unwrap();
     let table = &file[offset..offset + size];
     let word = |at: usize| u32::from_le_bytes(table[at..at + 4].try_into().unwrap());
-    assert_eq!(&table[..3], &[0xe2, 0xde, 2], "not one SFrame v2 table");
-    let fdes = 28 + table[7] as usize + word(20) as usize;
-    let starts =
-        (0..word(8) as usize).map(|i| address.wrapping_add_signed(i64::from(word(fdes + i * 20) as i32))).collect();
-    (table[3], starts)
+    assert_eq!(&table[..2], &[0xe2, 0xde]);
+    let body = 28 + table[7] as usize;
+    let index = body + word(20) as usize;
+    let entries = (0..word(8) as usize)
+        .map(|i| match table[2] {
+            2 => {
+                let at = index + i * 20;
+                Descriptor {
+                    start: base.wrapping_add_signed(i64::from(word(at) as i32)),
+                    size: word(at + 4),
+                    rows: word(at + 12),
+                    info: table[at + 16],
+                    repetition: table[at + 17],
+                }
+            }
+            3 => {
+                let at = index + i * 16;
+                let relative = i64::from_le_bytes(table[at..at + 8].try_into().unwrap());
+                let attr = body + word(24) as usize + word(at + 12) as usize;
+                Descriptor {
+                    start: (base + at as u64).wrapping_add_signed(relative),
+                    size: word(at + 8),
+                    rows: u32::from(u16::from_le_bytes(table[attr..attr + 2].try_into().unwrap())),
+                    info: table[attr + 2],
+                    repetition: table[attr + 4],
+                }
+            }
+            version => panic!("unexpected SFrame version {version}"),
+        })
+        .collect();
+    (table[3], entries)
+}
+
+fn fde_starts(image: &Path) -> (u8, Vec<u64>) {
+    let (flags, entries) = descriptors(image);
+    (flags, entries.iter().map(|entry| entry.start).collect())
 }
 
 fn has_sframe_segment(image: &Path) -> bool {
@@ -92,15 +132,11 @@ fn sframe_tables_merge_into_one_sorted_table() {
 /// The FDE starting at `address`: its size, FRE count, info byte and
 /// repetition size.
 fn fde_at(image: &Path, address: u64) -> Option<(u32, u32, u8, u8)> {
-    let (base, offset, size) = sframe_section(image)?;
-    let file = std::fs::read(image).unwrap();
-    let table = &file[offset..offset + size];
-    let word = |at: usize| u32::from_le_bytes(table[at..at + 4].try_into().unwrap());
-    let fdes = 28 + table[7] as usize + word(20) as usize;
-    (0..word(8) as usize).map(|i| fdes + i * 20).find_map(|at| {
-        let start = base.wrapping_add_signed(i64::from(word(at) as i32));
-        (start == address).then(|| (word(at + 4), word(at + 12), table[at + 16], table[at + 17]))
-    })
+    descriptors(image)
+        .1
+        .into_iter()
+        .find(|entry| entry.start == address)
+        .map(|entry| (entry.size, entry.rows, entry.info, entry.repetition))
 }
 
 /// The PLT the link writes is described as GNU ld describes its own: an
@@ -218,9 +254,14 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
     let file = std::fs::read(&partial).unwrap();
     let table = &file[offset..offset + size];
     let word = |at: usize| u32::from_le_bytes(table[at..at + 4].try_into().unwrap());
-    assert_eq!(&table[..3], &[0xe2, 0xde, 2]);
+    assert_eq!(&table[..2], &[0xe2, 0xde]);
+    let stride = match table[2] {
+        2 => 20,
+        3 => 16,
+        version => panic!("unexpected version {version}"),
+    };
     assert_eq!((table[7], word(8), word(20)), (0, 2, 0), "{table:02x?}");
-    let fres = 28 + 2 * 20 + word(16) as usize;
+    let fres = 28 + 2 * stride + word(16) as usize;
     assert!(table[fres..].iter().all(|&b| b == 0), "{table:02x?}");
     let relocations = readelf_stdout(&["-rW"], &partial);
     let offsets: Vec<&str> = relocations
@@ -231,7 +272,7 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
         .skip(2)
         .map_while(|line| line.split_whitespace().next())
         .collect();
-    assert_eq!(offsets, ["000000000000001c", "0000000000000030"]);
+    assert_eq!(offsets, ["000000000000001c", &format!("{:016x}", 28 + stride)]);
     // A second partial link sees a single merged table, so every descriptor
     // relocation must retain its coordinate through another rewrite.
     let repacked = t.path("repacked.o");
@@ -251,6 +292,49 @@ fn a_relocatable_output_keeps_tables_a_final_link_merges() {
         let address = sym_addr(&exe, function);
         assert!(starts.contains(&address), "no FDE for {function}: {starts:x?}");
     }
+}
+
+// Encode a v3 object directly so the regression runs with a v2-only assembler.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn v3_partial_and_final_links_keep_rows_and_field_relative_starts() {
+    let mut t = TestDir::new();
+    for name in ["_start", "second"] {
+        t.compile(
+            &format!("{name}.s"),
+            &format!(
+                r#"
+.text
+.globl {name}
+{name}: ret
+.section .sframe,"a",@0x6ffffff4
+.balign 8
+.short 0xdee2
+.byte 3,4,3,0,-8,0
+.long 1,1,8,0,16
+.quad {name} - .
+.long 1,0
+.short 1
+.byte 0,0,0, 0,3,8
+"#
+            ),
+            &[],
+        );
+    }
+    let partial = t.link_ok(&["-r"]);
+    let output = t.path("final");
+    output_ok(
+        Command::new(bald_test_support_base::bald_bfd_executable()).arg("-o").arg(&output).arg(partial),
+        "link v3 partial",
+    );
+    let (flags, entries) = descriptors(&output);
+    assert_eq!(flags, 5);
+    assert_eq!(entries.len(), 2);
+    for (entry, name) in entries.iter().zip(["_start", "second"]) {
+        assert_eq!(entry.start, sym_addr(&output, name));
+        assert_eq!((entry.size, entry.rows), (1, 1));
+    }
+    assert!(has_sframe_segment(&output));
 }
 
 #[test]

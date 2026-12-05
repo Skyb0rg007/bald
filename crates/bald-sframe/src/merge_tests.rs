@@ -5,7 +5,7 @@ fn original(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool
     let mut tables = Vec::new();
     let mut start = 0;
     while start < bytes.len() {
-        let Ok((table, end)) = table(&r, start, |_, fde| Ok(Some(fde))) else {
+        let Ok((table, end)) = table::<FDE>(&r, start, |_, fde| Ok(Some(fde))) else {
             return false;
         };
         let rest = &bytes[end..];
@@ -48,7 +48,7 @@ fn original(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool
     }
     let mut merged = vec![0; bytes.len()];
     let counts = [fdes.len() as u32, num_fres, fre_bytes as u32];
-    header(&mut merged, big_endian, abi, frame_pointer, counts);
+    header::<FDE>(&mut merged, big_endian, abi, frame_pointer, counts);
     let mut fre_at = 0;
     for (k, fde) in fdes.iter().enumerate() {
         let at = HEADER + k * FDE;
@@ -93,7 +93,7 @@ fn input(count: usize, seed: usize, be: bool) -> Vec<u8> {
         }
         rows += num_rows;
     }
-    header(&mut bytes, be, [3, 0, 0xf8], seed.is_multiple_of(2), [count as u32, rows as u32, fres.len() as u32]);
+    header::<FDE>(&mut bytes, be, [3, 0, 0xf8], seed.is_multiple_of(2), [count as u32, rows as u32, fres.len() as u32]);
     bytes.extend(fres);
     bytes
 }

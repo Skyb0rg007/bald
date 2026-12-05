@@ -831,7 +831,7 @@ fn merge_sframe(bin: &Bin<'_>, plan: &mut RelPlan, layout: &OutputLayout, arch: 
     let range = output_range(out.len(), layout.sections[section], size, ".sframe")?;
     let relocations = &mut plan.out_relas[section];
     let mut offsets: Vec<u64> = relocations.iter().map(|r| r.r_offset).collect();
-    if bald_sframe::merge_relocatable(&mut out[range], arch.big_endian(), &mut offsets) {
+    if bald_sframe::merge_relocatable_checked(&mut out[range], arch.big_endian(), &mut offsets)? {
         for (relocation, offset) in relocations.iter_mut().zip(offsets) {
             relocation.r_offset = offset;
         }
