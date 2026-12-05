@@ -49,8 +49,11 @@ fn names_parallel(bytes: &[u8], capacity: usize) -> Vec<&[u8]> {
         }
     }
     starts.push(bytes.len());
-    let runs: Vec<Vec<&[u8]>> =
-        starts.par_windows(2).map(|run| serial(&bytes[run[0]..run[1]], (run[1] - run[0]) / 16)).collect();
+    // Each run reserves exactly its names: reserving one row per 16 bytes
+    // touched a fresh huge page per run (Zed: ~1 GB zeroed for 35 MB of rows).
+    let runs: Vec<Vec<&[u8]>> = (starts.par_windows(2).map(|run| &bytes[run[0]..run[1]]))
+        .map(|run| serial(run, memchr::memchr_iter(0, run).count()))
+        .collect();
     let mut names = Vec::with_capacity(runs.iter().map(Vec::len).sum());
     runs.into_iter().for_each(|run| names.extend(run));
     names

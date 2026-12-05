@@ -21,6 +21,7 @@ bald-memory-advice.workspace = true
 bald-ar.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
+memchr.workspace = true
 bald-input-load.workspace = true
 bald-performance-policy.workspace = true
 bald-input-storage.workspace = true
