@@ -776,6 +776,22 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Run a script the test just wrote. A parallel test's fork inherits its
+    /// write descriptor until that child execs, and exec fails meanwhile.
+    fn run_written(path: &std::path::Path, configure: impl Fn(&mut std::process::Command)) -> std::process::Output {
+        for _ in 0..200 {
+            let mut command = std::process::Command::new(path);
+            configure(&mut command);
+            match command.output() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                output => return output.unwrap(),
+            }
+        }
+        panic!("{} stayed busy", path.display())
+    }
+
     #[test]
     fn lto_wrapper_applies_quoted_values_only_to_its_child() {
         let mut wrapper = GccLtoWrapper::create(std::path::Path::new("/usr/bin/env")).unwrap();
@@ -784,12 +800,9 @@ mod tests {
         wrapper.set_collect_gcc_options(options.to_string()).unwrap();
         wrapper.set_glibc_tunables(tunables.to_string()).unwrap();
         let directory = wrapper.directory.clone();
-        let output = std::process::Command::new(wrapper.plugin_path())
-            .env_remove("COLLECT_GCC")
-            .env_remove("COLLECT_GCC_OPTIONS")
-            .env_remove("GLIBC_TUNABLES")
-            .output()
-            .unwrap();
+        let output = run_written(wrapper.plugin_path(), |command| {
+            command.env_remove("COLLECT_GCC").env_remove("COLLECT_GCC_OPTIONS").env_remove("GLIBC_TUNABLES");
+        });
         assert!(output.status.success());
         let environment = String::from_utf8(output.stdout).unwrap();
         assert!(environment.lines().any(|line| line == "COLLECT_GCC=gcc"));
@@ -815,7 +828,7 @@ mod tests {
         let mut wrapper = GccLtoWrapper::create(&real).unwrap();
         wrapper.use_incremental_cache(cache.clone()).unwrap();
         assert!(wrapper.collect_gcc_options().unwrap().ends_with(&format!("'-flto-incremental={}'", cache.display())));
-        let output = std::process::Command::new(wrapper.plugin_path()).output().unwrap();
+        let output = run_written(wrapper.plugin_path(), |_| {});
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let listed = String::from_utf8(output.stdout).unwrap();
         let lines: Vec<&str> = listed.lines().collect();
