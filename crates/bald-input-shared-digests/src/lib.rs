@@ -26,6 +26,7 @@ const MAGIC: &[u8; 8] = b"BALDDG01";
 const RECORD: usize = 9 * 8;
 /// A file this long is rewritten with only its last [`KEEP`] records.
 pub const COMPACT_AT: u64 = 4 << 20;
+#[cfg(unix)]
 const KEEP: usize = 16 << 10;
 
 /// The digests earlier links stored, and those this one adds.
@@ -195,6 +196,7 @@ fn append(_path: &Path, _bytes: &[u8]) -> std::io::Result<()> {
 
 /// Write `MAGIC` and `records` under a temporary name, then put it at
 /// `path`: over what is there with `over`, else only where nothing is.
+#[cfg(unix)]
 fn replace(path: &Path, records: &[u8], over: bool) -> std::io::Result<()> {
     use std::io::Write as _;
     let mut temporary = path.as_os_str().to_owned();

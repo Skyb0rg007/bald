@@ -9,7 +9,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-error.workspace = true
 bald-execution.workspace = true
 anyhow = { workspace = true }
 
@@ -18,6 +17,10 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_LibraryLoader", "W
 
 [lints]
 workspace = true
+
+# Only a static glibc host refuses to load LLVM without an isolated linker.
+[target.'cfg(all(target_os = "linux", target_env = "gnu", target_feature = "crt-static"))'.dependencies]
+bald-error.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

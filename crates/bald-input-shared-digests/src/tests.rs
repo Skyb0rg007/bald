@@ -1,7 +1,9 @@
 use super::*;
+#[cfg(target_os = "linux")]
 use std::cell::Cell;
 
 /// A file old enough that its generation is trusted.
+#[cfg(target_os = "linux")]
 fn settled(directory: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = directory.join(name);
     std::fs::write(&path, bytes).unwrap();
@@ -9,6 +11,7 @@ fn settled(directory: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+#[cfg(target_os = "linux")]
 fn time(path: &Path) -> bald_input_name::NoteTime {
     bald_input_name::note_time(&std::fs::metadata(path).unwrap())
 }
