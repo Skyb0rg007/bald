@@ -307,6 +307,32 @@ The section-name first touch in `scan_sections` is the hottest parse line
 (~60 ns per name, 1.1 GB of names in Zed's members). Doubling the
 classification passes costs only ~7 ms.
 
+### Fresh-output gap closed to noise (2026-12-05, night)
+
+The scorecard links to a fresh output, where Zed trailed Wild by ~2.4%.
+`ba2158d6e5` leaves GC links' allocated relocation-table proof to the GC
+precompute, which walks those tables anyway (one cold read of 32M
+relocations fewer; zed-debug 1.010x). The harness now has Zed at 924-926 ms
+against Wild's 918-921 ms, inside run-to-run noise. Bevy dylib stays ahead
+(1445 vs 1514 ms), and so do the small links.
+
+Measured and dropped:
+
+| Change | Result |
+|---|---|
+| Skip parse-time section placement hints | +15 ms on Zed |
+| Output prefault workers 2, 6 or 8 instead of 4 | 4 is best |
+| Resolve archive members on demand | +8.5 ms |
+| Prefetch upcoming relocation sites in the layout scan | 0 |
+| Planning pool of 4, 12 or 16 threads instead of 8 | 4 is worse; 12 and 16 are neutral |
+| Doubling the layout `.eh_frame` parse | 0, so sharing GC's parse would not pay |
+| 128 MiB magazine limit | Zed -1%, Chrome release -1.6%, Bevy dylib +2% |
+
+The doubled layout relocation scan costs +26 ms, so the scan is worth
+~25-35 ms. It cannot move into GC mark: it needs final global flags,
+output-section facts and `.eh_frame` liveness, and GC mark reads only
+compact edges.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
