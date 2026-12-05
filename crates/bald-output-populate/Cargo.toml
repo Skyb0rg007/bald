@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-execution.workspace = true
 memmap2.workspace = true
 
 [target.'cfg(windows)'.dependencies]

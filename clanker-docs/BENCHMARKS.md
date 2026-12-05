@@ -249,6 +249,15 @@ Wild (`perf stat` task-clock over wall time). Pinned to four CPUs with
 1.204 [1.182, 1.227] for the parent, and the change was 1.041
 [1.019, 1.063] times faster.
 
+Since 2026-12-05, an explicit `--threads=N` (or `BALD_THREADS`) also bounds
+these helpers, to N/4 and none below four workers, so a 4-thread Bald uses
+3.9-4.2 CPUs like its rivals. With it, at 4 threads on the EPYC (10 pairs),
+Mold/Bald was 1.43 on the driver, 1.65 on `zed-debug`, 1.57 on
+`bevy-dylib`, 1.42 on Clang release, 1.27 on Firefox release and 1.40 on
+Chrome release; Wild/Bald was 1.20 to 1.66 on the same rows and `w6`/`w10`.
+Scorecard 4-thread and 1-thread results recorded before that date include
+the extra helper CPUs.
+
 In a paired A/B against its parent commit, the change made the driver link 1.50
 [1.44, 1.57] times faster at default threads and 1.20 [1.13, 1.28] times
 faster at 4 threads. The gate workloads, the large C++ release and debug

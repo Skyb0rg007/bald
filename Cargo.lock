@@ -12245,6 +12245,7 @@ version = "1.0.0"
 name = "bald-output-populate"
 version = "1.0.0"
 dependencies = [
+ "bald-execution",
  "libc",
  "memmap2",
  "tempfile",

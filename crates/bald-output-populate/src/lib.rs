@@ -276,6 +276,7 @@ pub fn start(
     workers: usize,
     reused: bool,
 ) -> std::thread::JoinHandle<(std::fs::File, MmapMut)> {
+    let workers = bald_execution::helpers(workers);
     let page_size = page_size();
     let started = std::time::Instant::now();
     let deferred = control.deferred_start.load(Ordering::Relaxed);

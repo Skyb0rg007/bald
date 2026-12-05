@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 static PROCESS_MAXIMUM: AtomicUsize = AtomicUsize::new(0);
+static EXPLICIT_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
 pub mod threads;
 
@@ -68,6 +69,24 @@ pub fn embedded() -> bool {
 /// Set the ceiling for a one-shot library child before starting any workers.
 pub fn set_process_maximum(maximum: NonZeroUsize) {
     PROCESS_MAXIMUM.store(maximum.get(), Ordering::Relaxed);
+}
+
+/// Record the worker count a user asked for (`--threads=N`, `BALD_THREADS`).
+/// Helper threads that run beside the workers then fit within that request.
+pub fn set_explicit_workers(workers: Option<usize>) {
+    EXPLICIT_WORKERS.store(workers.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// How many of `requested` background helpers to start. An explicit worker
+/// count bounds the whole link's CPU use, so helpers get a quarter of it, and
+/// none below four workers. At `--threads=4` more helpers only contended for
+/// the same page-cache lock: 16 output-preparation helpers used 7.7-11.2 CPUs
+/// and linked rustc, Clang and Firefox no faster than one did.
+pub fn helpers(requested: usize) -> usize {
+    match EXPLICIT_WORKERS.load(Ordering::Relaxed) {
+        0 => requested,
+        workers => requested.min(workers / 4),
+    }
 }
 
 fn process_maximum() -> Option<NonZeroUsize> {
@@ -171,5 +190,21 @@ fn creation_mask() -> io::Result<u32> {
     #[cfg(not(unix))]
     {
         Ok(0)
+    }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    #[test]
+    fn explicit_workers_bound_helpers() {
+        super::set_explicit_workers(None);
+        assert_eq!(super::helpers(16), 16);
+        super::set_explicit_workers(Some(4));
+        assert_eq!(super::helpers(16), 1);
+        super::set_explicit_workers(Some(3));
+        assert_eq!(super::helpers(16), 0);
+        super::set_explicit_workers(Some(96));
+        assert_eq!(super::helpers(16), 16);
+        super::set_explicit_workers(None);
     }
 }

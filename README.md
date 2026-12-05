@@ -149,7 +149,7 @@ Repeated `--cache` or `--lto-adapter` options must give the same value.
 |---|---|---|
 | `BALD_CACHE` | `--cache=0\|PATH` | Where the link cache goes; `0` turns it off. |
 | `BALD_INCREMENTAL` | `--incremental` (`1`), `--no-incremental` (`0`) | Incremental layout on or off. |
-| `BALD_THREADS` | `--threads=N` | Worker limit, max 4096. |
+| `BALD_THREADS` | `--threads=N` | Worker limit, max 4096. Background helpers stay within it: about N CPUs in all. |
 | `BALD_LTO_ADAPTER` | `--lto-adapter=PATH` | The LLVM LTO helper; see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides). |
 | `BALD_LARGE_PAGES` | none | `0` turns off large pages on Windows. |
 

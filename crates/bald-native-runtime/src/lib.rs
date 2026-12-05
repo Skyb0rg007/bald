@@ -132,9 +132,8 @@ fn run(
     )
     .map_err(invalid_environment)?;
     // --verbose preserves GNU ld's file-open order.
-    if parsed.elf.linking.verbose {
-        parsed.common.threads = Some(1);
-    }
+    parsed.common.threads = parsed.elf.linking.verbose.then_some(1).or(parsed.common.threads);
+    bald_execution::set_explicit_workers(parsed.common.threads.or_else(|| worker_environment.threads()));
     if (parsed.macho.ld64_syntax || parsed.elf.linking.ld_lld || llvm_elf_driver)
         && let Some(error) = parsed.elf.linking.lld_bracket_error.as_ref()
     {
