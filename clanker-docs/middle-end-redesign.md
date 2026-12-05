@@ -201,6 +201,29 @@ alone accounts for ~115-135 ms, more than the whole Zed gap (~70 ms).
 Recycling the ~1.2 GB that layout and write allocate after the front end's
 data is dead should be worth ~60 ms (~6%) or more.
 
+### Recycling, step 1: magazine blocks across threads
+
+Faults by address and phase (perf `exceptions:page_fault_user` against the
+process's mappings) split layout's and write's ~1.4 GB of fresh anonymous
+memory into ~0.47 GB of magazine heap, ~0.53 GB of arena blocks and ~0.42 GB
+of large glibc blocks. Counting magazine free lists showed the heap problem
+directly. At the end of GC, 866 MB of the 1032 MB carved was idle in free
+lists: resolution's 252 MB of 16 MiB blocks, extraction's 138 MB of 4 MiB
+blocks, and many smaller ones. Yet layout carved 285 MB fresh and write 193
+MB, partly in the same 32 MiB class that sat idle on other threads, because
+free lists were per thread.
+
+On Linux, classes of 2 MiB and more now share mutex-protected lists (Windows
+already shared from 32 KiB). A miss splits the smallest idle larger block,
+and a thread's next 2 MiB carve chunk comes from those lists before the
+region grows. Carving on Zed fell from 1.47 to 0.98 GB. Paired timings: Zed
+-12 to -15 ms (-1.5%), Chrome release -0.9%, Chrome debug -0.7%, ClickHouse,
+Godot and Clang -0.5 to -1%; small links and Bevy are neutral.
+
+What is still fresh after GC: the 32 MiB class (~135 MB; idle 16 MiB blocks
+cannot be joined into it) and the arena blocks (~0.55 GB), which must be
+zeroed and are never freed.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%

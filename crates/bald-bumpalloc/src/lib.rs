@@ -206,22 +206,77 @@ fn reserve_region(size: usize) -> usize {
 // instead of stranding all recycled memory on the coordinator thread.
 #[cfg(windows)]
 const SHARED_FIRST: usize = STEP_CLASSES + 4;
-#[cfg(windows)]
+// Linux magazines also hold blocks of a chunk and more (up to 32 MiB). A
+// front-end pass frees hundreds of MiB of these on its own workers; shared,
+// and split on a miss or into carve chunks, they serve layout and write
+// instead of fresh, kernel-zeroed pages (Zed debug: 1.47 to 0.98 GB carved).
+#[cfg(target_os = "linux")]
+const SHARED_FIRST: usize = STEP_CLASSES + 10;
+#[cfg(any(windows, target_os = "linux"))]
 static SHARED_FREE: [std::sync::Mutex<usize>; NCLASS - SHARED_FIRST] =
     [const { std::sync::Mutex::new(0) }; NCLASS - SHARED_FIRST];
+/// Bit `c - SHARED_FIRST` is set while that shared list may be non-empty.
+/// Updated under the list's lock; read as a hint so misses on an empty
+/// region take no locks.
+#[cfg(target_os = "linux")]
+static SHARED_IDLE: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(any(windows, target_os = "linux"))]
+#[inline]
+fn pop_shared(class: usize) -> usize {
+    let mut head = SHARED_FREE[class - SHARED_FIRST].lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let value = *head;
+    if value != 0 {
+        // SAFETY: the mutex exclusively owns this list; every entry is a
+        // freed region block with a next pointer in its first word.
+        *head = unsafe { *(value as *const usize) };
+        #[cfg(target_os = "linux")]
+        if *head == 0 {
+            SHARED_IDLE.fetch_and(!(1 << (class - SHARED_FIRST)), Ordering::Relaxed);
+        }
+    }
+    value
+}
+
+/// A miss on a shared class: split the smallest idle larger block. Keep its
+/// first `bucket_size(class)` bytes and return the rest as one block of each
+/// class in between, which keeps every block's extent its bucket size.
+#[cfg(target_os = "linux")]
+#[cold]
+fn split_larger(class: usize) -> usize {
+    let mut idle = SHARED_IDLE.load(Ordering::Relaxed) >> (class + 1 - SHARED_FIRST);
+    let mut larger = class + 1;
+    while idle != 0 {
+        larger += idle.trailing_zeros() as usize;
+        let block = pop_shared(larger);
+        if block != 0 {
+            for piece in class..larger {
+                // SAFETY: `block` is exclusively ours and `bucket_size(larger)`
+                // long; the pieces tile its tail without overlap.
+                unsafe { push_recycled(piece, (block + bucket_size(piece)) as *mut u8) };
+            }
+            return block;
+        }
+        idle >>= idle.trailing_zeros();
+        idle >>= 1;
+        larger += 1;
+    }
+    0
+}
 
 #[inline]
 fn pop_recycled(class: usize) -> usize {
     #[cfg(windows)]
     if class >= SHARED_FIRST {
-        let mut head = SHARED_FREE[class - SHARED_FIRST].lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let value = *head;
-        if value != 0 {
-            // SAFETY: the mutex exclusively owns this list; every entry is a
-            // freed region block with a next pointer in its first word.
-            *head = unsafe { *(value as *const usize) };
+        return pop_shared(class);
+    }
+    #[cfg(target_os = "linux")]
+    if class >= SHARED_FIRST {
+        if SHARED_IDLE.load(Ordering::Relaxed) >> (class - SHARED_FIRST) == 0 {
+            return 0;
         }
-        return value;
+        let value = pop_shared(class);
+        return if value != 0 { value } else { split_larger(class) };
     }
     FREE.with(|f| {
         let heads = unsafe { &mut *f.get() };
@@ -236,13 +291,15 @@ fn pop_recycled(class: usize) -> usize {
 #[inline]
 // SAFETY: ptr must be an exclusively owned, freed region block in this class.
 unsafe fn push_recycled(class: usize, ptr: *mut u8) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if class >= SHARED_FIRST {
         let mut head = SHARED_FREE[class - SHARED_FIRST].lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         unsafe {
             *(ptr as *mut usize) = *head;
         }
         *head = ptr as usize;
+        #[cfg(target_os = "linux")]
+        SHARED_IDLE.fetch_or(1 << (class - SHARED_FIRST), Ordering::Relaxed);
         return;
     }
     FREE.with(|f| {
@@ -436,6 +493,17 @@ fn carve_block_slow(n: usize) -> usize {
     // Buckets above CHUNK are powers of two and claim an exclusive run of
     // chunks. Small allocations retain the ordinary per-thread carve size.
     let reserved = n.max(CHUNK);
+    // A freed chunk-sized block (or a piece of a larger one) is already
+    // backed; carve from it before claiming fresh region.
+    #[cfg(target_os = "linux")]
+    if n <= CHUNK {
+        let c = pop_recycled(class_of(CHUNK));
+        if c != 0 {
+            CUR.set(c + n);
+            LIM.set(c + CHUNK);
+            return c;
+        }
+    }
     #[cfg(target_os = "linux")]
     bald_memory_advice::pressure::poll();
     let c = TOP.fetch_add(reserved, Ordering::Relaxed);
