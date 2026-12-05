@@ -42,6 +42,13 @@ If you are only linking a particular format (eg ELF) you can install a smaller b
 | `@bald-linker/bald-pe` | `bald-pe` | PE/COFF |
 | `@bald-linker/bald-wasm` | `bald-wasm` | WebAssembly |
 
+### Nix
+
+```sh
+nix profile add github:kevinheavey/bald#bald
+```
+
+See the [Nix guide](nix/README.md) for supported systems, compiler setup, and LTO.
 
 ### Building from source
 
