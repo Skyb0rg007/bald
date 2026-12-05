@@ -91,6 +91,19 @@ impl Drop for Held {
 /// as long as its output is worth. Returns how long that took.
 #[cfg(unix)]
 pub fn wait(cache: &Path) -> Option<Duration> {
+    wait_within(cache, None)
+}
+
+/// Wait up to `limit` for the teardown marked beside `cache` to end, however
+/// little its output is worth: for a caller that must see its cache, such as
+/// a test that relinks right after a forked link.
+#[cfg(unix)]
+pub fn wait_up_to(cache: &Path, limit: Duration) -> Option<Duration> {
+    wait_within(cache, Some(limit))
+}
+
+#[cfg(unix)]
+fn wait_within(cache: &Path, limit: Option<Duration>) -> Option<Duration> {
     use std::io::Read as _;
     use std::os::fd::AsRawFd as _;
     let path = path(cache);
@@ -98,7 +111,7 @@ pub fn wait(cache: &Path) -> Option<Duration> {
     let mut mark = [0; 16];
     let read = file.read_exact(&mut mark).is_ok();
     let word = |at: usize| if read { u64::from_le_bytes(std::array::from_fn(|i| mark[at + i])) } else { 0 };
-    let patience = patience(word(0), word(8));
+    let patience = limit.unwrap_or_else(|| patience(word(0), word(8)));
     let started = std::time::Instant::now();
     loop {
         // SAFETY: a lock on a descriptor this process owns.
@@ -119,6 +132,11 @@ pub fn wait(cache: &Path) -> Option<Duration> {
 
 #[cfg(not(unix))]
 pub fn wait(_cache: &Path) -> Option<Duration> {
+    None
+}
+
+#[cfg(not(unix))]
+pub fn wait_up_to(_cache: &Path, _limit: Duration) -> Option<Duration> {
     None
 }
 
@@ -161,5 +179,14 @@ mod tests {
         std::fs::write(path(&cache), [(1u64 << 40).to_le_bytes(), [0; 8]].concat()).unwrap();
         assert!(wait(&cache).unwrap() < Duration::from_millis(40));
         assert!(!path(&cache).exists());
+        // An explicit limit outlasts a small output's worth.
+        let held = hold(&cache, MIN_OUTPUT, brief).unwrap();
+        let releasing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+        let waited = wait_up_to(&cache, Duration::from_secs(10)).unwrap();
+        assert!(waited >= Duration::from_millis(140) && waited < Duration::from_secs(5), "{waited:?}");
+        releasing.join().unwrap();
     }
 }

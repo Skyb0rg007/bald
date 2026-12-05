@@ -724,3 +724,13 @@ pub fn gcc_bald_command(gcc: &str, dir: &Path, args: &[&str]) -> Command {
     command.current_dir(dir).args(&words[1..]);
     command
 }
+
+/// Wait for a forked link's teardown, which writes the cache and the copy of
+/// `output` a relink patches. A link waits for it only about as long as the
+/// output is worth, under 0.1 s for a test's, and links in full past that:
+/// under a loaded test run, a test that relinks at once must wait itself.
+pub fn wait_for_teardown(output: &std::path::Path) {
+    if let Some(cache) = bald_default_cache::default_cache_path(output) {
+        let _ = bald_teardown_marker::wait_up_to(&cache, std::time::Duration::from_secs(60));
+    }
+}

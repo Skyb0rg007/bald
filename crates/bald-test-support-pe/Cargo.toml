@@ -10,6 +10,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+bald-default-cache.workspace = true
+bald-teardown-marker.workspace = true
 bald-binary-read.workspace = true
 tempfile.workspace = true
 bald-test-support-base.workspace = true

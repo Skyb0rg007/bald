@@ -5,7 +5,7 @@ use bald_test_support_output_edits::coarse_times_prove_the_output;
 use bald_test_support_output_edits::flip_byte_keeping_mtime;
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, file_has_u64, has, header_field, pdb_streams_without_invocation,
-    pe_data_directory, pe_section_bytes, read_at_rva, readobj, run_arm64_pe_payload, stderr, tools,
+    pe_data_directory, pe_section_bytes, read_at_rva, readobj, run_arm64_pe_payload, stderr, tools, wait_for_teardown,
 };
 #[cfg(unix)]
 use bald_test_support_relink::coarse_mount::CoarseMount;
@@ -2644,6 +2644,8 @@ fn stats_and_no_fork_leave_the_link_patchable() {
         .output()
         .unwrap();
     assert_ok(&plain);
+    // The plain link forked: its teardown must have written the cache.
+    wait_for_teardown(&t.path("app.exe"));
     entry("int entry(void){return 2;}");
     assert_patched(&link_nopdb(&t, &[&object]), "--stats after a plain link");
     assert_exit(&t, 2);

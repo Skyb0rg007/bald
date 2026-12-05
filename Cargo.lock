@@ -18299,8 +18299,10 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-coff-types",
+ "bald-default-cache",
  "bald-pe-comdat",
  "bald-pe-write-types",
+ "bald-teardown-marker",
  "bald-test-support-base",
  "bald-test-support-lld",
  "tempfile",
