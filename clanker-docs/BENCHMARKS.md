@@ -265,10 +265,15 @@ builds, and the 144 captured application links are unchanged; none of them
 takes the new route.
 
 At `da3d7d83ce` (2026-12-05), with helpers inside the `--threads` limit,
-two replays of 20 pairs on compacted memory gave Mold/Bald 1.502
-[1.478, 1.526] and 1.506 [1.460, 1.554] at 4 threads (Bald 203-207 ms, Mold
-310-313 ms), and 1.985 [1.936, 2.037] and 1.984 [1.910, 2.060] at linker
-defaults (Bald 127-128 ms, Mold 255-257 ms).
+two replays of 20 pairs gave Mold/Bald 1.502 [1.478, 1.526] and 1.506
+[1.460, 1.554] at 4 threads (Bald 203-207 ms, Mold 310-313 ms), and 1.985
+[1.936, 2.037] and 1.984 [1.910, 2.060] at linker defaults (Bald 127-128 ms,
+Mold 255-257 ms). The rise over the table above is the host, not the code:
+these runs had over a thousand free 2 MiB blocks against at most about 200
+before, and `103232eafc` itself measured 1.46-1.47 and 2.03-2.08 alongside
+them. Bald's arenas use huge pages when they are free; Mold's times moved
+little. Expect about 1.3 and 1.8 on a fragmented host, 1.5 and 2.0 with free
+huge pages.
 
 See the [capture and replay instructions](../scripts/README.md#rust-compiler-link).
 
