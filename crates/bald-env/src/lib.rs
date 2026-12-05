@@ -35,8 +35,6 @@ vars! {
     Cache = "BALD_CACHE",
     /// The LLVM LTO helper, like `--lto-adapter=PATH`.
     LtoAdapter = "BALD_LTO_ADAPTER",
-    /// ELF: the LLVM gold plugin (`LLVMgold.so`) for LLVM bitcode.
-    LlvmPlugin = "BALD_LLVM_PLUGIN",
     /// Windows: off disables large pages; see [`large_pages_disabled`].
     LargePages = "BALD_LARGE_PAGES",
     /// Worker-pool size when `--threads` is absent.
@@ -147,6 +145,10 @@ vars! {
     ProgramFiles = "ProgramFiles",
     /// Windows LLVM installation roots.
     ProgramFilesX86 = "ProgramFiles(x86)",
+    // Added since 2.0.0. A new variable goes last: one placed earlier
+    // renumbers the variants after it, which breaks `var as isize`.
+    /// ELF: the LLVM gold plugin (`LLVMgold.so`) for LLVM bitcode.
+    LlvmPlugin = "BALD_LLVM_PLUGIN",
 }
 
 impl Var {
