@@ -1229,6 +1229,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "bald-graph-components",
  "bald-pdb-model",
  "bald-rayon",
  "memchr",
@@ -4311,6 +4312,10 @@ dependencies = [
  "bald-input-types",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-graph-components"
+version = "1.0.0"
 
 [[package]]
 name = "bald-i386-tls"

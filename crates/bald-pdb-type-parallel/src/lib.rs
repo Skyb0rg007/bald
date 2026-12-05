@@ -1,14 +1,15 @@
 //! Parallel structural type grouping, followed by exact remapped-record checks.
 //!
 //! Fingerprints only propose equivalence classes. A mismatch falls back to the
-//! scalar merger, as do cycles, which it alone merges; malformed references remain
-//! errors. Postorder ranks
+//! scalar merger; malformed references remain errors. Cycles group as units, as
+//! the scalar merger deduplicates them. Postorder ranks
 //! preserve the scalar merger's first-encounter ordering, including forward edges.
 
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::endian::{ByteOrder, Le};
 use bald_codeview_types::{
-    FIRST, Index, Map, Merged, Record, Records, Reference, Space, is_precompiled_end, parse_record, record_iter, u32_at,
+    FIRST, Index, Map, Merged, Record, Records, Reference, Space, components, is_precompiled_end, parse_record,
+    record_iter, u32_at,
 };
 use bald_error::implementation::integer_context as int_context;
 use bald_parallel_write::{SharedMut, UninitVec};
@@ -58,13 +59,65 @@ fn normalized(record: &Record<'_>, bytes: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-/// False when the graph has a cycle: structural fingerprints need a DAG.
-fn fingerprint(parsed: &mut Parsed<'_>) -> Result<bool> {
+/// A record's structural hash: its normalized bytes, with each reference
+/// replaced by its target's fingerprint or, for a target in `cycle` (the
+/// input-ordered records of the cycle being hashed), its position there.
+fn record_hash(
+    parsed: &Parsed<'_>,
+    index: usize,
+    cycle: &[usize],
+    bytes: &mut Vec<u8>,
+    hash: &mut FxHasher,
+) -> Result<()> {
+    let record = &parsed.records[index];
+    let normalized = if record.bytes.len().is_multiple_of(4) {
+        record.bytes
+    } else {
+        normalized(record, bytes)?;
+        &bytes[..]
+    };
+    let mut at = 0;
+    for reference in record.references(&parsed.references) {
+        let offset = usize::from(reference.at);
+        // Length-delimited byte spans preserve field boundaries while
+        // replacing local indices with structural target identities.
+        normalized[at..offset].hash(hash);
+        let value = u32_at(record.bytes, reference.at as usize)?;
+        (reference.space == Space::Id).hash(hash);
+        (value < FIRST).hash(hash);
+        if value < FIRST {
+            value.hash(hash);
+        } else {
+            let target = dependency(value, reference.space, parsed.id_start);
+            match cycle.binary_search(&target) {
+                Ok(position) => (u64::MAX, position).hash(hash),
+                Err(_) => parsed.hashes[target].hash(hash),
+            }
+        }
+        at = offset + 4;
+    }
+    normalized[at..].hash(hash);
+    Ok(())
+}
+
+/// Reserve one bit for the output namespace. Even deliberately bad
+/// fingerprints cannot merge types with item IDs.
+fn finish(hash: u64, space: Space) -> u64 {
+    (hash << 1) | u64::from(space == Space::Id)
+}
+
+/// Fingerprint every record, and list them in the scalar merger's order:
+/// DFS postorder, continued as strongly connected components once a cycle
+/// is found. A cycle's records take consecutive ranks in input order, and
+/// each one's fingerprint covers the whole cycle and its position in it, so
+/// an identical cycle groups as a unit, as the scalar merger's does.
+fn fingerprint(parsed: &mut Parsed<'_>) -> Result<()> {
     let mut states = vec![0u8; parsed.records.len()];
     parsed.hashes.resize(parsed.records.len(), 0);
     let mut stack = Vec::new();
     let mut bytes = Vec::new();
-    for root in 0..parsed.records.len() {
+    let mut cyclic = false;
+    'roots: for root in 0..parsed.records.len() {
         if states[root] == 2 {
             continue;
         }
@@ -85,7 +138,8 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<bool> {
                 let target_record = parsed.records.get(target).context("CodeView type index is out of range")?;
                 ensure!(target_record.space == reference.space, "CodeView type/item index namespace mismatch");
                 if states[target] == 1 {
-                    return Ok(false);
+                    cyclic = true;
+                    break 'roots;
                 }
                 if states[target] == 0 {
                     states[target] = 1;
@@ -93,39 +147,53 @@ fn fingerprint(parsed: &mut Parsed<'_>) -> Result<bool> {
                 }
                 continue;
             }
-            let normalized = if record.bytes.len().is_multiple_of(4) {
-                record.bytes
-            } else {
-                normalized(record, &mut bytes)?;
-                &bytes
-            };
             let mut hash = FxHasher::default();
-            let mut at = 0;
-            for reference in refs {
-                let offset = usize::from(reference.at);
-                // Length-delimited byte spans preserve field boundaries while
-                // replacing local indices with structural target identities.
-                normalized[at..offset].hash(&mut hash);
-                let value = u32_at(record.bytes, reference.at as usize)?;
-                (reference.space == Space::Id).hash(&mut hash);
-                (value < FIRST).hash(&mut hash);
-                if value < FIRST {
-                    value.hash(&mut hash);
-                } else {
-                    parsed.hashes[dependency(value, reference.space, parsed.id_start)].hash(&mut hash);
-                }
-                at = offset + 4;
-            }
-            normalized[at..].hash(&mut hash);
-            // Reserve one bit for the output namespace. Even deliberately bad
-            // fingerprints cannot merge types with item IDs.
-            parsed.hashes[index] = (hash.finish() << 1) | u64::from(record.space == Space::Id);
+            record_hash(parsed, index, &[], &mut bytes, &mut hash)?;
+            parsed.hashes[index] = finish(hash.finish(), record.space);
             parsed.order.push(index);
             states[index] = 2;
             stack.pop();
         }
     }
-    Ok(true)
+    if cyclic {
+        let mut done: Vec<bool> = states.iter().map(|&state| state == 2).collect();
+        let (records, references, id_start) = (&parsed.records, &parsed.references, parsed.id_start);
+        // Hashes depend on earlier components' hashes, so record the order
+        // first and hash afterwards, in the same order.
+        let mut flat = Vec::new();
+        let mut emitted: Vec<(usize, bool)> = Vec::new();
+        components(records, references, id_start, &mut done, |members, cycle| {
+            flat.extend_from_slice(members);
+            emitted.push((flat.len(), cycle));
+            Ok(())
+        })?;
+        let mut start = 0;
+        for (end, cycle) in emitted {
+            let members = &flat[start..end];
+            start = end;
+            if !cycle {
+                let index = members[0];
+                let mut hash = FxHasher::default();
+                record_hash(parsed, index, &[], &mut bytes, &mut hash)?;
+                parsed.hashes[index] = finish(hash.finish(), parsed.records[index].space);
+                parsed.order.push(index);
+                continue;
+            }
+            let mut whole = FxHasher::default();
+            members.len().hash(&mut whole);
+            for &member in members {
+                record_hash(parsed, member, members, &mut bytes, &mut whole)?;
+            }
+            let whole = whole.finish();
+            for (position, &member) in members.iter().enumerate() {
+                let mut hash = FxHasher::default();
+                (u64::MAX, whole, position).hash(&mut hash);
+                parsed.hashes[member] = finish(hash.finish(), parsed.records[member].space);
+                parsed.order.push(member);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse<'a>(source: &'a Source<'a>) -> Result<Option<Parsed<'a>>> {
@@ -146,7 +214,8 @@ fn parse<'a>(source: &'a Source<'a>) -> Result<Option<Parsed<'a>>> {
         Input::Server(server) => (server.parse_records(&mut references)?, Some(server.types.len())),
     };
     let mut parsed = Parsed { records, references, id_start, order: Vec::new(), hashes: Vec::new() };
-    Ok(fingerprint(&mut parsed)?.then_some(parsed))
+    fingerprint(&mut parsed)?;
+    Ok(Some(parsed))
 }
 
 fn remap_record(record: &Record<'_>, references: &[Reference], map: &Map, bytes: &mut Vec<u8>) -> Result<()> {
@@ -385,7 +454,7 @@ fn grouped(parsed: &[Parsed<'_>], force_collision: bool, phase: &mut dyn FnMut(&
     phase("pe-pdb-types-remap");
     // Exact validation is essential: fingerprints are not evidence of equal
     // types. Compare every fully remapped input against its proposed canonical
-    // payload. The source DAGs were checked above before any grouping occurred.
+    // payload. Parsing checked every reference before any grouping occurred.
     let checks: Vec<Result<bool>> = parsed
         .par_iter()
         .zip(&maps)

@@ -306,6 +306,81 @@ mod tests {
         let merged = merge(&[module(&mutual), module(&int)], None).unwrap();
         assert_eq!(merged.maps[1].records[0].value, FIRST);
         assert_eq!(merged.types.len(), 4);
+
+        // An identical cycle deduplicates as a unit, wherever it sits in its
+        // object, and records outside it deduplicate as usual.
+        let shifted = section(&[pointer(FIRST + 1), pointer(FIRST), pointer(0x74), pointer(FIRST + 2)]);
+        let merged = merge(&[module(&mutual), module(&shifted)], None).unwrap();
+        assert_eq!(merged.types.len(), 4);
+        let map: Vec<u32> = merged.maps[1].records.iter().map(|index| index.value).collect();
+        assert_eq!(map, [FIRST + 1, FIRST + 2, FIRST, FIRST + 3]);
+
+        // The same records forming a different cycle do not.
+        let reversed = section(&[pointer(0x74), pointer(FIRST + 2), pointer(FIRST + 3), pointer(FIRST + 1)]);
+        let merged = merge(&[module(&mutual), module(&reversed)], None).unwrap();
+        assert_eq!(merged.types.len(), 7);
+    }
+    /// Random type graphs with cycles, forward edges and shared subgraphs:
+    /// the parallel merger handles them itself, agrees with the scalar
+    /// merger (`merge` asserts that in tests), and every output record is
+    /// its input remapped. Identical objects add no records.
+    #[test]
+    fn random_cyclic_graphs_merge_alike_in_both_mergers() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        for _ in 0..300 {
+            let graph = |random: &mut dyn FnMut(u64) -> u64, len: u64| -> Vec<Vec<u8>> {
+                (0..len)
+                    .map(|_| match random(4) {
+                        0 => pointer(0x74 + random(3) as u32),
+                        1 => {
+                            let count = 1 + random(3) as u32;
+                            let mut args = count.to_le_bytes().to_vec();
+                            for _ in 0..count {
+                                push32(&mut args, FIRST + random(len) as u32);
+                            }
+                            record(0x1201, &args)
+                        }
+                        _ => pointer(FIRST + random(len) as u32),
+                    })
+                    .collect()
+            };
+            let len = 1 + random(8);
+            let shared = section(&graph(&mut random, len));
+            let mut sections = vec![shared.clone()];
+            for _ in 0..1 + random(4) {
+                let len = 1 + random(8);
+                sections.push(if random(2) == 0 { shared.clone() } else { section(&graph(&mut random, len)) });
+            }
+            let modules: Vec<_> = sections.iter().map(|s| module(s)).collect();
+            let merged = merge(&modules, None).unwrap();
+            let sources: Vec<_> =
+                modules.iter().map(|m| bald_pdb_model::TypeSource { name: &m.name, types: m.types }).collect();
+            let parallel = bald_pdb_type_parallel::merge_with_servers(&sources, None, &[], &mut |_| {}).unwrap();
+            assert!(parallel.is_some(), "the parallel merger fell back");
+            let unique: std::collections::HashSet<&Vec<u8>> = sections.iter().collect();
+            if unique.len() == 1 {
+                let alone = merge(&modules[..1], None).unwrap();
+                assert_eq!(merged.types.len(), alone.types.len());
+            }
+            for (section, map) in sections.iter().zip(&merged.maps) {
+                for (i, raw) in records(&section[4..]).unwrap().into_iter().enumerate() {
+                    let mut refs = Vec::new();
+                    parse_record(raw, &mut refs).unwrap();
+                    let mut expected = raw.to_vec();
+                    for r in &refs {
+                        let value = map.remap(u32_at(raw, r.at as usize).unwrap(), r.space).unwrap();
+                        Le::put_at::<u32>(&mut expected, r.at as usize, value);
+                    }
+                    assert_eq!(&merged.types[(map.records[i].value - FIRST) as usize], expected.as_slice());
+                }
+            }
+        }
     }
     #[test]
     fn rejects_unknown_truncated_and_cross_namespace_records() {

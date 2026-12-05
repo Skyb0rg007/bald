@@ -370,6 +370,9 @@ pub struct Table {
     // along the collision chain before deduplicating. Store each payload once.
     pub heads: FxHashMap<u64, u32>,
     pub next: Vec<u32>,
+    /// Each distinct cycle's canonical encoding (see `merge_cycle`) and the
+    /// index of its first record; its records are contiguous.
+    pub cycles: FxHashMap<Box<[u8]>, u32>,
 }
 impl Table {
     pub fn insert(&mut self, bytes: &[u8]) -> Result<u32> {
@@ -381,7 +384,12 @@ impl Table {
     /// A table over existing `records` that deduplicates only against the
     /// `seeds` (0-based); anything else inserted is appended.
     fn seeded(records: Records, seeds: impl IntoIterator<Item = usize>) -> Result<Self> {
-        let mut table = Self { next: vec![u32::MAX; records.len()], records, heads: FxHashMap::default() };
+        let mut table = Self {
+            next: vec![u32::MAX; records.len()],
+            records,
+            heads: FxHashMap::default(),
+            cycles: FxHashMap::default(),
+        };
         let mut seeds: Vec<usize> = seeds.into_iter().collect();
         seeds.sort_unstable();
         seeds.dedup();
@@ -411,16 +419,32 @@ impl Table {
         self.records.push(bytes)?;
         Ok(index)
     }
-    /// Add a record without deduplicating it. Later inserts can still find it.
-    pub fn append(&mut self, bytes: &[u8]) -> Result<u32> {
-        let mut hash = FxHasher::default();
-        bytes.hash(&mut hash);
-        let index = Self::next_index(&self.records)?;
-        let entry = self.heads.entry(hash.finish()).or_insert(u32::MAX);
-        self.next.push(*entry);
-        *entry = index - FIRST;
-        self.records.push(bytes)?;
-        Ok(index)
+    /// Insert a cycle's records, given with the references inside the cycle
+    /// as offsets of placeholder positions (see `merge_cycle`). An identical
+    /// cycle reuses its records. Return the index of the first record.
+    ///
+    /// The records are not entered in the deduplication chains, so a record
+    /// outside a cycle never deduplicates against one inside. The parallel
+    /// merger's fingerprints keep the two apart in the same way.
+    pub fn insert_cycle(&mut self, key: Vec<u8>, members: &[(Vec<u8>, Vec<usize>)]) -> Result<u32> {
+        if let Some(&first) = self.cycles.get(key.as_slice()) {
+            return Ok(first);
+        }
+        let first = Self::next_index(&self.records)?;
+        u32::try_from(members.len()).ok().and_then(|n| first.checked_add(n - 1)).context("PDB type index overflow")?;
+        let mut bytes = Vec::new();
+        for (record, internal) in members {
+            bytes.clear();
+            bytes.extend_from_slice(record);
+            for &at in internal {
+                let position = u32_at(&bytes, at)?;
+                Le::put_at::<u32>(&mut bytes, at, first + position);
+            }
+            self.next.push(u32::MAX);
+            self.records.push(&bytes)?;
+        }
+        self.cycles.insert(key.into(), first);
+        Ok(first)
     }
     fn next_index(records: &Records) -> Result<u32> {
         u32::try_from(records.len()).ok().and_then(|n| n.checked_add(FIRST)).context("PDB type index overflow")
@@ -544,61 +568,135 @@ pub fn merge_records_seeded(
         }
     }
     if cyclic {
-        append_unmapped(records, references, &mut map, dependency, tpi, ipi)?;
+        // Every record the DFS finished is outside any cycle: a cycle through
+        // it would have been found before it finished. The components of the
+        // rest therefore continue its postorder, as one full pass would.
+        let mut done: Vec<bool> = map.iter().map(Option::is_some).collect();
+        for (index, record) in records.iter().enumerate() {
+            if !done[index] && is_precompiled_end(record.bytes) {
+                map[index] = Some(Index { space: Space::Type, value: u32::MAX });
+                done[index] = true;
+            }
+        }
+        components(records, references, id_start, &mut done, |members, cycle| {
+            let table = if records[members[0]].space == Space::Type { &mut *tpi } else { &mut *ipi };
+            if cycle {
+                merge_cycle(records, references, members, &dependency, &mut map, table)
+            } else {
+                let index = members[0];
+                let rec = &records[index];
+                bytes.clear();
+                bytes.extend_from_slice(rec.bytes);
+                for reference in rec.references(references) {
+                    let value = u32_at(&bytes, reference.at as usize)?;
+                    if value >= FIRST {
+                        let target = map[dependency(value, reference.space)].expect("merged type dependency");
+                        Le::put_at::<u32>(&mut bytes, reference.at as usize, target.value);
+                    }
+                }
+                pad_record(&mut bytes);
+                let length =
+                    u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
+                Le::put_at::<u16>(&mut bytes, 0, length);
+                map[index] = Some(Index { space: rec.space, value: table.insert(&bytes)? });
+                Ok(())
+            }
+        })?;
     }
     Ok(map.into_iter().map(|v| v.expect("merged all records")).collect())
 }
 
-/// MSVC objects can contain reference cycles, which link.exe accepts.
-/// Content deduplication needs each record's dependencies first, so give
-/// every record the DFS left unmapped its own index up front, in input
-/// order, and append them all without deduplicating.
-fn append_unmapped(
+/// The record a reference leads to, if any, after checking the reference
+/// as the mergers require.
+fn target(
+    records: &[Record<'_>],
+    id_start: Option<usize>,
+    record: &Record<'_>,
+    reference: Reference,
+) -> Result<Option<usize>> {
+    let value = u32_at(record.bytes, reference.at as usize)?;
+    if value < FIRST {
+        ensure!(reference.space == Space::Type || value == 0, "nonzero simple item ID {value:#x}");
+        return Ok(None);
+    }
+    let target = (value - FIRST) as usize + if reference.space == Space::Id { id_start.unwrap_or(0) } else { 0 };
+    let found = records.get(target).context("CodeView type index is out of range")?;
+    ensure!(found.space == reference.space, "CodeView type/item index namespace mismatch");
+    ensure!(!is_precompiled_end(found.bytes), "removed CodeView type referenced");
+    Ok(Some(target))
+}
+
+/// The strongly connected components of the records not yet `done`, in
+/// the order and form `bald_graph_components::components` gives, with every
+/// reference checked as the mergers require.
+pub fn components(
     records: &[Record<'_>],
     references: &[Reference],
-    map: &mut [Option<Index>],
-    dependency: impl Fn(u32, Space) -> usize,
-    tpi: &mut Table,
-    ipi: &mut Table,
+    id_start: Option<usize>,
+    done: &mut [bool],
+    emit: impl FnMut(&[usize], bool) -> Result<()>,
 ) -> Result<()> {
-    let mut next = [tpi.records.len(), ipi.records.len()];
-    let mut pending = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        if map[index].is_some() {
-            continue;
-        }
-        if is_precompiled_end(record.bytes) {
-            map[index] = Some(Index { space: Space::Type, value: u32::MAX });
-            continue;
-        }
-        let slot = &mut next[usize::from(record.space == Space::Id)];
-        let value = u32::try_from(*slot).ok().and_then(|n| n.checked_add(FIRST)).context("PDB type index overflow")?;
-        *slot += 1;
-        map[index] = Some(Index { space: record.space, value });
-        pending.push(index);
-    }
-    let mut bytes = Vec::new();
-    for index in pending {
-        let rec = &records[index];
-        bytes.clear();
-        bytes.extend_from_slice(rec.bytes);
-        for reference in rec.references(references) {
-            let value = u32_at(&bytes, reference.at as usize)?;
+    bald_graph_components::components(
+        done,
+        |index, i| {
+            let record = &records[index];
+            record
+                .references(references)
+                .get(i)
+                .map(|&reference| target(records, id_start, record, reference))
+                .transpose()
+        },
+        emit,
+    )
+}
+
+/// Merge a cycle's records as one unit. Its canonical encoding gives each
+/// record, in input order, its remapped bytes with every reference inside
+/// the cycle replaced by the target's position in the cycle, and the offsets
+/// of those references. An identical earlier cycle supplies its indices;
+/// otherwise the records take consecutive new ones.
+fn merge_cycle(
+    records: &[Record<'_>],
+    references: &[Reference],
+    members: &[usize],
+    dependency: &impl Fn(u32, Space) -> usize,
+    map: &mut [Option<Index>],
+    table: &mut Table,
+) -> Result<()> {
+    let space = records[members[0]].space;
+    let mut key = Vec::new();
+    let mut encoded = Vec::with_capacity(members.len());
+    for &member in members {
+        let record = &records[member];
+        ensure!(record.space == space, "CodeView type/item index namespace mismatch");
+        let mut bytes = record.bytes.to_vec();
+        let mut internal = Vec::new();
+        for reference in record.references(references) {
+            let at = reference.at as usize;
+            let value = u32_at(&bytes, at)?;
             if value < FIRST {
-                ensure!(reference.space == Space::Type || value == 0, "nonzero simple item ID {value:#x}");
                 continue;
             }
             let target = dependency(value, reference.space);
-            let record = records.get(target).context("CodeView type index is out of range")?;
-            ensure!(record.space == reference.space, "CodeView type/item index namespace mismatch");
-            ensure!(!is_precompiled_end(record.bytes), "removed CodeView type referenced");
-            Le::put_at::<u32>(&mut bytes, reference.at as usize, map[target].expect("assigned type index").value);
+            let value = if let Ok(position) = members.binary_search(&target) {
+                internal.push(at);
+                position as u32
+            } else {
+                map[target].expect("merged type dependency").value
+            };
+            Le::put_at::<u32>(&mut bytes, at, value);
         }
         pad_record(&mut bytes);
         let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
         Le::put_at::<u16>(&mut bytes, 0, length);
-        let value = if rec.space == Space::Type { tpi.append(&bytes)? } else { ipi.append(&bytes)? };
-        debug_assert_eq!(Some(value), map[index].map(|index| index.value));
+        key.extend_from_slice(&bytes);
+        key.extend_from_slice(&(internal.len() as u16).to_le_bytes());
+        key.extend(internal.iter().flat_map(|&at| (at as u16).to_le_bytes()));
+        encoded.push((bytes, internal));
+    }
+    let first = table.insert_cycle(key, &encoded)?;
+    for (position, &member) in members.iter().enumerate() {
+        map[member] = Some(Index { space, value: first + position as u32 });
     }
     Ok(())
 }

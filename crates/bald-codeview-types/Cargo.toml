@@ -10,6 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 bald-error.workspace = true
+bald-graph-components.workspace = true
 bald-pdb-model.workspace = true
 bald-binary-read.workspace = true
 memchr.workspace = true
