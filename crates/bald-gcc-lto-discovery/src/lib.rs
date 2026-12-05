@@ -1,3 +1,5 @@
+pub mod dynamic;
+
 use bald_llvm_locate::compatibility::Selection;
 use std::path::{Path, PathBuf};
 
@@ -32,6 +34,67 @@ pub fn default_plugin() -> Option<String> {
 
 pub fn default_lto_wrapper() -> Option<PathBuf> {
     compiler_artifact("-print-prog-name=lto-wrapper")
+}
+
+/// Use the configured plugin when present. Only automatic selection may search other toolchains.
+pub fn select_llvm_plugin<'a>(
+    configured: Option<String>,
+    bitcode: impl Iterator<Item = &'a [u8]>,
+    verbose: bool,
+    minimum: Option<u32>,
+) -> anyhow::Result<Option<String>> {
+    let Some(path) = configured else {
+        return default_llvm_plugin(bitcode, verbose, minimum);
+    };
+    let file = Path::new(&path);
+    anyhow::ensure!(file.is_file(), "BALD_LLVM_PLUGIN is not a file: {path}");
+    let required = bitcode.filter_map(bald_llvm_irsymtab::producer_major).chain(minimum).max();
+    if let Some(required) = required
+        && let Some(major) = plugin_llvm_major(file)
+    {
+        anyhow::ensure!(
+            major >= required,
+            "BALD_LLVM_PLUGIN names an LLVM {major} plugin at {path}, but this link requires LLVM {required} or newer"
+        );
+    }
+    if verbose {
+        eprintln!("bald: using LLVM plugin {path} from BALD_LLVM_PLUGIN");
+    }
+    Ok(Some(path))
+}
+
+/// Only a versioned libLLVM dependency identifies the configured plugin's
+/// release. Package directories and strings elsewhere in the file do not.
+fn plugin_llvm_major(path: &Path) -> Option<u32> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: like the subsequent dynamic load, the mapping requires that
+    // the plugin file is not modified in place while the linker uses it.
+    let data = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    let dynamic = dynamic::read(&data)?;
+    let mut majors = dynamic.needed.iter().filter_map(|name| soname_major(name));
+    let major = majors.next()?;
+    majors.all(|other| other == major).then_some(major)
+}
+
+fn soname_major(needed: &[u8]) -> Option<u32> {
+    let name = std::str::from_utf8(needed.rsplit(|&b| b == b'/').next()?).ok()?;
+    let version = if let Some(version) = name.strip_prefix("libLLVM.so.") {
+        version
+    } else {
+        let (version, suffix) = name.strip_prefix("libLLVM-")?.split_once(".so")?;
+        if !suffix.is_empty() && !numeric_version(suffix.strip_prefix('.')?) {
+            return None;
+        }
+        version
+    };
+    if !numeric_version(version) {
+        return None;
+    }
+    version.split('.').next()?.parse().ok()
+}
+
+fn numeric_version(version: &str) -> bool {
+    version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The LLVM gold plugin, for LLVM bitcode when the driver passed no
@@ -74,14 +137,14 @@ pub fn default_llvm_plugin<'a>(
         anyhow::bail!(
             "--lto requires LLVM {required} or newer's gold plugin, but {found}; \
                        install llvm-{required}-linker-tools, put clang-{required} on PATH, \
-                       or pass -plugin <LLVMgold.so>"
+                       or set BALD_LLVM_PLUGIN"
         );
     }
     anyhow::bail!(
         "LLVM {producer} wrote this bitcode, which needs LLVMgold.so from LLVM {producer} or \
          newer, but {found}; install LLVM {producer}'s gold plugin (on Debian and Ubuntu, \
          llvm-{producer}-linker-tools, which puts it in /usr/lib/llvm-{producer}/lib), put \
-         its clang-{producer} on PATH, or pass -plugin <LLVMgold.so>"
+         its clang-{producer} on PATH, or set BALD_LLVM_PLUGIN"
     )
 }
 
@@ -105,4 +168,64 @@ fn installed_llvm_plugin() -> Option<String> {
         found.sort();
         found.pop().map(|(_, plugin)| plugin.display().to_string())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_llvm_plugin;
+
+    #[test]
+    fn configured_plugin_requires_a_file_and_accepts_an_unknown_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("llvm-18/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let plugin = lib.join("LLVMgold.so");
+        let path = plugin.to_str().unwrap();
+        let select = |minimum| select_llvm_plugin(Some(path.to_owned()), std::iter::empty(), false, minimum);
+        assert!(select(None).is_err());
+        // Neither the directory nor an incidental library name establishes a release.
+        std::fs::write(&plugin, b"libLLVM.so.18.1").unwrap();
+        assert_eq!(select(Some(20)).unwrap().as_deref(), Some(path));
+    }
+
+    #[test]
+    fn recognizes_versioned_llvm_sonames() {
+        for (name, major) in [
+            ("libLLVM.so.22.1", Some(22)),
+            ("/opt/llvm/lib/libLLVM-17.so.1", Some(17)),
+            ("libLLVM.so", None),
+            ("libLLVM-22-tools.so", None),
+            ("libLLVM-22.so.backup", None),
+        ] {
+            assert_eq!(super::soname_major(name.as_bytes()), major, "{name}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_needed_library_determines_the_release_in_a_mixed_prefix() {
+        use std::process::Command;
+
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(lib.join("clang/17")).unwrap();
+        std::fs::write(lib.join("fixture.c"), r#"const char name[] = "libLLVM.so.16.1";"#).unwrap();
+        for args in [
+            &["-Wl,-soname,libLLVM.so.22.1", "-o", "runtime.so"][..],
+            &["-Wl,--no-as-needed", "runtime.so", "-o", "LLVMgold.so"][..],
+        ] {
+            let build = Command::new("cc")
+                .current_dir(&lib)
+                .args(["-shared", "-fPIC", "-nostdlib", "fixture.c"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+        }
+        let plugin = lib.join("LLVMgold.so").into_os_string().into_string().unwrap();
+        let select = |minimum| select_llvm_plugin(Some(plugin.clone()), std::iter::empty(), false, Some(minimum));
+        assert_eq!(select(22).unwrap(), Some(plugin.clone()));
+        let error = select(23).unwrap_err().to_string();
+        assert!(error.contains("LLVM 22 plugin") && error.contains("requires LLVM 23"), "{error}");
+    }
 }

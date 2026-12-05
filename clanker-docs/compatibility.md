@@ -276,8 +276,14 @@ older, takes LLVMgold.so from the nearest installed LLVM at least as new
 (`clang`/`clang-<major>` on `PATH`, `/usr/lib/llvm-<major>`,
 `/usr/lib64/llvm<major>`, Homebrew `llvm`/`llvm@<major>`). With none, the link
 fails naming the release to install (Debian/Ubuntu:
-`llvm-<major>-linker-tools`). `-plugin` always wins; `--verbose` reports the
-choice.
+`llvm-<major>-linker-tools`).
+
+Set `BALD_LLVM_PLUGIN` to the absolute UTF-8 path of `LLVMgold.so` to replace
+that search. A missing or unloadable plugin stops the link. If its ELF
+dependencies name a libLLVM release, Bald checks that release against the
+link's minimum. Otherwise it lets the plugin read the bitcode.
+In GNU mode an explicit `-plugin` takes precedence. Use `--verbose` to see
+which plugin Bald selected.
 
 - The plugin's objects take the place of the first claimed IR file, as in GNU
   ld (lld appends them), so `.init_array` follows GNU ld's order. References

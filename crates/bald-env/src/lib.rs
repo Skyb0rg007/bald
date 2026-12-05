@@ -35,6 +35,8 @@ vars! {
     Cache = "BALD_CACHE",
     /// The LLVM LTO helper, like `--lto-adapter=PATH`.
     LtoAdapter = "BALD_LTO_ADAPTER",
+    /// ELF: the LLVM gold plugin (`LLVMgold.so`) for LLVM bitcode.
+    LlvmPlugin = "BALD_LLVM_PLUGIN",
     /// Windows: off disables large pages; see [`large_pages_disabled`].
     LargePages = "BALD_LARGE_PAGES",
     /// Worker-pool size when `--threads` is absent.
@@ -415,6 +417,23 @@ fn lto_adapter_value(value: Option<OsString>) -> Parsed<Option<PathBuf>> {
     Ok(present(Var::LtoAdapter, value, "a path")?.map(PathBuf::from))
 }
 
+/// The LLVM gold plugin override. Only automatic ELF bitcode plugin selection reads it.
+pub fn llvm_plugin() -> Result<Option<String>, EnvError> {
+    llvm_plugin_value(get(Var::LlvmPlugin))
+}
+
+fn llvm_plugin_value(value: Option<OsString>) -> Parsed<Option<String>> {
+    let expected = "an absolute UTF-8 path";
+    let Some(path) = present(Var::LlvmPlugin, value, expected)? else { return Ok(None) };
+    if !Path::new(&path).is_absolute() {
+        return refuse(Var::LlvmPlugin, path, expected);
+    }
+    match path.into_string() {
+        Ok(path) => Ok(Some(path)),
+        Err(path) => refuse(Var::LlvmPlugin, path, expected),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LayoutConfig {
     pub aarch64_branch_range: i64,
@@ -740,6 +759,20 @@ mod tests {
         assert_eq!(level("3"), Ok(Some(3)));
         assert!(level("4").is_err());
         assert!(level("00").is_err());
+    }
+
+    // `/opt/...` has no drive prefix, so it is not absolute on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn llvm_plugin_must_be_an_absolute_path() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let plugin = |text: &str| llvm_plugin_value(os(text));
+        assert_eq!(plugin("/opt/llvm/lib/LLVMgold.so"), Ok(Some("/opt/llvm/lib/LLVMgold.so".to_owned())));
+        assert!(plugin("LLVMgold.so").is_err());
+        assert!(plugin("").is_err());
+        assert!(llvm_plugin_value(Some(OsString::from_vec(b"/prefix-\xff/LLVMgold.so".to_vec()))).is_err());
+        assert_eq!(llvm_plugin_value(None), Ok(None));
     }
 
     #[test]

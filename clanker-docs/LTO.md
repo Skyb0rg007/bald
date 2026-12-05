@@ -4,7 +4,9 @@
 
 ELF LTO uses the compiler's linker plugin. GCC uses `liblto_plugin` and
 Clang uses `LLVMgold`. Install the plugin and runtime supplied by your
-compiler toolchain. See the [ELF LTO compatibility notes](compatibility.md#lto).
+compiler toolchain. If discovery misses the plugin in a Nix store or another
+toolchain prefix, set `BALD_LLVM_PLUGIN` to the absolute path of its
+`LLVMgold.so`. See the [ELF LTO compatibility notes](compatibility.md#lto).
 
 ## Mach-O, PE/COFF, and WebAssembly
 

@@ -8,7 +8,6 @@
 //! vetoes reuse as before.
 // Recording runs on Unix only; Windows links keep the vetoes.
 #![cfg_attr(windows, allow(dead_code))]
-mod dynamic;
 mod gcc;
 mod options;
 
@@ -17,6 +16,21 @@ use bald_input_cache_state::{note_miss, veto_null};
 use bald_input_load::InputContext;
 use bald_toolchain_proof::{listing, tool};
 use std::path::{Path, PathBuf};
+
+/// Read the override where an ELF bitcode link would start discovery, and
+/// bind cache reuse to that choice, including an unset variable.
+pub fn llvm_plugin(context: &InputContext<'_>) -> Result<Option<String>, bald_env::EnvError> {
+    let path = bald_env::llvm_plugin()?;
+    let cache = context.cache_recorder();
+    if cache.is_enabled() {
+        bald_toolchain_proof::environment(context, &[bald_env::Var::LlvmPlugin]);
+        if path.as_deref().is_some_and(|p| plugin_kind(Path::new(p)) != Some(false)) {
+            // A renamed plugin may link successfully but lacks an LLVM dependency proof.
+            veto_null(cache);
+        }
+    }
+    Ok(path)
+}
 
 /// Record what the plugins loaded at `plugins` make the output depend on,
 /// or veto null reuse when this link's plugin output is not reproducible.
@@ -75,7 +89,7 @@ fn recorded<'a>(
             // Profiles are inputs: an unchanged rewrite keeps the output.
             bald_input_probe::record_file_probe(context, Path::new(path)).ok()?;
         }
-        if args.elf.linking.plugin.is_none() {
+        if args.elf.linking.plugin.is_none() && bald_env::llvm_plugin().ok()?.is_none() {
             discovery(context)?;
         }
     }
@@ -141,7 +155,7 @@ pub fn thinlto_cache(
 #[cfg(unix)]
 fn runtime(context: &InputContext<'_>, binary: &Path, data: &[u8], wanted: impl Fn(&[u8]) -> bool) -> Option<()> {
     use std::os::unix::ffi::OsStrExt;
-    let dynamic = dynamic::read(data)?;
+    let dynamic = bald_gcc_lto_discovery::dynamic::read(data)?;
     let cache = context.cache_recorder();
     note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(&[bald_env::Var::LdLibraryPath])));
     let origin = binary.parent()?.as_os_str().as_bytes();
