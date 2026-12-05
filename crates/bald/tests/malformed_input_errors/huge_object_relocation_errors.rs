@@ -58,11 +58,17 @@ fn break_header(object: &mut [u8], index: usize) {
 }
 
 fn refusal(t: &TestDir, object: &[u8], threads: &str) -> String {
+    refusal_with(t, object, threads, &[])
+}
+
+fn refusal_with(t: &TestDir, object: &[u8], threads: &str, extra: &[&str]) -> String {
     std::fs::write(t.path("bad.o"), object).unwrap();
     let result = Command::new(bald_executable())
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())
-        .args(["-flavor", "ld.bfd", &format!("--threads={threads}"), "--no-fork", "-o", "out", "bad.o"])
+        .args(["-flavor", "ld.bfd", &format!("--threads={threads}"), "--no-fork", "-o", "out"])
+        .args(extra)
+        .arg("bad.o")
         .output()
         .expect("run bald");
     assert!(!result.status.success(), "bald accepted a broken object");
@@ -101,5 +107,25 @@ fn first_broken_table_is_reported() {
                 "symbol {bad_symbol:?}, header {bad_header:?}, threads {threads}: expected {expected:?}, got:\n{stderr}"
             );
         }
+    }
+}
+
+/// With --gc-sections the GC precompute proves allocated tables instead of
+/// the parse; it must still refuse them, the first in section order first.
+#[test]
+fn gc_links_refuse_broken_tables() {
+    if !available("gcc") {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(t.path("big.s"), source()).unwrap();
+    output_ok(Command::new("gcc").current_dir(t.dir.path()).args(["-c", "big.s", "-o", "big.o"]), "gcc -c");
+    let object = std::fs::read(t.path("big.o")).unwrap();
+    let mut broken = object.clone();
+    break_symbol(&mut broken, 700);
+    break_symbol(&mut broken, 300);
+    for threads in ["1", "8"] {
+        let stderr = refusal_with(&t, &broken, threads, &["--gc-sections", "-e", "_start"]);
+        assert!(stderr.contains("relocation references symbol 16777215"), "threads {threads}: got:\n{stderr}");
     }
 }

@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-input-relocations.workspace = true
 anyhow.workspace = true
 bald-binary-read.workspace = true
 bald-elf-abi.workspace = true

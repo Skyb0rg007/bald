@@ -835,7 +835,7 @@ pub enum LoadedFile<'link> {
 }
 const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<LoadedFile<'static>>()];
 #[cfg(target_pointer_width = "64")]
-const _: [(); 432] = [(); std::mem::size_of::<ObjectFile<'static>>()];
+const _: [(); 440] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 
 /// An input unit produced by path expansion. Only LTO candidates stay raw,
 /// because a linker plugin must consume their bits.

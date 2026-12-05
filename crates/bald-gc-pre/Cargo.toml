@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-input-relocations.workspace = true
 bald-error.workspace = true
 bald-cache-gc-codec.workspace = true
 bald-gc-edges.workspace = true

@@ -27,10 +27,14 @@ pub struct RelaTables<'link> {
     /// Per section: 0 for none, else one past its index in `tables`.
     slots: &'link [u32],
     tables: &'link [Relocations<'link>],
+    /// Allocated targets' tables are not proved in range yet: section GC's
+    /// precompute reads every one of them anyway and proves them there (see
+    /// [`check_deferred`]) before any scan or applier indexes by them.
+    deferred: bool,
 }
 impl<'link> RelaTables<'link> {
     pub const fn empty() -> Self {
-        Self { slots: &[], tables: &[] }
+        Self { slots: &[], tables: &[], deferred: false }
     }
     /// A cold scanner probe with the original module and exactly one relocation.
     pub fn singleton(storage: &'link LinkStorage, count: usize, section: usize, rela: Rela) -> Self {
@@ -43,7 +47,7 @@ impl<'link> RelaTables<'link> {
             slots[section] = 1;
             let rows = arena.copy_slice(rows);
             let tables = arena.copy_slice(&[Relocations::Full(rows)]);
-            Self { slots, tables }
+            Self { slots, tables, deferred: false }
         })
     }
     /// Replace a cold edited section while retaining every other table.
@@ -54,8 +58,13 @@ impl<'link> RelaTables<'link> {
             let mut tables = self.tables.to_vec();
             slots[section] = tables.len() as u32 + 1;
             tables.push(Relocations::Full(arena.copy_slice(rows)));
-            Self { slots, tables: arena.copy_slice(&tables) }
+            Self { slots, tables: arena.copy_slice(&tables), deferred: self.deferred }
         })
+    }
+    /// Whether allocated targets' tables still need [`check_deferred`].
+    #[inline]
+    pub fn deferred_checks(self) -> bool {
+        self.deferred
     }
     #[inline]
     pub fn get(self, section: usize) -> &'link Relocations<'link> {
@@ -146,6 +155,11 @@ fn parse_impl<'link, const LLD: bool>(
     let mut alloc_rela_count = 0usize;
     let mut lazy: Vec<LazyRelocations<'link>> = Vec::new();
     let nsyms = symbol_count as u32;
+    // With --gc-sections, the GC precompute reads every allocated table
+    // right after this and proves it in range on the way (one cold read of
+    // the relocations instead of two).
+    let defer_allocated = storage.gc_names_enabled();
+    let mut deferred_any = false;
     // The normalized ELF header is little-endian. Only these relaxers need
     // ordered records, so other targets retain the vectorized maxima pass.
     let mut allocated_ordered = data.get(18..20).is_some_and(|machine| {
@@ -268,7 +282,9 @@ fn parse_impl<'link, const LLD: bool>(
                 }
                 _ => continue,
             };
-            if target_header.sh_flags & SHF_ALLOC != 0 {
+            if target_header.sh_flags & SHF_ALLOC != 0 && defer_allocated && !allocated_ordered {
+                deferred_any = true;
+            } else if target_header.sh_flags & SHF_ALLOC != 0 {
                 // Allocated targets' offsets are proved here, once, so the
                 // relocation scans and appliers can index by them unchecked.
                 // A branch-free pass of maxima vectorizes; only a failure
@@ -321,7 +337,31 @@ fn parse_impl<'link, const LLD: bool>(
         unsafe { storage.retain_borrowed(lazy) }.as_slice()
     };
     let tables = tables.finish();
-    Ok(Parsed { relas: RelaTables { slots, tables }, alloc_rela_count, lazy, allocated_ordered })
+    let relas = RelaTables { slots, tables, deferred: deferred_any };
+    Ok(Parsed { relas, alloc_rela_count, lazy, allocated_ordered })
+}
+
+/// Prove a table whose check [`RelaTables::deferred_checks`] left to the
+/// reader: `maxima` as that reader found them while walking it, or None to
+/// find them here. The error is the parse's.
+pub fn check_deferred(name: &str, nsyms: usize, table: Relocations<'_>, size: u64, maxima: Option<(u32, u64)>) -> Result<()> {
+    let nsyms = u32::try_from(nsyms).unwrap_or(u32::MAX);
+    check_allocated(name, nsyms, table, false, size, maxima.unwrap_or_else(|| self::maxima(table)))
+}
+
+/// Prove every deferred allocated table of an object, for readers that do
+/// not walk them (a GC precompute served from the relink cache).
+pub fn check_all_deferred(name: &str, nsyms: usize, sections: &[Shdr], relas: RelaTables<'_>) -> Result<()> {
+    if !relas.deferred {
+        return Ok(());
+    }
+    for (index, header) in sections.iter().enumerate() {
+        let table = *relas.get(index);
+        if header.sh_flags & SHF_ALLOC != 0 && !table.is_empty() {
+            check_deferred(name, nsyms, table, header.sh_size, None)?;
+        }
+    }
+    Ok(())
 }
 
 /// The largest symbol index and offset in `table`: a branch-free pass that

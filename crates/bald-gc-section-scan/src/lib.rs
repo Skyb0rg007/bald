@@ -92,12 +92,28 @@ impl Sink for Chunk {
 /// One section's edges, pins, referenced globals and unwind streams, in
 /// section order, into `sink`.
 #[inline(always)]
+/// Scan one section's GC facts into `sink`. With the parse's allocated
+/// relocation checks deferred to here, prove this section's table too.
 pub fn scan_section<S: Sink>(obj: &ObjectFile<'_>, si: usize, sink: &mut S) -> Result<()> {
+    let walked = scan_section_walk(obj, si, sink)?;
+    let header = &obj.sections[si];
+    if obj.relas.deferred_checks() && header.sh_flags & bald_elf_types::SHF_ALLOC != 0 {
+        let table = *obj.relas_for(si)?;
+        if !table.is_empty() {
+            bald_input_relocations::check_deferred(obj.name, obj.symbols.len(), table, header.sh_size, walked)?;
+        }
+    }
+    Ok(())
+}
+
+/// The section's scan proper: the largest symbol index and offset among
+/// its relocations when it walked all of them.
+fn scan_section_walk<S: Sink>(obj: &ObjectFile<'_>, si: usize, sink: &mut S) -> Result<Option<(u32, u64)>> {
     // Compact flags skip unneeded metadata before decoding names.
     if !obj.sec_class[si].gc_source()
         && !(obj.may_have_link_order && obj.sections[si].sh_flags & bald_elf_types::SHF_LINK_ORDER != 0)
     {
-        return Ok(());
+        return Ok(None);
     }
     // The parse records these name facts for GC links, so
     // most sections' headers and names stay unread here.
@@ -115,7 +131,7 @@ pub fn scan_section<S: Sink>(obj: &ObjectFile<'_>, si: usize, sink: &mut S) -> R
     // keeping them: never swept, and no edges. The merged
     // table (`bald-sframe`) drops the dead functions' FDEs.
     if is_sframe {
-        return Ok(());
+        return Ok(None);
     }
     // Merge sections are swept whole, like any section; a
     // live one keeps all its strings (no fragment GC).
@@ -131,11 +147,14 @@ pub fn scan_section<S: Sink>(obj: &ObjectFile<'_>, si: usize, sink: &mut S) -> R
         // sections are never swept as whole sections.
         let data = obj.section_bytes(si)?;
         let relas = obj.relas_for(si)?;
+        let (mut max_symbol, mut max_offset) = (0u32, 0u64);
         // Fragment GC's roots from unwind relocations, taken
         // while the stream is hot. Deliberately conservative
         // over every input FDE; dead-FDE filtering happens
         // independently in the unwind rebuilder.
         for rela in relas {
+            max_symbol = max_symbol.max(rela.sym());
+            max_offset = max_offset.max(rela.r_offset);
             let sym_idx = SymbolId::from_u32(rela.sym()).index();
             if sym_idx >= obj.first_global {
                 continue;
@@ -223,21 +242,24 @@ pub fn scan_section<S: Sink>(obj: &ObjectFile<'_>, si: usize, sink: &mut S) -> R
                 }
             }
         }
-        return Ok(());
+        return Ok(Some((max_symbol, max_offset)));
     }
     // Debug relocations never fire as roots; ungrouped notes
     // are the intentional non-allocated exception above.
     let relas = obj.relas_for(si)?;
     if relas.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     // Reset only the validity bytes, leaving keys uninitialized.
     // Exact comparisons retain colliding edges. Each section
     // needs its own edges, whichever section eventually lives.
     let mut filter = EdgeFilter::new();
+    let (mut max_symbol, mut max_offset) = (0u32, 0u64);
     macro_rules! scan_relas {
         ($note:literal) => {
             for rela in relas {
+                max_symbol = max_symbol.max(rela.sym());
+                max_offset = max_offset.max(rela.r_offset);
                 if $note && rela.rtype() == 0 {
                     continue;
                 }
@@ -271,5 +293,5 @@ pub fn scan_section<S: Sink>(obj: &ObjectFile<'_>, si: usize, sink: &mut S) -> R
     } else {
         scan_relas!(true);
     }
-    Ok(())
+    Ok(Some((max_symbol, max_offset)))
 }

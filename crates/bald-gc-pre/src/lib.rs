@@ -515,6 +515,9 @@ pub fn precompute<'link>(
     let per_file: Vec<FilePre<'link>> = par_collect_ok(files.par_iter().map(|obj| {
         storage.with_arena(|arena| -> Result<FilePre<'link>> {
             if let Some(fp) = decode(arena, obj) {
+                // A cached precompute walks no relocations: prove the
+                // tables the parse left to this pass.
+                bald_input_relocations::check_all_deferred(obj.name, obj.symbols.len(), obj.sections, obj.relas)?;
                 record(obj, &fp, true);
                 return Ok(fp);
             }
@@ -558,6 +561,9 @@ pub fn precompute<'link>(
                             }
                             Ok(sink)
                         })
+                        .collect::<Vec<Result<Chunk>>>()
+                        .into_iter()
+                        // The first failing section in order, as a serial scan reports.
                         .collect::<Result<_>>()?;
                     for chunk in chunks {
                         let base = edge_writer.len();
