@@ -51,6 +51,8 @@ impl Sdk {
     }
 
     fn command(&self) -> Command {
+        // The mock compiler appends: each run starts a fresh log.
+        let _ = std::fs::remove_file(&self.log);
         let mut command = Command::new(env!("CARGO_BIN_EXE_bald-lto-build"));
         command
             .current_dir(self.dir.path())

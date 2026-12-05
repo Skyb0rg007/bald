@@ -47,7 +47,13 @@ fn main() {
             process::exit(1);
         }
     }
-    std::fs::write(std::env::var_os("BALD_MOCK_ARGS").unwrap(), args.join("\n")).unwrap();
+    // The helper is compiled in several invocations: log them all.
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::var_os("BALD_MOCK_ARGS").unwrap())
+        .unwrap();
+    std::io::Write::write_all(&mut log, format!("{}\n", args.join("\n")).as_bytes()).unwrap();
     let index = args.iter().position(|arg| arg == "-o").unwrap();
     let output = PathBuf::from(&args[index + 1]);
     std::fs::copy(std::env::var_os("BALD_MOCK_HELPER").unwrap(), output).unwrap();
