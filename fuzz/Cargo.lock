@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "bald-coff-types"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -3129,6 +3129,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-lease"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "linux-raw-sys",
+]
+
+[[package]]
 name = "bald-output-patch-write"
 version = "1.0.0"
 dependencies = [
@@ -3149,10 +3157,12 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-name",
+ "bald-output-lease",
  "bald-output-spare",
  "bald-retained-build-id",
  "libc",
  "memmap2",
+ "tempfile",
 ]
 
 [[package]]
@@ -3174,6 +3184,7 @@ dependencies = [
 name = "bald-output-spare"
 version = "1.0.0"
 dependencies = [
+ "bald-input-cache-io",
  "libc",
 ]
 

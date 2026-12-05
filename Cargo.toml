@@ -138,7 +138,7 @@ bald-coff-archive = { path = "crates/bald-coff-archive", version = "1.0.0" }
 bald-coff-directive-option = { path = "crates/bald-coff-directive-option", version = "1.0.0" }
 bald-coff-directive-sources = { path = "crates/bald-coff-directive-sources", version = "1.0.0" }
 bald-coff-directives = { path = "crates/bald-coff-directives", version = "1.0.0" }
-bald-coff-types = { path = "crates/bald-coff-types", version = "1.0.0" }
+bald-coff-types = { path = "crates/bald-coff-types", version = "1.1.0" }
 bald-comdat-twins = { path = "crates/bald-comdat-twins", version = "1.0.0" }
 bald-ctf-dedup = { path = "crates/bald-ctf-dedup", version = "1.0.0" }
 bald-ctf-link = { path = "crates/bald-ctf-link", version = "1.0.0" }
