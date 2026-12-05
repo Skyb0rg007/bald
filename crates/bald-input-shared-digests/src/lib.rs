@@ -143,8 +143,8 @@ fn encode(generation: Generation, digest: u64) -> [u8; RECORD] {
     words[..7].copy_from_slice(&generation.words());
     words[7] = digest;
     let mut record = [0u8; RECORD];
-    for (slot, word) in record.chunks_exact_mut(8).zip(words.iter().chain([&check(&words)])) {
-        slot.copy_from_slice(&word.to_le_bytes());
+    for (slot, word) in record.as_chunks_mut::<8>().0.iter_mut().zip(words.iter().chain([&check(&words)])) {
+        *slot = word.to_le_bytes();
     }
     record
 }
@@ -155,11 +155,13 @@ fn records(bytes: &[u8]) -> Vec<(Generation, u64)> {
     let Some(body) = bytes.strip_prefix(MAGIC) else {
         return Vec::new();
     };
-    body.chunks_exact(RECORD)
+    body.as_chunks::<RECORD>()
+        .0
+        .iter()
         .filter_map(|record| {
             let mut words = [0u64; 9];
-            for (word, bytes) in words.iter_mut().zip(record.chunks_exact(8)) {
-                *word = u64::from_le_bytes(bytes.try_into().ok()?);
+            for (word, bytes) in words.iter_mut().zip(record.as_chunks::<8>().0) {
+                *word = u64::from_le_bytes(*bytes);
             }
             let (data, stored) = words.split_at(8);
             let data: [u64; 8] = data.try_into().ok()?;

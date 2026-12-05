@@ -3445,7 +3445,9 @@ fn cyclic_type_graphs_patch_like_acyclic_ones() {
     // The ring's other records, with the ring broken.
     let broken = [(0x74, 0x1000c), (0x77, 0x1000c), (0x78, 0x1000c), (0x1000, 0x1000c)];
     // (edited, other) with a cycle, and the same without.
-    let cases: [((Shape, Vec<(u32, u32)>), (Shape, Vec<(u32, u32)>)); 3] = [
+    // A shape and the other records linked beside it.
+    type Case = (Shape, Vec<(u32, u32)>);
+    let cases: [(Case, Case); 3] = [
         ((ring, ring(0x1000c, 0)), (chain, chain(0x1000c, 0))),
         ((ring, unrelated.to_vec()), (chain, unrelated.to_vec())),
         ((chain, ring(0x1000c, 0)), (chain, broken.to_vec())),
