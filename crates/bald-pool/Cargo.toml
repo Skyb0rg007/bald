@@ -16,6 +16,7 @@ bald-args-common.workspace = true
 bald-performance-policy.workspace = true
 bald-execution.workspace = true
 bald-env.workspace = true
+bald-default-cache.workspace = true
 bald-input-storage.workspace = true
 bald-pool-policy.workspace = true
 bald-pool-topology.workspace = true

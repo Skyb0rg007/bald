@@ -20,6 +20,7 @@ bald-input-name.workspace = true
 bald-input-cache-io.workspace = true
 anyhow.workspace = true
 bald-env.workspace = true
+bald-default-cache.workspace = true
 bald-args-types.workspace = true
 bald-args-common.workspace = true
 bald-chroot.workspace = true

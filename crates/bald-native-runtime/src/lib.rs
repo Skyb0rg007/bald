@@ -201,7 +201,7 @@ fn run(
     // An output reached through a symbolic link keeps its cache beside the
     // name the build uses, not beside wherever the link points today.
     if matches!(cache_mode, bald_env::CacheMode::Default) && parsed.common.output != parsed.common.output_name {
-        cache_mode = bald_env::default_cache_path(&parsed.common.output_name)
+        cache_mode = bald_default_cache::default_cache_path(&parsed.common.output_name)
             .map_or(bald_env::CacheMode::Disabled, bald_env::CacheMode::Path);
     }
     let cache_paths = bald_cache_path_policy::native(&parsed, &cache_mode)
@@ -226,7 +226,7 @@ fn run(
     let began = std::time::Instant::now();
     let cache_file = match &cache_mode {
         bald_env::CacheMode::Disabled => None,
-        bald_env::CacheMode::Default => bald_env::default_cache_path(&parsed.common.output),
+        bald_env::CacheMode::Default => bald_default_cache::default_cache_path(&parsed.common.output),
         bald_env::CacheMode::Path(path) => Some(path.clone()),
     };
     // Space out patch attempts after refusals.

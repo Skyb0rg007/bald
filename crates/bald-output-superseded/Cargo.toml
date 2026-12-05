@@ -9,7 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-env.workspace = true
+bald-default-cache.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

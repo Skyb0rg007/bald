@@ -960,11 +960,11 @@ pub fn open_for_output<'link>(
     let path = match mode {
         CacheMode::Disabled => return None,
         CacheMode::Path(path) => path.clone(),
-        CacheMode::Default => bald_env::default_cache_path(output)?,
+        CacheMode::Default => bald_default_cache::default_cache_path(output)?,
     };
     // Where a default cache goes (or one named after it, beside the name a
     // build uses for a linked output), first made here.
-    bald_env::prepare_cache_directory(&path);
+    bald_default_cache::prepare_cache_directory(&path);
     let arguments =
         namespace::bind(&path, ArgumentIdentity::new(args_hash.max(1), rename_args_hash.max(1), churn_args_hash))?;
     let loaded = load(storage, &path);

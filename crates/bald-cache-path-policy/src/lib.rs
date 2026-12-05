@@ -246,7 +246,7 @@ impl FailedOutput {
             output: output.map(Path::to_owned),
             cache: output.and_then(|out| match mode {
                 CacheMode::Disabled => None,
-                CacheMode::Default => bald_env::default_cache_path(out),
+                CacheMode::Default => bald_default_cache::default_cache_path(out),
                 CacheMode::Path(path) => Some(path.clone()),
             }),
         }

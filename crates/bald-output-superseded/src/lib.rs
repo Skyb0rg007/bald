@@ -35,7 +35,7 @@ pub fn sweep(output: &Path, cache: &Path) {
 fn sweep_at(output: &Path, cache: &Path, now: SystemTime) -> Option<()> {
     let name = output.file_name()?.to_str()?;
     let (stem, hash) = parts(name)?;
-    if bald_env::default_cache_path(output).as_deref() == Some(cache) {
+    if bald_default_cache::default_cache_path(output).as_deref() == Some(cache) {
         return sweep_directories(output, stem, hash, now);
     }
     let directory = output.parent().filter(|_| cache.parent() == output.parent())?;
@@ -71,7 +71,7 @@ fn sweep_at(output: &Path, cache: &Path, now: SystemTime) -> Option<()> {
 /// cache file was.
 fn sweep_directories(output: &Path, stem: &str, hash: &str, now: SystemTime) -> Option<()> {
     let directory = output.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let suffix = bald_env::CACHE_DIRECTORY_SUFFIX;
+    let suffix = bald_default_cache::CACHE_DIRECTORY_SUFFIX;
     let prefix = format!("{stem}-");
     let other = |entry: std::fs::DirEntry| {
         let entry = entry.file_name().into_string().ok()?;
@@ -112,7 +112,7 @@ fn default_caches_of_other_hashes_go_but_the_last_used_and_the_recent() {
         }
     }
     let output = at(&format!("tool-{}", hash(9)));
-    let cache = bald_env::default_cache_path(&output).unwrap();
+    let cache = bald_default_cache::default_cache_path(&output).unwrap();
     sweep_at(&output, &cache, now);
     for n in 1..=6 {
         assert!(at(&format!("tool-{}", hash(n))).exists());

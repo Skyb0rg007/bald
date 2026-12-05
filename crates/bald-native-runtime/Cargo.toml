@@ -35,6 +35,7 @@ bald-memory-advice.workspace = true
 bald-elf-estimate.workspace = true
 bald-input-arena-seed.workspace = true
 bald-env.workspace = true
+bald-default-cache.workspace = true
 bald-elf-replace-spaced.workspace = true
 bald-error.workspace = true
 bald-fast-relink-probe.workspace = true

@@ -1152,6 +1152,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-types",
  "bald-chroot",
+ "bald-default-cache",
  "bald-env",
  "bald-error-core",
  "bald-input-cache-io",
@@ -1418,6 +1419,10 @@ dependencies = [
  "memchr",
  "tempfile",
 ]
+
+[[package]]
+name = "bald-default-cache"
+version = "1.0.0"
 
 [[package]]
 name = "bald-demangle"
@@ -3929,8 +3934,9 @@ dependencies = [
 
 [[package]]
 name = "bald-env"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
+ "bald-default-cache",
  "windows-sys",
 ]
 
@@ -4728,6 +4734,7 @@ dependencies = [
  "bald-cache-metadata-types",
  "bald-cache-output-metadata",
  "bald-cache-session-config",
+ "bald-default-cache",
  "bald-env",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -10866,6 +10873,7 @@ dependencies = [
  "bald-args-values",
  "bald-bumpalloc",
  "bald-cache-path-policy",
+ "bald-default-cache",
  "bald-driver-options",
  "bald-driver-reports",
  "bald-elf-estimate",
@@ -12590,7 +12598,7 @@ dependencies = [
 name = "bald-output-superseded"
 version = "1.0.1"
 dependencies = [
- "bald-env",
+ "bald-default-cache",
  "tempfile",
 ]
 
@@ -15771,6 +15779,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-common",
  "bald-bumpalloc",
+ "bald-default-cache",
  "bald-elf-estimate",
  "bald-env",
  "bald-execution",

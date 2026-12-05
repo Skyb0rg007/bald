@@ -512,7 +512,7 @@ pub fn build_for_cached_link(
         && input_bytes.is_some_and(|bytes| bytes > 4 << 20 && bytes <= 32 << 20)
         && match mode {
             bald_env::CacheMode::Disabled => None,
-            bald_env::CacheMode::Default => bald_env::default_cache_path(output),
+            bald_env::CacheMode::Default => bald_default_cache::default_cache_path(output),
             bald_env::CacheMode::Path(path) => Some(path.clone()),
         }
         .is_some_and(|path| path.is_file());
