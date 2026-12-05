@@ -63,6 +63,7 @@ pub fn start_layout_prepopulate(
     relocatable: bool,
     gc_sections: bool,
     link_workers: usize,
+    strip_debug: bool,
     early_liveness: bool,
 ) -> Result<Option<LayoutPrepopulate>> {
     if !cfg!(target_os = "linux") || relocatable {
@@ -162,8 +163,13 @@ pub fn start_layout_prepopulate(
         held.1 = held.1.min(bound);
     }
     let foreground = (link_workers, defer_output_until_inputs(link_workers));
+    // tmpfs prepares half of a sub-GiB estimate and all of a larger one. A
+    // stripped image can be far below an estimate priced with its debug
+    // inputs: Clang debug linked with --strip-debug prepared 2 GiB for a
+    // 669 MiB image, 29% slower with 1 GB more resident memory.
+    let tmpfs = !strip_debug || mib < 1_024;
     let prepared =
-        start_scheduled_preparation(output_transaction, output, held, prepopulate_workers, true, foreground)?;
+        start_scheduled_preparation(output_transaction, output, held, prepopulate_workers, tmpfs, foreground)?;
     if let Some(prepared) = &prepared
         && held.1 == len
         && let Some(hold) = MEMORY_POLICY.fast_prepopulate_hold(len, gc_sections)
