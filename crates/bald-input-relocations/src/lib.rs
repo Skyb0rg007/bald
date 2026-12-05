@@ -344,7 +344,13 @@ fn parse_impl<'link, const LLD: bool>(
 /// Prove a table whose check [`RelaTables::deferred_checks`] left to the
 /// reader: `maxima` as that reader found them while walking it, or None to
 /// find them here. The error is the parse's.
-pub fn check_deferred(name: &str, nsyms: usize, table: Relocations<'_>, size: u64, maxima: Option<(u32, u64)>) -> Result<()> {
+pub fn check_deferred(
+    name: &str,
+    nsyms: usize,
+    table: Relocations<'_>,
+    size: u64,
+    maxima: Option<(u32, u64)>,
+) -> Result<()> {
     let nsyms = u32::try_from(nsyms).unwrap_or(u32::MAX);
     check_allocated(name, nsyms, table, false, size, maxima.unwrap_or_else(|| self::maxima(table)))
 }

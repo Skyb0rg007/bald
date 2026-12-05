@@ -66,11 +66,8 @@ where
         }
         out
     };
-    let groups: Vec<ArmedFdeGroup> = pre
-        .fde_groups
-        .par_iter()
-        .map(|&group| arm_group(group.file(), pre.group_fdes(group)))
-        .collect();
+    let groups: Vec<ArmedFdeGroup> =
+        pre.fde_groups.par_iter().map(|&group| arm_group(group.file(), pre.group_fdes(group))).collect();
     ArmedFdes { groups, roots: roots.into_inner().unwrap() }
 }
 
