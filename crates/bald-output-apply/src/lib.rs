@@ -279,9 +279,8 @@ struct Aarch64Section<'a, 'data, 'link, const BE: bool> {
 impl<const BE: bool> Visitor for Aarch64Section<'_, '_, '_, BE> {
     type Output = Result<()>;
     fn apply(self, backend: impl Backend) -> Self::Output {
-        if backend.compact_absolute()
-            && self.obj.sections[self.job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
-        {
+        // Unallocated (debug) sections hold no calls: take the data-only loop.
+        if self.obj.sections[self.job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0 {
             self.run(bald_veneer_routes::calls::Absolute(backend))
         } else {
             self.run(backend)
