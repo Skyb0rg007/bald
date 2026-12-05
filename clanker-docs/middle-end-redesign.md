@@ -235,6 +235,32 @@ only force the heap onto fresh pages, and the arena's memset is extra work.
 The remaining fresh memory has to shrink at its source (the "diet"
 direction), not be shuffled between allocators.
 
+### Diet (2026-12-05)
+
+After step 1, Zed's fresh anonymous memory is 2.69 GB (it was 3.25 GB).
+Attributing it to source lines (the inline chain of the faulting address;
+/root/scratch/rustlinks/tools/censuslines.py) shows two kinds of site.
+
+Redundant copies, removed:
+- `26064c5509`: LLD mode copied every global's layout record into symbol
+  order before compacting them (~100 MB). Compaction now reads through the
+  order. Zed -0.7%.
+- `ebf40d87ae`: GC expanded each file's flat FDE stream into 24-byte tuples
+  (~47 MB). It now reads the stream in place. Zed -0.5%.
+
+Dense per-item tables, where a cut needs a format change:
+- `LazySym` archive summaries: 155 + 76 MB.
+- Symbol values: 8 bytes per input symbol, 100 MB.
+- Section classes: 8 bytes per input section, 110 MB.
+- Shard globals plus their merged copy: 106 + 91 MB.
+- Archive name table: 67 + 67 MB.
+- Write jobs: 114 MB.
+- Compacted global symbols: 140 MB.
+
+Merging shard globals into one table copies ~100 MB. A non-contiguous global
+table would avoid it, but every user of `resolution.globals` indexes it as
+one slice. Each remaining item is worth ~0.3-0.7% on Zed.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
