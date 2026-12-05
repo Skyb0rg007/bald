@@ -680,7 +680,8 @@ fn apply_relocations_loop<
             && backend.absolute_fields()
             && matches!(rtype, bald_elf_types::R_AARCH64_ABS32 | bald_elf_types::R_AARCH64_ABS64)
         {
-            bald_output_apply_aarch64::apply::<BE>(
+            // LLD accepts a signed ABS32/ABS16 value that GNU rejects.
+            bald_output_apply_aarch64::apply_with_mode::<BE>(
                 dst,
                 bald_output_apply_aarch64::ApplyInput {
                     offset: off,
@@ -693,6 +694,7 @@ fn apply_relocations_loop<
                     got_slot: None,
                     got_addr: 0,
                 },
+                layout.lld,
                 &|what| reloc_err(obj, rtype, sym_idx, what),
             )?;
             continue;
