@@ -48,7 +48,7 @@ Each script's `--help` (or docstring) has its options.
 | Complete application corpus | `scripts/bench-corpus.py` | |
 | Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#large-c-corpus). |
 | Measure the Rust compiler link | `scripts/bench-rustc.py prepare\|replay` | See [Rust compiler link](#rust-compiler-link). |
-| Record the Zed and Bevy links | `scripts/bench-rust-apps.py build\|save` | See [Rust application links](#rust-application-links). |
+| Record the Zed, Bevy and Mold debug links | `scripts/bench-apps.py build\|save` | See [Application links](#application-links). |
 | ARM64 smoke runtime | `scripts/fetch-arm64-runtime.sh DIR` | For `bench-large-cpp.py --arm64-runtime DIR`. |
 | Qualify a build on one host | `scripts/bench-qualify.sh OUT BALD MOLD INPUTS REFERENCE` | |
 | Diagnose a candidate on large C++ | `scripts/bench-article.py` | |
@@ -360,32 +360,37 @@ architecture it was captured on. The scorecard refuses a capture from
 another CPU family, so each host family needs its own: run this recipe on
 one host of the family, then copy the tree to the others.
 
-### Rust application links
+### Application links
 
-The scorecard's `zed-debug` and `bevy-dylib` rows replay two Rust links
-that `scripts/bench-rust-apps.py` records from pinned revisions: Zed's
-dev-profile executable and Bevy's `dynamic_linking` library. `build`
-checks the app out and builds it with Cargo through an `ld.lld` shim that
-records the final link's command and inputs, then prints that link record; `save` replays it with
+The scorecard's `zed-debug`, `bevy-dylib` and `mold-debug` rows replay three
+links that `scripts/bench-apps.py` records from pinned revisions: Zed's
+dev-profile executable, Bevy's `dynamic_linking` library, and Mold 2.42.1's
+RelWithDebInfo executable built with Clang (the last C++ Mold, a mid-size
+C++ debug link). `build` checks the app out and builds it (Cargo, or CMake
+and Ninja for Mold) through an `ld.lld` shim that records the final link's
+command and inputs, then prints that link record; `save` replays it with
 Wild's `WILD_SAVE_BASE` into the benchmark corpus. Zed needs the system
 packages its `script/linux` installs; Bevy needs ALSA, udev and Wayland
-development packages. Each build takes a few minutes on 32 CPUs.
+development packages; Mold needs zlib and zstd development packages. Each
+build takes a few minutes on 32 CPUs.
 
 ```sh
 reference=$(rustc +1.100.0 --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld
-for app in zed-debug bevy-dylib; do
-  link=$(scripts/bench-rust-apps.py build --app $app --work-dir "$work/$app" \
-    --cc "$(command -v clang)" --reference "$reference" | tail -n 1)
-  scripts/bench-rust-apps.py save --app $app --link "$link" \
+for app in zed-debug bevy-dylib mold-debug; do
+  link=$(scripts/bench-apps.py build --app $app --work-dir "$work/$app" \
+    --cc "$(command -v clang)" --cxx "$(command -v clang++)" \
+    --reference "$reference" | tail -n 1)
+  scripts/bench-apps.py save --app $app --link "$link" \
     --wild /home/user/reference/wild/target/release/wild \
     --output-dir /home/user/reference/bench/$app
 done
 ```
 
-The saved trees are about 6.5 GiB (Zed) and 6 GiB (Bevy). The scorecard
-runs `zed --help` (with `ZED_ALLOW_ROOT=true`) on Zed's output, so the host
-needs Zed's runtime libraries; it loads Bevy's library with the saved
-`libstd` and resolves the export `save` recorded.
+The saved trees are about 6.5 GiB (Zed), 6 GiB (Bevy) and 1 GiB (Mold). The
+scorecard runs `zed --help` (with `ZED_ALLOW_ROOT=true`) on Zed's output, so
+the host needs Zed's runtime libraries; it loads Bevy's library with the
+saved `libstd` and resolves the export `save` recorded; it runs
+`mold --version` on Mold's output.
 
 ## Native Windows bootstrap
 

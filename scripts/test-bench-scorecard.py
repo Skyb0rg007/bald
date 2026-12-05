@@ -149,12 +149,13 @@ def main() -> None:
             custom = matrix["custom-sections"]
     assert custom.population == "held-out"
     assert custom.verify == ("exit-sections", 23)
-    for name, check in (("zed-debug", "help"), ("bevy-dylib", "bevy-dylib")):
+    for name, check in (("zed-debug", "help"), ("bevy-dylib", "bevy-dylib"),
+                        ("mold-debug", "version")):
         app = matrix[name]
         assert app.population == "held-out"
         assert app.verify == (check, None)
         assert app.run_with is not None and app.run_with.parent.name == name
-        assert "bench-rust-apps.py" in app.capture_tool
+        assert "bench-apps.py" in app.capture_tool
     assert "--no-gc-sections" in custom.args
     # Wild defaults to GC, so absence of --gc-sections is not a no-GC contract.
     nogc = matrix["w6-nogc"]

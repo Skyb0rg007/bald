@@ -9,7 +9,8 @@ the same matrix:
   use;
 * held-out set: C++ release/function-sections, Rust release, a shared library,
   the Rust compiler's driver library, Zed's debug executable, Bevy's
-  dynamic-linking library, custom output sections, and 1/25/100-percent
+  dynamic-linking library, Mold's own debug executable (a mid-size C++
+  link), custom output sections, and 1/25/100-percent
   archive extraction;
 * fixed four-thread headline standings over the complete matrix;
 * native-default policy diagnostics plus matched 1, 4, and all-CPU scaling on
@@ -63,10 +64,11 @@ MOLD = MOLD_REPO / "target" / "release" / "mold"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 # A Wild save of the Rust compiler's librustc_driver link (`bench-rustc.py save`).
 RUSTC_DRIVER = BENCH / "rustc-driver"
-# Wild saves of Zed's debug link and Bevy's dynamic_linking dylib
-# (`bench-rust-apps.py build` then `save`).
+# Wild saves of Zed's debug link, Bevy's dynamic_linking dylib and Mold
+# 2.42.1's debug link (`bench-apps.py build` then `save`).
 ZED_DEBUG = BENCH / "zed-debug"
 BEVY_DYLIB = BENCH / "bevy-dylib"
+MOLD_DEBUG = BENCH / "mold-debug"
 BALD_STAMP = ROOT / "target" / "release" / "bald.release-stamp"
 # Outputs go to the checkout's own disk, as a build's would; tmpfs would hide
 # the filesystem work linkers differ on (see clanker-docs/BENCHMARKS.md).
@@ -168,10 +170,13 @@ def workload_matrix() -> list[Workload]:
                  capture_tool="scripts/bench-rustc.py save"),
         Workload("zed-debug", "held-out", BENCH, (), ("help", None),
                  run_with=ZED_DEBUG / "run-with",
-                 capture_tool="scripts/bench-rust-apps.py build --app zed-debug, then save"),
+                 capture_tool="scripts/bench-apps.py build --app zed-debug, then save"),
         Workload("bevy-dylib", "held-out", BENCH, (), ("bevy-dylib", None),
                  run_with=BEVY_DYLIB / "run-with",
-                 capture_tool="scripts/bench-rust-apps.py build --app bevy-dylib, then save"),
+                 capture_tool="scripts/bench-apps.py build --app bevy-dylib, then save"),
+        Workload("mold-debug", "held-out", BENCH, (), ("version", None),
+                 run_with=MOLD_DEBUG / "run-with",
+                 capture_tool="scripts/bench-apps.py build --app mold-debug, then save"),
         Workload("custom-sections", "held-out", BENCH / "custom-sections",
                  (str(BENCH / "custom-sections" / "custom-sections.o"),
                   "--no-gc-sections"),

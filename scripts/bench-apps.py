@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Record two large Rust applications' final links for bench-scorecard.py.
+"""Record large applications' final links for bench-scorecard.py.
 
 * zed-debug: Zed's dev-profile executable. Ten thousand codegen units, two
   million GOT references from rustc's default `-Z plt=no`, and debug info.
 * bevy-dylib: Bevy's `dynamic_linking` dylib, which exports every symbol of
   the engine (800k names in a 200 MB version script) and links a rustc
   `symbols.o` that references each of them.
+* mold-debug: Mold 2.42.1's RelWithDebInfo executable built with Clang, a C++
+  link of about 750 arguments with debug info and static TBB. Commits use it
+  as the mid-size C++ control for single-link time.
 
-`build` checks out the pinned revision and builds it through an `ld.lld`
-shim that records the app's final link (rustc deletes that link's
-temporary inputs afterwards, so the shim hard-links every file the link
-names), and leaves `link-*/link.json` in the work directory. `save` replays
+`build` checks out the pinned revision and builds it (Cargo, or CMake with
+Clang) through an `ld.lld` shim that records the app's final link (rustc
+deletes that link's temporary inputs afterwards, so the shim hard-links
+every file the link names), and leaves `link-*/link.json` in the work
+directory. `save` replays
 the record with Wild's WILD_SAVE_BASE into a self-contained `run-with` tree.
 """
 
@@ -39,6 +43,9 @@ class App:
     output: str
     # Zed pins its own toolchain; Bevy builds with Bald's.
     toolchain: str | None
+    # "cargo" runs `build` in the checkout; "cmake" configures a Clang
+    # RelWithDebInfo build beside it with `build` as extra CMake options.
+    kind: str = "cargo"
 
 
 APPS = {
@@ -50,6 +57,12 @@ APPS = {
         "https://github.com/bevyengine/bevy", "152f2425617fb8b260b4e10a80da6864e2f619a6",
         ("cargo", "build", "--example", "breakout", "--features", "dynamic_linking"),
         "libbevy_dylib.so", "1.100.0",
+    ),
+    # Mold 2.42.1, the last C++ release line (the rival the scorecard runs
+    # is Mold 3, a Rust rewrite).
+    "mold-debug": App(
+        "https://github.com/rui314/mold", "9b376bc6a9899d4a16b41777de1f013989459fbc",
+        (), "mold", None, kind="cmake",
     ),
 }
 
@@ -117,6 +130,18 @@ def build(args: argparse.Namespace) -> None:
     driver.write_text(f'#!/bin/sh\nexec {shlex.quote(str(args.cc))} "$@" {shlex.quote(f"--ld-path={linker}")}\n')
     for path in (linker, driver):
         path.chmod(0o755)
+    if app.kind == "cmake":
+        if args.cxx is None:
+            raise SystemExit(f"{args.app}: --cxx is required for a CMake build")
+        build_dir = args.work_dir / "build"
+        subprocess.run([
+            "cmake", "-S", str(source), "-B", str(build_dir), "-G", "Ninja",
+            "-DCMAKE_BUILD_TYPE=RelWithDebInfo", f"-DCMAKE_C_COMPILER={args.cc}",
+            f"-DCMAKE_CXX_COMPILER={args.cxx}", f"-DCMAKE_EXE_LINKER_FLAGS=--ld-path={linker}",
+            f"-DCMAKE_SHARED_LINKER_FLAGS=--ld-path={linker}", *app.build,
+        ], check=True)
+        subprocess.run(["cmake", "--build", str(build_dir)], check=True)
+        return print_link(args.work_dir, args.app, app.output)
     env = dict(os.environ)
     if app.toolchain:
         env["RUSTUP_TOOLCHAIN"] = app.toolchain
@@ -124,9 +149,13 @@ def build(args: argparse.Namespace) -> None:
                 if line.startswith("host:"))
     env[f"CARGO_TARGET_{host.upper().replace('-', '_')}_LINKER"] = str(driver)
     subprocess.run(app.build, cwd=source, env=env, check=True)
-    links = sorted(args.work_dir.glob("link-*/link.json"))
+    print_link(args.work_dir, args.app, app.output)
+
+
+def print_link(work_dir: Path, name: str, output: str) -> None:
+    links = sorted(work_dir.glob("link-*/link.json"))
     if not links:
-        raise SystemExit(f"{args.app}: the build did not link {app.output}; is it already built?")
+        raise SystemExit(f"{name}: the build did not link {output}; is it already built?")
     print(links[-1])
 
 
@@ -180,6 +209,7 @@ def main() -> None:
     build_app.add_argument("--app", choices=APPS, required=True)
     for option in ("--work-dir", "--cc", "--reference"):
         build_app.add_argument(option, type=absolute_path, required=True)
+    build_app.add_argument("--cxx", type=absolute_path, help="C++ compiler, for CMake apps")
     keep = commands.add_parser("save", help="save a recorded link as a bench-scorecard.py workload")
     keep.add_argument("--app", choices=APPS, required=True)
     for option in ("--link", "--wild", "--output-dir"):
