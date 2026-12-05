@@ -102,9 +102,11 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                 LazyKind::StrongUndef if self.has_wrap => {
                     let name = syms[row].name();
                     match (self.rename)(name) {
-                        Some(renamed) => {
-                            self.lazy.entry(name_hash(renamed), name_confirm(self.name_hash_keys, renamed), renamed.len())
-                        }
+                        Some(renamed) => self.lazy.entry(
+                            name_hash(renamed),
+                            name_confirm(self.name_hash_keys, renamed),
+                            renamed.len(),
+                        ),
                         None => self.lazy.entry(meta.h, meta.c, name.len()),
                     }
                 }
@@ -227,4 +229,3 @@ fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
 mod tests;
 
 pub mod symbols;
-
