@@ -11,6 +11,7 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -24,6 +25,8 @@ for arg in "$@"; do
     if [ "$prev" = -o ]; then out=$arg; fi
     prev=$arg
 done
+# Long Rust links pass their arguments in a response file.
+if [ -z "$out" ]; then out=$("$BENCH_PYTHON" "$BENCH_OUTPUT_ARG" "$@"); fi
 case "$out" in /*) ;; *) out="$PWD/$out";; esac
 log=$(mktemp "$BENCH_LOG/link.XXXXXX")
 printf '%s\\n' "$out" >"$log"
@@ -35,6 +38,24 @@ else
     set -- "$@" --build-id=none
 fi
 exec "$BENCH_BALD" "$@" --stats 2>>"$log"
+"""
+
+# Prints the -o operand from the arguments, expanding (nested) response
+# files with the GNU quoting Clang and rustc write.
+OUTPUT_ARG = """import shlex, sys
+def expand(args, depth=0):
+    for arg in args:
+        if arg.startswith("@") and depth < 8:
+            try:
+                text = open(arg[1:], encoding="utf-8", errors="surrogateescape").read()
+            except OSError:
+                yield arg
+                continue
+            yield from expand(shlex.split(text), depth + 1)
+        else:
+            yield arg
+args = list(expand(sys.argv[1:]))
+print(next((b for a, b in zip(args, args[1:]) if a == "-o"), ""))
 """
 
 
@@ -53,7 +74,7 @@ def prepare(args, run):
     project = run / "project"
     if args.project:
         revision = output("git", "-C", args.project, "rev-parse", "HEAD")
-        subprocess.run(["git", "clone", "--quiet", "--local", "--no-checkout", args.project, project], check=True)
+        subprocess.run(["git", "clone", "--quiet", "--local", "--no-hardlinks", "--no-checkout", args.project, project], check=True)
         subprocess.run(["git", "-C", project, "checkout", "--quiet", "--detach", revision], check=True)
         source = under(project, args.edit)
         versions = [source.read_bytes(), args.alternate.read_bytes()]
@@ -127,6 +148,8 @@ def main():
     shim = run / "ld-shim"
     shim.write_text(SHIM)
     shim.chmod(0o755)
+    output_arg = run / "output-arg.py"
+    output_arg.write_text(OUTPUT_ARG)
     driver = run / "clang"
     driver.write_text('#!/bin/sh\nset -eu\nif [ -n "$BENCH_OBJECT" ]; then set -- "$@" "$BENCH_OBJECT"; fi\nexec "$BENCH_CLANG" "$@" "--ld-path=$BENCH_LD"\n')
     driver.chmod(0o755)
@@ -165,7 +188,8 @@ def main():
             env.update(CARGO_TARGET_DIR=str(run / case / "target"), CARGO_BUILD_BUILD_DIR=str(run / case / "target"),
                        BENCH_LOG=str(logs), BENCH_CASE=case, BENCH_BALD=str(cases[case]), BENCH_CACHE=str(run / case / "cache"))
             env[f"CARGO_TARGET_{host.upper().replace('-', '_')}_LINKER"] = str(driver)
-            env.update(BENCH_CLANG=args.clang, BENCH_LD=str(shim), BENCH_OBJECT=extra_object)
+            env.update(BENCH_CLANG=args.clang, BENCH_LD=str(shim), BENCH_OBJECT=extra_object,
+                       BENCH_PYTHON=sys.executable, BENCH_OUTPUT_ARG=str(output_arg))
             binary = args.bin or "probe"
             cmd = ["cargo", "build", "--quiet", "--manifest-path", str(manifest), "--bin", binary, "--message-format=json-render-diagnostics"]
             start = time.monotonic_ns()
