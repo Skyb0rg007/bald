@@ -307,7 +307,7 @@ bald-elf64-view = { path = "crates/bald-elf64-view", version = "1.0.0" }
 bald-env = { path = "crates/bald-env", version = "1.0.0" }
 bald-error = { path = "crates/bald-error", version = "1.0.0" }
 bald-error-core = { path = "crates/bald-error-core", version = "1.0.0" }
-bald-execution = { path = "crates/bald-execution", version = "1.0.0" }
+bald-execution = { path = "crates/bald-execution", version = "1.1.0" }
 bald-fast-relink = { path = "crates/bald-fast-relink", version = "1.0.0" }
 bald-fast-relink-cache = { path = "crates/bald-fast-relink-cache", version = "1.0.0" }
 bald-fast-relink-commit = { path = "crates/bald-fast-relink-commit", version = "1.0.0" }
