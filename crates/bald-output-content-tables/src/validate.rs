@@ -8,10 +8,6 @@ use bald_layout_merge_types::OutputSection;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, prefetch_job_source};
 use rayon::prelude::*;
 
-/// Whether `test` holds anywhere in `range`, in parallel for long ranges (ClickHouse release: ~10 ms serially).
-fn any_index(range: std::ops::Range<usize>, test: impl Fn(usize) -> bool + Sync + Send) -> bool {
-    if range.len() < 1 << 14 { range.into_iter().any(test) } else { range.into_par_iter().any(test) }
-}
 /// Check ordered, disjoint output bounds and optional source lengths after deletions.
 /// Without sources, the writer must check each job before copying it.
 pub fn validate_jobs(
@@ -19,10 +15,12 @@ pub fn validate_jobs(
     sources: Option<(&[FileRef<'_>], &bald_layout_placement::Deletions)>,
     output_len: usize,
 ) -> Result<()> {
-    let bad =
-        |i: usize| jobs[i].output.end() > output_len || i > 0 && jobs[i].output.start() < jobs[i - 1].output.end();
-    if any_index(0..jobs.len(), bad) {
-        return Err(bald_error::internal("internal error: overlapping output ranges"));
+    let mut consumed = 0usize;
+    for job in jobs {
+        if job.output.start() < consumed || job.output.end() > output_len {
+            return Err(bald_error::internal("internal error: overlapping output ranges"));
+        }
+        consumed = job.output.end();
     }
     let Some((files, deletions)) = sources else {
         return Ok(());
@@ -81,8 +79,10 @@ pub fn validate_spans(jobs: &[Job], spans: &[JobSpan], outsecs: &[OutputSection]
         if section_end > output_len {
             return Err(bald_error::internal("internal error: output section extends past the output image"));
         }
-        if any_index(range.clone(), |i| jobs[i].output.start() < section_start || jobs[i].output.end() > section_end) {
-            return Err(bald_error::internal("internal error: copy job extends outside its output section"));
+        for job in &jobs[range.clone()] {
+            if job.output.start() < section_start || job.output.end() > section_end {
+                return Err(bald_error::internal("internal error: copy job extends outside its output section"));
+            }
         }
         next_job = range.end;
     }
