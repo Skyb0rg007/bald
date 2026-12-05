@@ -17,9 +17,9 @@ pub fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
                 return (&[][..], 0);
             };
             debug_assert_eq!(syms.len(), meta.len());
-            // Archive scans record each row's kind in its metadata.
-            let definition_count = (0..syms.len().min(meta.len()))
-                .filter(|&index| bald_input_types::LazyKind::of(syms, meta, index).is_some_and(|kind| kind.is_definition()))
+            let definition_count = syms
+                .iter()
+                .filter(|&&symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_)))
                 .count();
             if let Some(parsed) = pre {
                 parsed.remember_globals(index, meta);
