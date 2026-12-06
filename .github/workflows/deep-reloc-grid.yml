@@ -31,44 +31,39 @@ env:
   BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
 
 jobs:
-  select:
-    runs-on: ubuntu-24.04
-    outputs:
-      shards: ${{ steps.matrix.outputs.shards }}
-    steps:
-      - name: Select architecture groups
-        id: matrix
-        env:
-          REQUESTED_SHARD: ${{ inputs.shard }}
-        run: |
-          shards='[
-            {"name":"x86","arches":"x86_64,i386","triples":"x86-64-linux-gnu i686-linux-gnu"},
-            {"name":"arm","arches":"aarch64,arm,aarch64_be,armeb","triples":"aarch64-linux-gnu arm-linux-gnueabihf"},
-            {"name":"riscv","arches":"riscv64,riscv32","triples":"riscv64-linux-gnu"},
-            {"name":"powerpc","arches":"ppc64le,ppc64,ppc32","triples":"powerpc64le-linux-gnu powerpc64-linux-gnu powerpc-linux-gnu"},
-            {"name":"loongarch","arches":"loongarch64","triples":"loongarch64-linux-gnu"},
-            {"name":"s390x","arches":"s390x","triples":"s390x-linux-gnu"},
-            {"name":"sparc","arches":"sparc64","triples":"sparc64-linux-gnu"},
-            {"name":"m68k-sh4","arches":"m68k,sh4","triples":"m68k-linux-gnu sh4-linux-gnu"}
-          ]'
-          selected=$(jq -c --arg shard "$REQUESTED_SHARD" \
-            'map(select($shard == "all" or .name == $shard))' <<< "$shards")
-          echo "shards=$selected" >> "$GITHUB_OUTPUT"
-
   reloc-grid:
-    name: Relocation grid (${{ matrix.shard.name }})
+    name: Relocation grid (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.select.outputs.shards) }}
-    needs: select
+        shard: >-
+          ${{ fromJSON(inputs.shard == 'all' &&
+              '["x86","arm","riscv","powerpc","loongarch","s390x","sparc","m68k-sh4"]' ||
+              format('[{0}]', toJSON(inputs.shard))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+      - name: Select grid toolchains and architectures
+        env:
+          GRID_SHARD: ${{ matrix.shard }}
+        run: |
+          case "$GRID_SHARD" in
+            x86) arches=x86_64,i386; triples='x86-64-linux-gnu i686-linux-gnu' ;;
+            arm) arches=aarch64,arm,aarch64_be,armeb; triples='aarch64-linux-gnu arm-linux-gnueabihf' ;;
+            riscv) arches=riscv64,riscv32; triples='riscv64-linux-gnu' ;;
+            powerpc) arches=ppc64le,ppc64,ppc32; triples='powerpc64le-linux-gnu powerpc64-linux-gnu powerpc-linux-gnu' ;;
+            loongarch) arches=loongarch64; triples='loongarch64-linux-gnu' ;;
+            s390x) arches=s390x; triples='s390x-linux-gnu' ;;
+            sparc) arches=sparc64; triples='sparc64-linux-gnu' ;;
+            m68k-sh4) arches=m68k,sh4; triples='m68k-linux-gnu sh4-linux-gnu' ;;
+            *) exit 1 ;;
+          esac
+          echo "GRID_ARCHES=$arches" >> "$GITHUB_ENV"
+          echo "RELOC_GRID_TRIPLES=$triples" >> "$GITHUB_ENV"
       - name: Install grid toolchains
         env:
-          GRID_SHARD: ${{ matrix.shard.name }}
+          GRID_SHARD: ${{ matrix.shard }}
         run: |
           packages=(clang llvm llvm-dev)
           if [[ "$GRID_SHARD" == x86 ]]; then
@@ -87,12 +82,10 @@ jobs:
         run: cargo build --locked -p bald
       - name: Fetch GNU binutils 2.44 and cross sysroots
         env:
-          RELOC_GRID_TRIPLES: ${{ matrix.shard.triples }}
           RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
         run: scripts/reloc-grid/fetch-binutils.sh
       - name: Relocation grid
         env:
-          GRID_ARCHES: ${{ matrix.shard.arches }}
           RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
         run: |
           export RELOC_GRID_LLD="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
@@ -101,7 +94,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: reloc-grid-${{ matrix.shard.name }}
+          name: reloc-grid-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/reloc-grid/results/report.txt
             ${{ runner.temp }}/reloc-grid/results/*.jsonl
