@@ -39,7 +39,6 @@ dependencies = [
  "bald-binary-read",
  "bald-bumpalloc",
  "bald-coff",
- "bald-dynamic-library",
  "bald-elf-lib",
  "bald-elf-types",
  "bald-elf64-view",
@@ -51,7 +50,6 @@ dependencies = [
  "bald-lib",
  "bald-llvm-irsymtab",
  "bald-llvm-lto",
- "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
  "bald-lto-build-lib",
  "bald-macho-incr-state",
@@ -67,8 +65,6 @@ dependencies = [
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-state",
  "bald-pe-lib",
- "bald-pe-lto-selection",
- "bald-pe-lto-support",
  "bald-performance-policy",
  "bald-relink-cost",
  "bald-test-support-base",
@@ -79,6 +75,7 @@ dependencies = [
  "bald-test-support-elf-rewrite",
  "bald-test-support-host-tools",
  "bald-test-support-incremental",
+ "bald-test-support-installed-lto",
  "bald-test-support-lld",
  "bald-test-support-lld-work",
  "bald-test-support-lto",
@@ -18335,6 +18332,23 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-test-support-base",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-test-support-installed-lto"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic-library",
+ "bald-llvm-lto",
+ "bald-llvm-lto-bridge",
+ "bald-llvm-lto-types",
+ "bald-pe-lto-selection",
+ "bald-pe-lto-support",
+ "bald-test-support-lld",
+ "bald-test-support-lto",
+ "bald-test-support-pe",
  "tempfile",
 ]
 

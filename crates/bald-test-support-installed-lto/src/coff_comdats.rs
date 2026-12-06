@@ -1,0 +1,352 @@
+use bald_llvm_lto::Session;
+use bald_llvm_lto::native::NativeInput;
+use bald_llvm_lto_types::CompileOptions;
+use bald_test_support_lld::{Flavor, reference_lld_path};
+use bald_test_support_lto::{HELPER_FILE_NAME, helper::native_helper, llvm_toolchain};
+use bald_test_support_pe::pe::read_at_rva;
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+fn success(command: &mut Command) -> Output {
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
+    out
+}
+fn exported_bytes(path: &Path, name: &str, readobj: &Path, size: usize) -> Vec<u8> {
+    let text = String::from_utf8(success(Command::new(readobj).arg("--coff-exports").arg(path)).stdout).unwrap();
+    let block = text.split("Export {").find(|s| s.lines().any(|l| l.trim() == format!("Name: {name}"))).unwrap();
+    let value = block.lines().find_map(|l| l.trim().strip_prefix("RVA: 0x")).unwrap();
+    let rva = u64::from_str_radix(value, 16).unwrap();
+    read_at_rva(path, rva, size).to_vec()
+}
+fn exported_word(path: &Path, name: &str, readobj: &Path) -> u32 {
+    u32::from_le_bytes(exported_bytes(path, name, readobj, 4).try_into().unwrap())
+}
+fn source(kind: &str, words: usize, value: u32, tag: u32) -> String {
+    let contents = std::iter::repeat_n(format!("i32 {value}"), words).collect::<Vec<_>>().join(", ");
+    format!(
+        "target triple = \"x86_64-pc-windows-msvc\"\n$group = comdat {kind}\n@group = global [{words} x i32] [{contents}], comdat\n@tag = global i32 {tag}, comdat($group)\n"
+    )
+}
+fn link(binary: &Path, objects: &[PathBuf], output: &Path, bald: bool) -> Command {
+    let mut cmd = Command::new(binary);
+    if bald {
+        cmd.arg("--no-fork");
+    }
+    // Spell Bald's link as the lld-link reference's: a GNU option would make
+    // it a MinGW link, which merges SAME_SIZE with ANY as lld's MinGW mode.
+    cmd.args(["/dll", "/noentry"]).arg(format!("/out:{}", output.display()));
+    cmd.args(["/nodefaultlib", "/export:group", "/export:tag"]);
+    cmd.args(objects);
+    cmd
+}
+
+pub fn check(bald: &Path) {
+    let Some(helper) = native_helper(bald) else {
+        return;
+    };
+    let (bin, lib) = llvm_toolchain();
+    let clang = bin.join("clang");
+    let readobj = bin.join("llvm-readobj");
+    let lld = reference_lld_path(Flavor::LldLink);
+    let root = tempfile::tempdir().unwrap();
+    let session = Session::open(&lib).unwrap();
+    let installed = root.path().join(bald.file_name().unwrap());
+    std::fs::copy(bald, &installed).unwrap();
+    std::fs::copy(&helper, root.path().join(HELPER_FILE_NAME)).unwrap();
+    // A bald link of `objects` with the libLTO and helper under test.
+    let lto_link = |objects: &[PathBuf], output: &Path| {
+        let mut command = link(bald, objects, output, true);
+        command.arg(format!("--lto-library={}", lib.display())).arg(format!("--lto-adapter={}", helper.display()));
+        command
+    };
+    // clang for the MSVC target, compiling `source` to `object`.
+    let compile = |source: &Path, object: &Path, flags: &[&str]| {
+        success(
+            Command::new(&clang)
+                .args(["--target=x86_64-pc-windows-msvc", "-c"])
+                .args(flags)
+                .arg(source)
+                .arg("-o")
+                .arg(object),
+        );
+    };
+    // (left kind/size/value, right kind/size/value, expected winner).
+    let cases = [
+        ("any", 1, 7, "any", 2, 11, Some(0)),
+        ("samesize", 1, 7, "samesize", 1, 11, Some(0)),
+        ("samesize", 1, 7, "samesize", 2, 11, None),
+        ("exactmatch", 1, 7, "exactmatch", 1, 7, Some(0)),
+        ("exactmatch", 1, 7, "exactmatch", 1, 11, None),
+        ("exactmatch", 1, 7, "exactmatch", 2, 7, None),
+        ("largest", 1, 7, "largest", 2, 11, Some(1)),
+        ("largest", 2, 7, "largest", 1, 11, Some(0)),
+        ("largest", 1, 7, "largest", 1, 11, Some(0)),
+        ("any", 1, 7, "largest", 2, 11, Some(1)),
+        ("largest", 1, 7, "any", 2, 11, Some(1)),
+        ("samesize", 1, 7, "any", 1, 11, None),
+        ("exactmatch", 1, 7, "largest", 1, 7, None),
+        ("nodeduplicate", 1, 7, "nodeduplicate", 1, 7, None),
+    ];
+    let mut checked = 0;
+    for (case, &(left, nl, vl, right, nr, vr, winner)) in cases.iter().enumerate() {
+        for modes in [["full", "full"], ["thin", "thin"], ["full", "thin"], ["thin", "full"]] {
+            let mut bitcode = Vec::new();
+            let mut native = Vec::new();
+            for (i, (kind, n, value, tag)) in [(left, nl, vl, 101), (right, nr, vr, 202)].into_iter().enumerate() {
+                let source_file = root.path().join(format!("{case}-{i}.ll"));
+                std::fs::write(&source_file, source(kind, n, value, tag)).unwrap();
+                let object = source_file.with_extension("bc");
+                compile(&source_file, &object, &["-O2", &format!("-flto={}", modes[i])]);
+                bitcode.push(object);
+                let object = source_file.with_extension("obj");
+                compile(&source_file, &object, &["-O2"]);
+                native.push(object);
+            }
+            let data: Vec<_> = bitcode.iter().map(|p| std::fs::read(p).unwrap()).collect();
+            let inputs: Vec<_> = data.iter().map(|b| NativeInput::new(b)).collect();
+            let refs: Vec<_> = inputs.iter().collect();
+            let options = CompileOptions { threads: 2, cache_dir: None, backend: &[], tuning: None };
+            let mut selection = bald_pe_lto_selection::Selection::default();
+            let positions: Vec<_> = (0..inputs.len()).collect();
+            let bindings = bald_pe_lto_support::symbols::bindings(
+                inputs.iter().map(|input| input.metadata(&session)),
+                &positions,
+                std::iter::empty(),
+            )
+            .unwrap();
+            let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
+                selection.select(&[], probes, (&[], &positions), &bindings)
+            };
+            let objects = session.native_link(&refs, options).compile_selected(
+                &helper,
+                bald_llvm_lto_types::NativeSymbols {
+                    linker_redefined: false,
+                    visible: &["group".into(), "tag".into()],
+                    ..Default::default()
+                },
+                false,
+                &mut select,
+            );
+            assert_eq!(objects.is_ok(), winner.is_some(), "case {case}: {objects:?}");
+            let objects = objects.unwrap_or_default();
+            let generated: Vec<_> = objects
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let p = root.path().join(format!("generated-{i}.obj"));
+                    std::fs::write(&p, b).unwrap();
+                    p
+                })
+                .collect();
+            // Native LLD is the reference for actual section sizes/contents;
+            // LLD's bitcode reader itself does not implement every selection.
+            let reference = root.path().join("reference.dll");
+            let expected = link(&lld, &native, &reference, false).output().unwrap();
+            // LLD (18 and 23.1.1) diagnoses duplicate associative globals when LARGEST
+            // replaces an earlier leader. Check Bald against the group rule
+            // directly in that case; do not treat this reference bug as policy.
+            let reference_largest_bug =
+                winner == Some(1) && String::from_utf8_lossy(&expected.stderr).contains("duplicate symbol: tag");
+            assert_eq!(
+                expected.status.success() || reference_largest_bug,
+                winner.is_some(),
+                "native reference {case} {modes:?}: {expected:?}"
+            );
+            for (label, objects) in [("generated", &generated), ("bitcode", &bitcode), ("native", &native)] {
+                if label == "generated" && winner.is_none() {
+                    continue;
+                }
+                let output = root.path().join(format!("{label}.dll"));
+                std::fs::write(&output, b"previous output").unwrap();
+                let result = lto_link(objects, &output).output().unwrap();
+                assert_eq!(result.status.success(), winner.is_some(), "case {case} {modes:?} {label}: {result:?}");
+                if let Some(winner) = winner {
+                    assert_eq!(exported_word(&output, "group", &readobj), [vl, vr][winner]);
+                    assert_eq!(exported_word(&output, "tag", &readobj), [101, 202][winner]);
+                    if expected.status.success() {
+                        assert_eq!(exported_word(&output, "tag", &readobj), exported_word(&reference, "tag", &readobj));
+                    }
+                } else {
+                    assert_eq!(std::fs::read(&output).unwrap(), b"previous output");
+                }
+            }
+            if case == 1 && modes[0] == modes[1] {
+                let output = root.path().join("auto.dll");
+                success(
+                    link(&installed, &bitcode, &output, true)
+                        .env_remove("BALD_LTO_ADAPTER")
+                        .arg(format!("--lto-library={}", lib.display())),
+                );
+                assert_eq!(exported_word(&output, "tag", &readobj), 101);
+            }
+            checked += 1;
+        }
+    }
+    // Native LARGEST must prevent premature ANY selection between IR inputs.
+    // Function leaders must use generated section sizes, too.
+    for function in [false, true] {
+        let mut inputs = Vec::new();
+        for (i, words) in [1, 2, 3].into_iter().enumerate() {
+            let kind = if i == 0 || function { "largest" } else { "any" };
+            let ir = if function {
+                let nops = std::iter::repeat_n("nop", words * 16).collect::<Vec<_>>().join("; ");
+                format!(
+                    "target triple = \"x86_64-pc-windows-msvc\"\n$group = comdat {kind}\ndefine i32 @group() comdat {{\ncall void asm sideeffect \"{nops}\", \"\"()\nret i32 7\n}}\n@tag = global i32 {words}, comdat($group)\n"
+                )
+            } else {
+                source(kind, words, words as u32, words as u32)
+            };
+            let file = root.path().join(format!("extra-{i}.ll"));
+            let object = file.with_extension(if i == 0 { "obj" } else { "bc" });
+            std::fs::write(&file, ir).unwrap();
+            let lto: &[&str] = match i {
+                0 => &[],
+                1 => &["-flto=full"],
+                _ => &["-flto=thin"],
+            };
+            compile(&file, &object, &[&["-O2"], lto].concat());
+            inputs.push(object);
+        }
+        let output = root.path().join("mixed-native.dll");
+        success(&mut lto_link(&inputs, &output));
+        assert_eq!(exported_word(&output, "tag", &readobj), 3);
+        if !function {
+            assert_eq!(exported_word(&output, "group", &readobj), 3);
+        }
+        checked += 1;
+    }
+    for mode in ["full", "thin"] {
+        // With special COMDATs present, unrelated cross-module calls must fold.
+        let mut inputs = Vec::new();
+        for (i, extra) in [
+            "define i32 @helper(i32 %x) { %v = add i32 %x, 1\nret i32 %v }",
+            "declare i32 @helper(i32)\ndefine i32 @answer() { %v = call i32 @helper(i32 41)\nret i32 %v }",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let file = root.path().join(format!("inline-{i}.ll"));
+            std::fs::write(&file, format!("{}{extra}\n", source("largest", i + 1, i as u32, i as u32))).unwrap();
+            let object = file.with_extension("bc");
+            compile(&file, &object, &["-O2", &format!("-flto={mode}")]);
+            inputs.push(object);
+        }
+        let output = root.path().join("inline.dll");
+        success(lto_link(&inputs, &output).arg("/export:answer"));
+        assert_eq!(
+            exported_bytes(&output, "answer", &readobj, 6),
+            [0xb8, 42, 0, 0, 0, 0xc3],
+            "{mode} cross-module fold"
+        );
+
+        // The IR leader is larger before LTO, but shrinks below the native
+        // candidate after cross-module inlining. Selection must remain fixed.
+        let sources = [
+            "target triple = \"x86_64-pc-windows-msvc\"\n$group = comdat largest\ndefine i32 @group() comdat { call void asm sideeffect \"nop; nop; nop; nop\", \"\"()\nret i32 13 }\n@tag = global i32 13, comdat($group)\n",
+            "target triple = \"x86_64-pc-windows-msvc\"\n$group = comdat largest\ndeclare i32 @helper(i32)\ndefine i32 @group() comdat { %a = call i32 @helper(i32 41)\n%b = call i32 @helper(i32 %a)\nret i32 %b }\n@tag = global i32 43, comdat($group)\n",
+            "target triple = \"x86_64-pc-windows-msvc\"\ndefine i32 @helper(i32 %x) { %v = add i32 %x, 1\nret i32 %v }\ndeclare i32 @group()\ndefine i32 @answer() { %r = call i32 @group()\nret i32 %r }\n",
+        ];
+        inputs.clear();
+        for (i, source) in sources.iter().enumerate() {
+            let file = root.path().join(format!("shrink-{i}.ll"));
+            std::fs::write(&file, source).unwrap();
+            let object = file.with_extension(if i == 0 { "obj" } else { "bc" });
+            let lto = format!("-flto={mode}");
+            let flags: &[&str] = if i == 0 { &["-O2"] } else { &["-O2", &lto] };
+            compile(&file, &object, flags);
+            inputs.push(object);
+        }
+        for _ in 0..2 {
+            success(
+                lto_link(&inputs, &output)
+                    .arg("/export:answer")
+                    .arg(format!("/lldltocache:{}", root.path().join(format!("cache-{mode}")).display())),
+            );
+            assert_eq!(exported_word(&output, "tag", &readobj), 43);
+            assert_eq!(
+                exported_bytes(&output, "group", &readobj, 6),
+                [0xb8, 43, 0, 0, 0, 0xc3],
+                "{mode} optimized leader"
+            );
+            assert_eq!(
+                exported_bytes(&output, "answer", &readobj, 6),
+                [0xb8, 43, 0, 0, 0, 0xc3],
+                "{mode} selected COMDAT inline"
+            );
+        }
+        // Reverse the size ordering: callers must use the native winner,
+        // never an inlined body from the rejected IR group.
+        let native = root.path().join("shrink-0.ll");
+        let text =
+            sources[0].replace("nop; nop; nop; nop", &std::iter::repeat_n("nop", 128).collect::<Vec<_>>().join("; "));
+        std::fs::write(&native, text).unwrap();
+        compile(&native, &inputs[0], &["-O2"]);
+        success(lto_link(&inputs, &output).arg("/export:answer"));
+        assert_eq!(exported_word(&output, "tag", &readobj), 13);
+        assert_eq!(exported_bytes(&output, "answer", &readobj, 1), [0xe9], "{mode} call native winner");
+        let duplicate = vec![inputs[0].clone(), inputs[0].clone(), inputs[1].clone(), inputs[2].clone()];
+        success(lto_link(&duplicate, &output).arg("/export:answer"));
+        assert_eq!(exported_word(&output, "tag", &readobj), 13, "{mode} repeated native input");
+
+        // A backend-introduced memcpy pulls a native archive member that
+        // changes the winner after the first LTO pass. Recompute selection.
+        let native_text = std::fs::read_to_string(&native).unwrap();
+        std::fs::write(
+            &native,
+            format!("{native_text}\ndefine ptr @memcpy(ptr %d, ptr %s, i64 %n) {{ ret ptr %d }}\n"),
+        )
+        .unwrap();
+        compile(&native, &inputs[0], &["-O2"]);
+        let archive = root.path().join("late.lib");
+        success(Command::new(bin.join("llvm-ar")).arg("rcs").arg(&archive).arg(&inputs[0]));
+        let third = root.path().join("shrink-2.ll");
+        let third_source = sources[2].replace(
+            "declare i32 @group()",
+            "$group = comdat largest\n@tag = global i32 1, comdat($group)\ndefine i32 @group() comdat { ret i32 1 }",
+        );
+        std::fs::write(&third, format!("{third_source}\ndeclare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)\ndefine void @trigger(ptr %d, ptr %s, i64 %n) {{ call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 %n, i1 false)\nret void }}\n")).unwrap();
+        compile(&third, &inputs[2], &["-O0", &format!("-flto={mode}")]);
+        let late = vec![inputs[1].clone(), inputs[2].clone(), archive];
+        success(lto_link(&late, &output).args(["/export:answer", "/export:trigger"]));
+        assert_eq!(exported_word(&output, "tag", &readobj), 13, "{mode} late native winner");
+        assert_eq!(exported_bytes(&output, "answer", &readobj, 1), [0xe9], "{mode} recompiled after extraction");
+
+        // One IR input still needs selection against native contributions;
+        // automatic discovery must use the helper for this case as well.
+        let ir = root.path().join("single.ll");
+        std::fs::write(&ir, source("largest", 1, 7, 7)).unwrap();
+        let ir_object = ir.with_extension("bc");
+        compile(&ir, &ir_object, &["-O2", &format!("-flto={mode}")]);
+        let single = vec![inputs[0].clone(), ir_object];
+        success(
+            link(&installed, &single, &output, true)
+                .env_remove("BALD_LTO_ADAPTER")
+                .arg(format!("--lto-library={}", lib.display())),
+        );
+        assert_eq!(exported_word(&output, "tag", &readobj), 13, "{mode} single IR/native selection");
+
+        // Reject every associate, including private data and aliases. A live
+        // reference outside the discarded group must not resurrect its body.
+        inputs.clear();
+        for i in 0..2 {
+            let file = root.path().join(format!("associate-{i}.ll"));
+            let extra = if i == 1 {
+                "@hidden = private global i32 99, comdat($group)\n@lostalias = alias i32, ptr @hidden\ndefine i32 @answer() { %x = load volatile i32, ptr @hidden\nret i32 %x }\n"
+            } else {
+                ""
+            };
+            std::fs::write(&file, format!("{}{extra}", source("largest", 2 - i, 7, i as u32))).unwrap();
+            let object = file.with_extension("bc");
+            compile(&file, &object, &["-O2", &format!("-flto={mode}")]);
+            inputs.push(object);
+        }
+        let failure = lto_link(&inputs, &output).args(["/export:answer", "/export:lostalias"]).output().unwrap();
+        assert!(!failure.status.success(), "{mode}: resurrected a rejected associate");
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("undefined"), "{failure:?}");
+        checked += 7;
+    }
+    eprintln!("{checked} COMDAT cases passed through full/Thin/mixed LTO and native COFF");
+}

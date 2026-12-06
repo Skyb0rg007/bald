@@ -33,6 +33,7 @@ bald-bumpalloc.workspace = true
 bald-memory-advice.workspace = true
 
 [dev-dependencies]
+bald-test-support-installed-lto = { path = "../bald-test-support-installed-lto" }
 # The tests set the hooks on the binary they run.
 bald-env = { workspace = true, features = ["test-hooks"] }
 bald-binary-read.workspace = true
@@ -46,7 +47,6 @@ bald-relink-cost = { path = "../bald-relink-cost" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
 serde_json = "1"
 bald-pe-incr-provider-facts = { path = "../bald-pe-incr-provider-facts" }
 bald-pdb-msf = { path = "../bald-pdb-msf" }
@@ -61,7 +61,6 @@ bald-test-support-incremental = { path = "../bald-test-support-incremental" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-elf-types = { path = "../bald-elf-types" }
-bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-test-support-base = { path = "../bald-test-support-base" }
 bald-test-support-python = { path = "../bald-test-support-python" }
@@ -88,8 +87,6 @@ bald-test-support-relink = { path = "../bald-test-support-relink" }
 bald-test-support-relink-program = { path = "../bald-test-support-relink-program" }
 memmap2.workspace = true
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-pe-lto-selection = { path = "../bald-pe-lto-selection" }
-bald-pe-lto-support = { path = "../bald-pe-lto-support" }
 bald-coff = { path = "../bald-coff" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-output-digest = { path = "../bald-output-digest" }

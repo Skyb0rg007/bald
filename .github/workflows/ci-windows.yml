@@ -182,8 +182,7 @@ jobs:
           BALD_REQUIRE_NATIVE_LTO: '1'
         run: |
           Remove-Item Env:CXX -ErrorAction SilentlyContinue
-          $env:BALD_TEST_INSTALLED_BALD = "$env:RUNNER_TEMP/msys2-bald/bin/bald.exe"
-          cargo test --profile ci-test --config 'build.rustc-wrapper="sccache"' --locked -p bald --test native_lto_runtime -- msys2_sdk:: liblto_c_api:: coff_comdats:: --nocapture
+          cargo run --profile ci-test --config 'build.rustc-wrapper="sccache"' --locked -p bald-test-support-installed-lto --features lto -- "$env:RUNNER_TEMP/msys2-bald/bin/bald.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: SDK discovery and compiler regression tests
         run: cargo test --profile ci-test --config 'build.rustc-wrapper="sccache"' --locked -p bald-lto-build -p bald-lto-build-lib -p bald-llvm-locate -- --nocapture
