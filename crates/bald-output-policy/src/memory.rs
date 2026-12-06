@@ -258,10 +258,21 @@ impl MemoryPolicy {
     /// Reservations of up to 256 MiB overshoot their images most, and pages
     /// past the final size are truncated serially, so they prepare a quarter
     /// until GC prices the live input. Larger reservations sit near their
-    /// images, and holding them back costs more than it saves.
+    /// images, and holding them back costs more than it saves. The GC
+    /// routes' smallest reservation, 32 MiB, is their floor rather than a
+    /// priced image, and a quarter of it can already exceed the image (a
+    /// synthetic link whose GC kept 4 MB prepared 8 MB, 8% slower), so it
+    /// prepares nothing before GC. Rust's 48 MiB release link still gains
+    /// from its quarter.
     #[inline]
     pub fn prepopulate_hold(self, len: usize) -> usize {
-        if len <= 256 << 20 { len / 4 } else { len }
+        if len <= 32 << 20 {
+            0
+        } else if len <= 256 << 20 {
+            len / 4
+        } else {
+            len
+        }
     }
 
     /// Bound speculative faults until liveness prices a large estimate.
