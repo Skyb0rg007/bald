@@ -52,6 +52,7 @@ pub struct ScanPrepareOptions<'a> {
     pub lld_exports: bool,
     pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
     pub notext_weak_words: bool,
+    pub parsed_version_classes: bool,
 }
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'a> {
@@ -326,6 +327,10 @@ pub fn scan_prepare(
                     Some(bald_version_script::ExportVersion::Base)
                 } else if !lld_exports && symver.is_some() && !shared {
                     vs.classify_full(g.name())
+                } else if let Some(class) =
+                    bald_version_codes::class(opts.parsed_version_classes, files, resolution, gidx, g.name())
+                {
+                    class
                 } else {
                     vs.classify_global(&resolution.globals, gidx, g.name(), false)
                 };
@@ -359,31 +364,7 @@ pub fn scan_prepare(
         explicit_ver.extend(nonexported_versions.into_inner().unwrap());
     }
     if shared {
-        let declared = |version: &[u8]| {
-            version.is_empty()
-                || version_script.is_some_and(|script| {
-                    script.nodes.iter().enumerate().any(|(index, node)| {
-                        script.default_node() != Some(index) && node.name().map(|name| name.as_ref()) == Some(version)
-                    })
-                })
-        };
-        // lld reports every such symbol; GNU ld stops at the first.
-        let mut undeclared: Vec<_> = (explicit_ver.iter()).filter(|(_, (version, _))| !declared(version)).collect();
-        undeclared.sort_unstable_by_key(|(global, _)| **global);
-        undeclared.truncate(if lld_exports { usize::MAX } else { 1 });
-        let report = |(global, (version, _)): &(&bald_input_types::GlobalId, &(Vec<u8>, bool))| {
-            let g = &resolution.globals[global.index()];
-            let file = g.def.section().map_or("<internal>", |r| files[r.file.index()].name);
-            let (name, version) = (String::from_utf8_lossy(g.name()), String::from_utf8_lossy(version));
-            match lld_exports {
-                true => format!("{file}: symbol {name} has undefined version {version}"),
-                false => format!("{file}: version node not found for symbol {name}"),
-            }
-        };
-        if !undeclared.is_empty() {
-            let text = undeclared.iter().map(report).collect::<Vec<_>>().join("\n");
-            return Err(bald_error::message(bald_error_core::ErrorKind::InvalidInput, text).into_anyhow());
-        }
+        bald_layout_version_checks::undeclared(version_script, resolution, files, &explicit_ver, lld_exports)?;
     }
     explicit_ver.retain(|_, (version, _)| !version.is_empty());
     if let Some(script) = version_script {

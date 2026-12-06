@@ -458,6 +458,7 @@ pub fn finish_link_expanded<'link>(
     } else {
         opts
     };
+    opts.symbols.parsed_version_classes = input_context.storage().name_classes_current();
     if args.elf.output_kind.is_relocatable() {
         if !dsos.is_empty()
             && (dsos.iter().any(|dso| dso.archive_mode.is_none())

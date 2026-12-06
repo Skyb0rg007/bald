@@ -194,6 +194,9 @@ pub struct SymbolOptions<'a> {
     /// `-z [no]dynamic-undefined-weak`; None leaves weak undefineds to the
     /// loader whenever there is one.
     pub dynamic_undefined_weak: Option<bool>,
+    /// Each object's parse classified its definitions under `version_script`
+    /// and the classes are current.
+    pub parsed_version_classes: bool,
 }
 
 /// Linker-script controls that alter section assignment.

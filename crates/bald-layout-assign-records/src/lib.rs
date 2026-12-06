@@ -199,26 +199,13 @@ fn localize_script_records(
     let globals = &resolution.globals;
     // Parse classified each defined global by its name; a definition in an
     // object without versioned names is spelled exactly as its global.
-    let parsed = |index: usize, name: &[u8]| {
-        if !cached_classes_current {
-            return None;
-        }
-        let Definition::Section(origin) = globals[index].def else {
-            return None;
-        };
-        let file = &files[origin.file.index()];
-        let at = origin.sym.index().checked_sub(file.first_global)?;
-        // Aliases borrow another global's definition, not its name class.
-        // The dense input map proves identity without reading the strtab.
-        if resolution.file_globals[origin.file.index()].get(at)?.index() != index
-            || file.gsym_meta.get(at)?.len as usize != name.len()
-        {
-            return None;
-        }
-        let code = file.version_codes.get(at).copied().filter(|_| !file.versioned_globals)?;
-        bald_version_script::VersionScript::decode_class(code)
-    };
-    let classify = |index: usize, name: &[u8]| match parsed(index, name) {
+    let classify = |index: usize, name: &[u8]| match bald_version_codes::class(
+        cached_classes_current,
+        files,
+        resolution,
+        index,
+        name,
+    ) {
         Some(class) => {
             debug_assert_eq!(class, script.classify_global(globals, index, name, false));
             class

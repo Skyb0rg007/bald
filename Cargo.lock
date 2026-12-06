@@ -5796,6 +5796,7 @@ dependencies = [
  "bald-layout-types",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-version-codes",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -6923,6 +6924,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "bald-tls-ie-bounds",
+ "bald-version-codes",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -8139,6 +8141,7 @@ dependencies = [
  "bald-byte-search",
  "bald-demangle",
  "bald-error",
+ "bald-error-core",
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-rayon",
@@ -18700,6 +18703,15 @@ dependencies = [
  "bald-pool-topology",
  "bald-rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-version-codes"
+version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+ "bald-resolve-types",
+ "bald-version-script",
 ]
 
 [[package]]

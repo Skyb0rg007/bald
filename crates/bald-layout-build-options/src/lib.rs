@@ -403,6 +403,7 @@ where
             allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
             lld_exports: opts.dynamic.lld_exports,
             needed: opts.dynamic.needed,
+            parsed_version_classes: opts.symbols.parsed_version_classes,
             // Under `-z text` too: the word is then refused as a text
             // relocation, as the references do, rather than settled to 0.
             notext_weak_words: pic

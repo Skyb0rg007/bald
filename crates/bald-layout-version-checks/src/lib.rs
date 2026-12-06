@@ -150,6 +150,42 @@ fn asterisks(script: &VersionScript, diagnostics: &bald_args_diagnostics::Diagno
     }
 }
 
+/// A shared library's explicitly versioned definitions must name versions
+/// the script declares. lld reports every such symbol; GNU ld stops at the first.
+pub fn undeclared(
+    script: Option<&VersionScript>,
+    resolution: &Resolution<'_>,
+    files: &[FileRef<'_>],
+    explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
+    lld: bool,
+) -> anyhow::Result<()> {
+    let declared = |version: &[u8]| {
+        version.is_empty()
+            || script.is_some_and(|script| {
+                script.nodes.iter().enumerate().any(|(index, node)| {
+                    script.default_node() != Some(index) && node.name().map(|name| name.as_ref()) == Some(version)
+                })
+            })
+    };
+    let mut undeclared: Vec<_> = (explicitly_versioned.iter()).filter(|(_, (version, _))| !declared(version)).collect();
+    undeclared.sort_unstable_by_key(|(global, _)| **global);
+    undeclared.truncate(if lld { usize::MAX } else { 1 });
+    let report = |(global, (version, _)): &(&bald_input_types::GlobalId, &(Vec<u8>, bool))| {
+        let g = &resolution.globals[global.index()];
+        let file = g.def.section().map_or("<internal>", |r| files[r.file.index()].name);
+        let (name, version) = (String::from_utf8_lossy(g.name()), String::from_utf8_lossy(version));
+        match lld {
+            true => format!("{file}: symbol {name} has undefined version {version}"),
+            false => format!("{file}: version node not found for symbol {name}"),
+        }
+    };
+    if undeclared.is_empty() {
+        return Ok(());
+    }
+    let text = undeclared.iter().map(report).collect::<Vec<_>>().join("\n");
+    Err(bald_error::message(bald_error_core::ErrorKind::InvalidInput, text).into_anyhow())
+}
+
 pub fn check(
     script: &VersionScript,
     resolution: &Resolution<'_>,

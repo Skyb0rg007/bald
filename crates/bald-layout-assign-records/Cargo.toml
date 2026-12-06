@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-version-codes.workspace = true
 bald-byte-search.workspace = true
 bald-input-storage.workspace = true
 bald-got-types.workspace = true

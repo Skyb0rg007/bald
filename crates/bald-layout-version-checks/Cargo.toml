@@ -20,6 +20,7 @@ bald-resolve-types.workspace = true
 bald-layout-dyn-common.workspace = true
 bald-demangle.workspace = true
 bald-error.workspace = true
+bald-error-core.workspace = true
 bald-args-diagnostics.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true

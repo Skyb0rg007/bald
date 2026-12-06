@@ -702,6 +702,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         excluded_lto_symbols,
         exclude_libs: &args.elf.dynamic.exclude_libs,
         dynamic_undefined_weak: bald_elf_common_policy::dynamic_undefined_weak(args.elf, arch, diagnostics),
+        // Set by the caller, which knows whether the parse's classes are current.
+        parsed_version_classes: false,
     };
     let script = ScriptOptions {
         no_cross_refs: !args.elf.linking.no_cross_refs.is_empty(),
