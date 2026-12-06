@@ -998,7 +998,7 @@ bald-pe-write-types = { path = "crates/bald-pe-write-types", version = "1.0.0" }
 bald-performance-policy = { path = "crates/bald-performance-policy", version = "1.0.0" }
 bald-plt-unwind = { path = "crates/bald-plt-unwind", version = "1.0.0" }
 bald-plt-unwind-types = { path = "crates/bald-plt-unwind-types", version = "1.0.0" }
-bald-pool = { path = "crates/bald-pool", version = "1.0.0" }
+bald-pool = { path = "crates/bald-pool", version = "1.1.0" }
 bald-pool-policy = { path = "crates/bald-pool-policy", version = "1.0.0" }
 bald-pool-topology = { path = "crates/bald-pool-topology", version = "2.0.0" }
 bald-posix-glob = { path = "crates/bald-posix-glob", version = "1.0.0" }
