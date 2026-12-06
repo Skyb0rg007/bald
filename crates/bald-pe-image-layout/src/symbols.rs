@@ -136,14 +136,18 @@ pub fn resolve_with_synthetics<'a>(
                     }
                 }
                 Definition::Absolute(name, value, symbol_index) => {
-                    // Input section definitions already encountered override
-                    // absolutes, so their shadowed values cannot conflict.
-                    if definitions
-                        .get(name)
-                        .and_then(|def| def.source())
-                        .is_some_and(|source| source < (object_index, symbol_index))
-                    {
-                        continue;
+                    if let Some(source) = definitions.get(name).and_then(|def| def.source()) {
+                        if options.strict_msvc_absolutes && !(object_index == 0 && command.is_some()) {
+                            return Err(bald_error::resolution(format!(
+                                "duplicate symbol `{}` defined in {} and {}",
+                                String::from_utf8_lossy(name),
+                                objects[source.0].name,
+                                objects[object_index].name
+                            )));
+                        }
+                        if source < (object_index, symbol_index) {
+                            continue;
+                        }
                     }
                     if let Some(&old) = absolutes.get(name) {
                         if old != value && object_index == 0 && command.is_some() {

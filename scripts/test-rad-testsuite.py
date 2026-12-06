@@ -141,6 +141,19 @@ class RadSuiteChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "produced a PDB"):
             check(stale, "g_last_exit_code == 0", 1, reason)
 
+    def test_absolute_collision_requires_both_link_orders_even_on_upstream_pass(self):
+        status = {"status": "PASS"}
+        name = "abs_vs_common"
+        case = self.work / "bald" / name
+        case.mkdir(parents=True)
+        def check(exits):
+            (case / "links.json").write_text(json.dumps([{"returncode": code} for code in exits]))
+            rad_windows_results.check_case(self.work, name, status, status, {})
+        check([0, 1])
+        for exits in ([1], [1, 1], [0, 0]):
+            with self.subTest(exits=exits), self.assertRaises(ValueError):
+                check(exits)
+
     def test_common_block_requires_two_valid_addresses(self):
         from rad_pe_compatibility import PE, common_block
 

@@ -173,6 +173,8 @@ pub struct PrepareOptions<'a> {
     /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
     pub duplicate_weak: Option<bool>,
     pub msvc_weak: bool,
+    /// Diagnose native LINK conflicts between absolute and section or earlier common definitions.
+    pub strict_msvc_absolutes: bool,
     pub entry: &'a str,
 }
 #[derive(Clone, Copy)]
@@ -300,6 +302,7 @@ pub fn prepare_timed<'a>(
         opts.exports.stdcall,
         (!opts.gnu_ld && opts.duplicate_weak.is_none(), opts.mingw_driver, opts.exports.filter.i386, opts.gnu_ld),
         opts.msvc_weak,
+        opts.strict_msvc_absolutes,
     )?;
     if let Some(warn) = opts.duplicate_weak {
         sections.warnings.extend(symbols::check_duplicate_weak(

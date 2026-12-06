@@ -49,6 +49,7 @@ pub fn plan<'a>(
     stdcall: bald_pe_write_types::StdcallExports,
     (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld): (bool, bool, bool, bool),
     msvc_weak: bool,
+    strict_msvc_absolutes: bool,
 ) -> Result<SymbolPlan<'a>> {
     let bald_pe_symbol_declarations::Definitions {
         mut defined,
@@ -125,6 +126,7 @@ pub fn plan<'a>(
         script.and_then(bald_script_sections::Sections::common_place),
         if stdcall.msvc { 32 } else { 16 },
         !gnu_ld,
+        strict_msvc_absolutes,
     )?;
     if !gnu_ld {
         let imported = std::cell::OnceCell::new();
@@ -407,6 +409,7 @@ fn allocate_commons<'a>(
     common_place: Option<bald_script_sections::Place<'a>>,
     max_align: u64,
     keep_history: bool,
+    strict_msvc_absolutes: bool,
 ) -> Result<CommonLayout<'a>> {
     if matches!(common_place, Some(bald_script_sections::Place::Discard)) {
         return Ok((FxHashMap::default(), None, Vec::new()));
@@ -415,7 +418,11 @@ fn allocate_commons<'a>(
         Some(bald_script_sections::Place::Into { name, .. }) => name,
         _ => b".bss",
     };
-    let mut commons = collect_commons(objects, defined, &sections.placements, max_align, keep_history);
+    let mut commons = if keep_history {
+        bald_pe_common_chunks::collect(objects, &sections.placements, max_align, strict_msvc_absolutes)?
+    } else {
+        gnu_commons(objects, defined, max_align)
+    };
     if commons.is_empty() {
         return Ok((FxHashMap::default(), None, Vec::new()));
     }
@@ -498,19 +505,11 @@ fn output_section<'a>(
     index
 }
 
-/// Each common's size and natural alignment, the latter capped at
-/// `max_align`.
-fn collect_commons<'a>(
+fn gnu_commons<'a>(
     objects: &'a [CoffObject<'a>],
     defined: &NameMap<'a, ()>,
-    placements: &[Vec<bald_pe_write_plan::Placement>],
     max_align: u64,
-    keep_history: bool,
-) -> Vec<(&'a [u8], u64, u64, bool)> {
-    // LLD's history of COMMON chunks; it finds the COMMON names in parallel.
-    if keep_history {
-        return bald_pe_common_chunks::collect(objects, placements, max_align);
-    }
+) -> Vec<bald_pe_common_chunks::Chunk<'a>> {
     let mut commons: Vec<(&[u8], u64, u64, bool)> = Vec::new();
     let mut indices: FxHashMap<&[u8], usize> = FxHashMap::default();
     for object in objects {

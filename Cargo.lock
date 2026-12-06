@@ -13146,8 +13146,10 @@ dependencies = [
 name = "bald-pe-common-chunks"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-coff",
  "bald-coff-types",
+ "bald-error",
  "bald-pe-write-plan",
  "bald-rayon",
  "rustc-hash",

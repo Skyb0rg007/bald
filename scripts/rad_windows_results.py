@@ -61,6 +61,14 @@ def check_case(work, name, reference, bald, pe_checks):
         from rad_pe_compatibility import common_block
         for side in ("reference", "bald"):
             common_block(work / side / name / "artifacts" / name / "a.exe")
+    if name in {"abs_vs_common", "abs_vs_regular"}:
+        # Upstream abs_vs_common also reports PASS if the first invocation failed.
+        # Both input orders must run and reach the intended outcomes.
+        expected = [0, 1] if name == "abs_vs_common" else [1, 1]
+        links = json.loads((work / "bald" / name / "links.json").read_text())
+        exits = [link["returncode"] for link in links]
+        if exits != expected:
+            raise ValueError(f"expected both link orders with exits {expected}, got {exits}")
     if bald["status"] == "PASS" and not (mixed or stale):
         return
     case = work / "bald" / name

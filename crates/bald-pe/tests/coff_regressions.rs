@@ -68,6 +68,12 @@ fn object(path: &Path, machine: u16, sections: &[Section<'_>], symbols: &[Symbol
 fn link(dir: &Path, inputs: &[&Path], flags: &[&str], lld: bool) -> Vec<u8> {
     let out = dir.join(if lld { "reference.exe" } else { "bald.exe" });
     let mut command = if lld { reference_lld(Flavor::LldLink) } else { Command::new(env!("CARGO_BIN_EXE_bald-pe")) };
+    let flags = if let ["--flavor", flavor, rest @ ..] = flags {
+        command.args(["--flavor", *flavor]);
+        rest
+    } else {
+        flags
+    };
     command
         .args(["/entry:entry", "/subsystem:console", "/nodefaultlib", "/opt:noref", "/safeseh:no"])
         .arg(format!("/out:{}", out.display()))
@@ -110,7 +116,7 @@ fn strong_definitions_override_references_to_external_absolute_symbols() {
     let strong = dir.path().join("strong.obj");
     object(&strong, 0x8664, &[Section(".data", vec![0; 4], 0xc0000040, vec![])], &[symbol("value", 0, 1)]);
     for inputs in [[main.as_path(), &absolute, &strong], [main.as_path(), &strong, &absolute]] {
-        let image = link(dir.path(), &inputs, &[], false);
+        let image = link(dir.path(), &inputs, &["--flavor", "lld-link"], false);
         let reference = link(dir.path(), &inputs, &[], true);
         assert_eq!(section(&image, b".rdata").1, section(&reference, b".rdata").1);
     }
@@ -216,7 +222,9 @@ fn icf_uses_the_prevailing_section_definition_of_an_absolute_external() {
     );
     for flags in [&["/opt:noref,icf"][..], &["/opt:ref,icf", "/include:first", "/include:second"][..]] {
         let inputs = [&main as &Path, &paths[0], &paths[1], &definitions];
-        let image = link(dir.path(), &inputs, flags, false);
+        let mut lld_flags = vec!["--flavor", "lld-link"];
+        lld_flags.extend_from_slice(flags);
+        let image = link(dir.path(), &inputs, &lld_flags, false);
         let reference = link(dir.path(), &inputs, flags, true);
         assert_eq!(section(&image, b".text").1, section(&reference, b".text").1);
     }
@@ -264,7 +272,7 @@ fn arm64_overridden_absolutes_do_not_reserve_unused_islands() {
         &[Section(".text", 0xd65f03c0u32.to_le_bytes().to_vec(), 0x60000020, vec![])],
         &[symbol("target", 0, 1)],
     );
-    let image = link(dir.path(), &[&path, &strong], &[], false);
+    let image = link(dir.path(), &[&path, &strong], &["--flavor", "lld-link"], false);
     let reference = link(dir.path(), &[&path, &strong], &[], true);
     let actual = section(&image, b".text").1;
     let expected = section(&reference, b".text").1;
@@ -351,6 +359,43 @@ fn native_weak_search_defaults_follow_input_order_across_relinks() {
             let b = weak("b", 34, right);
             let image = link(dir.path(), &[&main, &reference, &a, &b], &[mode], false);
             assert_eq!(get32(section(&image, b".data").1, 0), expected, "{mode} {left} {right}");
+        }
+    }
+}
+
+#[test]
+fn native_absolute_conflicts_follow_link_order_and_preserve_absolute_relocations() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = entry(dir.path());
+    let absolute = dir.path().join("absolute.obj");
+    let common = dir.path().join("common.obj");
+    let regular = dir.path().join("regular.obj");
+    let user = dir.path().join("user.obj");
+    object(&absolute, 0x8664, &[], &[symbol("value", 0x1234, -1)]);
+    object(&common, 0x8664, &[], &[symbol("value", 321, 0)]);
+    object(&regular, 0x8664, &[Section(".data", vec![0; 4], 0xc0000040, vec![])], &[symbol("value", 0, 1)]);
+    object(&user, 0x8664, &[Section(".rdata", vec![0; 8], 0x40000040, vec![(0, 0, 1)])], &[symbol("value", 0, 0)]);
+    for incremental in ["/incremental:no", "/incremental"] {
+        for (first, second) in [(&common, &absolute), (&regular, &absolute), (&absolute, &regular)] {
+            let image = link(dir.path(), &[&main, &absolute, &common, &user], &[incremental], false);
+            assert_eq!(u64::from_le_bytes(section(&image, b".rdata").1[..8].try_into().unwrap()), 0x1234);
+            let output = Command::new(env!("CARGO_BIN_EXE_bald-pe"))
+                .current_dir(dir.path())
+                .args([
+                    "/entry:entry",
+                    "/subsystem:console",
+                    "/nodefaultlib",
+                    "/opt:noref",
+                    "/safeseh:no",
+                    "/out:bald.exe",
+                    incremental,
+                ])
+                .args([&main, first, second, &user])
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(diagnostic.contains("duplicate symbol `value`"), "{diagnostic}");
         }
     }
 }

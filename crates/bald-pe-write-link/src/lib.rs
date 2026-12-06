@@ -81,6 +81,7 @@ fn link_output<'a>(
         safe_seh: opts.safe_seh,
         duplicate_weak: opts.duplicate_weak,
         msvc_weak: opts.msvc_weak,
+        strict_msvc_absolutes: opts.strict_msvc_absolutes,
         entry: &opts.entry,
         slotted: opts.incremental.then_some(opts.incremental_inputs.as_ref()).flatten(),
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),

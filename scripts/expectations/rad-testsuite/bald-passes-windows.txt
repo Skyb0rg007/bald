@@ -1,6 +1,8 @@
 # Shared passes on the native windows-2025 runner with MSVC and the Windows SDK.
 # https://github.com/kevinheavey/bald/actions/runs/46548082934/job/142304012963
 # https://github.com/kevinheavey/bald/actions/runs/47214164190/job/144639118608
+linker/abs_vs_common
+linker/abs_vs_regular
 linker/abs_vs_weak
 linker/base_relocs
 linker/comdat_any

@@ -378,6 +378,8 @@ pub fn finish<'link>(
         force_unresolved: pe_args.force_unresolved || noinhibit_exec,
         force_multiple: pe_args.force_multiple || noinhibit_exec,
         msvc_weak: pe_args.msvc_weak_defaults(),
+        strict_msvc_absolutes: pe_args.native_msvc
+            && !(pe_args.force_multiple || noinhibit_exec || allow_multiple_definition),
         duplicate_weak: (pe_args.lld_link && !pe_args.allow_duplicate_weak.unwrap_or(pe_args.lld_mingw))
             .then_some(pe_args.force_multiple),
         order: pe_args.order.clone(),
