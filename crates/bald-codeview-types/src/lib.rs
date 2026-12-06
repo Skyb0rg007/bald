@@ -468,6 +468,24 @@ pub fn merge_records(
     merge_records_seeded(records, references, id_start, tpi, ipi, &[])
 }
 
+#[derive(Clone, Copy)]
+enum MergeState {
+    Unseen,
+    Visiting,
+    Merged(Index),
+}
+
+impl MergeState {
+    fn merged(self) -> Option<Index> {
+        match self {
+            Self::Merged(index) => Some(index),
+            Self::Unseen | Self::Visiting => None,
+        }
+    }
+}
+
+const _: () = assert!(size_of::<MergeState>() == size_of::<Option<Index>>());
+
 pub fn merge_records_seeded(
     records: &[Record<'_>],
     references: &[Reference],
@@ -479,11 +497,10 @@ pub fn merge_records_seeded(
     let dependency = |value: u32, space: Space| {
         (value - FIRST) as usize + if space == Space::Id { id_start.unwrap_or(0) } else { 0 }
     };
-    let mut map: Vec<Option<Index>> = vec![None; records.len()];
+    let mut map = vec![MergeState::Unseen; records.len()];
     for (slot, &index) in map.iter_mut().zip(prefix) {
-        *slot = Some(index);
+        *slot = MergeState::Merged(index);
     }
-    let mut visiting = vec![false; records.len()];
     // Explicit DFS supports non-topological inputs without recursive
     // call-stack growth or repeated whole-stream retry passes.
     let mut stack = Vec::new();
@@ -494,15 +511,15 @@ pub fn merge_records_seeded(
     // may treat as finished.
     let mut search: Option<(Components, Vec<bool>)> = None;
     for root in 0..records.len() {
-        if map[root].is_some() {
+        if map[root].merged().is_some() {
             continue;
         }
         if is_precompiled_end(records[root].bytes) {
-            map[root] = Some(Index { space: Space::Type, value: u32::MAX });
+            map[root] = MergeState::Merged(Index { space: Space::Type, value: u32::MAX });
             continue;
         }
         stack.push((root, 0usize));
-        visiting[root] = true;
+        map[root] = MergeState::Visiting;
         let mut cyclic = false;
         while let Some((index, next_ref)) = stack.last_mut() {
             let index = *index;
@@ -510,13 +527,16 @@ pub fn merge_records_seeded(
             if let Some(&reference) = rec.references(references).get(*next_ref) {
                 *next_ref += 1;
                 let Some(dependency) = target(records, id_start, rec, reference)? else { continue };
-                if map[dependency].is_none() {
-                    if visiting[dependency] {
+                match map[dependency] {
+                    MergeState::Merged(_) => {}
+                    MergeState::Visiting => {
                         cyclic = true;
                         break;
                     }
-                    visiting[dependency] = true;
-                    stack.push((dependency, 0));
+                    MergeState::Unseen => {
+                        map[dependency] = MergeState::Visiting;
+                        stack.push((dependency, 0));
+                    }
                 }
                 continue;
             }
@@ -525,7 +545,6 @@ pub fn merge_records_seeded(
             if let Some((_, done)) = search.as_mut() {
                 done[index] = true;
             }
-            visiting[index] = false;
             stack.pop();
         }
         if !cyclic {
@@ -535,11 +554,12 @@ pub fn merge_records_seeded(
         // any cycle: a cycle through it would have been found first. So the
         // components reachable from the root continue its postorder, as one
         // search from the root would have; later roots return to the DFS.
-        for (index, _) in stack.drain(..) {
-            visiting[index] = false;
-        }
-        let (state, done) =
-            search.get_or_insert_with(|| (Components::new(records.len()), map.iter().map(Option::is_some).collect()));
+        // Every active frame is reachable from root. The component search
+        // treats Visiting as unfinished and merges all of them before returning.
+        stack.clear();
+        let (state, done) = search.get_or_insert_with(|| {
+            (Components::new(records.len()), map.iter().map(|s| s.merged().is_some()).collect())
+        });
         search_components(state, records, references, id_start, root, done, |members, cycle| {
             let table = if records[members[0]].space == Space::Type { &mut *tpi } else { &mut *ipi };
             if cycle {
@@ -549,7 +569,7 @@ pub fn merge_records_seeded(
             }
         })?;
     }
-    Ok(map.into_iter().map(|v| v.expect("merged all records")).collect())
+    Ok(map.into_iter().map(|v| v.merged().expect("merged all records")).collect())
 }
 
 /// Merge a record outside any cycle, whose dependencies are merged.
@@ -557,7 +577,7 @@ fn merge_one(
     rec: &Record<'_>,
     references: &[Reference],
     dependency: &impl Fn(u32, Space) -> usize,
-    map: &mut [Option<Index>],
+    map: &mut [MergeState],
     table: &mut Table,
     bytes: &mut Vec<u8>,
     index: usize,
@@ -567,14 +587,14 @@ fn merge_one(
     for reference in rec.references(references) {
         let value = u32_at(bytes, reference.at as usize)?;
         if value >= FIRST {
-            let target = map[dependency(value, reference.space)].expect("merged type dependency");
+            let target = map[dependency(value, reference.space)].merged().expect("merged type dependency");
             Le::put_at::<u32>(bytes, reference.at as usize, target.value);
         }
     }
     pad_record(bytes);
     let length = u16::try_from(bytes.len() - 2).map_err(|e| int_context(e, "PDB type record is too large"))?;
     Le::put_at::<u16>(bytes, 0, length);
-    map[index] = Some(Index { space: rec.space, value: table.insert(bytes)? });
+    map[index] = MergeState::Merged(Index { space: rec.space, value: table.insert(bytes)? });
     Ok(())
 }
 
@@ -636,7 +656,7 @@ fn merge_cycle(
     references: &[Reference],
     members: &[usize],
     dependency: &impl Fn(u32, Space) -> usize,
-    map: &mut [Option<Index>],
+    map: &mut [MergeState],
     table: &mut Table,
 ) -> Result<()> {
     let space = records[members[0]].space;
@@ -658,7 +678,7 @@ fn merge_cycle(
                 internal.push(at);
                 position as u32
             } else {
-                map[target].expect("merged type dependency").value
+                map[target].merged().expect("merged type dependency").value
             };
             Le::put_at::<u32>(&mut bytes, at, value);
         }
@@ -672,7 +692,7 @@ fn merge_cycle(
     }
     let first = table.insert_cycle(key, &encoded)?;
     for (position, &member) in members.iter().enumerate() {
-        map[member] = Some(Index { space, value: first + position as u32 });
+        map[member] = MergeState::Merged(Index { space, value: first + position as u32 });
     }
     Ok(())
 }
