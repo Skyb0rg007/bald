@@ -16,6 +16,17 @@ env:
   BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
 
 jobs:
+  macos-clippy:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: LLVM tools
+        # llvm@18 is in the hosted image but keg-only.
+        run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   macos:
     # Apple silicon: arm64 output runs natively, x86-64 through Rosetta.
     runs-on: macos-15
@@ -38,8 +49,6 @@ jobs:
           rustup show active-toolchain
           "$(uv run --managed-python --script scripts/reference_lld.py ld64.lld)" --version
           llvm-config --version
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Release builds and validation harnesses
         run: scripts/test-all.sh --release-checks
       - name: Real Mach-O applications
