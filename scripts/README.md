@@ -343,12 +343,15 @@ function, archives of which only part is needed, version scripts listing
 thousands of exports), one shape per cost: `archive-scan` (member scan,
 lazy table, member parse), `version-classify` (a dylib's export list),
 `resolve-heavy`, `sections` (many small named sections) and `debug`
-(write-heavy). Each links in 15-45 ms, so a change worth 1 ms on
-rustc-driver shows clearly. `gen` compiles them with Clang into
-`/root/scratch/synth` (about 1.5 GiB; `--scale N` multiplies the object
-counts); `run` compares Bald with Wild, or with another Bald build
-(`--b-bald`), in paired fresh-output runs, and `--phases` adds each
-linker's phase medians.
+(write-heavy). `front-scan` (a twentieth of the archive members load) and
+`front-load` (nearly all load, as in Zed) isolate the front end: tiny
+function bodies and `--strip-all` leave little to lay out or write, so
+Bald's write lead cannot hide a front-end loss. Each links in 15-45 ms,
+so a change worth 1 ms on rustc-driver shows clearly. `gen` compiles them
+with Clang into `/root/scratch/synth` (about 2 GiB; `--scale N` multiplies
+the object counts); `run` compares Bald with Wild, or with another Bald
+build (`--b-bald`), in paired fresh-output runs, and `--phases` adds each
+linker's phase medians, grouped into front end, layout and write.
 
 ```sh
 scripts/bench-synth.py gen

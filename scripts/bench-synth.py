@@ -59,11 +59,11 @@ class Shape:
     def __init__(self, name: str, *, archives: int, members: int, objects: int = 0,
                  globals_: int, locals_: int, calls: int, name_len: int, live: float,
                  shared: bool = False, exported: float = 0.0, debug: bool = False,
-                 data: int = 0, hot: int = 0, purpose: str = ""):
+                 data: int = 0, hot: int = 0, strip: bool = False, purpose: str = ""):
         self.name, self.archives, self.members, self.objects = name, archives, members, objects
         self.globals, self.locals, self.calls, self.name_len = globals_, locals_, calls, name_len
         self.live, self.shared, self.exported, self.debug = live, shared, exported, debug
-        self.data, self.hot, self.purpose = data, hot, purpose
+        self.data, self.hot, self.strip, self.purpose = data, hot, strip, purpose
 
 
 SHAPES = {
@@ -85,6 +85,14 @@ SHAPES = {
         # Many small sections with long names, mostly data.
         Shape("sections", archives=100, members=10, globals_=20, locals_=20, calls=2,
               name_len=110, live=0.6, data=200, purpose="section headers and names"),
+        # Front end alone: little to lay out or write (tiny bodies, no symbol
+        # table), so the write phase, where Bald leads, cannot hide it.
+        # Archive scanning and extraction: a twentieth of the members load.
+        Shape("front-scan", archives=400, members=10, globals_=60, locals_=60, calls=2,
+              name_len=120, live=0.05, strip=True, purpose="front end: member scan and extraction"),
+        # Loading and resolving: nearly every member loads, as in Zed.
+        Shape("front-load", archives=300, members=10, globals_=60, locals_=40, calls=2,
+              name_len=120, live=0.95, strip=True, purpose="front end: member load, parse and resolution"),
         # Debug info: a write-heavy output.
         Shape("debug", archives=100, members=10, globals_=40, locals_=20, calls=6,
               name_len=110, live=0.7, debug=True, purpose="debug sections, relocations, write"),
@@ -171,6 +179,8 @@ def generate(shape: Shape, scale: int, root: Path) -> Path:
     inputs += [str(directory / "src" / f"u{unit:05}.o") for unit in range(in_archives, units)]
     # As rustc passes it; Wild collects sections by default, so say it to both.
     args = ["-m", "elf_x86_64", "--hash-style=gnu", "--build-id", "-z", "relro", "-z", "now", "--gc-sections"]
+    if shape.strip:
+        args.append("--strip-all")
     if shape.shared:
         exported = [name for unit in names for name in unit if rng.random() < shape.exported]
         script = directory / "exports.map"
@@ -203,10 +213,29 @@ def phase_times(kind: str, stderr: str) -> dict[str, float]:
         for match in re.finditer(r"bald:\s+([\w-]+):\s+([\d.]+) ms", stderr):
             times[match[1]] = float(match[2])
     else:
-        for match in re.finditer(r"^([^\d\n]*?)\s*(\d+\.\d+)\s+(.*)$", stderr, re.M):
-            if len(match[1]) <= 4:
-                times[match[3].strip()] = float(match[2])
+        # Wild's --time prints a tree; top-level phases start in column 0.
+        for match in re.finditer(r"^[\u251c\u250c\u2514]\S*\s+(\d+\.\d+)\s+(.*)$", stderr, re.M):
+            times[match[2].strip()] = float(match[1])
     return times
+
+
+def phase_groups(kind: str, times: dict[str, float]) -> dict[str, float]:
+    """Front end (inputs to resolved sections), layout and write, as close as
+    the two linkers' phases allow: Wild's garbage collection runs inside its
+    layout, Bald's in its front end."""
+    groups = {"front": 0.0, "layout": 0.0, "write": 0.0}
+    group = "front"
+    for stage, ms in times.items():
+        if kind == "bald":
+            group = "layout" if stage == "layout" else "write" if stage in ("write", "compress-debug") else "front"
+        elif stage == "Layout":
+            group = "layout"
+        elif stage.startswith("Write output"):
+            group = "write"
+        elif group == "layout":
+            group = "write"
+        groups[group] += ms
+    return groups
 
 
 def compare(shape: str, root: Path, pairs: int, sides: list[tuple[str, str, str]], phases: bool) -> None:
@@ -232,7 +261,8 @@ def compare(shape: str, root: Path, pairs: int, sides: list[tuple[str, str, str]
             bench_exec.remove_output(out)
             run = subprocess.run(link_command(binary, kind, link["args"], out, True), cwd=root / shape,
                                  env=environment, capture_output=True, text=True)
-            for stage, value in phase_times(kind, run.stdout + run.stderr).items():
+            times = phase_times(kind, run.stdout + run.stderr)
+            for stage, value in (times | phase_groups(kind, times)).items():
                 stages[label].setdefault(stage, []).append(value)
         bench_exec.remove_output(out)
 
@@ -251,9 +281,11 @@ def compare(shape: str, root: Path, pairs: int, sides: list[tuple[str, str, str]
           f"{b}-{a} {statistics.mean(deltas):+.1f} ms (95% CI {boots[50]:+.1f}..{boots[1949]:+.1f})")
     if phases:
         for label, _, _ in sides:
+            grouped = "  ".join(f"{group} {statistics.median(stages[label][group]):.1f}"
+                                for group in ("front", "layout", "write"))
             text = "  ".join(f"{stage} {statistics.median(values):.1f}" for stage, values in stages[label].items()
-                             if statistics.median(values) >= 0.3)
-            print(f"  {label}: {text}")
+                             if stage not in ("front", "layout", "write") and statistics.median(values) >= 0.3)
+            print(f"  {label}: [{grouped}]  {text}")
 
 
 def main() -> None:
