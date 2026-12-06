@@ -737,6 +737,7 @@ version = "1.0.0"
 dependencies = [
  "bald-script-expr",
  "bald-script-sections",
+ "bytemuck",
  "rustc-hash",
 ]
 

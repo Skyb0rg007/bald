@@ -65,18 +65,23 @@ pub fn implicit_assignments(script: Option<&Sections>, aliases: &mut Vec<(String
     // Each alias is visited at most once across all script reads. Visiting
     // marks detect cycles; completed paths cache both successful promotion
     // and unresolved/cyclic tails. Reuse the path allocation between roots.
-    // 0: unvisited, 1: visiting, 2: promoted, 3: unresolved.
-    let mut states = vec![0u8; aliases.len()];
+    #[repr(u8)]
+    #[derive(Clone, Copy, PartialEq, Eq, bytemuck::Zeroable)]
+    enum AliasState {
+        Unseen = 0,
+        Promoted,
+        Visiting,
+        Unresolved,
+    }
+    let mut states = bytemuck::allocation::zeroed_vec::<AliasState>(aliases.len());
     let mut path = Vec::new();
     let mut assigns = Vec::new();
     for mut index in std::iter::once(first).chain(roots) {
+        if states[index] != AliasState::Unseen {
+            continue;
+        }
         let promote = loop {
-            match states[index] {
-                2 => break true,
-                1 | 3 => break false,
-                _ => {}
-            }
-            states[index] = 1;
+            states[index] = AliasState::Visiting;
             path.push(index);
             let target = aliases[index].1.as_bytes();
             if assigned.contains(target) {
@@ -85,11 +90,15 @@ pub fn implicit_assignments(script: Option<&Sections>, aliases: &mut Vec<(String
             let Some(&next) = by_name.get(target) else {
                 break false;
             };
-            index = next;
+            match states[next] {
+                AliasState::Unseen => index = next,
+                AliasState::Promoted => break true,
+                AliasState::Visiting | AliasState::Unresolved => break false,
+            }
         };
-        for index in path.drain(..).rev() {
-            states[index] = if promote { 2 } else { 3 };
-            if promote {
+        if promote {
+            for index in path.drain(..).rev() {
+                states[index] = AliasState::Promoted;
                 let (name, target) = &aliases[index];
                 assigns.push(Assign {
                     wrapped_name: None,
@@ -101,11 +110,15 @@ pub fn implicit_assignments(script: Option<&Sections>, aliases: &mut Vec<(String
                     hidden: false,
                 });
             }
+        } else {
+            for index in path.drain(..) {
+                states[index] = AliasState::Unresolved;
+            }
         }
     }
     let mut index = 0;
     aliases.retain(|_| {
-        let promote = states[index] == 2;
+        let promote = states[index] == AliasState::Promoted;
         index += 1;
         !promote
     });
