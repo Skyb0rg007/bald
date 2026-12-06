@@ -73,9 +73,11 @@ pub fn helper(options: &Options, verify: impl FnOnce(&Path, &str, &Path) -> Resu
     // llvm-config mixes compile and link flags, so each step takes them all.
     let flags = crate::flags::compiler(&options.llvm_config)?;
     let compiler = compiler.as_os_str();
-    let base = || {
+    // Inputs precede the flags: a linker searches llvm-config's libraries
+    // (static ones on Alpine) only for symbols that earlier inputs need.
+    let base = |inputs: &[std::ffi::OsString]| {
         let mut command = Command::new(compiler);
-        command.args(&flags).args(["-std=c++17", "-O2", "-Wno-unused-command-line-argument"]);
+        command.args(inputs).args(&flags).args(["-std=c++17", "-O2", "-Wno-unused-command-line-argument"]);
         if !cfg!(windows) {
             command.arg("-fPIC");
         }
@@ -86,15 +88,15 @@ pub fn helper(options: &Options, verify: impl FnOnce(&Path, &str, &Path) -> Resu
     let objects = ["main", "metadata"].map(|unit| temporary_dir.path().join(format!("{unit}.o")));
     std::thread::scope(|scope| {
         let jobs = ["main.cpp", "metadata.cpp"].iter().zip(&objects).map(|(source, object)| {
-            let mut command = base();
-            command.arg("-c").arg(crate::flags::path(&sources.join(source)));
+            let mut command = base(&[crate::flags::path(&sources.join(source)).into()]);
+            command.arg("-c");
             command.arg("-o").arg(crate::flags::path(object));
             scope.spawn(move || run(command, compiler, options.quiet))
         });
         jobs.collect::<Vec<_>>().into_iter().try_for_each(|job| job.join().expect("compiler job panicked"))
     })?;
-    let mut command = base();
-    command.args(objects.iter().map(|object| crate::flags::path(object)));
+    let inputs: Vec<std::ffi::OsString> = objects.iter().map(|object| crate::flags::path(object).into()).collect();
+    let mut command = base(&inputs);
     if cfg!(target_os = "macos") {
         command.arg("-dynamiclib").arg(format!("-Wl,-install_name,@rpath/{name}"));
     } else {
