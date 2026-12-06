@@ -40,15 +40,9 @@ jobs:
       - run: uv python install
       - name: Linux LLVM tools
         if: runner.os == 'Linux'
-        env:
-          TEST_SUITE: ${{ matrix.suite }}
         run: |
-          tools=(clang llvm llvm-dev lld)
-          if [[ "$TEST_SUITE" == linker ]]; then
-            tools+=(sccache)
-          fi
           sudo apt-get update
-          sudo apt-get install -y "${tools[@]}"
+          sudo apt-get install -y clang llvm llvm-dev lld sccache
       - name: macOS LLVM tools
         if: runner.os == 'macOS'
         run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
@@ -63,8 +57,8 @@ jobs:
           node-version: '24.19.0'
       - uses: ./.github/actions/gnu-binutils
         if: runner.os == 'Linux'
-      - name: Restore macOS workspace compiler cache
-        if: runner.os == 'macOS' && matrix.suite == 'workspace'
+      - name: Restore workspace compiler cache
+        if: matrix.suite == 'workspace'
         id: workspace-cache
         uses: actions/cache/restore@v5
         with:
@@ -78,19 +72,16 @@ jobs:
           CARGO_PROFILE_CI_TEST_OPT_LEVEL: '1'
           CARGO_PROFILE_CI_TEST_DEBUG: '0'
         run: |
-          cargo_options=()
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            export SCCACHE_DIR="$RUNNER_TEMP/bald-workspace-sccache"
-            export SCCACHE_CACHE_SIZE=2G
-            export SCCACHE_IDLE_TIMEOUT=0
-            trap 'sccache --stop-server || true' EXIT
-            sccache --start-server
-            # SDK tests launch their own Cargo with a restricted PATH.
-            cargo_options+=(--config 'build.rustc-wrapper="sccache"')
-          fi
-          scripts/test-all.sh --workspace-tests --workspace --exclude bald "${cargo_options[@]}"
-      - name: Save macOS workspace compiler cache
-        if: runner.os == 'macOS' && matrix.suite == 'workspace' && steps.workspace-cache.outputs.cache-hit != 'true'
+          export SCCACHE_DIR="$RUNNER_TEMP/bald-workspace-sccache"
+          export SCCACHE_CACHE_SIZE=2G
+          export SCCACHE_IDLE_TIMEOUT=0
+          # Start the server outside the Linux test subreaper.
+          sccache --start-server
+          trap 'sccache --stop-server || true' EXIT
+          # SDK tests launch their own Cargo with a restricted PATH.
+          scripts/test-all.sh --workspace-tests --workspace --exclude bald --config 'build.rustc-wrapper="sccache"'
+      - name: Save workspace compiler cache
+        if: matrix.suite == 'workspace' && steps.workspace-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/bald-workspace-sccache
