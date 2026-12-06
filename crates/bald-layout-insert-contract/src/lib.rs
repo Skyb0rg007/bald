@@ -1,6 +1,7 @@
 //! Exact default output descriptions for an INSERT group's own anchor.
 pub mod bounds;
 use bald_elf_types::Arch;
+use bald_graph_components::Visit;
 use bald_script_sections::{Command, Sections};
 use std::ops::Range;
 
@@ -200,23 +201,24 @@ pub fn group_order(sc: &Sections, arch: Arch) -> anyhow::Result<std::borrow::Cow
             edges[i] = groups.iter().position(|(_, range)| range.contains(&command));
         }
     }
-    let mut state = vec![0u8; groups.len()];
+    let mut state = Visit::unseen_nodes(groups.len());
     let mut path = Vec::new();
     let mut order = Vec::with_capacity(groups.len());
     for start in 0..groups.len() {
         path.clear();
         let mut cursor = Some(start);
         while let Some(i) = cursor {
-            if state[i] == 2 {
-                break;
+            match state[i] {
+                Visit::Finished => break,
+                Visit::OnPath => anyhow::bail!("cyclic INSERT section anchors"),
+                Visit::Unseen => {}
             }
-            anyhow::ensure!(state[i] != 1, "cyclic INSERT section anchors");
-            state[i] = 1;
+            state[i] = Visit::OnPath;
             path.push(i);
             cursor = edges[i];
         }
         for &i in path.iter().rev() {
-            state[i] = 2;
+            state[i] = Visit::Finished;
             order.push(i);
         }
     }

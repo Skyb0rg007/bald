@@ -1,4 +1,21 @@
-//! Strongly connected components of a directed graph, in dependency order.
+//! Dependency graph traversal and strongly connected components.
+
+/// A node's place in an iterative depth-first traversal.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, bytemuck::Zeroable)]
+pub enum Visit {
+    Unseen = 0,
+    OnPath,
+    Finished,
+}
+
+impl Visit {
+    /// One zero-initialized byte per node, including for sparsely reached graphs.
+    #[inline]
+    pub fn unseen_nodes(count: usize) -> Vec<Self> {
+        bytemuck::allocation::zeroed_vec(count)
+    }
+}
 
 /// Tarjan's algorithm, iterative so long chains cannot exhaust the call
 /// stack. `order` is a node's visit number, `low` the smallest visit number

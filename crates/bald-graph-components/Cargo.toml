@@ -8,5 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+bytemuck = { workspace = true, features = ["derive", "extern_crate_alloc"] }
+
 [lints]
 workspace = true

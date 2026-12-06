@@ -1,4 +1,5 @@
 //! Order independent assignment runs so forward chains settle in one pass.
+use bald_graph_components::Visit;
 use bald_layout_script_state::Event;
 use bald_script_expr::{Assign, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -99,41 +100,49 @@ pub fn order(sections: &Sections, events: &mut [Event]) {
 fn order_run(sections: &Sections, events: &mut [Event]) {
     let names: FxHashMap<_, _> =
         events.iter().enumerate().map(|(i, event)| (assignment(sections, event).unwrap().name.as_bytes(), i)).collect();
-    let mut dependencies = Vec::with_capacity(events.len());
+    struct Node {
+        edges: std::ops::Range<usize>,
+        visit: Visit,
+    }
+    let mut nodes = Vec::with_capacity(events.len());
+    // Keep each node's edges contiguous and reuse the scratch space for its symbol reads.
+    let mut edges = Vec::new();
+    let mut refs = Vec::new();
     let mut forward = false;
     for (index, event) in events.iter().enumerate() {
-        let mut refs = Vec::new();
+        refs.clear();
         assignment(sections, event).unwrap().expr.symbol_refs(&mut refs);
-        let deps: Vec<usize> = refs.into_iter().filter_map(|name| names.get(name).copied()).collect();
-        forward |= deps.iter().any(|&dep| dep >= index);
-        dependencies.push(deps);
+        let start = edges.len();
+        edges.extend(refs.iter().filter_map(|name| names.get(name).copied()));
+        forward |= edges[start..].iter().any(|&dep| dep >= index);
+        nodes.push(Node { edges: start..edges.len(), visit: Visit::Unseen });
     }
     if !forward {
         return;
     }
-    let mut state = vec![0u8; events.len()];
     let mut result = Vec::with_capacity(events.len());
     let mut stack = Vec::new();
     for root in 0..events.len() {
-        if state[root] != 0 {
+        if nodes[root].visit != Visit::Unseen {
             continue;
         }
-        state[root] = 1;
+        nodes[root].visit = Visit::OnPath;
         stack.push((root, 0));
         while let Some((index, next)) = stack.last_mut() {
-            if let Some(&dep) = dependencies[*index].get(*next) {
+            if let Some(&dep) = edges[nodes[*index].edges.clone()].get(*next) {
                 *next += 1;
-                if state[dep] == 1 {
-                    return;
-                }
-                if state[dep] == 0 {
-                    state[dep] = 1;
-                    stack.push((dep, 0));
+                match nodes[dep].visit {
+                    Visit::OnPath => return,
+                    Visit::Unseen => {
+                        nodes[dep].visit = Visit::OnPath;
+                        stack.push((dep, 0));
+                    }
+                    Visit::Finished => {}
                 }
             } else {
                 let index = *index;
                 stack.pop();
-                state[index] = 2;
+                nodes[index].visit = Visit::Finished;
                 result.push(events[index]);
             }
         }
@@ -188,6 +197,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_cycle_keeps_the_whole_assignment_run_in_document_order() {
+        let commands = [
+            ("first", Expr::Max(Box::new(Expr::Sym("leaf".into())), Box::new(Expr::Sym("a".into())))),
+            ("leaf", Expr::Num(1)),
+            ("a", Expr::Sym("b".into())),
+            ("b", Expr::Sym("a".into())),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, (name, expr))| {
+            Command::Assign(Assign {
+                wrapped_name: None,
+                id: AssignId::from_u32(id as u32),
+                name: name.into(),
+                expr,
+                provide: false,
+                hidden: false,
+                overlay_boundary: false,
+            })
+        })
+        .collect();
+        let script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+        let mut events = [0, 1, 2, 3].map(Event::Command);
+        super::order(&script, &mut events);
+        assert!(matches!(events, [Event::Command(0), Event::Command(1), Event::Command(2), Event::Command(3)]));
     }
 
     #[test]

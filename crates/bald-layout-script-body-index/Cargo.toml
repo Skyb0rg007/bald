@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-graph-components.workspace = true
 bald-error-core.workspace = true
 bald-script-memory.workspace = true
 bald-layout-script-types.workspace = true

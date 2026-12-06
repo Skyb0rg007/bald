@@ -9,6 +9,7 @@ include.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-graph-components.workspace = true
 bald-gnu-default-order.workspace = true
 rustc-hash.workspace = true
 bald-layout-merge-types.workspace = true

@@ -3,14 +3,14 @@
 pub mod explicit;
 pub mod provides;
 
-use rustc_hash::FxHashMap;
-
+use bald_graph_components::Visit;
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
 use bald_resolve_types::{
     Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx, merge_visibility, start_stop_target,
 };
+use rustc_hash::FxHashMap;
 
 /// A definition borrowed from a `--just-symbols` ELF symbol table.
 #[derive(Debug, PartialEq, Eq)]
@@ -114,15 +114,15 @@ fn alias_order(aliases: &[(String, String)]) -> (Vec<usize>, Vec<bool>) {
         first_use.entry(target.as_str()).or_insert(index);
     }
     let mut gnu_zeroable = vec![false; aliases.len()];
-    let mut state = vec![0u8; aliases.len()];
+    let mut state = Visit::unseen_nodes(aliases.len());
     let mut path: Vec<usize> = Vec::new();
     let mut order = Vec::with_capacity(aliases.len());
     for start in 0..aliases.len() {
         let mut next = Some(start);
         while let Some(index) = next {
             match state[index] {
-                2 => break,
-                1 => {
+                Visit::Finished => break,
+                Visit::OnPath => {
                     let at = path.iter().position(|&item| item == index).unwrap();
                     let cycle = &mut path[at..];
                     cycle.sort_unstable();
@@ -132,20 +132,20 @@ fn alias_order(aliases: &[(String, String)]) -> (Vec<usize>, Vec<bool>) {
                         cycle.len() > 1 && cycle.iter().all(|&item| first_use[aliases[item].0.as_str()] >= cycle[0]);
                     for &item in cycle.iter() {
                         gnu_zeroable[item] = zeroable;
-                        state[item] = 2;
+                        state[item] = Visit::Finished;
                         order.push(item);
                     }
                     path.truncate(at);
                     break;
                 }
-                _ => {}
+                Visit::Unseen => {}
             }
-            state[index] = 1;
+            state[index] = Visit::OnPath;
             path.push(index);
             next = by_name.get(aliases[index].1.as_str()).copied();
         }
         while let Some(index) = path.pop() {
-            state[index] = 2;
+            state[index] = Visit::Finished;
             order.push(index);
         }
     }

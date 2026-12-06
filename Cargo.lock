@@ -4356,6 +4356,9 @@ dependencies = [
 [[package]]
 name = "bald-graph-components"
 version = "1.0.0"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "bald-i386-tls"
@@ -7136,6 +7139,7 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-gnu-default-order",
+ "bald-graph-components",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-script-decls",
@@ -7364,6 +7368,7 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-error-core",
+ "bald-graph-components",
  "bald-layout-merge-types",
  "bald-layout-script-early",
  "bald-layout-script-empty",
@@ -16663,6 +16668,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-types",
  "bald-error",
+ "bald-graph-components",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -19186,6 +19192,7 @@ name = "bald-wasm-global-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-graph-components",
  "bald-wasm-binary",
  "bald-wasm-const-expr",
  "bald-wasm-object",

@@ -1,6 +1,7 @@
 //! Resolving imported globals can introduce dependencies across input files.
 #![forbid(unsafe_code)]
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
+use bald_graph_components::Visit;
 use bald_wasm_binary::Ref;
 use bald_wasm_object::object::Object;
 use hashbrown::HashMap;
@@ -59,25 +60,30 @@ pub fn order(objects: &[Object<'_>], globals: &mut Vec<Ref>, resolve: impl Fn(Re
     if starts.windows(2).enumerate().all(|(i, range)| dependencies[range[0]..range[1]].iter().all(|&d| d < i)) {
         return Ok(());
     }
-    let mut state = vec![0u8; globals.len()];
+    let mut state = Visit::unseen_nodes(globals.len());
     let mut ordered = Vec::with_capacity(globals.len());
     let mut stack = Vec::new();
     for start in 0..globals.len() {
-        if state[start] == 2 {
+        if state[start] == Visit::Finished {
             continue;
         }
-        state[start] = 1;
+        state[start] = Visit::OnPath;
         stack.push((start, 0));
         while let Some(&mut (node, ref mut next)) = stack.last_mut() {
             if let Some(&dependency) = dependencies[starts[node]..starts[node + 1]].get(*next) {
                 *next += 1;
-                ensure!(state[dependency] != 1, "cyclic global initializer in {}", objects[globals[dependency].0].name);
-                if state[dependency] == 0 {
-                    state[dependency] = 1;
-                    stack.push((dependency, 0));
+                match state[dependency] {
+                    Visit::OnPath => {
+                        anyhow::bail!("cyclic global initializer in {}", objects[globals[dependency].0].name)
+                    }
+                    Visit::Unseen => {
+                        state[dependency] = Visit::OnPath;
+                        stack.push((dependency, 0));
+                    }
+                    Visit::Finished => {}
                 }
             } else {
-                state[node] = 2;
+                state[node] = Visit::Finished;
                 ordered.push(globals[node]);
                 stack.pop();
             }

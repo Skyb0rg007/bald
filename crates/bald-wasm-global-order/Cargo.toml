@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-graph-components.workspace = true
 anyhow.workspace = true
 bald-wasm-binary.workspace = true
 bald-wasm-object.workspace = true
