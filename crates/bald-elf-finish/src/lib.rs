@@ -833,7 +833,7 @@ pub fn finish_link_expanded<'link>(
             eprintln!("{line}");
         }
     }
-    bald_pool_topology::TopologySnapshot::enter_output_placement();
+    bald_pool_topology::TopologySnapshot::enter_output_placement(layout.image.file_data_end);
     let write_workers = output::streaming_write_workers(
         layout.image.file_data_end,
         &layout.sections.merge_writes,

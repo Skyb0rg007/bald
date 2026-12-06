@@ -136,16 +136,31 @@ impl TopologySnapshot {
 
     /// Narrow every thread to the placement the output write prefers, if
     /// [`Self::prefer_distinct_physical_cores_for_output`] deferred one.
+    /// Otherwise an output of [`SINGLE_CACHE_OUTPUT`] bytes or more is written
+    /// on one last-level-cache domain (see [`bald_cache_domain::largest`]).
     /// Threads created afterwards inherit it from their creator.
-    pub fn enter_output_placement() {
+    pub fn enter_output_placement(output_bytes: u64) {
         #[cfg(target_os = "linux")]
         if bald_execution::embedded() {
             return;
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = output_bytes;
         #[cfg(target_os = "linux")]
         {
-            let Some(mask) = OUTPUT_MASK.get() else {
-                return;
+            let mut domain;
+            let mask = match OUTPUT_MASK.get() {
+                Some(mask) => mask,
+                None if output_bytes >= SINGLE_CACHE_OUTPUT => {
+                    let Some(current) = CpuMask::current() else { return };
+                    let cpus: Vec<usize> =
+                        (0..libc::CPU_SETSIZE as usize).filter(|&cpu| current.contains(cpu)).collect();
+                    let Some(cpus) = bald_cache_domain::largest(&cpus, bald_cache_domain::l3) else { return };
+                    domain = CpuMask::empty();
+                    cpus.into_iter().filter(|&cpu| cpu < libc::CPU_SETSIZE as usize).for_each(|cpu| domain.insert(cpu));
+                    &domain
+                }
+                None => return,
             };
             let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
                 return;
@@ -405,6 +420,15 @@ fn parse_cpu_list(input: &str) -> Option<CpuMask> {
     }
     (count != 0).then_some(mask)
 }
+
+/// Output size from which the write runs on one last-level-cache domain.
+/// Every first store to a page of a fresh ext4 output takes the file's
+/// page-cache and buffer locks; spinning on them from two CCDs of a Ryzen 9
+/// 7950X3D bounced each lock between dies. Writing on the 96 MB-cache CCD
+/// (with SMT) took mold's debug link from 221 to 175 ms (-22%), 4.7 MB
+/// outputs 10%, Zed's debug link 1.2%; Bevy's dylib and rustc's driver were
+/// unchanged, and below about 1 MB re-pinning cost more than it saved.
+pub const SINGLE_CACHE_OUTPUT: u64 = 4 << 20;
 
 /// The output write's placement, deferred until it begins.
 #[cfg(target_os = "linux")]

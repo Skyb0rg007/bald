@@ -59,7 +59,7 @@ fn automatic_routes_and_output_placement_preserve_host_affinity() {
             TopologySnapshot::prefer_distinct_physical_cores(16);
             TopologySnapshot::prefer_distinct_physical_cores_for_output(16);
             TopologySnapshot::welcome_efficiency_cores();
-            TopologySnapshot::enter_output_placement();
+            TopologySnapshot::enter_output_placement(64 << 20);
             let pool = bald_pool::build(bald_env::WorkerConfig::default(), None).unwrap();
             pool.broadcast(|_| assert!(bald_execution::embedded()));
         }

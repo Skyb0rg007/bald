@@ -809,6 +809,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-cache-domain"
+version = "1.0.0"
+
+[[package]]
 name = "bald-cache-gc-codec"
 version = "1.0.0"
 dependencies = [
@@ -3532,8 +3536,9 @@ dependencies = [
 
 [[package]]
 name = "bald-pool-topology"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
+ "bald-cache-domain",
  "bald-execution",
  "libc",
 ]
