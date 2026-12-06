@@ -47,7 +47,7 @@ Each script's `--help` (or docstring) has its options.
 | Captured-app corpus | `scripts/bench-captured-apps.py` | |
 | Complete application corpus | `scripts/bench-corpus.py` | |
 | Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#large-c-corpus). |
-| Measure the Rust compiler link | `scripts/bench-rustc.py prepare\|replay` | See [Rust compiler link](#rust-compiler-link). |
+| Measure the Rust compiler link | `scripts/bench-rustc.py build\|replay\|save` | See [Rust compiler link](#rust-compiler-link). |
 | Record the Zed, Bevy and Mold debug links | `scripts/bench-apps.py build\|save` | See [Application links](#application-links). |
 | Replay a whole build's links | `scripts/bench-build.py build\|save\|run` | See [Whole-build links](#whole-build-links). |
 | ARM64 smoke runtime | `scripts/fetch-arm64-runtime.sh DIR` | For `bench-large-cpp.py --arm64-runtime DIR`. |
@@ -252,83 +252,21 @@ Python 3, Rustup, Clang, GNU binutils, `strace`, and `findmnt`. Supply
 release builds of Bald and Mold. The recorded result used
 the `bald-elf` binary from `scripts/build-release.sh -p bald-elf`.
 
-Run this from the Bald checkout to prepare an external work directory.
-The LLVM CI artifact uses the same LLVM source revision as Rust 1.100.0
-(`0a5579eb649d3634a9c30ac873300cc2944fa070`).
+`scripts/bench-rustc.py build` does the whole capture: it installs the
+1.99.0 (bootstrap) and 1.100.0 toolchains with Rustup, downloads and checks
+the 1.100.0 source and the CI LLVM build of the same LLVM revision
+(`0a5579eb649d3634a9c30ac873300cc2944fa070`), writes `bootstrap.toml` with
+the capture shims as the target linker (`prepare` alone writes only the
+shims), and builds the stage 1 library. Clang and the Rust 1.100.0
+`gcc-ld/ld.lld` are the defaults for the compilers and the linker the shim
+runs (`--cc`, `--cxx`, `--reference`). It prints the capture's `link.json`.
+A rerun reuses the downloads and the build tree.
 
 ```sh
-repo=$PWD
-work=$(mktemp -d)
-rustup toolchain install 1.99.0 1.100.0 --profile minimal
-cargo99=$(rustup which --toolchain 1.99.0 cargo)
-rustc99=$(rustup which --toolchain 1.99.0 rustc)
-rustc100=$(rustup which --toolchain 1.100.0 rustc)
-host=$("$rustc100" -vV | sed -n 's/^host: //p')
-reference="$(dirname "$(dirname "$rustc100")")/lib/rustlib/$host/bin/gcc-ld/ld.lld"
-case $host in
-  x86_64-unknown-linux-gnu) llvm_sha256=6ab6cc900dafb4ed1f180dc612c11273f6be1ebb61f693a541fb07a950fde310 ;;
-  aarch64-unknown-linux-gnu) llvm_sha256=72bda7e62536a511aa0e1c5c72f6eddccf3620b6fb8a58edb1446ec59b38fe11 ;;
-esac
-(
-  set -eu
-  cd "$work"
-  source_url=https://static.rust-lang.org/dist/rustc-1.100.0-src.tar.xz
-  curl -fLO "$source_url"
-  curl -fLO "$source_url.sha256"
-  sha256sum -c rustc-1.100.0-src.tar.xz.sha256
-  tar xf rustc-1.100.0-src.tar.xz
-  ci=https://ci-artifacts.rust-lang.org/rustc-builds/3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1
-  curl -fLo llvm.tar.xz "$ci/rust-dev-nightly-$host.tar.xz"
-  printf '%s  llvm.tar.xz\n' "$llvm_sha256" | sha256sum -c
-  mkdir llvm
-  tar xf llvm.tar.xz -C llvm --strip-components=2 --wildcards '*/rust-dev/*'
-)
-
+work=/path/to/rustc-capture
+scripts/bench-rustc.py build --work-dir "$work"
 src="$work/rustc-1.100.0-src"
-cc=$(command -v clang)
-cxx=$(command -v clang++)
-capture_cc=$("$repo/scripts/bench-rustc.py" prepare --work-dir "$work/capture" \
-  --cc "$cc" --reference "$reference")
-cat > "$src/bootstrap.toml" <<EOF
-change-id = "ignore"
-
-[build]
-cargo = "$cargo99"
-rustc = "$rustc99"
-submodules = false
-locked-deps = true
-vendor = true
-docs = false
-compiler-docs = false
-extended = false
-
-[llvm]
-download-ci-llvm = false
-link-shared = true
-
-[rust]
-channel = "stable"
-download-rustc = false
-optimize = true
-debug = false
-debuginfo-level = 0
-incremental = false
-lto = "thin-local"
-llvm-tools = false
-lld = false
-
-[target.$host]
-cc = "$cc"
-cxx = "$cxx"
-linker = "$capture_cc"
-llvm-config = "$work/llvm/bin/llvm-config"
-llvm-has-rust-patches = true
-EOF
-(
-  cd "$src"
-  PATH="$(dirname "$rustc99"):$PATH" LD_LIBRARY_PATH="$work/llvm/lib" \
-    python3 x.py build --stage 1 -j "$(nproc)" library
-)
+host=$(rustc +1.100.0 -vV | sed -n 's/^host: //p')
 ```
 
 Keep the build tree and LLVM installation in place for replay. Select the

@@ -22,7 +22,115 @@ import bench_manifest
 import bench_stats
 
 
-def prepare(work_dir: Path, cc: Path, reference: Path) -> None:
+RUST_VERSION = "1.100.0"
+BOOTSTRAP_TOOLCHAIN = "1.99.0"
+SOURCE_URL = f"https://static.rust-lang.org/dist/rustc-{RUST_VERSION}-src.tar.xz"
+# The CI LLVM build of the source revision Rust 1.100.0 pins
+# (0a5579eb649d3634a9c30ac873300cc2944fa070).
+LLVM_URL = ("https://ci-artifacts.rust-lang.org/rustc-builds/3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1/"
+            "rust-dev-nightly-{host}.tar.xz")
+LLVM_SHA256 = {
+    "x86_64-unknown-linux-gnu": "6ab6cc900dafb4ed1f180dc612c11273f6be1ebb61f693a541fb07a950fde310",
+    "aarch64-unknown-linux-gnu": "72bda7e62536a511aa0e1c5c72f6eddccf3620b6fb8a58edb1446ec59b38fe11",
+}
+
+
+def download(url: str, path: Path, sha256: str | None = None) -> None:
+    if not path.exists():
+        partial = path.with_name(path.name + ".part")
+        subprocess.run(["curl", "-fL", "-o", str(partial), url], check=True)
+        partial.rename(path)
+    if sha256 is None:
+        sha256 = subprocess.run(["curl", "-fsL", url + ".sha256"], check=True, text=True,
+                                capture_output=True).stdout.split()[0]
+    if bench_manifest.sha256(path) != sha256:
+        path.unlink()
+        raise SystemExit(f"{path} does not match the SHA-256 {sha256}")
+
+
+def build(args: argparse.Namespace) -> None:
+    """The README's recipe: build Rust 1.100.0's optimized stage 1 compiler with
+    the capture shims and leave capture/link-*/link.json in the work directory."""
+    work = args.work_dir
+    work.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["rustup", "toolchain", "install", BOOTSTRAP_TOOLCHAIN, RUST_VERSION,
+                    "--profile", "minimal"], check=True)
+
+    def which(tool, toolchain):
+        return Path(checked("rustup", "which", "--toolchain", toolchain, tool))
+
+    cargo99, rustc99, rustc100 = (which("cargo", BOOTSTRAP_TOOLCHAIN), which("rustc", BOOTSTRAP_TOOLCHAIN),
+                                  which("rustc", RUST_VERSION))
+    host = next(line.split()[1] for line in checked(rustc100, "-vV").splitlines() if line.startswith("host:"))
+    if host not in LLVM_SHA256:
+        raise SystemExit(f"no pinned CI LLVM for {host}")
+    reference = args.reference or rustc100.parent.parent / "lib" / "rustlib" / host / "bin" / "gcc-ld" / "ld.lld"
+    source_archive = work / f"rustc-{RUST_VERSION}-src.tar.xz"
+    download(SOURCE_URL, source_archive)
+    src = work / f"rustc-{RUST_VERSION}-src"
+    if not src.exists():
+        subprocess.run(["tar", "xf", source_archive.name], cwd=work, check=True)
+    llvm_archive = work / "llvm.tar.xz"
+    download(LLVM_URL.format(host=host), llvm_archive, LLVM_SHA256[host])
+    llvm = work / "llvm"
+    if not (llvm / "bin" / "llvm-config").exists():
+        llvm.mkdir(exist_ok=True)
+        subprocess.run(["tar", "xf", str(llvm_archive), "-C", str(llvm), "--strip-components=2",
+                        "--wildcards", "*/rust-dev/*"], check=True)
+    capture_dir = work / "capture"
+    if any(capture_dir.glob("link-*/link.json")):
+        raise SystemExit(f"{capture_dir} already holds a capture; remove it to rebuild")
+    shutil.rmtree(capture_dir, ignore_errors=True)
+    capture_cc = prepare(capture_dir, args.cc, reference)
+    # Stage 1 is otherwise up to date after an earlier build and never relinks.
+    shutil.rmtree(src / "build" / host / "stage1-rustc", ignore_errors=True)
+    (src / "bootstrap.toml").write_text(f"""change-id = "ignore"
+
+[build]
+cargo = "{cargo99}"
+rustc = "{rustc99}"
+submodules = false
+locked-deps = true
+vendor = true
+docs = false
+compiler-docs = false
+extended = false
+
+[llvm]
+download-ci-llvm = false
+link-shared = true
+
+[rust]
+channel = "stable"
+download-rustc = false
+optimize = true
+debug = false
+debuginfo-level = 0
+incremental = false
+lto = "thin-local"
+llvm-tools = false
+lld = false
+
+[target.{host}]
+cc = "{args.cc}"
+cxx = "{args.cxx}"
+linker = "{capture_cc}"
+llvm-config = "{llvm / 'bin' / 'llvm-config'}"
+llvm-has-rust-patches = true
+""")
+    env = dict(os.environ, PATH=f"{rustc99.parent}{os.pathsep}{os.environ['PATH']}",
+               LD_LIBRARY_PATH=str(llvm / "lib"))
+    for name in ("RUSTUP_TOOLCHAIN", "CARGO_TARGET_DIR", "RUSTFLAGS"):
+        env.pop(name, None)
+    subprocess.run([sys.executable, "x.py", "build", "--stage", "1", "-j", str(os.cpu_count()), "library"],
+                   cwd=src, env=env, check=True)
+    links = sorted(capture_dir.glob("link-*/link.json"))
+    if len(links) != 1:
+        raise SystemExit(f"the build recorded {len(links)} librustc_driver links, expected one")
+    print(links[0])
+
+
+def prepare(work_dir: Path, cc: Path, reference: Path) -> Path:
     bin_dir = work_dir / "bin"
     bin_dir.mkdir(parents=True)
     linker = bin_dir / "ld.lld"
@@ -37,7 +145,7 @@ def prepare(work_dir: Path, cc: Path, reference: Path) -> None:
     )
     for shim in (linker, driver):
         shim.chmod(0o755)
-    print(driver)
+    return driver
 
 
 def expand_response_files(args):
@@ -288,6 +396,12 @@ def absolute_path(value: str) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    make = commands.add_parser("build", help="build Rust's stage 1 compiler and capture its driver link")
+    make.add_argument("--work-dir", type=absolute_path, required=True)
+    make.add_argument("--cc", type=absolute_path, default=shutil.which("clang"))
+    make.add_argument("--cxx", type=absolute_path, default=shutil.which("clang++"))
+    make.add_argument("--reference", type=absolute_path,
+                      help="linker the shim runs (default: Rust 1.100.0's gcc-ld/ld.lld)")
     setup = commands.add_parser("prepare", help="create Rust bootstrap linker shims")
     for option in ("--work-dir", "--cc", "--reference"):
         setup.add_argument(option, type=absolute_path, required=True)
@@ -304,8 +418,12 @@ def main() -> None:
         capture(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4:])
         return
     args = parser.parse_args()
-    if args.command == "prepare":
-        prepare(args.work_dir, args.cc, args.reference)
+    if args.command == "build":
+        if args.cc is None or args.cxx is None:
+            make.error("--cc and --cxx are required without clang and clang++ on PATH")
+        build(args)
+    elif args.command == "prepare":
+        print(prepare(args.work_dir, args.cc, args.reference))
     elif args.command == "save":
         save(args)
     else:
