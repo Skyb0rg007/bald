@@ -101,14 +101,19 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/bald-sccache
-          key: bald-linker-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-${{ github.sha }}
+          key: bald-linker-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.sha }}
           restore-keys: |
-            bald-linker-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-
+            bald-linker-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
+            bald-linker-sccache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Linker executable and integration tests
         if: matrix.suite == 'linker'
         env:
           LINKER_SHARD: ${{ matrix.shard }}
         run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export CARGO_PROFILE_CI_TEST_OPT_LEVEL=1
+            export CARGO_PROFILE_CI_TEST_DEBUG=0
+          fi
           export RUSTC_WRAPPER=sccache
           export SCCACHE_DIR="$RUNNER_TEMP/bald-sccache"
           export SCCACHE_CACHE_SIZE=2G
