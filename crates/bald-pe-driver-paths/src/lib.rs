@@ -337,18 +337,18 @@ impl Request<'_> {
         // A bare /DEFAULTLIB names an already supplied archive by its
         // filename, even when that archive lives outside every /LIBPATH.
         // Keep explicit path requests distinct.
-        // link.exe gives an extensionless name `.lib` first, as resolution does.
-        if !name.contains(&b'/') && !name.contains(&b'\\') {
-            let mut filename = name.to_ascii_lowercase();
-            if !filename.contains(&b'.') {
-                filename.extend_from_slice(b".lib");
-            }
-            if cache.loaded_names.contains(&filename) {
-                return Ok(None);
-            }
+        let bare = !name.contains(&b'/') && !name.contains(&b'\\');
+        if bare && cache.loaded_names.contains(&name.to_ascii_lowercase()) {
+            return Ok(None);
         }
         let library = cache.resolve(name, dirs, recorder)?.clone();
         if self.suppressed.contains(&library.spelling) || cache.loaded.contains(&library.key) {
+            return Ok(None);
+        }
+        // link.exe gives an extensionless name `.lib`, as resolution does:
+        // one that names no file on the search path names a supplied archive.
+        let supplied = || [&name.to_ascii_lowercase()[..], b".lib"].concat();
+        if !library.found && bare && !name.contains(&b'.') && cache.loaded_names.contains(&supplied()) {
             return Ok(None);
         }
         // Resolution already tested the selected file. Retain that result
