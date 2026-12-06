@@ -31,40 +31,38 @@ impl Flags {
     /// Note the GNU spellings that also decide lld-link's late defaults.
     pub fn gnu_option(&mut self, arg: &str) {
         // Bald's own process and LTO controls say nothing about the driver.
-        let name = arg.split('=').next().unwrap_or(arg).trim_start_matches('-');
-        self.gnu |= !matches!(
-            name,
-            "fork"
-                | "no-fork"
-                | "stats"
-                | "perf"
-                | "threads"
-                | "no-threads"
-                | "cache"
-                | "quick-exit"
-                | "no-quick-exit"
-                | "detach"
-                | "no-detach"
-                | "incremental"
-                | "no-incremental"
-                | "repro"
-                | "reproduce"
-                | "chroot"
-                | "dependency-file"
-                | "time-trace"
-                | "time-trace-file"
-                | "time-trace-granularity"
-                | "lto-library"
-                | "lto-adapter"
-                | "mmap-output-file"
-                | "no-mmap-output-file"
-        );
-        self.explicit_os_version |= matches!(
-            arg.split('=').next(),
-            Some(
-                "--major-os-version" | "--minor-os-version" | "--major-subsystem-version" | "--minor-subsystem-version"
-            )
-        );
+        // Once a GNU option has been seen, later options cannot undo that choice.
+        self.gnu = self.gnu
+            || !matches!(
+                arg.split('=').next().unwrap_or(arg).trim_start_matches('-'),
+                "fork"
+                    | "no-fork"
+                    | "stats"
+                    | "perf"
+                    | "threads"
+                    | "no-threads"
+                    | "cache"
+                    | "quick-exit"
+                    | "no-quick-exit"
+                    | "detach"
+                    | "no-detach"
+                    | "incremental"
+                    | "no-incremental"
+                    | "repro"
+                    | "reproduce"
+                    | "chroot"
+                    | "dependency-file"
+                    | "time-trace"
+                    | "time-trace-file"
+                    | "time-trace-granularity"
+                    | "lto-library"
+                    | "lto-adapter"
+                    | "mmap-output-file"
+                    | "no-mmap-output-file"
+            );
+        if let Some(version) = arg.strip_prefix("--major-").or_else(|| arg.strip_prefix("--minor-")) {
+            self.explicit_os_version |= matches!(version.split('=').next(), Some("os-version" | "subsystem-version"));
+        }
         self.explicit_ref |= matches!(arg, "--gc-sections" | "--no-gc-sections");
         self.explicit_icf |= arg.starts_with("--icf");
     }
