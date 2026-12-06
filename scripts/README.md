@@ -49,6 +49,7 @@ Each script's `--help` (or docstring) has its options.
 | Large C++ inputs | `scripts/prepare-large-cpp-corpus.py`, `scripts/bench-large-cpp.py` | See [BENCHMARKS.md](../clanker-docs/BENCHMARKS.md#large-c-corpus). |
 | Measure the Rust compiler link | `scripts/bench-rustc.py build\|replay\|save` | See [Rust compiler link](#rust-compiler-link). |
 | Record the Zed, Bevy and Mold debug links | `scripts/bench-apps.py build\|save` | See [Application links](#application-links). |
+| Isolate one link cost synthetically | `scripts/bench-synth.py gen\|run` | See [Synthetic links](#synthetic-links). |
 | Replay a whole build's links | `scripts/bench-build.py build\|save\|run` | See [Whole-build links](#whole-build-links). |
 | ARM64 smoke runtime | `scripts/fetch-arm64-runtime.sh DIR` | For `bench-large-cpp.py --arm64-runtime DIR`. |
 | Qualify a build on one host | `scripts/bench-qualify.sh OUT BALD MOLD INPUTS REFERENCE` | |
@@ -333,6 +334,27 @@ scorecard runs `zed --help` (with `ZED_ALLOW_ROOT=true`) on Zed's output, so
 the host needs Zed's runtime libraries; it loads Bevy's library with the
 saved `libstd` and resolves the export `save` recorded; it runs
 `mold --version` on Mold's output.
+
+### Synthetic links
+
+`scripts/bench-synth.py` generates C links shaped like large Rust links where
+it matters to a linker (v0-mangled names of 100+ bytes, one section per
+function, archives of which only part is needed, version scripts listing
+thousands of exports), one shape per cost: `archive-scan` (member scan,
+lazy table, member parse), `version-classify` (a dylib's export list),
+`resolve-heavy`, `sections` (many small named sections) and `debug`
+(write-heavy). Each links in 15-45 ms, so a change worth 1 ms on
+rustc-driver shows clearly. `gen` compiles them with Clang into
+`/root/scratch/synth` (about 1.5 GiB; `--scale N` multiplies the object
+counts); `run` compares Bald with Wild, or with another Bald build
+(`--b-bald`), in paired fresh-output runs, and `--phases` adds each
+linker's phase medians.
+
+```sh
+scripts/bench-synth.py gen
+scripts/bench-synth.py run --phases
+scripts/bench-synth.py run --shapes archive-scan --bald base/bald --b-bald target/release/bald
+```
 
 ### Whole-build links
 
