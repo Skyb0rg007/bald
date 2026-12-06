@@ -251,9 +251,9 @@ impl LayoutPrepopulate {
             cleanup();
             return Ok(None);
         };
-        // Reused pages, and fresh ones past 1 GiB, dirty under one page-cache
-        // lock; more than eight workers only spin.
-        let cap = if reused || len >= 1 << 30 { 8 } else { 32 };
+        // Every page, reused or fresh, enters and dirties under the file's one
+        // page-cache lock; more than four workers only spin on it.
+        let cap = 4;
         // Wide requests are sized for fresh outputs; one worker prepares a
         // short reused output more completely than several.
         let workers = if reused && len < 512 << 20 && workers > 4 { 1 } else { workers.clamp(1, cap) };
