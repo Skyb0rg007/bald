@@ -24,16 +24,9 @@ fn spelling<'a>(nodes: &'a [VersionNode], list: List) -> impl Fn(&Entry) -> &'a 
 impl ExactIndex {
     /// Index `list` across `order`'s nodes; the first node to name a pattern owns it.
     pub(crate) fn build(nodes: &[VersionNode], list: List, order: &[usize]) -> Self {
-        let names: Vec<(Entry, &[u8])> = (order.iter())
-            .flat_map(|&node| {
-                let patterns = nodes[node].patterns(list.cpp, list.local).iter().enumerate();
-                patterns.filter_map(move |(pattern, name)| {
-                    let entry = Entry { node: node as u32, pattern: pattern as u32, owner: node as u32 };
-                    Some((entry, name.exact_name()?))
-                })
-            })
-            .collect();
-        ExactIndex(bald_version_script_exact::ExactIndex::build(&names, spelling(nodes, list)))
+        let lists: Vec<(u32, &[_])> =
+            order.iter().map(|&node| (node as u32, nodes[node].patterns(list.cpp, list.local))).collect();
+        ExactIndex(bald_version_script_exact::ExactIndex::build(&lists, spelling(nodes, list)))
     }
 
     pub(crate) fn get(&self, nodes: &[VersionNode], list: List, name: &[u8]) -> Option<usize> {

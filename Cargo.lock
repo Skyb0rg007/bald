@@ -18723,6 +18723,7 @@ dependencies = [
  "bald-version-wildcards",
  "bstr",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

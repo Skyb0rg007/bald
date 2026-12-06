@@ -8,6 +8,7 @@ use bald_version_wildcards::Wildcards;
 use bstr::{BStr, BString, ByteSlice};
 use exact::{ExactIndex, List};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 /// Symbol set for dynamic-list and export-dynamic-symbol policies.
 #[derive(Debug, Clone, Default)]
 pub struct DynamicList {
@@ -314,13 +315,13 @@ impl VersionScript {
         Ok(())
     }
     /// [`Self::parse_inner`] of a version script whose bytes `keep` owns.
-    fn parse_kept(
-        text: &[u8],
-        keep: Option<&std::sync::Arc<dyn Send + Sync>>,
-        lld: bool,
-    ) -> Result<VersionScript, ParseError> {
+    fn parse_kept(text: &[u8], keep: Option<&Arc<dyn Send + Sync>>, lld: bool) -> Result<VersionScript, ParseError> {
         let Some(keep) = keep else { return Self::parse_inner(text, false, lld) };
-        // SAFETY: `keep` is the mapping `text` borrows from.
+        // SAFETY (both): `keep` is the mapping `text` borrows from.
+        if let Some((globals, locals)) = unsafe { bald_version_script_lex::export_list::parse(text, keep, lld) } {
+            let filters = [&[][..], &locals, &[], &[]].map(Wildcards::new); // Exact globals need no filter.
+            return Ok(Self::indexed(vec![VersionNode { globals, locals, filters, ..Default::default() }]));
+        }
         let tokens = unsafe { bald_version_script_lex::tokenize_shared(text, lld, keep) }?;
         Self::parse_tokens(text, tokens, false, lld)
     }

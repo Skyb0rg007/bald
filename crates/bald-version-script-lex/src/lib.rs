@@ -1,4 +1,5 @@
 //! The tokenizer for GNU ld version scripts and dynamic lists.
+pub mod export_list;
 pub mod implicit;
 
 use bald_symbol_pattern::text::{Segment, Text};
