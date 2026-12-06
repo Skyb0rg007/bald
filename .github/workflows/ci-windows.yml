@@ -26,6 +26,11 @@ jobs:
     # An uncached PE LTO runtime build adds about 30 minutes on a 4-core runner,
     # so allow both matrix jobs time to build it on a cache miss.
     timeout-minutes: 120
+    env:
+      # Match workspace-test settings on Linux and macOS. Only the test lane
+      # builds with ci-test; the production binary still uses profile.release.
+      CARGO_PROFILE_CI_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_CI_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
