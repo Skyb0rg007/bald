@@ -85,7 +85,11 @@ def shim(work_dir: Path, reference: Path, output_name: str, argv: list[str]) -> 
         (link_dir / "inputs").mkdir()
         replay, kept = args.copy(), {}
         for index, arg in enumerate(args):
-            if index == output_index:
+            # The interpreter path is written into the output, not read:
+            # a copy under the work directory would only make the saved
+            # workload's output unrunnable once that directory is gone.
+            interpreter = index > 0 and args[index - 1] in ("-dynamic-linker", "--dynamic-linker", "-I")
+            if index == output_index or interpreter or arg.startswith("--dynamic-linker="):
                 continue
             prefix, separator, value = "", "", arg
             if arg.startswith("-"):
