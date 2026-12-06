@@ -103,4 +103,4 @@ jobs:
           node-version: '24.19.0'
       - uses: ./.github/actions/gnu-binutils
       - name: Release builds and validation harnesses
-        run: scripts/test-all.sh --release-checks
+        uses: ./.github/actions/release-validation

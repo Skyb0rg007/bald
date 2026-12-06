@@ -1,0 +1,26 @@
+name: Release validation
+description: Run release checks with a persistent Rust compiler cache for the production build
+runs:
+  using: composite
+  steps:
+    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: v0.16.0
+        disable_annotations: true
+    - uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/bald-release-sccache
+        key: bald-release-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+        restore-keys: |
+          bald-release-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+    - shell: bash
+      env:
+        BALD_RELEASE_RUSTC_WRAPPER: sccache
+        SCCACHE_DIR: ${{ runner.temp }}/bald-release-sccache
+        SCCACHE_CACHE_SIZE: 1G
+        SCCACHE_IDLE_TIMEOUT: '0'
+      run: |
+        # The Linux test subreaper waits for every descendant, including daemons.
+        sccache --start-server
+        trap 'sccache --show-stats || true; sccache --stop-server || true' EXIT
+        scripts/test-all.sh --release-checks

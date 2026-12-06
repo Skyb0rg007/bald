@@ -218,7 +218,12 @@ start_release_section "production release build"
 # Build the shipping ThinLTO configuration once. Tests use the ci-test profile
 # below so Cargo does not repeat whole-program optimization for every crate's
 # independently linked test harness.
-cargo build --release --locked -p bald -p bald-elf -p bald-macho -p bald-pe -p bald-wasm || exit 1
+(
+    if [ -n "${BALD_RELEASE_RUSTC_WRAPPER:-}" ]; then
+        export RUSTC_WRAPPER="$BALD_RELEASE_RUSTC_WRAPPER"
+    fi
+    cargo build --release --locked -p bald -p bald-elf -p bald-macho -p bald-pe -p bald-wasm
+) || exit 1
 echo
 
 start_release_section "standalone format binaries"

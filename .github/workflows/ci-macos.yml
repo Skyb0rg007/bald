@@ -50,7 +50,7 @@ jobs:
           "$(uv run --managed-python --script scripts/reference_lld.py ld64.lld)" --version
           llvm-config --version
       - name: Release builds and validation harnesses
-        run: scripts/test-all.sh --release-checks
+        uses: ./.github/actions/release-validation
       - name: Real Mach-O applications
         run: |
           uv run --script scripts/real-macho.py \
