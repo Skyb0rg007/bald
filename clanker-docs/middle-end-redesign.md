@@ -659,6 +659,32 @@ ms, wherever it runs, so moving it does not help; the write must then fault
 what is left, which costs more. Its kernel time is page-cache lock
 contention (17% of its samples) and ext4's per-page bookkeeping.
 
+### One symbol table, go/no-go by doubling (2026-12-06, late)
+
+Before building a Wild-style single symbol table, each stage it would fold
+away was run twice in an experiment build (the first result discarded),
+in paired fresh-output runs on the 7950X3D, with links placed on one L3
+domain:
+
+| Stage run twice | rustc-driver (99 ms) | synthetic archive-scan (28 ms) |
+|---|---:|---:|
+| Resolution shard walk (`resolve_mid_exclusions`) | +1.2 ms | +1.4 ms |
+| Archive table build (`build_lazy_table_query_for_driver`) | +1.6 ms | +0.8 ms |
+| Member row resolution (`resolve_eagerly`) | +0.6 ms (CI crosses 0) | +0.5 ms |
+
+A repeat runs on warm caches, so its cost is each stage's work, about
+1 ms; the rest of the stage's 3-4 ms window is the first, cold read of
+symbols, names and metadata. A single table must still read every
+symbol once, as Wild does in its load phase, so it removes the repeat
+passes but not that read: about 3 ms on rustc-driver at best, for a
+rewrite of the GNU/LLD resolution rules. With the earlier key-sharing
+step measured slower, the single table is a no-go on this evidence.
+
+The front-end gap to Wild on rustc-driver (46 vs 28 ms) is instead spread
+over cold-memory reads in many passes: member parse (~9.5 ms against
+Wild's ~5 ms section resolution), the member scan, start-up and the
+hand-offs between phases.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
