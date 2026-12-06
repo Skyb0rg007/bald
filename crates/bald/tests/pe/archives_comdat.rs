@@ -728,6 +728,59 @@ shared_type: .long 22
     }
 }
 
+/// MSVC emits throw information for anonymous-namespace types in `.xdata$x`
+/// COMDATs with a static leader, beside unrelated `.text$x` funclets. The
+/// static leader keeps the section to its object even when that object's
+/// `.text$x` COMDAT loses to another object's copy.
+#[test]
+fn a_static_leader_xdata_comdat_is_not_tied_to_an_unrelated_funclet() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let winner = t.cc(
+        "funclet-winner.s",
+        r#"
+.section .text$x,"xr",discard,unrelated
+.globl unrelated
+unrelated: retq
+"#,
+    );
+    let user = t.cc(
+        "funclet-user.s",
+        r#"
+.section .text$x,"xr",discard,unrelated
+.globl unrelated
+unrelated: retq
+.section .xdata$x,"dr",discard,local_throw_info
+local_throw_info: .long 42
+.text
+.globl mainCRTStartup
+mainCRTStartup:
+  movl local_throw_info(%rip), %eax
+  retq
+"#,
+    );
+    for gc in [false, true] {
+        let output = t.path(&format!("static-leader-{gc}.exe"));
+        let mut cmd = Command::new(bald_executable());
+        cmd.args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE"])
+            .arg(format!("/OUT:{}", output.display()))
+            .args([&winner, &user]);
+        let reference = t.path(&format!("static-leader-{gc}-lld.exe"));
+        let mut reference_cmd = lld_link("mainCRTStartup", &reference);
+        reference_cmd.args([&winner, &user]);
+        if gc {
+            cmd.arg("/OPT:REF,ICF");
+            reference_cmd.arg("/OPT:REF,ICF");
+        }
+        run(&mut cmd);
+        run(&mut reference_cmd);
+        assert_runs_42(&output);
+        assert_runs_42(&reference);
+    }
+}
+
 /// A `wmain`/`wWinMain` program must pull the wide CRT startup member, even
 /// when the application entry is itself lazy.
 #[test]

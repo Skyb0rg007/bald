@@ -223,9 +223,17 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         // independently keyed RTTI records; never replace their real leader
         // or an explicit associative parent with a coincidentally named code
         // section.
-        if matches!(role, Some(Comdat::Leader { key, .. }) if *key != name)
-            || matches!(role, Some(Comdat::Associative { .. }))
-        {
+        // Only unkeyed fragments and those keyed by their own name follow a
+        // suffix. A static leader (MSVC's object-local `.xdata$x` throw
+        // information for anonymous-namespace types) is unique to its object:
+        // tying it to an unrelated `.text$x` funclet COMDAT would discard it
+        // with that COMDAT while its own code still refers to it.
+        let follows_suffix = match role {
+            None => true,
+            Some(Comdat::Leader { key, .. }) => *key == name,
+            Some(_) => false,
+        };
+        if !follows_suffix {
             continue;
         }
         // GNU's DWARF fragments (`.eh_frame$...`, `.debug_frame$...`) follow
