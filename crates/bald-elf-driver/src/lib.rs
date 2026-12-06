@@ -298,23 +298,7 @@ fn link_full<'arg: 'link, 'link>(
     {
         bald_output_retain::recycle(&args.common.output, cache);
     }
-    input_context.storage().classify_gc_names(args.elf.layout.gc_sections);
-    if let Some(script) = args.elf.dynamic.version_script.as_ref().filter(|script| script.classifies_by_name()) {
-        let script = script.clone();
-        input_context.storage().classify_names(Box::new(move |name| script.class_code(name)));
-    }
-    if args.elf.linking.ld_lld
-        && args.elf.script.script_sections.is_none()
-        && !args.elf.output_kind.is_relocatable()
-        && bald_performance_policy::input::PRODUCTION
-            .parse_section_hints(args.common.inputs.len(), input_estimate.bytes)
-    {
-        input_context
-            .storage()
-            .hint_sections(args.elf.layout.control.keep_text_section_prefix, bald_section_hints::hint);
-    }
-    input_context.storage().validate_lld_inputs(args.elf.linking.ld_lld);
-    input_context.storage().set_relocatable_output(args.elf.output_kind.is_relocatable());
+    configure_parse(input_context, args, input_estimate);
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();
@@ -425,6 +409,28 @@ struct TwoStageExecution<'a> {
 /// The bootstrap pool is dropped before post-expand work begins when the
 /// route changes width; matching widths keep it. The active post pool is
 /// leaked after the write, keeping teardown off the critical path.
+/// What parsing records about each input for this link, set before any
+/// input is expanded: both routes parse with the same policies.
+fn configure_parse(input_context: &InputContext<'_>, args: &LinkArgs<'_, '_>, input_estimate: InputEstimate) {
+    input_context.storage().classify_gc_names(args.elf.layout.gc_sections);
+    if let Some(script) = args.elf.dynamic.version_script.as_ref().filter(|script| script.classifies_by_name()) {
+        let script = script.clone();
+        input_context.storage().classify_names(Box::new(move |name| script.class_code(name)));
+    }
+    if args.elf.linking.ld_lld
+        && args.elf.script.script_sections.is_none()
+        && !args.elf.output_kind.is_relocatable()
+        && bald_performance_policy::input::PRODUCTION
+            .parse_section_hints(args.common.inputs.len(), input_estimate.bytes)
+    {
+        input_context
+            .storage()
+            .hint_sections(args.elf.layout.control.keep_text_section_prefix, bald_section_hints::hint);
+    }
+    input_context.storage().validate_lld_inputs(args.elf.linking.ld_lld);
+    input_context.storage().set_relocatable_output(args.elf.output_kind.is_relocatable());
+}
+
 fn link_full_two_stage<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
@@ -514,6 +520,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
                 && !args.elf.linking.incremental,
         )
     };
+    configure_parse(input_context, args, input_estimate);
     let deferred = defer_layout_prepopulate(args.common.inputs.len());
     let mut layout_prepopulate = if deferred { None } else { start_preparation()? };
     let (_compact_arena, expanded) = bootstrap_pool.install(|| {
