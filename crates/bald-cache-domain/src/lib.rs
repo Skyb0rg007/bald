@@ -38,6 +38,14 @@ pub fn l3(cpu: usize) -> Option<(Vec<usize>, u64)> {
     Some((cpu_list(&read("shared_cpu_list")?)?, kib))
 }
 
+/// Whether at most `others` tasks besides this one are runnable host-wide,
+/// from `/proc/loadavg`'s running count. Unknown counts as busy.
+pub fn quiet(others: usize) -> bool {
+    let Ok(text) = std::fs::read_to_string("/proc/loadavg") else { return false };
+    let running = text.split_whitespace().nth(3).and_then(|field| field.split_once('/')?.0.parse::<usize>().ok());
+    running.is_some_and(|running| running <= others + 1)
+}
+
 /// A kernel CPU list such as `0-7,16-23`.
 pub fn cpu_list(text: &str) -> Option<Vec<usize>> {
     let mut cpus = Vec::new();

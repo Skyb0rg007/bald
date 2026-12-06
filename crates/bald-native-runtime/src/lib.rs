@@ -422,6 +422,7 @@ fn run(
             full_input_bytes = Some(input_bytes);
             // Only one-shot links set process placement, memory and allocator policy.
             if allow_automatic_route && one_shot {
+                pool::prefer_cache_domain(Some(input_bytes));
                 pool::prefer_output_placement(input_bytes, parsed.common.inputs.len(), &parsed.common.output);
             }
             if one_shot {
@@ -432,6 +433,9 @@ fn run(
                     bald_bumpalloc::prefer_huge_pages();
                 }
             }
+        }
+        if allow_automatic_route && one_shot && full_input_bytes.is_none() {
+            pool::prefer_cache_domain(input_estimate.and_then(|estimate| estimate.bytes));
         }
         if allow_automatic_route && one_shot && parsed.elf.output_kind.is_shared() && parsed.elf.layout.gc_sections {
             parsed.common.threads = pool::fresh_hybrid_gc_shared_workers(

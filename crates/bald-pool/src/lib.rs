@@ -173,6 +173,19 @@ pub fn prefer_serial_huge_pages(workers: Option<usize>, inputs: &[bald_args_comm
     }
 }
 
+/// Below this many input bytes an automatic one-shot link runs on one
+/// last-level-cache domain; Zed's and Bevy's 6-7 GB debug links were 1-3%
+/// slower on half the cores, mold's 1 GB 2% faster.
+const CACHE_DOMAIN_INPUT: u64 = 2 << 30;
+
+/// Run a link of `input_bytes` (unknown: a small one) on one last-level-cache
+/// domain when it is not large. Call before any worker pools exist.
+pub fn prefer_cache_domain(input_bytes: Option<u64>) {
+    if input_bytes.is_none_or(|bytes| bytes < CACHE_DOMAIN_INPUT) {
+        TopologySnapshot::prefer_cache_domain();
+    }
+}
+
 /// Restrict eligible automatic non-GC links before any worker pools exist.
 pub fn prefer_output_placement(input_bytes: u64, inputs: usize, output: &std::path::Path) {
     // Tens of thousands of objects keep every core of a hybrid host busy,

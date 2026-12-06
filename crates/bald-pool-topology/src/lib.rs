@@ -134,6 +134,23 @@ impl TopologySnapshot {
         }
     }
 
+    /// Run the whole link on one last-level-cache domain (see
+    /// [`bald_cache_domain::largest`]) while the host is otherwise idle: on
+    /// a Ryzen 9 7950X3D, its 96 MB-cache CCD with SMT linked rustc's driver
+    /// 7% faster, mid-sized Rust and C++ links 7-12%, small ones 3-13%. A
+    /// busy host keeps both dies for the links running beside this one.
+    /// Call before creating workers, which inherit the calling thread's mask.
+    pub fn prefer_cache_domain() {
+        #[cfg(target_os = "linux")]
+        if !bald_execution::embedded()
+            && performance_cpu_mask().is_none()
+            && let Some(domain) = CpuMask::current().and_then(|current| largest_cache(&current))
+            && bald_cache_domain::quiet(domain.count() / 4)
+        {
+            domain.set_all_threads();
+        }
+    }
+
     /// Narrow every thread to the placement the output write prefers, if
     /// [`Self::prefer_distinct_physical_cores_for_output`] deferred one.
     /// Otherwise an output of [`SINGLE_CACHE_OUTPUT`] bytes or more is written
@@ -147,29 +164,14 @@ impl TopologySnapshot {
         #[cfg(not(target_os = "linux"))]
         let _ = output_bytes;
         #[cfg(target_os = "linux")]
-        {
-            let mut domain;
-            let mask = match OUTPUT_MASK.get() {
-                Some(mask) => mask,
-                None if output_bytes >= SINGLE_CACHE_OUTPUT => {
-                    let Some(current) = CpuMask::current() else { return };
-                    let cpus: Vec<usize> =
-                        (0..libc::CPU_SETSIZE as usize).filter(|&cpu| current.contains(cpu)).collect();
-                    let Some(cpus) = bald_cache_domain::largest(&cpus, bald_cache_domain::l3) else { return };
-                    domain = CpuMask::empty();
-                    cpus.into_iter().filter(|&cpu| cpu < libc::CPU_SETSIZE as usize).for_each(|cpu| domain.insert(cpu));
-                    &domain
-                }
-                None => return,
-            };
-            let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
-                return;
-            };
-            for task in tasks.flatten() {
-                if let Some(tid) = task.file_name().to_str().and_then(|t| t.parse().ok()) {
-                    let _ = mask.set_thread(tid);
+        match OUTPUT_MASK.get() {
+            Some(mask) => mask.set_all_threads(),
+            None if output_bytes >= SINGLE_CACHE_OUTPUT => {
+                if let Some(domain) = CpuMask::current().and_then(|current| largest_cache(&current)) {
+                    domain.set_all_threads();
                 }
             }
+            None => {}
         }
     }
 
@@ -354,6 +356,18 @@ impl CpuMask {
         unsafe { libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &self.0) == 0 }
     }
 
+    /// Apply this mask to every thread of the process.
+    fn set_all_threads(&self) {
+        let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+            return;
+        };
+        for task in tasks.flatten() {
+            if let Some(tid) = task.file_name().to_str().and_then(|t| t.parse().ok()) {
+                let _ = self.set_thread(tid);
+            }
+        }
+    }
+
     fn insert(&mut self, cpu: usize) {
         // SAFETY: All parsed CPU indices are checked against CPU_SETSIZE.
         unsafe { libc::CPU_SET(cpu, &mut self.0) };
@@ -429,6 +443,17 @@ fn parse_cpu_list(input: &str) -> Option<CpuMask> {
 /// outputs 10%, Zed's debug link 1.2%; Bevy's dylib and rustc's driver were
 /// unchanged, and below about 1 MB re-pinning cost more than it saved.
 pub const SINGLE_CACHE_OUTPUT: u64 = 4 << 20;
+
+/// [`bald_cache_domain::largest`] of `current`, as a mask.
+#[cfg(target_os = "linux")]
+fn largest_cache(current: &CpuMask) -> Option<CpuMask> {
+    let cpus: Vec<usize> = (0..libc::CPU_SETSIZE as usize).filter(|&cpu| current.contains(cpu)).collect();
+    let mut domain = CpuMask::empty();
+    for cpu in bald_cache_domain::largest(&cpus, bald_cache_domain::l3)? {
+        domain.insert(cpu);
+    }
+    Some(domain)
+}
 
 /// The output write's placement, deferred until it begins.
 #[cfg(target_os = "linux")]
