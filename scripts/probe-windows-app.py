@@ -66,6 +66,22 @@ def functional_cases(name: str, fixture: Path, directory: Path | None = None) ->
         return [{'arguments': ['-s', str(fixture / 'check.py')], 'exit_code': 0,
                  'stdout': 'BALD_CPYTHON_OK: 42\n', 'stderr_forbidden': 'Traceback'},
                 {'arguments': ['-s', '-c', 'import sys; sys.exit(7)'], 'exit_code': 7}]
+    if name == 'curl':
+        # curl.exe runs the measured libcurl.dll copied beside it.
+        message = fixture / 'message.txt'
+        url = message.as_uri()
+        return [{'arguments': ['--version'], 'exit_code': 0, 'stdout_contains': 'Schannel'},
+                {'arguments': ['-s', '-S', url], 'exit_code': 0,
+                 'stdout': message.read_text(encoding='utf-8')},
+                {'arguments': ['-s', (fixture / 'missing.txt').as_uri()], 'exit_code': 37}]
+    if name == 'uv':
+        if directory is None:
+            raise ValueError('uv validation needs an independent output directory')
+        return [{'arguments': ['--version'], 'exit_code': 0, 'stdout_contains': 'uv 0.13.13'},
+                {'arguments': ['cache', 'dir', '--cache-dir', str(directory / 'uv-cache')], 'exit_code': 0,
+                 'stdout_contains': 'uv-cache'},
+                {'arguments': ['definitely-not-a-command'], 'exit_code': 2,
+                 'stderr_contains': 'unrecognized subcommand'}]
     raise ValueError(f'No validation adapter for {name}')
 
 
@@ -73,7 +89,8 @@ def debug_config(name: str, source: Path, fixture: Path) -> dict:
     relative = {'sqlite': 'shell.c', 'ripgrep': 'crates/core/main.rs', 'godot': 'main/main.cpp',
                 'clang': 'clang/tools/driver/driver.cpp', 'lld': 'lld/tools/lld/lld.cpp',
                 'blender': 'source/creator/creator.cc', 'zstd': 'programs/zstdcli.c',
-                'cpython': 'Python/pythonrun.c'}[name]
+                'cpython': 'Python/pythonrun.c', 'curl': 'lib/transfer.c',
+                'uv': 'crates/uv/src/commands/cache_dir.rs'}[name]
     path = source / relative
     lines = path.read_text(encoding='utf-8').splitlines()
     if name == 'blender':
@@ -126,6 +143,23 @@ def debug_config(name: str, source: Path, fixture: Path) -> dict:
                              r'\(const char \*\) srcFileName = 0x[0-9a-fA-F]+ "[^"]*sample\.txt"',
                              r'\(int\) prefs->overwrite = 1\b'],
                 'stack': [r'FIO_compressFilename\b', r'\bmain\b']}
+    if name == 'uv':
+        line = next(i + 1 for i, text in enumerate(lines) if text.strip() == 'writeln!(')
+        return {'file': path, 'line': line,
+                'arguments': ['cache', 'dir', '--cache-dir', str(fixture.parent / 'uv-debug-cache')],
+                # Optimized Rust keeps none of these locals: check the merged
+                # enum type record and its variants instead.
+                'variables': [], 'commands': ['type lookup uv_command_support::printer::Printer'],
+                'patterns': [r'enum Printer \{[^}]*\n\s*Silent,\s*Quiet,\s*Default,\s*Verbose,\s*NoProgress\s*\}'],
+                'stack': [r'uv::commands::cache_dir::cache_dir\b', r'uv::run\b']}
+    if name == 'curl':
+        # In libcurl.dll: every transfer of the easy handle passes here.
+        start = next(i for i, text in enumerate(lines) if text.startswith('CURLcode Curl_pretransfer('))
+        line = next(i + 1 for i in range(start, len(lines)) if 'data->state.retrycount = 0;' in lines[i])
+        return {'file': path, 'line': line, 'arguments': ['-s', (fixture / 'message.txt').as_uri()],
+                'variables': ['data->magic'],
+                'patterns': [r'\((?:uint32_t|unsigned int)\) data->magic = 3235830701\b'],
+                'stack': [r'Curl_pretransfer\b', r'curl_easy_perform\b', r'curl\.exe`']}
     if name == 'cpython':
         # In python313.dll, reached from python.exe -c through pymain_run_command.
         start = next(i for i, text in enumerate(lines) if text.startswith('_PyRun_SimpleString('))
@@ -203,8 +237,11 @@ def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, pyth
     config = debug_config(manifest['name'], Path(manifest['source']['directory']), fixture)
     commands = ['settings set auto-confirm true', 'target create ' + lldb_quote(program),
                 f'breakpoint set --file {lldb_quote(config["file"])} --line {config["line"]}',
-                'run ' + ' '.join(lldb_quote(a) for a in config['arguments']),
-                'thread backtrace', 'frame variable --show-types ' + ' '.join(config['variables']), 'quit']
+                'run ' + ' '.join(lldb_quote(a) for a in config['arguments']), 'thread backtrace']
+    if config['variables']:
+        commands.append('frame variable --show-types ' + ' '.join(config['variables']))
+    # Optimized code can keep no typed local; type records still prove the PDB.
+    commands += [*config.get('commands', []), 'quit']
     script = directory / 'debug.lldb'
     script.write_text('\n'.join(commands) + '\n', encoding='utf-8')
     env = dict(runtime_env)

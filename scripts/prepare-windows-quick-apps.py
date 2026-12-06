@@ -36,6 +36,28 @@ RECIPES = {
         'revision': '0d4bd512fc429e3d4eacdd113c975e161f21644d',
         'output': 'python313.dll', 'source_file': 'Modules/main.c',
     },
+    # A DLL with exports (libcurl.dll), run through the curl.exe importing it.
+    'curl': {
+        'url': 'https://github.com/curl/curl.git', 'tag': 'curl-8_23_0',
+        'revision': '3163ec065643ba20709f190111f42c3e1fe95273',
+        'cmake_source': '.', 'target': 'curl', 'output': 'libcurl.dll', 'host': 'src/curl.exe',
+        'cmake_args': ['-DBUILD_SHARED_LIBS=ON', '-DBUILD_STATIC_LIBS=OFF', '-DBUILD_CURL_EXE=ON',
+                       '-DCURL_USE_SCHANNEL=ON', '-DCURL_USE_LIBPSL=OFF', '-DUSE_LIBIDN2=OFF', '-DCURL_ZLIB=OFF',
+                       '-DCURL_BROTLI=OFF', '-DCURL_ZSTD=OFF', '-DUSE_NGHTTP2=OFF', '-DCURL_DISABLE_LDAP=ON',
+                       '-DBUILD_TESTING=OFF', '-DENABLE_CURL_MANUAL=OFF', '-DBUILD_LIBCURL_DOCS=OFF',
+                       '-DBUILD_MISC_DOCS=OFF'],
+        'source_file': 'lib/transfer.c',
+    },
+    # A large Rust binary: uv's profiling profile is release with full debug
+    # information and no LTO. Cargo's default 16 codegen units replace its 1.
+    'uv': {
+        'url': 'https://github.com/astral-sh/uv.git', 'tag': '0.13.13',
+        'revision': 'f213d1e48907decaf429002021f5f8a0c282c074',
+        'cargo': ['build', '--locked', '--profile', 'profiling', '--bin', 'uv'], 'output': 'uv.exe',
+        'cargo_env': {'CARGO_PROFILE_PROFILING_CODEGEN_UNITS': '16', 'CARGO_INCREMENTAL': '0',
+                      'RUSTFLAGS': '-C link-arg=/DEBUG:FULL -C link-arg=/INCREMENTAL:NO -C link-arg=/OPT:REF,ICF'},
+        'source_file': 'crates/uv/src/lib.rs',
+    },
 }
 # The upstream Release build compiles /GL and links /LTCG. Keep every other
 # upstream choice (/Zi, /OPT:REF,NOICF); turn off only whole-program code
@@ -57,6 +79,10 @@ def fixtures(root: Path, name: str) -> Path:
         lines = [f'{i:05d} the quick brown fox jumps over the lazy dog βeta\n' for i in range(4000)]
         (directory / 'sample.txt').write_text(''.join(lines), encoding='utf-8')
         (directory / 'corrupt.zst').write_bytes(b'\x28\xb5\x2f\xfd' + b'not a zstd frame' * 4)
+    if name == 'curl':
+        (directory / 'message.txt').write_text('bald curl fixture\nβeta line\n', encoding='utf-8')
+    if name == 'uv':
+        (directory / 'requirements.in').write_text('# no dependencies\n', encoding='utf-8')
     if name == 'cpython':
         (directory / 'check.py').write_text('''import ctypes, hashlib, json, re, sqlite3, sys, zlib
 assert sys.version_info[:2] == (3, 13), sys.version
@@ -122,6 +148,21 @@ def prepare_cpython(recipe: dict, root: Path, llvm: Path, jobs: int, prepare) ->
     return source, command, {'output_name': recipe['output'], 'host': host, 'extra_inputs': extra}
 
 
+def prepare_cargo(name: str, recipe: dict, root: Path, llvm: Path, jobs: int, prepare) -> tuple[Path, list]:
+    source = checkout(name, recipe, root, prepare)
+    prepare.shim(root)
+    command = ['cargo', *recipe['cargo'], '-j', str(jobs)]
+    record = {'source': {key: recipe[key] for key in ('url', 'tag', 'revision')}, 'build': command,
+              'environment': recipe['cargo_env'], 'compiler': {'rustc': subprocess.check_output(['rustc', '-Vv'], text=True)},
+              'reference_linker': common.record(llvm / 'bin/lld-link.exe')}
+    env = prepare.capture_environment(root, name, llvm, root / 'python/Scripts/python.exe')
+    env.update(recipe['cargo_env'], BALD_CAPTURE_MATCH=recipe['output'],
+               BALD_CAPTURE_DIRECTORY=str(root / f'{name}-capture'), BALD_CAPTURE_PREPARATION=json.dumps(record),
+               CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=str(root / 'capture-bin/link.exe'))
+    prepare.run(command, source, root / f'{name}-build.log', env)
+    return source, command
+
+
 def prepare_cmake(name: str, recipe: dict, root: Path, llvm: Path, jobs: int, prepare) -> tuple[Path, list]:
     python = prepare.cmake_python(root, name)
     source = checkout(name, recipe, root, prepare)
@@ -172,8 +213,13 @@ def main():
         extra = {}
         if name == 'cpython':
             source, command, extra = prepare_cpython(recipe, root, args.llvm, args.jobs, prepare)
+        elif 'cargo' in recipe:
+            source, command = prepare_cargo(name, recipe, root, args.llvm, args.jobs, prepare)
         else:
             source, command = prepare_cmake(name, recipe, root, args.llvm, args.jobs, prepare)
+            if 'host' in recipe:
+                host = root / f'{name}-build' / recipe['host']
+                extra = {'output_name': recipe['output'], 'host': {'executable': str(host)}, 'extra_inputs': [host]}
         if not manifest_path.exists():
             raise ValueError(f'No final {name} link was captured; inspect the build linker configuration')
         manifest = json.loads(manifest_path.read_text())

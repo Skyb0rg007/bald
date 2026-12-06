@@ -153,7 +153,7 @@ def blender_runtime(manifest: dict, directory: Path, cache: Path | None = None) 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(r'D:\bald-workloads'))
-    parser.add_argument('--only', nargs='+', choices=['godot', 'ripgrep', 'sqlite', 'clang', 'lld', 'blender', 'zstd', 'cpython'],
+    parser.add_argument('--only', nargs='+', choices=['godot', 'ripgrep', 'sqlite', 'clang', 'lld', 'blender', 'zstd', 'cpython', 'curl', 'uv'],
                         default=['sqlite', 'ripgrep', 'godot', 'clang', 'lld', 'blender'])
     parser.add_argument('--rounds', type=int, default=8)
     parser.add_argument('--diagnostic', action='store_true', help='One untimed-claim warmup per arm; allows an explicit existing Bald binary')
