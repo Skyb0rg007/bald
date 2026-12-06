@@ -52,13 +52,28 @@ def functional_cases(name: str, fixture: Path, directory: Path | None = None) ->
     if name == 'godot':
         return [{'arguments': ['--headless', '--path', str(fixture), '--script', str(fixture / 'check.gd')],
                  'exit_code': 0, 'stdout_contains': 'BALD_GODOT_OK:42', 'stderr_forbidden': 'SCRIPT ERROR'}]
+    if name == 'zstd':
+        if directory is None:
+            raise ValueError('zstd validation needs an independent output directory')
+        sample = fixture / 'sample.txt'
+        packed = directory / 'sample.txt.zst'
+        return [{'arguments': ['-q', '-19', '-T2', '-f', str(sample), '-o', str(packed)], 'exit_code': 0},
+                {'arguments': ['-q', '-d', '-c', str(packed)], 'exit_code': 0,
+                 'stdout': sample.read_text(encoding='utf-8')},
+                {'arguments': ['-q', '-t', str(fixture / 'corrupt.zst')], 'exit_code': 1}]
+    if name == 'cpython':
+        # python.exe runs the measured python313.dll copied beside it.
+        return [{'arguments': ['-s', str(fixture / 'check.py')], 'exit_code': 0,
+                 'stdout': 'BALD_CPYTHON_OK: 42\n', 'stderr_forbidden': 'Traceback'},
+                {'arguments': ['-s', '-c', 'import sys; sys.exit(7)'], 'exit_code': 7}]
     raise ValueError(f'No validation adapter for {name}')
 
 
 def debug_config(name: str, source: Path, fixture: Path) -> dict:
     relative = {'sqlite': 'shell.c', 'ripgrep': 'crates/core/main.rs', 'godot': 'main/main.cpp',
                 'clang': 'clang/tools/driver/driver.cpp', 'lld': 'lld/tools/lld/lld.cpp',
-                'blender': 'source/creator/creator.cc'}[name]
+                'blender': 'source/creator/creator.cc', 'zstd': 'programs/zstdcli.c',
+                'cpython': 'Python/pythonrun.c'}[name]
     path = source / relative
     lines = path.read_text(encoding='utf-8').splitlines()
     if name == 'blender':
@@ -97,6 +112,30 @@ def debug_config(name: str, source: Path, fixture: Path) -> dict:
                              r'\(bool\) haystack.strip_dot_prefix = false\b',
                              r'\(bool\) searcher.config.search_zip = false\b'],
                 'stack': [r'rg::search', r'rg::main']}
+    if name == 'zstd':
+        # Optimized main keeps no stable locals; a callee's parameters at entry do.
+        path = source / 'programs/fileio.c'
+        lines = path.read_text(encoding='utf-8').splitlines()
+        start = next(i for i, text in enumerate(lines) if text.startswith('int FIO_compressFilename('))
+        line = next(i + 1 for i in range(start, len(lines)) if 'cRess_t ress = FIO_createCResources(' in lines[i])
+        return {'file': path, 'line': line,
+                # Beside, not inside, the recorded fixture directory.
+                'arguments': ['-q', '-19', '-f', str(fixture / 'sample.txt'), '-o', str(fixture.parent / 'zstd-debug.zst')],
+                'variables': ['compressionLevel', 'srcFileName', 'prefs->overwrite'],
+                'patterns': [r'\(int\) compressionLevel = 19\b',
+                             r'\(const char \*\) srcFileName = 0x[0-9a-fA-F]+ "[^"]*sample\.txt"',
+                             r'\(int\) prefs->overwrite = 1\b'],
+                'stack': [r'FIO_compressFilename\b', r'\bmain\b']}
+    if name == 'cpython':
+        # In python313.dll, reached from python.exe -c through pymain_run_command.
+        start = next(i for i, text in enumerate(lines) if text.startswith('_PyRun_SimpleString('))
+        line = next(i + 1 for i in range(start, len(lines)) if 'PyImport_AddModuleRef("__main__")' in lines[i])
+        return {'file': path, 'line': line, 'arguments': ['-s', '-c', 'print(6*7)'],
+                'variables': ['command', 'flags->cf_flags'],
+                # pymain_run_command appends a newline to the -c source.
+                'patterns': [r'\(const char \*\) command = 0x[0-9a-fA-F]+ "print\(6\*7\)\\n"',
+                             r'\(int\) flags->cf_flags = 2048\b'],
+                'stack': [r'_PyRun_SimpleString\b', r'pymain_run_python\b', r'python\.exe`']}
     start = next(i for i, line in enumerate(lines) if 'Error Main::setup(' in line)
     line = start + 2
     return {'file': path, 'line': line,
@@ -134,9 +173,15 @@ def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, pyth
         runtime_dir = Path(manifest['runtime_directory'])
         runtime_env['PATH'] = str(runtime_dir) + os.pathsep + runtime_env['PATH']
         runtime_env['BLENDER_SYSTEM_RESOURCES'] = str(runtime_dir / '4.5')
+    # A linked DLL runs and is debugged through its host program, copied
+    # beside it so the loader picks the measured DLL by name.
+    program = executable
+    if 'host' in manifest:
+        program = executable.parent / Path(manifest['host']['executable']).name
+        runtime_env.update(manifest['host'].get('environment', {}))
     runtime = []
     for index, case in enumerate(functional_cases(manifest['name'], fixture, directory)):
-        command = [str(executable), *case['arguments']]
+        command = [str(program), *case['arguments']]
         result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
                                 errors='replace', timeout=90, check=False, env=runtime_env)
         log = directory / f'runtime-{index}.log'
@@ -156,7 +201,7 @@ def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, pyth
                 raise ValueError(f'Executable produced by LLD failed: {child.returncode}')
             runtime[-1]['linked_program'] = {'artifact': common.record(output), 'exit_code': child.returncode}
     config = debug_config(manifest['name'], Path(manifest['source']['directory']), fixture)
-    commands = ['settings set auto-confirm true', 'target create ' + lldb_quote(executable),
+    commands = ['settings set auto-confirm true', 'target create ' + lldb_quote(program),
                 f'breakpoint set --file {lldb_quote(config["file"])} --line {config["line"]}',
                 'run ' + ' '.join(lldb_quote(a) for a in config['arguments']),
                 'thread backtrace', 'frame variable --show-types ' + ' '.join(config['variables']), 'quit']

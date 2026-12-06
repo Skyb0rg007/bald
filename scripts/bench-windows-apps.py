@@ -69,7 +69,11 @@ def summarize(samples: list[dict], rounds: int) -> dict:
 
 def run_sample(manifest, arm, binary, directory, round_index, probe, lldb, python_home, runtime_cache=None):
     directory.mkdir(parents=True, exist_ok=False)
-    executable = directory / 'app.exe'
+    # A DLL keeps the name its host imports; the host is copied beside it.
+    executable = directory / manifest.get('output_name', 'app.exe')
+    if 'host' in manifest:
+        host = Path(manifest['host']['executable'])
+        shutil.copyfile(host, directory / host.name)
     rsp = directory / 'link.rsp'
     common.response(rsp, common.replay_arguments(manifest['arguments'], executable, arm))
     command = [str(binary), '@' + str(rsp)]
@@ -149,7 +153,7 @@ def blender_runtime(manifest: dict, directory: Path, cache: Path | None = None) 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(r'D:\bald-workloads'))
-    parser.add_argument('--only', nargs='+', choices=['godot', 'ripgrep', 'sqlite', 'clang', 'lld', 'blender'],
+    parser.add_argument('--only', nargs='+', choices=['godot', 'ripgrep', 'sqlite', 'clang', 'lld', 'blender', 'zstd', 'cpython'],
                         default=['sqlite', 'ripgrep', 'godot', 'clang', 'lld', 'blender'])
     parser.add_argument('--rounds', type=int, default=8)
     parser.add_argument('--diagnostic', action='store_true', help='One untimed-claim warmup per arm; allows an explicit existing Bald binary')
