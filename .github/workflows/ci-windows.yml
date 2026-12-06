@@ -14,6 +14,9 @@ concurrency:
 # other linkers' and recorded expectations: the layout without slack.
 env:
   BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+  # Match the ci-test settings used by the Linux and macOS workspace tests.
+  CARGO_PROFILE_CI_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_CI_TEST_DEBUG: '0'
 
 jobs:
   windows:
@@ -27,13 +30,9 @@ jobs:
     # so allow both matrix jobs time to build it on a cache miss.
     timeout-minutes: 120
     env:
-      # Match workspace-test settings on Linux and macOS. Only the test lane
-      # builds with ci-test; the production binary still uses profile.release.
-      CARGO_PROFILE_CI_TEST_OPT_LEVEL: '1'
       SCCACHE_DIR: ${{ github.workspace }}/target/native-tests-sccache
       SCCACHE_CACHE_SIZE: 2G
       SCCACHE_IDLE_TIMEOUT: '0'
-      CARGO_PROFILE_CI_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
