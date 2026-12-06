@@ -1185,8 +1185,8 @@ bald-veneer-ranges = { path = "crates/bald-veneer-ranges", version = "1.0.0" }
 bald-veneer-routes = { path = "crates/bald-veneer-routes", version = "1.0.0" }
 bald-version-collating = { path = "crates/bald-version-collating", version = "1.0.0" }
 bald-version-script = { path = "crates/bald-version-script", version = "1.0.0" }
-bald-version-script-exact = { path = "crates/bald-version-script-exact", version = "1.0.0" }
-bald-version-script-lex = { path = "crates/bald-version-script-lex", version = "1.0.0" }
+bald-version-script-exact = { path = "crates/bald-version-script-exact", version = "2.0.0" }
+bald-version-script-lex = { path = "crates/bald-version-script-lex", version = "1.1.0" }
 bald-version-script-quoted = { path = "crates/bald-version-script-quoted", version = "1.0.0" }
 bald-version-script-scope = { path = "crates/bald-version-script-scope", version = "1.0.0" }
 bald-script-bytes = { path = "crates/bald-script-bytes", version = "1.0.0" }

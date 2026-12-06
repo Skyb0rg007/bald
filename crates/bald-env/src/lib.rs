@@ -77,8 +77,6 @@ vars! {
     InternalTestPeReplace = "BALD_INTERNAL_TEST_PE_REPLACE",
     /// `1` aborts a patch commit just before its final cache marker.
     InternalTestCommitCrash = "BALD_INTERNAL_TEST_COMMIT_CRASH",
-    /// The store number and byte prefix used by the mapped-crash-test build.
-    InternalTestMappedCommit = "BALD_INTERNAL_TEST_MAPPED_COMMIT",
     /// A program that checks each output; see [`crate::verify_output`].
     InternalVerifyOutput = "BALD_INTERNAL_VERIFY_OUTPUT",
 
@@ -151,6 +149,8 @@ vars! {
     // renumbers the variants after it, which breaks `var as isize`.
     /// ELF: the LLVM gold plugin (`LLVMgold.so`) for LLVM bitcode.
     LlvmPlugin = "BALD_LLVM_PLUGIN",
+    /// The store number and byte prefix used by the mapped-crash-test build.
+    InternalTestMappedCommit = "BALD_INTERNAL_TEST_MAPPED_COMMIT",
 }
 
 impl Var {

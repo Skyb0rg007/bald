@@ -18728,7 +18728,7 @@ dependencies = [
 
 [[package]]
 name = "bald-version-script-exact"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bald-symbol-pattern",
  "bald-version-script-lex",
@@ -18738,7 +18738,7 @@ dependencies = [
 
 [[package]]
 name = "bald-version-script-lex"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bald-llvm-glob",
  "bald-symbol-pattern",
