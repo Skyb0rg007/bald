@@ -106,24 +106,44 @@ fn conflicting_input<'a>(
 ) -> Option<&'a Path> {
     let inputs: rustc_hash::FxHashSet<_> = inputs.collect();
     let aliases = |input: &&Path| bald_output_stage::followed_identity(input).ok() == Some(identity);
-    #[cfg(unix)]
-    if inputs.len() >= 32 {
-        use std::os::unix::fs::MetadataExt as _;
-        // A singly linked destination can only alias another spelling of its
-        // own name or a symlink. Amortize that check across object directories.
-        if std::fs::metadata(destination).is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
-            && let Ok(target) = std::fs::canonicalize(destination)
-            && let Some(name) = target.file_name().filter(|name| name.as_encoded_bytes().is_ascii())
-        {
-            return find_in_directories(inputs, name.as_encoded_bytes(), aliases);
-        }
+    // A singly linked destination can only alias another spelling of its own
+    // name or a symlink. Amortize that check across object directories.
+    if inputs.len() >= 32
+        && let Some(name) = single_link_name(destination)
+    {
+        return find_in_directories(inputs, name.as_encoded_bytes(), aliases);
     }
-    #[cfg(not(unix))]
-    let _ = destination;
     inputs.into_iter().find(aliases)
 }
 
+/// The on-disk name of `destination` when it is a regular file with one link.
 #[cfg(unix)]
+fn single_link_name(destination: &Path) -> Option<std::ffi::OsString> {
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = std::fs::metadata(destination).ok()?;
+    (metadata.is_file() && metadata.nlink() == 1).then_some(())?;
+    ascii_name(&std::fs::canonicalize(destination).ok()?)
+}
+
+/// The on-disk name of `destination` when it is a regular file with one link.
+/// Case-folded, short (8.3) and stream spellings of inputs never match a
+/// listed long name exactly, so `find_in_directories` checks them in full.
+#[cfg(windows)]
+fn single_link_name(destination: &Path) -> Option<std::ffi::OsString> {
+    let file = std::fs::File::open(destination).ok()?;
+    (file.metadata().ok()?.is_file() && bald_input_name::windows_file_identity(&file)?.links == 1).then_some(())?;
+    ascii_name(&std::fs::canonicalize(destination).ok()?)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn single_link_name(_: &Path) -> Option<std::ffi::OsString> {
+    None
+}
+
+fn ascii_name(path: &Path) -> Option<std::ffi::OsString> {
+    path.file_name().filter(|name| name.as_encoded_bytes().is_ascii()).map(ToOwned::to_owned)
+}
+
 fn find_in_directories<'a>(
     inputs: rustc_hash::FxHashSet<&'a Path>,
     target_name: &[u8],

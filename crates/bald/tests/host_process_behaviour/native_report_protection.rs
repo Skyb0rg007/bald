@@ -69,6 +69,21 @@ fn native_report_paths_cannot_replace_objects() {
         ],
         "pe.obj",
     );
+    refuses(
+        dir,
+        &[
+            "-flavor",
+            "link",
+            "/machine:x64",
+            "/entry:_start",
+            "/subsystem:console",
+            "/debug",
+            "/out:out",
+            "/pdb:pe.obj",
+            "pe.obj",
+        ],
+        "pe.obj",
+    );
 }
 
 #[test]

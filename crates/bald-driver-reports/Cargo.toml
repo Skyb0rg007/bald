@@ -29,6 +29,9 @@ bald-reproduce.workspace = true
 bald-timing.workspace = true
 rustc-hash.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+bald-input-name.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 
