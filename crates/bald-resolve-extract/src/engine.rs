@@ -119,6 +119,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let wrapped_roots = expressions::wrapped_roots(ld_lld, files, initial, wrap);
     let undefined = if wrapped_roots.is_empty() { initial } else { &wrapped_roots };
     expressions::configure_table(&mut lazy, ld_lld, skip_backward, skip_backward_from_dsos, keep_commons);
+    // The final selection's table and rows stay with the link (`bald_resolve_name_keys`).
+    let lazy = bald_resolve_name_keys::keep(storage, lazy, !provisional);
     let mut scan =
         DemandScan::for_candidates(name_hash_keys, files, &lazy, &wrap_rename, lto.library_rescan.is_some(), values);
     let common_names = bald_resolve_extract_shadows::common_names::potential(name_hash_keys, files, &lazy);
@@ -249,7 +251,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         }
     }
-    let resolved = resolve_lazy_members(
+    let mut resolved = resolve_lazy_members(
         files,
         MemberResolver {
             name_hash_keys,
@@ -260,6 +262,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             shadows: &shadows,
         },
     );
+    if !provisional && wrap_rename.is_empty() {
+        resolved.publish(storage, lazy.name_key_bound(), &lazy_metadata);
+    }
     let parsed_scheduled: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
     let archive_bytes = files.iter().fold(0usize, |total, file| {
         total.saturating_add(match file.extraction_view() {
@@ -437,7 +442,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
             replayed = activated.clone();
             forget_attempt(&lazy, why.as_deref_mut(), recorded);
-            let rebound = resolve_lazy_members(
+            let mut rebound = resolve_lazy_members(
                 files,
                 MemberResolver {
                     name_hash_keys,
@@ -448,6 +453,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     shadows: &activated,
                 },
             );
+            if !provisional && wrap_rename.is_empty() {
+                rebound.publish(storage, lazy.name_key_bound(), &lazy_metadata);
+            }
             let live = selected.live.clone();
             let replay = Link {
                 demand_live: Some(&live),

@@ -8,7 +8,7 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
 use bald_resolve_types::{
-    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx, merge_visibility, start_stop_target,
+    Definition, Global, RANK_STRONG, RANK_UNDEF, NameIndex, intern_extra, lookup_gidx, merge_visibility, start_stop_target,
 };
 use rustc_hash::FxHashMap;
 
@@ -60,7 +60,7 @@ type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
 pub struct DefaultBounds(Vec<GlobalId>);
 
 pub fn default_bounds<'link>(
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     keys: &NameHashKeys,
     machine: u16,
@@ -160,7 +160,7 @@ pub fn resolve_defsym_aliases<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
     DefsymAliases { aliases, relocatable, allocate_common, inherit_visibility }: DefsymAliases<'_>,
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<GlobalId>,
     errors: &mut Vec<bald_args_diagnostics::ResolveError>,
@@ -297,7 +297,7 @@ pub fn bind_just_symbol(
 /// A command-line undefined is a strong request even when its object references die.
 fn force_names<'link>(
     arena: &mut bald_input_storage::LinkArena<'_, 'link>,
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     keys: &NameHashKeys,
     names: &[bald_script_name::Name],
@@ -316,7 +316,7 @@ fn force_names<'link>(
 fn version_nodes<'link>(
     arena: &mut bald_input_storage::LinkArena<'_, 'link>,
     keys: &NameHashKeys,
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     nodes: &[bald_version_script::VersionNode],
     (files, duplicate_warnings): (&[bald_input_types::FileRef<'link>], Option<&bald_args_diagnostics::Diagnostics>),

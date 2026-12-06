@@ -625,20 +625,6 @@ pub fn claim_veneers<'link>(
     }
 }
 
-/// Serial mention ordering avoids worker overhead on small links.
-#[inline]
-fn first_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
-    let mut seen = vec![false; resolution.globals.len()];
-    let mut ordered = Vec::with_capacity(seen.len());
-    for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
-        if !std::mem::replace(&mut seen[id.index()], true) {
-            ordered.push(id.index());
-        }
-    }
-    ordered.extend((0..seen.len()).filter(|&i| !seen[i]));
-    ordered
-}
-
 /// Preserve the precomputed first-mention ranks when available.
 #[inline]
 fn ranked_mentions(resolution: &Resolution<'_>) -> Vec<usize> {

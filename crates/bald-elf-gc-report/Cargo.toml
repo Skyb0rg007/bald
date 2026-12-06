@@ -1,0 +1,19 @@
+[package]
+name = "bald-elf-gc-report"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-elf.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+
+[lints]
+workspace = true

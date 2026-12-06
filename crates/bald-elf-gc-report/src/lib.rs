@@ -1,3 +1,4 @@
+//! `--print-gc-sections` lines for merge sections garbage collection emptied.
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_input_types::{FileRef, InputSectionId};

@@ -50,6 +50,8 @@ pub fn raise_definition_state(target: &AtomicU8, state: Definition) {
         target.store(state as u8, Ordering::Relaxed);
     }
 }
+/// The alignment of each hash shard's index range in a partitioned table.
+pub const KEY_WORD: usize = bald_resolve_names::KEY_WORD;
 struct LazyEntry {
     confirm: u64,
     ordinal: NameOrdinal,
@@ -151,6 +153,9 @@ pub struct LazyTable {
     queries: Option<NameQueries>,
     slots: Slots<ProviderMetadata>,
     shards: Vec<hashbrown::HashTable<LazyEntry>>,
+    /// Partitioned tables: shard `t`'s names hold the indexes
+    /// `key_ranges[t]..key_ranges[t + 1]` (key = index + 1).
+    key_ranges: Option<Box<[usize]>>,
     shard_mask: usize,
     bloom: Vec<u64>,
     /// The providers of names more than one archive provides, by entry key.
@@ -160,6 +165,12 @@ pub struct LazyTable {
     /// [`LATER_DEFINERS`].
     later_definers: Option<Vec<(usize, usize)>>,
     order: ScanOrder,
+}
+impl bald_resolve_names::KeyProbe for LazyTable {
+    #[inline]
+    fn key(&self, hash: u64, confirm: u64, len: usize) -> Option<usize> {
+        self.entry(hash, confirm, len).map(EntryRef::key)
+    }
 }
 impl LazyTable {
     /// Exclusive bound for immutable name keys, including version aliases.
@@ -174,6 +185,15 @@ impl LazyTable {
     }
     pub fn name_key_bound(&self) -> usize {
         self.slots.key_bound()
+    }
+    /// For a partitioned table, the index bounds of each hash shard's names:
+    /// shard `t` (the names whose hash has `t` in its low bits) holds the
+    /// indexes `ranges[t]..ranges[t + 1]`, where a key is its index plus
+    /// one. Every bound is a multiple of [`KEY_WORD`], so each run of
+    /// `KEY_WORD` indexes belongs to one shard. Names added after the
+    /// partition (version aliases) lie at or past the last bound.
+    pub fn key_ranges(&self) -> Option<&[usize]> {
+        self.key_ranges.as_deref()
     }
     pub fn filters_definitions(&self) -> bool {
         self.queries.is_some()
@@ -423,8 +443,11 @@ fn build_lazy_table_query_for<'link, T: ExtractionInput<'link>, F: FnOnce() -> O
         order.choose_as_lld();
     }
     let definitions = lazy_metadata.iter().map(|(_, count)| *count).sum();
-    // Twice the workers in shards: with fewer, most workers sat idle.
-    let wide = (rayon::current_num_threads() * 2).next_power_of_two().clamp(NSHARDS / 2, 128);
+    // A fixed shard count: names' keys, and so the link's global numbering,
+    // must not depend on the worker count. Several resolution shards' worth
+    // keeps workers busy (with fewer, most sat idle), and each resolution
+    // shard owns whole key ranges (`LazyTable::key_ranges`).
+    let wide = NSHARDS;
     let shards = bald_performance_policy::extraction::PRODUCTION.lazy_shards(definitions, wide);
     if shards == 1 {
         build_table::<T, false, false>(keys, files, lazy_metadata, definitions, 1, order, None)
@@ -467,13 +490,24 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
     };
     let capacities: Vec<usize> = (0..shard_count)
         .into_par_iter()
-        .map(
-            |shard| {
-                if PARTITION { routes.iter().map(|route| route.shard(shard).len()).sum() } else { definition_count }
-            },
-        )
+        .map(|shard| {
+            if PARTITION {
+                // Whole 64-key words per shard: see `LazyTable::key_ranges`.
+                routes.iter().map(|route| route.shard(shard).len()).sum::<usize>().next_multiple_of(KEY_WORD)
+            } else {
+                definition_count
+            }
+        })
         .collect();
     let mut slots: Slots<ProviderMetadata> = Slots::new(capacities.iter().sum());
+    let key_ranges = PARTITION.then(|| {
+        let mut starts = Vec::with_capacity(shard_count + 1);
+        starts.push(0);
+        for &capacity in &capacities {
+            starts.push(starts.last().copied().unwrap_or(0) + capacity);
+        }
+        starts.into_boxed_slice()
+    });
     let shards = slots
         .metadata_parts(&capacities)
         .into_par_iter()
@@ -614,6 +648,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         slots,
         shard_mask: shards.len() - 1,
         shards,
+        key_ranges,
         bloom: bloom.into_iter().map(|word| word.into_inner()).collect(),
         providers,
         later_definers,

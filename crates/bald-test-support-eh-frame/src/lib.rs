@@ -115,7 +115,7 @@ impl Fixture {
             name_hash_keys: storage.name_hash().keys(),
             globals: vec![],
             file_globals: vec![],
-            shards: vec![],
+            shards: bald_resolve_types::NameIndex::new(Vec::new(), None),
             start_stop_defined: vec![],
             start_stop_renamed: vec![],
             linker_aliases: vec![],

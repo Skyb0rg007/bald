@@ -15,7 +15,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
     let keys = context.keys();
     let mut resolution = empty_resolution(keys, Vec::new());
     let storage = bald_input_storage::LinkStorage::new();
-    resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
+    resolution.shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect(), None);
     let names: [&[u8]; 4] = [b"relative", b"absolute", b"dot", b"__start_foo"];
     let ids: Vec<_> = names
         .iter()
@@ -127,7 +127,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     let keys = context.keys();
     let storage = bald_input_storage::LinkStorage::new();
     let mut resolution = empty_resolution(keys, Vec::new());
-    resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
+    resolution.shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect(), None);
     let names: [&[u8]; 10] = [
         b"dot",
         b"plus",
@@ -195,7 +195,7 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
             let storage = bald_input_storage::LinkStorage::new();
             let mut resolution = empty_resolution(keys, Vec::new());
             resolution.shards =
-                (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
+                bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect(), None);
             let obj = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"obj");
             resolution.globals[obj.index()].def = Definition::Common { size: 8, align: 8 };
             resolution.has_common = true;
@@ -265,7 +265,7 @@ fn named_and_indexed_owners_keep_distinct_raw_identities() {
     let keys = context.keys();
     let mut resolution = empty_resolution(keys, Vec::new());
     let storage = bald_input_storage::LinkStorage::new();
-    resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
+    resolution.shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect(), None);
     let names: [&[u8]; 4] = [b"indexed", b"named", b"unmaterialized", b"absolute"];
     let ids: Vec<_> = names
         .iter()

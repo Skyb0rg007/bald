@@ -64,7 +64,7 @@ pub fn retain_actual(script: &Sections, resolution: &mut Resolution<'_>) {
 }
 
 fn snapshot(mid: &ResolveMid<'_>, name: &[u8]) -> RejectedSymbol {
-    bald_resolve_shard_state::lookup_global(mid.name_hash_keys, &mid.shard_out, name)
+    mid.lookup_global(name)
         .map(|g| RejectedSymbol {
             original: Some(g.def),
             hidden: false,

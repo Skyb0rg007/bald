@@ -13,7 +13,7 @@ pub fn empty_resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) ->
         name_hash_keys: keys,
         globals,
         file_globals: Vec::new(),
-        shards: Vec::new(),
+        shards: bald_resolve_types::NameIndex::new(Vec::new(), None),
         start_stop_defined: Vec::new(),
         start_stop_renamed: Vec::new(),
         linker_aliases: Vec::new(),

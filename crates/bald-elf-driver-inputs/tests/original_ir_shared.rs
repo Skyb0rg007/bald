@@ -7,7 +7,7 @@ fn original_ir_definitions_only_answer_unversioned_shared_uses() {
     let storage = LinkStorage::new();
     let hashes = storage.name_hash();
     let mut r = Resolution {
-        shards: (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect(),
+        shards: bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect(), None),
         ..empty_resolution(hashes.keys(), Vec::new())
     };
     let bytes = consumer();
@@ -20,7 +20,7 @@ fn original_ir_definitions_only_answer_unversioned_shared_uses() {
         dsos[0].strong_undefs[0].1 =
             versioned.then_some(bald_dynamic::NeededVersion { name: b"V1", file: b"provider.so" });
         for present in [false, true] {
-            r.shards = (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect();
+            r.shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect(), None);
             r.globals.clear();
             let current = present.then(|| intern_extra(&mut r.shards, &mut r.globals, hashes.keys(), b"cb"));
             for lld in [false, true] {

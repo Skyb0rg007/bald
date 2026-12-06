@@ -8,7 +8,7 @@ use bald_resolve_types::{
 fn strong_ir_binding_survives_codegen_weakening_without_promoting_the_definition() {
     let storage = LinkStorage::new();
     let keys = storage.name_hash().keys();
-    let mut shards: Vec<Shard> = (0..NSHARDS).map(|_| Shard::with_capacity_in(0, ArenaAlloc::new(&storage))).collect();
+    let mut shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::with_capacity_in(0, ArenaAlloc::new(&storage))).collect(), None);
     let mut globals = Vec::new();
     let original = intern_extra(&mut shards, &mut globals, keys, b"foo");
     let file = FileId::from_u32(0);
@@ -30,8 +30,8 @@ fn weak_binding_and_independent_wrapper_demands_survive_interning() {
                 for direct in [None, Some(StrongReference::File(file)), Some(StrongReference::Forced)] {
                     let storage = LinkStorage::new();
                     let keys = storage.name_hash().keys();
-                    let mut shards: Vec<Shard> =
-                        (0..NSHARDS).map(|_| Shard::with_capacity_in(0, ArenaAlloc::new(&storage))).collect();
+                    let mut shards =
+                        bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::with_capacity_in(0, ArenaAlloc::new(&storage))).collect(), None);
                     let mut globals = Vec::new();
                     let original = intern_extra(&mut shards, &mut globals, keys, b"foo");
                     let wrapper = intern_extra(&mut shards, &mut globals, keys, b"__wrap_foo");
@@ -63,7 +63,7 @@ fn weak_binding_and_independent_wrapper_demands_survive_interning() {
 fn forcing_a_real_alias_promotes_the_original_after_capturing_wrapper_binding() {
     let storage = LinkStorage::new();
     let keys = storage.name_hash().keys();
-    let mut shards: Vec<Shard> = (0..NSHARDS).map(|_| Shard::with_capacity_in(0, ArenaAlloc::new(&storage))).collect();
+    let mut shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::with_capacity_in(0, ArenaAlloc::new(&storage))).collect(), None);
     let mut globals = Vec::new();
     let original = intern_extra(&mut shards, &mut globals, keys, b"foo");
     globals[original.index()].rank = RANK_WEAK;

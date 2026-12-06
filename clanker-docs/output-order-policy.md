@@ -54,6 +54,19 @@ output. Behaviour compatibility and determinism are.
    - section sizes LLD would shrink that bald leaves padded, such as unused
      trailing `.eh_frame_hdr` rows, or merge strings `--gc-sections` keeps.
 
+## Current choices
+
+- Global numbering. Globals are grouped by name shard. In an executable
+  whose occurrences nearly all come with archive-name table keys, each
+  shard numbers the names of its table range by key, then its other names
+  in order of first occurrence (file, then symbol); every other link
+  numbers all names by first occurrence. Table keys depend only on the
+  inputs: the table has a fixed shard count, whatever the worker count. A
+  table that filters definitions holds some names only through its
+  per-link random filter hash, so those links never number by key.
+- `.symtab` globals follow global numbering under both personalities, except
+  in links whose IFUNC plan keeps LLD's insertion ranks.
+
 ## Verification
 
 - Determinism tests link the same inputs at several thread counts and compare
@@ -63,3 +76,6 @@ output. Behaviour compatibility and determinism are.
   exactly.
 - Tests that assert one of LLD's cosmetic orders should assert the underlying
   behaviour instead.
+- `scripts/bench-scorecard-dev.py --equivalent` accepts a candidate whose
+  output `bald-elf-equiv` finds equivalent to the control's, for changes to
+  the orders of requirement 4.

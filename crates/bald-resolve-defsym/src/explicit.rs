@@ -4,7 +4,7 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, ProvideActivation, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx, tls_mismatch,
+    Definition, Global, ProvideActivation, RANK_STRONG, RANK_UNDEF, NameIndex, intern_extra, lookup_gidx, tls_mismatch,
 };
 use bald_script_gc_roots::ScriptReads;
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -20,7 +20,7 @@ pub struct Injected<'link> {
 fn capture_provides<'a, 'link: 'a>(
     inputs: &Inputs<'a, 'link>,
     globals: &[Global<'link>],
-    shards: &[Shard],
+    shards: &NameIndex<'_>,
     keys: &NameHashKeys,
 ) -> Option<FxHashSet<&'a [u8]>> {
     if !inputs.lld || inputs.script_reads.provides.is_empty() {
@@ -119,7 +119,7 @@ pub struct Inputs<'a, 'link> {
 /// GNU conditional defaults also see references pinned to a provider's default.
 fn intern_default_provide_demand<'link>(
     inputs: &Inputs<'_, 'link>,
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     keys: &NameHashKeys,
 ) {
@@ -172,7 +172,7 @@ fn intern_default_provide_demand<'link>(
 
 /// Install non-object definitions before classifying undefined names.
 pub fn inject<'link>(
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     name_hash_keys: &NameHashKeys,
     inputs: Inputs<'_, 'link>,

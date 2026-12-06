@@ -11,7 +11,7 @@ use bald_elf_types::{SHF_TLS, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, PositionalHistory, RANK_STRONG, RANK_UNDEF, Shard, StrongReference, TLS_PLAIN_REFERENCE,
+    Definition, Global, PositionalHistory, RANK_STRONG, RANK_UNDEF, NameIndex, StrongReference, TLS_PLAIN_REFERENCE,
     TLS_REFERENCE, intern_alias, lookup_gidx, merge_visibility,
 };
 use bald_version_script::VersionScript;
@@ -26,7 +26,7 @@ pub struct SymverInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
-    pub shards: &'a mut [Shard],
+    pub shards: &'a mut NameIndex<'link>,
     pub name_hash_keys: &'a NameHashKeys,
     pub version_script: Option<&'a VersionScript>,
     /// `-z muldefs`: two strong `foo`s keep the first instead of erroring.
@@ -609,7 +609,7 @@ pub fn fold_versions<'link>(
 struct UndefinedVersionInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
-    shards: &'a mut [Shard],
+    shards: &'a mut NameIndex<'link>,
     name_hash_keys: &'a NameHashKeys,
     version_script: Option<&'a VersionScript>,
     lld_duplicates: bool,

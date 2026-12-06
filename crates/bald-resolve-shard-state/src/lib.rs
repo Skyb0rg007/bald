@@ -2,39 +2,25 @@
 pub mod undefined;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
-use bald_resolve_types::{FileOccurrences, Global, NSHARDS, OccName, PositionalHistory, Shard, WrappedOccurrence};
+use bald_resolve_occ::{FileOccurrences, OccName, WrappedOccurrence};
+use bald_resolve_types::{Global, NSHARDS, NameIndex, PositionalHistory, Shard};
 use rustc_hash::FxHashMap;
 /// Per-shard phase-2 output, held between `resolve_mid` and
-/// `resolve_finish` so gc can peek at section definitions mid-resolution.
+/// `resolve_finish`. Its globals sit in the link's one table already, and
+/// every id here is final.
 pub struct ShardOut<'link> {
+    /// This shard's names, mapped to their final `GlobalId`s.
     pub map: Shard,
-    pub globals: Vec<Global<'link>>,
     pub errors: Vec<bald_args_diagnostics::ResolveError>,
     pub saw_common: bool,
-    pub positional_history: Vec<UnrebasedPositionalHistory>,
-    /// Shard-local indices of globals left undefined, gathered while this
-    /// shard's table is still in its worker's cache.
-    pub undefined: Vec<u32>,
-    /// Shard-local indices of defined globals with a TLS definition or
-    /// reference somewhere, deduplicated: the only names whose TLS types
-    /// can disagree.
-    pub tls_candidates: Vec<u32>,
-}
-
-/// Look up the complete phase-2 symbol before script overrides.
-#[inline]
-pub fn lookup_global<'a, 'link>(
-    keys: &NameHashKeys,
-    shards: &'a [ShardOut<'link>],
-    name: &[u8],
-) -> Option<&'a Global<'link>> {
-    let hash = bald_resolve_types::name_hash(name);
-    let confirm = bald_resolve_types::name_confirm(keys, name);
-    let shard = &shards[bald_resolve_types::shard_of_hash(hash)];
-    shard
-        .map
-        .find(confirm, |entry| entry.matches(confirm, name.len()))
-        .map(|entry| &shard.globals[ShardGlobalId::from_u32(entry.global_index()).index()])
+    pub positional_history: Vec<PositionalHistory>,
+    /// Globals left undefined, ascending, gathered while this shard's
+    /// globals are still in its worker's cache.
+    pub undefined: Vec<GlobalId>,
+    /// Defined globals with a TLS definition or reference somewhere,
+    /// ascending and deduplicated: the only names whose TLS types can disagree.
+    pub tls_candidates: Vec<GlobalId>,
+    pub marker: std::marker::PhantomData<Global<'link>>,
 }
 
 /// Shard-local `PositionalHistory`, recorded before global-table
@@ -145,7 +131,7 @@ pub struct MergedResolution<'link> {
     pub name_hash_keys: &'link NameHashKeys,
     pub globals: Vec<Global<'link>>,
     pub file_globals: Vec<&'link mut [GlobalId]>,
-    pub shards: Vec<Shard>,
+    pub shards: NameIndex<'link>,
     pub errors: Vec<bald_args_diagnostics::ResolveError>,
     pub positional_history: Vec<PositionalHistory>,
     pub has_common: bool,

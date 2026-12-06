@@ -54,6 +54,11 @@ impl LinkStorage {
     pub fn section_hinter(&self) -> Option<&(bool, bald_input_policy::SectionHinter)> {
         self.parse.section_hints.get()
     }
+    /// The archive-name keys extraction hands to resolution, which
+    /// `bald_resolve_name_keys` reads and writes.
+    pub fn name_key_state(&self) -> std::sync::MutexGuard<'_, bald_input_policy::NameKeys> {
+        self.parse.name_keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     pub fn gc_names_enabled(&self) -> bool {
         self.parse.gc_names.load(Ordering::Relaxed)
     }

@@ -12,7 +12,7 @@ use bald_test_support_resolution::empty_resolution;
 
 fn resolution<'a>(storage: &'a LinkStorage) -> Resolution<'a> {
     Resolution {
-        shards: (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(storage))).collect(),
+        shards: bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(storage))).collect(), None),
         ..empty_resolution(storage.name_hash().keys(), Vec::new())
     }
 }

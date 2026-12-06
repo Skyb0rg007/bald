@@ -5,16 +5,14 @@ use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
-use bald_input_types::{FileId, FileRef, InputSymbolId};
-use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead, prefetch_read};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
+use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead};
+use bald_resolve_occ::{FileOccurrences, Occ, OccName, WrappedOccurrence};
 use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
-use bald_resolve_shard_state::{
-    LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
-};
+use bald_resolve_shard_state::{LOCAL_MASK, ShardGlobalId, ShardOut, UnrebasedPositionalHistory};
 use bald_resolve_types::{
-    Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard,
-    ShardEntry, StrongReference, TLS_PLAIN_REFERENCE, TLS_REFERENCE, UniqueState, WrappedOccurrence, merge_visibility,
-    name_confirm, name_hash, shard_of_hash,
+    Definition, Global, NSHARDS, RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference,
+    TLS_PLAIN_REFERENCE, TLS_REFERENCE, UniqueState, merge_visibility, name_confirm, name_hash, shard_of_hash,
 };
 use bald_wrap_rename::build_wrap_rename_mode;
 use rayon::prelude::*;
@@ -24,6 +22,17 @@ pub struct Phase1<'link> {
     wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
     distinct: Option<[usize; NSHARDS]>,
     real_bindings: rustc_hash::FxHashMap<Vec<u8>, bool>,
+    /// Per file, the shards holding an occurrence without a key.
+    unkeyed: Vec<u16>,
+    /// The archive-name table's partition (`LazyTable::key_ranges`) and,
+    /// per name index below its end, whether an occurrence holds the name.
+    keyed: Option<KeyedNames<'link>>,
+}
+/// A shard's key words: (first word, each word's base, each word's bits).
+type KeyWords<'a> = Vec<(usize, &'a mut [u32], &'a mut [u64])>;
+struct KeyedNames<'link> {
+    ranges: &'link [usize],
+    seen: Box<[AtomicU8]>,
 }
 const SKETCH_REGISTERS: usize = 512;
 struct NameSketches(Box<[AtomicU8]>);
@@ -56,6 +65,7 @@ pub fn resolve_phase1<'link>(
     files: &[FileRef<'link>],
     wrap: &[String],
     lld: bool,
+    keyed_numbering: bool,
 ) -> Result<Phase1<'link>> {
     let name_hash_keys = storage.name_hash().keys();
     // --wrap redirects undefined references only: `sym` -> `__wrap_sym`,
@@ -77,9 +87,71 @@ pub fn resolve_phase1<'link>(
         }
         occurrences += global_count;
     }
-    let sketches = bald_performance_policy::symbols::PRODUCTION.sketch_shard_names(occurrences).then(NameSketches::new);
+    // Extraction's archive-name table, kept for the link, and the keys its
+    // final selection resolved each lazy member's global rows to. Every
+    // occurrence of a name the table holds carries the name's key: rows
+    // without one probe the table here, per file and in parallel.
+    let table = bald_resolve_name_keys::table(storage);
+    let key_bound = table.map_or(0, bald_resolve_lazy_table::LazyTable::name_key_bound);
+    let file_keys = bald_resolve_name_keys::rows(
+        storage,
+        files.iter().map(|obj| (obj.gsym_meta.as_ptr() as usize, obj.gsym_meta.len())),
+    )
+    .filter(|&(bound, _)| bound == key_bound)
+    .map_or_else(Vec::new, |(_, keys)| keys);
+    let file_keys = &file_keys;
+    // Only a partitioned table's names are numbered by key: each resolution
+    // shard owns whole ranges of them. Names added past the partition
+    // (version aliases) and all names of small links go unkeyed, and so do
+    // all names when keys do not pay (measured; numbering by first
+    // occurrence costs the same, and the restructured walk wins either way):
+    // - the caller asks (`keyed_numbering`: shared outputs look up their
+    //   exports by name, slower through the larger table);
+    // - the table filters definitions: it holds an unqueried one when the
+    //   filter's per-link random hash lets it through, so its names, and
+    //   so their numbering, would differ from run to run;
+    // - more than an eighth of the occurrences (objects' globals) have no
+    //   member row, and each would probe the table for its key.
+    let rowed: usize = file_keys.iter().flatten().map(|rows| rows.len()).sum();
+    let ranges = table
+        .filter(|table| !table.filters_definitions())
+        .filter(|_| keyed_numbering && (occurrences - rowed.min(occurrences)) * 8 <= occurrences)
+        .and_then(bald_resolve_lazy_table::LazyTable::key_ranges)
+        .filter(|ranges| ranges.len() > NSHARDS && (ranges.len() - 1).is_power_of_two());
+    let partition_end = ranges.map_or(0, |ranges| ranges[ranges.len() - 1]);
+    let keyed = ranges.map(|ranges| KeyedNames {
+        ranges,
+        seen: (0..partition_end).into_par_iter().map(|_| AtomicU8::new(0)).collect(),
+    });
+    let seen: &[AtomicU8] = keyed.as_ref().map_or(&[], |keyed| &keyed.seen);
+    // Without keys, every name goes in a shard map: size each from a
+    // sketch of its distinct names.
+    let sketches = (partition_end == 0 && bald_performance_policy::symbols::PRODUCTION.sketch_shard_names(occurrences))
+        .then(NameSketches::new);
     let sketches = sketches.as_ref();
-    let collect_occurrences = |obj: &FileRef<'link>| {
+    let key_of = |keys: Option<&[usize]>, row: usize, (hash, confirm, len): (u64, u64, usize)| -> u32 {
+        // An empty name is never keyed, so its occurrences agree.
+        if len == 0 || partition_end == 0 {
+            return 0;
+        }
+        let key = match keys.map(|keys| keys[row] >> 2).filter(|&key| key != 0) {
+            Some(key) => key,
+            None => table.and_then(|table| table.entry(hash, confirm, len)).map_or(0, |entry| entry.key()),
+        };
+        match seen.get(key.wrapping_sub(1)) {
+            Some(cell) => {
+                // Test first: most names occur more than once, and a line
+                // only read stays shared between cores.
+                if cell.load(Ordering::Relaxed) == 0 {
+                    cell.store(1, Ordering::Relaxed);
+                }
+                key as u32
+            }
+            None => 0,
+        }
+    };
+    let collect_occurrences = |(file_idx, obj): (usize, &FileRef<'link>)| {
+        let keys = file_keys.get(file_idx).copied().flatten();
         storage.with_arena(|arena| {
             let fg = obj.first_global.min(obj.symbols.len());
             let n = obj.symbols.len() - fg;
@@ -100,16 +172,19 @@ pub fn resolve_phase1<'link>(
                 let offsets = shard_offsets(&counts);
                 let mut cursor = offsets;
                 let sorted = arena.slice_sparse_prefault::<Occ>(n);
+                let mut unkeyed = 0u16;
                 for (i, m) in metas.iter().enumerate() {
                     let p = cursor[shard_of_hash(m.h)] as usize;
                     cursor[shard_of_hash(m.h)] += 1;
-                    sorted[p].write(Occ::original((fg + i) as u32, m.len, m.c));
+                    let key = key_of(keys, i, (m.h, m.c, m.len as usize));
+                    unkeyed |= u16::from(key == 0) << shard_of_hash(m.h);
+                    sorted[p].write(Occ::original((fg + i) as u32, m.len, m.c, key));
                 }
                 // SAFETY: the per-shard counts partition `0..n`, and the
                 // second metadata walk advances one matching cursor per row.
                 let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
                 // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-                return ((sorted, &*unsafe { arena.boxed_borrowed(offsets) }), Vec::new());
+                return ((sorted, &*unsafe { arena.boxed_borrowed(offsets) }), (Vec::new(), unkeyed));
             }
             // --wrap is the only case whose final route differs from the
             // parse-time metadata. Record just those exceptional rows while
@@ -146,33 +221,37 @@ pub fn resolve_phase1<'link>(
             let mut cursor = offsets;
             let sorted = arena.slice_sparse_prefault::<Occ>(n);
             let mut next_wrapped = wrapped.iter().enumerate().peekable();
+            let mut unkeyed = 0u16;
             for (i, m) in metas.iter().enumerate() {
                 let sym = (fg + i) as u32;
                 let (occ, hash) = match next_wrapped.peek().copied() {
                     Some((wrapped_index, wrapped)) if wrapped.sym == sym => {
                         // `peek` just proved that advancing yields this row.
                         let _ = next_wrapped.next();
-                        (Occ::wrapped(sym, wrapped_index as u32), wrapped.hash)
+                        let key = key_of(None, 0, (wrapped.hash, wrapped.confirm, wrapped.name.len()));
+                        (Occ::wrapped(sym, wrapped_index as u32, key), wrapped.hash)
                     }
-                    _ => (Occ::original(sym, m.len, m.c), m.h),
+                    _ => (Occ::original(sym, m.len, m.c, key_of(keys, i, (m.h, m.c, m.len as usize))), m.h),
                 };
                 let p = cursor[shard_of_hash(hash)] as usize;
                 cursor[shard_of_hash(hash)] += 1;
+                unkeyed |= u16::from(occ.key() == 0) << shard_of_hash(hash);
                 sorted[p].write(occ);
             }
             // SAFETY: the per-shard counts partition `0..n`, and every
             // metadata row advances exactly one matching cursor.
             let sorted = unsafe { assume_init_prefix(sorted, sorted.len()) };
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-            ((sorted, &*unsafe { arena.boxed_borrowed(offsets) }), wrapped)
+            ((sorted, &*unsafe { arena.boxed_borrowed(offsets) }), (wrapped, unkeyed))
         })
     };
     let per_file: Vec<_> = if rayon::current_num_threads() == 1 {
-        files.iter().map(collect_occurrences).collect()
+        files.iter().enumerate().map(collect_occurrences).collect()
     } else {
-        files.par_iter().map(collect_occurrences).collect()
+        files.par_iter().enumerate().map(collect_occurrences).collect()
     };
-    let (per_file, wrapped): (Vec<_>, Vec<Vec<WrappedOccurrence>>) = per_file.into_iter().unzip();
+    let (per_file, rest): (Vec<_>, Vec<(Vec<WrappedOccurrence>, u16)>) = per_file.into_iter().unzip();
+    let (wrapped, unkeyed): (Vec<_>, Vec<u16>) = rest.into_iter().unzip();
     // Every undefined `__real_` spelling of a wrapped name was renamed above.
     let originals: rustc_hash::FxHashSet<&[u8]> = wrap.iter().map(|name| name.as_bytes()).collect();
     let mut real_bindings = rustc_hash::FxHashMap::default();
@@ -187,7 +266,7 @@ pub fn resolve_phase1<'link>(
         }
     }
     let distinct = sketches.map(NameSketches::estimates);
-    Ok(Phase1 { per_file, wrapped, distinct, real_bindings })
+    Ok(Phase1 { per_file, wrapped, distinct, real_bindings, unkeyed, keyed })
 }
 /// Prefix sums of per-shard counts: shard `s` owns `offsets[s]..offsets[s + 1]`.
 #[inline]
@@ -221,126 +300,45 @@ fn record_displaced(history: &mut Vec<UnrebasedPositionalHistory>, g: &Global<'_
 /// section targets from this view while `resolve_finish` runs.
 pub struct ResolveMid<'link> {
     pub name_hash_keys: &'link NameHashKeys,
+    /// Every global, in its final place; capacity is left for later names.
+    pub globals: Vec<Global<'link>>,
     pub shard_out: Vec<ShardOut<'link>>,
-    pub file_globals: Vec<&'link mut [ShardedGlobalId]>,
+    pub file_globals: Vec<&'link mut [GlobalId]>,
     pub errors: Vec<bald_args_diagnostics::ResolveError>,
+    /// The globals of names the archive-name table holds; the shard maps
+    /// hold the other names.
+    pub keyed: Option<bald_resolve_names::KeyedNames<'link>>,
 }
 impl ResolveMid<'_> {
-    /// The phase-2 definition of `symbols[first_global + local_idx]` of
-    /// `file`, decoded through the shard-encoded per-file table.
+    /// The phase-2 definition of `symbols[first_global + local_idx]` of `file`.
     #[inline]
     pub fn peek_def(&self, file: usize, local_idx: usize) -> &Definition {
-        let v = self.file_globals[file][local_idx];
-        &self.shard_out[v.shard()].globals[v.local().index()].def
+        &self.globals[self.file_globals[file][local_idx].index()].def
     }
-    /// Where the phase-2 definition `peek_def` returns lives: its shard and
-    /// its index in that shard's `globals`.
+    /// The global `peek_def` reads.
     #[inline]
-    pub fn def_slot(&self, file: usize, local_idx: usize) -> (usize, usize) {
-        let v = self.file_globals[file][local_idx];
-        (v.shard(), v.local().index())
+    pub fn def_slot(&self, file: usize, local_idx: usize) -> usize {
+        self.file_globals[file][local_idx].index()
     }
 
-    /// Phase-2 lookup by name (shard-local probe). Section definitions are
-    /// final; anything else may still be refined by the finish tail.
+    /// Phase-2 lookup by name. Section definitions are final; anything else
+    /// may still be refined by the finish tail.
     pub fn lookup_def(&self, name: &[u8]) -> Option<&Definition> {
-        bald_resolve_shard_state::lookup_global(self.name_hash_keys, &self.shard_out, name).map(|g| &g.def)
-    }
-}
-
-/// Occurrences ahead of the resolving walk whose symbol records are fetched.
-const SYMBOL_AHEAD: usize = 16;
-/// Files ahead whose occurrence-offset row is fetched; the first occurrence
-/// and the symbol-table header are fetched half as far ahead.
-const FILE_AHEAD: usize = 8;
-
-/// A second walk over one shard's occurrences, kept a fixed distance ahead
-/// of the memory-latency-bound resolving walk, prefetching the symbol
-/// records, occurrence slices and COMDAT flags it will read. Only large
-/// links run it (`prefetch_ahead`).
-struct Cursor<'a, 'link> {
-    files: &'a [FileRef<'link>],
-    per_file: &'a [FileOccurrences<'link>],
-    shard: usize,
-    /// The file `rest` belongs to (`usize::MAX` before the first).
-    file: usize,
-    rest: &'a [Occ],
-}
-
-impl<'a, 'link> Cursor<'a, 'link> {
-    fn new(files: &'a [FileRef<'link>], per_file: &'a [FileOccurrences<'link>], shard: usize) -> Self {
-        Self { files, per_file, shard, file: usize::MAX, rest: &[] }
+        self.lookup_global(name).map(|g| &g.def)
     }
 
-    /// The next occurrence and its file, or `None` past the last.
-    #[inline(always)]
-    fn next(&mut self) -> Option<(usize, &'a Occ)> {
-        loop {
-            if let Some((occ, rest)) = self.rest.split_first() {
-                self.rest = rest;
-                return Some((self.file, occ));
-            }
-            if !self.next_file() {
-                return None;
-            }
-        }
-    }
-
-    #[inline(never)]
-    fn next_file(&mut self) -> bool {
-        let file = self.file.wrapping_add(1);
-        let Some((occs, offsets)) = self.per_file.get(file) else {
-            self.file = self.per_file.len();
-            return false;
-        };
-        self.file = file;
-        self.rest = occs.get(offsets[self.shard] as usize..offsets[self.shard + 1] as usize).unwrap_or(&[]);
-        true
-    }
-}
-
-struct Lookahead<'a, 'link> {
-    symbols: Cursor<'a, 'link>,
-}
-
-impl<'a, 'link> Lookahead<'a, 'link> {
-    fn new(files: &'a [FileRef<'link>], per_file: &'a [FileOccurrences<'link>], shard: usize) -> Self {
-        let mut ahead = Self { symbols: Cursor::new(files, per_file, shard) };
-        for _ in 0..SYMBOL_AHEAD {
-            ahead.step();
-        }
-        ahead
-    }
-
-    #[inline(always)]
-    fn step(&mut self) {
-        let cursor = &mut self.symbols;
-        let before = cursor.file;
-        if let Some((file, occ)) = cursor.next() {
-            if file != before {
-                Self::prefetch_files(cursor, file);
-            }
-            if let Some(sym) = cursor.files[file].symbols.get(occ.sym as usize) {
-                prefetch_read(sym);
-            }
-        }
-    }
-
-    #[inline(never)]
-    fn prefetch_files(cursor: &Cursor<'a, 'link>, file: usize) {
-        let s = cursor.shard;
-        if let Some((_, far)) = cursor.per_file.get(file + FILE_AHEAD) {
-            prefetch_read(&far[s]);
-        }
-        let near = file + FILE_AHEAD / 2;
-        if let Some((occs, offsets)) = cursor.per_file.get(near)
-            && let Some(first) = occs.get(offsets[s] as usize)
+    /// The complete phase-2 global named `name`, before script overrides.
+    pub fn lookup_global(&self, name: &[u8]) -> Option<&Global<'_>> {
+        let hash = name_hash(name);
+        let confirm = name_confirm(self.name_hash_keys, name);
+        if let Some(keyed) = &self.keyed
+            && let Some(global) = keyed.find(hash, confirm, name.len())
         {
-            prefetch_read(first);
+            return Some(&self.globals[global as usize]);
         }
-        if let Some(object) = cursor.files.get(near) {
-            prefetch_read(&object.symbols);
-        }
+        let shard = &self.shard_out[shard_of_hash(hash)];
+        let entry = shard.map.find(confirm, |entry| entry.matches(confirm, name.len()))?;
+        Some(&self.globals[entry.global_index() as usize])
     }
 }
 
@@ -384,50 +382,192 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
 ) -> ResolveMid<'link> {
     let ResolvePolicy { relocatable: _, allow_multiple_def, duplicate_warnings, lld_duplicates, demangle } = policy;
     let name_hash_keys = storage.name_hash().keys();
-    let Phase1 { per_file, wrapped, distinct, real_bindings } = phase1;
+    let Phase1 { per_file, wrapped, distinct, real_bindings, unkeyed, keyed } = phase1;
 
     // Each name belongs to one parallel shard. Walking occurrences in
-    // (file, symbol) order preserves serial ELF precedence and duplicate errors.
-    // Shards write disjoint (file, symbol) entries as (shard << 28) | local
-    // index, then rebase after the prefix sum, avoiding a scatter replay.
+    // (file, symbol) order preserves serial ELF precedence and duplicate
+    // errors. Two passes: the first numbers each shard's names in the order
+    // they first occur and writes the shard-local number per (file, symbol);
+    // once every shard's count is known, the second applies the resolution
+    // rules to `Global`s in their final places and rewrites each number as
+    // its final `GlobalId`. Nothing is copied or renumbered afterwards.
     let serial = rayon::current_num_threads() == 1;
     let allocate_globals = |o: &FileRef<'link>| {
-        storage
-            .with_arena(|arena| arena.slice_zeroed::<ShardedGlobalId>(o.symbols.len().saturating_sub(o.first_global)))
+        storage.with_arena(|arena| arena.slice_zeroed::<u32>(o.symbols.len().saturating_sub(o.first_global)))
     };
-    let mut file_globals: Vec<&'link mut [ShardedGlobalId]> = if serial {
+    let mut file_globals: Vec<&'link mut [u32]> = if serial {
         files.iter().map(allocate_globals).collect()
     } else {
         files.par_iter().map(allocate_globals).collect()
     };
     // Each file slice is one retained allocation. Shards share its capability
     // but own disjoint symbol indices selected by the symbol-name hash.
-    let fg_out: Vec<(SharedMut<'_, ShardedGlobalId>, usize)> = file_globals
+    let fg_out: Vec<(SharedMut<'_, u32>, usize)> = file_globals
         .iter_mut()
         .zip(files)
         .map(|(slots, object)| (SharedMut::new(slots), object.first_global))
         .collect();
     let fg_out = &fg_out;
-    let resolve_shard = |s: usize| {
-        // Exact occurrence count for this shard; per-file offsets are u32-bounded,
-        // so the sum cannot overflow usize on 64-bit hosts.
-        let cap: usize = per_file.iter().map(|(_, off)| (off[s + 1] - off[s]) as usize).sum();
-        // A file-global entry packs the shard-local GlobalId below the
-        // shard tag. The occurrence count is an upper bound on distinct
-        // names, so validating it once proves every `globals.len() as
-        // u32` in this shard without a branch per new symbol.
-        assert!(cap <= LOCAL_MASK as usize + 1, "too many global symbols in one resolution shard");
-        // Size from distinct names or 9/16 occurrences to avoid power-of-two overreservation.
-        let reserve = distinct.map_or(cap * 9 / 16, |distinct| distinct[s].min(cap));
-        let mut map: Shard = Shard::with_capacity_in(reserve, ArenaAlloc::new(storage));
-        let mut globals: Vec<Global<'link>> = Vec::with_capacity(cap);
+    // Keyed names are numbered by key: a shard's keyed names come first in
+    // its region, in key order, and a key's number is the count of keyed
+    // names before it in the shard's ranges. Per 64-key word: `word_bits`
+    // marks the keys that occur and `word_bases` counts those before it.
+    let words = keyed.as_ref().map_or(0, |keyed| keyed.seen.len() / bald_resolve_lazy_table::KEY_WORD);
+    let mut word_bases: Vec<u32> = vec![0; words];
+    let mut word_bits: Vec<u64> = vec![0; words];
+    let mut owned: Vec<KeyWords<'_>> = (0..NSHARDS).map(|_| Vec::new()).collect();
+    if let Some(keyed) = &keyed {
+        let (mut bases_rest, mut bits_rest) = (word_bases.as_mut_slice(), word_bits.as_mut_slice());
+        for (table_shard, range) in keyed.ranges.windows(2).enumerate() {
+            let count = (range[1] - range[0]) / bald_resolve_lazy_table::KEY_WORD;
+            let (bases, tail) = std::mem::take(&mut bases_rest).split_at_mut(count);
+            bases_rest = tail;
+            let (bits, tail) = std::mem::take(&mut bits_rest).split_at_mut(count);
+            bits_rest = tail;
+            owned[table_shard % NSHARDS].push((range[0] / bald_resolve_lazy_table::KEY_WORD, bases, bits));
+        }
+    }
+    // SAFETY: phase 1's writers are done; AtomicU8 has u8's layout.
+    let seen: &[u8] =
+        keyed.as_ref().map_or(&[], |keyed| unsafe { &*(std::ptr::from_ref(&*keyed.seen) as *const [u8]) });
+    // A name's identity without reading its symbol: confirm hash and length.
+    let identity_of = |file_idx: usize, occ: &Occ| -> (u64, u32) {
+        match occ.name() {
+            OccName::Wrapped { index } => {
+                let wrapped = &wrapped[file_idx][index];
+                (wrapped.confirm, wrapped.name.len() as u32)
+            }
+            OccName::Original { len, confirm } => (confirm, len as u32),
+        }
+    };
+    let name_of = |file_idx: usize, obj: &FileRef<'link>, occ: &Occ| -> (&'link [u8], u64) {
+        // Rebuild the name slice from the strtab (phase 1 stored only its
+        // length); --wrap renames live in the side list.
+        match occ.name() {
+            OccName::Wrapped { index } => {
+                let wrapped = &wrapped[file_idx][index];
+                debug_assert_eq!(wrapped.sym, occ.sym);
+                (wrapped.name, wrapped.confirm)
+            }
+            OccName::Original { len: 0, confirm } => (b"", confirm),
+            OccName::Original { len: name_len, confirm } => {
+                let sym = &obj.symbols[occ.sym as usize];
+                // SAFETY: a non-zero `occ.len` from `GsymMeta` means
+                // `c_str_hash2` bounded the NUL scan inside the immutable
+                // `strtab`; the zero case took the branch above.
+                let name = unsafe { obj.strtab.get_unchecked(sym.st_name as usize..sym.st_name as usize + name_len) };
+                (name, confirm)
+            }
+        }
+    };
+    // Number the shard's keyed names, then its unkeyed ones in the order
+    // they first occur (file, symbol), after them.
+    let number_shard = |(s, owned): (usize, KeyWords<'_>)| -> (u32, u32, Shard) {
+        let mut keyed_count = 0u32;
+        for (first_word, bases, bits) in owned {
+            for (word, (base, bit)) in bases.iter_mut().zip(bits.iter_mut()).enumerate() {
+                let at = (first_word + word) * bald_resolve_lazy_table::KEY_WORD;
+                let mut packed = 0u64;
+                for (byte, chunk) in
+                    seen[at..at + bald_resolve_lazy_table::KEY_WORD].as_chunks::<8>().0.iter().enumerate()
+                {
+                    // Eight 0/1 bytes to eight bits, the first lowest.
+                    let x = u64::from_le_bytes(*chunk);
+                    packed |= (x.wrapping_mul(0x0102_0408_1020_4080) >> 56) << (byte * 8);
+                }
+                *base = keyed_count;
+                *bit = packed;
+                keyed_count += packed.count_ones();
+            }
+        }
+        let reserve = distinct.map_or(0, |distinct| distinct[s]);
+        let mut extra: Shard = Shard::with_capacity_in(reserve, ArenaAlloc::new(storage));
+        let mut unkeyed_count = 0u32;
+        for file_idx in 0..files.len() {
+            if unkeyed[file_idx] & (1 << s) == 0 {
+                continue;
+            }
+            let (occs, offsets) = &per_file[file_idx];
+            for occ in &occs[offsets[s] as usize..offsets[s + 1] as usize] {
+                if occ.key() != 0 {
+                    continue;
+                }
+                let (confirm, len) = identity_of(file_idx, occ);
+                let local = extra
+                    .entry(confirm, |entry| entry.matches(confirm, len as usize), |entry| entry.table_hash())
+                    .or_insert_with(|| {
+                        unkeyed_count += 1;
+                        ShardEntry::new(confirm, len, keyed_count + unkeyed_count - 1)
+                    })
+                    .get()
+                    .global_index();
+                occ.set_local(local);
+            }
+        }
+        assert!(
+            keyed_count as usize + unkeyed_count as usize <= LOCAL_MASK as usize + 1,
+            "too many global symbols in one resolution shard"
+        );
+        (keyed_count, unkeyed_count, extra)
+    };
+    let numbered: Vec<(u32, u32, Shard)> = if serial {
+        owned.into_iter().enumerate().map(number_shard).collect()
+    } else {
+        owned.into_par_iter().enumerate().map(number_shard).collect()
+    };
+    // Each word's base becomes the global of its first occurring key.
+    if let Some(keyed) = &keyed {
+        let mut shard_base = [0u32; NSHARDS];
+        let mut sum = 0u32;
+        for (shard, (keyed_count, unkeyed_count, _)) in numbered.iter().enumerate() {
+            shard_base[shard] = sum;
+            sum += keyed_count + unkeyed_count;
+        }
+        for (table_shard, range) in keyed.ranges.windows(2).enumerate() {
+            let words = range[0] / bald_resolve_lazy_table::KEY_WORD..range[1] / bald_resolve_lazy_table::KEY_WORD;
+            for base in &mut word_bases[words] {
+                *base += shard_base[table_shard % NSHARDS];
+            }
+        }
+    }
+    let (word_bases, word_bits) = (&word_bases, &word_bits);
+    let mut bases = [0u32; NSHARDS];
+    let mut total = 0usize;
+    for (shard, (keyed_count, unkeyed_count, _)) in numbered.iter().enumerate() {
+        bases[shard] = u32::try_from(total).expect("global-symbol count exceeds u32");
+        total += (keyed_count + unkeyed_count) as usize;
+    }
+    u32::try_from(total).expect("global-symbol count exceeds u32");
+    // Room for the linker's own names, which resolution appends later.
+    let mut globals: Vec<Global<'link>> = Vec::with_capacity(total + total / 64 + 4096);
+    let mut regions: Vec<&mut [std::mem::MaybeUninit<Global<'link>>]> = Vec::with_capacity(NSHARDS);
+    {
+        let mut rest = &mut globals.spare_capacity_mut()[..total];
+        for (keyed_count, unkeyed_count, _) in &numbered {
+            let (region, tail) = std::mem::take(&mut rest).split_at_mut((keyed_count + unkeyed_count) as usize);
+            regions.push(region);
+            rest = tail;
+        }
+    }
+    type Region<'r, 'link> = &'r mut [std::mem::MaybeUninit<Global<'link>>];
+    let resolve_shard = |(s, ((_, _, mut map), region)): (usize, ((u32, u32, Shard), Region<'_, 'link>))| {
+        let base = bases[s];
+        // The shard's map of unkeyed names, now by global.
+        for entry in map.iter_mut() {
+            entry.rebase(base);
+        }
+        // Which globals the walk has initialized, at first occurrence.
+        let mut ready = vec![0u64; region.len().div_ceil(64)];
+        let mut initialized = 0usize;
+        let region_len = region.len();
+        let region_ptr = region.as_mut_ptr().cast::<Global<'link>>();
         let mut errors: Vec<bald_args_diagnostics::ResolveError> = Vec::new();
         let mut unique_sources = None;
         let mut saw_common = false;
         let mut positional_history = Vec::new();
         let mut tls_touched = Vec::new();
         let mut undefined_types = UndefinedTypes::default();
-        let mut ahead = prefetch_ahead().then(|| Lookahead::new(files, &per_file, s));
+        let mut ahead = prefetch_ahead().then(|| bald_resolve_occ::Lookahead::new(files, &per_file, s));
 
         for (file_idx, obj) in files.iter().enumerate() {
             let (occs, offsets) = &per_file[file_idx];
@@ -444,43 +584,34 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                 }
                 let sym_idx = occ.sym as usize;
                 let sym = &obj.symbols[sym_idx];
-                // Rebuild the name slice from the strtab (phase 1 stored
-                // only its length); --wrap renames live in the side list.
-                let (name, confirm): (&'link [u8], u64) = match occ.name() {
-                    OccName::Wrapped { index } => {
-                        let wrapped = &wrapped[file_idx][index];
-                        debug_assert_eq!(wrapped.sym, occ.sym);
-                        (wrapped.name, wrapped.confirm)
-                    }
-                    OccName::Original { len: 0, confirm } => (b"", confirm),
-                    OccName::Original { len: name_len, confirm } => {
-                        // SAFETY: a non-zero `occ.len` from `GsymMeta` means
-                        // `c_str_hash2` bounded the NUL scan inside the immutable
-                        // `strtab`; the zero case took the branch above.
-                        let name =
-                            unsafe { obj.strtab.get_unchecked(sym.st_name as usize..sym.st_name as usize + name_len) };
-                        (name, confirm)
+                let idx = sym_idx - fg;
+                let local = match occ.key() {
+                    0 => occ.local(),
+                    key => {
+                        let index = key as usize - 1;
+                        let word = index / bald_resolve_lazy_table::KEY_WORD;
+                        let below = (1u64 << (index % bald_resolve_lazy_table::KEY_WORD)) - 1;
+                        word_bases[word] + (word_bits[word] & below).count_ones() - base
                     }
                 };
-
-                // Reuse both the parse-time identity and the vacant probe
-                // position when this occurrence introduces a new name.
-                let entry = map
-                    .entry(confirm, |entry| entry.matches(confirm, name.len()), |entry| entry.table_hash())
-                    .or_insert_with(|| {
-                        let g = ShardGlobalId::from_usize_unchecked(globals.len());
-                        globals.push(Global::undefined(name));
-                        ShardEntry::new(confirm, name.len() as u32, g.get())
-                    });
-                let gidx = ShardGlobalId::from_u32(entry.get().global_index());
-                debug_assert!(gidx.get() <= LOCAL_MASK && (s as u32) < (1 << (32 - SHARD_SHIFT)));
-                let idx = occ.sym as usize - fg;
-                debug_assert!(idx < slots.len());
-                // SAFETY: in-bounds (parse validated the symbol index;
-                // idx < slots.len() by construction) and disjoint — this
-                // (file, sym)'s name belongs to this shard alone.
-                unsafe { slots.write(idx, ShardedGlobalId::new(s, gidx)) };
-                let g = &mut globals[gidx.index()];
+                // SAFETY: in bounds (parse validated the symbol index) and
+                // disjoint: this (file, symbol)'s name belongs to this shard alone.
+                unsafe { slots.write(idx, base + local) };
+                let gidx = ShardGlobalId::from_u32(local);
+                let (word, bit) = (gidx.index() / 64, 1u64 << (gidx.index() % 64));
+                assert!(gidx.index() < region_len);
+                if ready[word] & bit == 0 {
+                    ready[word] |= bit;
+                    let (name, _) = name_of(file_idx, obj, occ);
+                    // SAFETY: in the region (checked above), and not yet
+                    // initialized (its bit was clear).
+                    unsafe { region_ptr.add(gidx.index()).write(Global::undefined(name)) };
+                    initialized += 1;
+                }
+                // SAFETY: initialized (its bit is set), and this walk alone
+                // reaches the region.
+                let g = unsafe { &mut *region_ptr.add(gidx.index()) };
+                let name = g.name();
                 let excluded = excludes
                     && obj.sym_real_section(sym_idx).is_some_and(|section| {
                         obj.sections[section.index()].sh_flags & bald_elf_types::SHF_EXCLUDE != 0
@@ -710,21 +841,43 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                 }
             }
         }
+        debug_assert_eq!(initialized, region_len);
+        // SAFETY: the walk initialized every global of the region.
+        let globals: &mut [Global<'link>] = unsafe { std::slice::from_raw_parts_mut(region_ptr, initialized) };
         let undefined = (globals.iter().enumerate())
             .filter(|(_, global)| global.rank == RANK_UNDEF)
-            .map(|(index, _)| index as u32)
+            .map(|(index, _)| GlobalId::from_u32(base + index as u32))
             .collect();
         tls_touched.sort_unstable();
         tls_touched.dedup();
         tls_touched.retain(|&index| globals[index as usize].rank != RANK_UNDEF);
-        ShardOut { map, globals, errors, saw_common, positional_history, undefined, tls_candidates: tls_touched }
+        ShardOut {
+            map,
+            errors,
+            saw_common,
+            positional_history: positional_history
+                .into_iter()
+                .map(|history: UnrebasedPositionalHistory| history.rebase(base))
+                .collect(),
+            undefined,
+            tls_candidates: tls_touched.into_iter().map(|index| GlobalId::from_u32(base + index)).collect(),
+            marker: std::marker::PhantomData,
+        }
     };
+    let work: Vec<_> = numbered.into_iter().zip(regions).enumerate().collect();
     let shard_out: Vec<ShardOut<'link>> = if serial {
-        (0..NSHARDS).map(resolve_shard).collect()
+        work.into_iter().map(resolve_shard).collect()
     } else {
-        (0..NSHARDS).into_par_iter().map(resolve_shard).collect()
+        work.into_par_iter().map(resolve_shard).collect()
     };
-    ResolveMid { name_hash_keys, shard_out, file_globals, errors: Vec::new() }
+    // SAFETY: the shard regions partition [0, total) and each shard
+    // initialized its whole region before its walk.
+    unsafe { globals.set_len(total) };
+    let file_globals = file_globals.into_iter().map(bytemuck::cast_slice_mut).collect();
+    let keyed = keyed
+        .zip(bald_resolve_name_keys::table(storage))
+        .map(|(_, table)| bald_resolve_names::KeyedNames::new(table, word_bases.clone(), word_bits.clone()));
+    ResolveMid { name_hash_keys, globals, shard_out, file_globals, errors: Vec::new(), keyed }
 }
 
 /// A second definition of an absolute symbol with the same value is not a

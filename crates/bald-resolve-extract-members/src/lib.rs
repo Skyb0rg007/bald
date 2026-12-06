@@ -2,6 +2,7 @@
 
 pub mod metadata;
 use bald_input_name::NameHashKeys;
+use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazyKind, LazySym};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_queue::QueueEntry;
@@ -19,6 +20,8 @@ use rayon::prelude::*;
 pub struct ResolvedMembers<'r, 'link, 'table> {
     starts: Vec<usize>,
     entries: Vec<Option<EntryRef<'table>>>,
+    /// `entries` once [`ResolvedMembers::publish`] moved them to the link.
+    published: Option<&'table [Option<EntryRef<'table>>]>,
     on_demand: Option<OnDemand<'r, 'link, 'table>>,
 }
 
@@ -39,51 +42,27 @@ pub struct MemberResolver<'r, 'link, 'table> {
 
 impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
     fn resolve(&self, index: usize, start: usize, syms: &[LazySym<'link>], slots: &mut [Option<EntryRef<'table>>]) {
-        // Static links keep the existing loop: no per-symbol shadow test.
-        if self.shadows.is_empty() {
-            self.resolve_with::<false>(index, start, syms, slots);
-        } else {
-            self.resolve_with::<true>(index, start, syms, slots);
+        // Static links keep the plain loop: no per-symbol shadow test.
+        let shadows = !self.shadows.is_empty();
+        let flags = self.lazy_metadata[index].0.first().map_or(0, |meta| meta.flags);
+        let plugin =
+            !self.lazy.order().is_lld() && flags & (GsymMeta::PLUGIN_IR_SOURCE | GsymMeta::NATIVE_PLUGIN_SUMMARY) != 0;
+        let args = (index, start, syms, slots);
+        match (shadows, self.lazy.filters_definitions(), plugin) {
+            (false, false, false) => self.resolve_filtered::<false, false, false>(args),
+            (false, false, true) => self.resolve_filtered::<false, false, true>(args),
+            (false, true, false) => self.resolve_filtered::<false, true, false>(args),
+            (false, true, true) => self.resolve_filtered::<false, true, true>(args),
+            (true, false, false) => self.resolve_filtered::<true, false, false>(args),
+            (true, false, true) => self.resolve_filtered::<true, false, true>(args),
+            (true, true, false) => self.resolve_filtered::<true, true, false>(args),
+            (true, true, true) => self.resolve_filtered::<true, true, true>(args),
         }
     }
 
-    fn resolve_with<const SHADOWS: bool>(
-        &self,
-        index: usize,
-        start: usize,
-        syms: &[LazySym<'link>],
-        slots: &mut [Option<EntryRef<'table>>],
-    ) {
-        if !self.lazy.order().is_lld()
-            && self.lazy_metadata[index]
-                .0
-                .first()
-                .is_some_and(|meta| meta.flags & (GsymMeta::PLUGIN_IR_SOURCE | GsymMeta::NATIVE_PLUGIN_SUMMARY) != 0)
-        {
-            self.resolve_kind::<SHADOWS, true>(index, start, syms, slots);
-        } else {
-            self.resolve_kind::<SHADOWS, false>(index, start, syms, slots);
-        }
-    }
-    fn resolve_kind<const SHADOWS: bool, const PLUGIN: bool>(
-        &self,
-        index: usize,
-        start: usize,
-        syms: &[LazySym<'link>],
-        slots: &mut [Option<EntryRef<'table>>],
-    ) {
-        if self.lazy.filters_definitions() {
-            self.resolve_filtered::<SHADOWS, true, PLUGIN>(index, start, syms, slots);
-        } else {
-            self.resolve_filtered::<SHADOWS, false, PLUGIN>(index, start, syms, slots);
-        }
-    }
     fn resolve_filtered<const SHADOWS: bool, const FILTER: bool, const PLUGIN: bool>(
         &self,
-        index: usize,
-        start: usize,
-        syms: &[LazySym<'link>],
-        slots: &mut [Option<EntryRef<'table>>],
+        (index, start, syms, slots): (usize, usize, &[LazySym<'link>], &mut [Option<EntryRef<'table>>]),
     ) {
         let metadata = self.lazy_metadata[index].0.get(start..).unwrap_or_default();
         let rows = slots.len().min(syms.len()).min(metadata.len());
@@ -148,7 +127,7 @@ impl<'table> ResolvedMembers<'_, '_, 'table> {
     #[inline(always)]
     pub fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
         match &self.on_demand {
-            None => &self.entries[self.starts[index]..self.starts[index + 1]],
+            None => &self.published.unwrap_or(&self.entries)[self.starts[index]..self.starts[index + 1]],
             Some(on_demand) => match on_demand.cells[index].get() {
                 Some(entries) => entries,
                 None => on_demand.initialize(index),
@@ -156,6 +135,26 @@ impl<'table> ResolvedMembers<'_, '_, 'table> {
         }
     }
 }
+impl<'link, 'table> ResolvedMembers<'_, 'link, 'table> {
+    /// Publish eager rows for the link (`bald_resolve_name_keys`), resolved
+    /// from `lazy_metadata` against a table of `key_bound`; on-demand ones are partial.
+    pub fn publish(
+        &mut self,
+        storage: &'table LinkStorage,
+        key_bound: usize,
+        lazy_metadata: &[(&'link [GsymMeta], usize)],
+    ) {
+        if self.on_demand.is_some() || self.published.is_some() || lazy_metadata.len() + 1 != self.starts.len() {
+            return;
+        }
+        let members: Vec<(usize, usize, usize)> = (lazy_metadata.iter().enumerate())
+            .map(|(index, (metadata, _))| (metadata.as_ptr() as usize, self.starts[index], metadata.len()))
+            .collect();
+        let entries = std::mem::take(&mut self.entries);
+        self.published = Some(bald_resolve_name_keys::publish_rows(storage, key_bound, entries, &members));
+    }
+}
+
 impl<'table> OnDemand<'_, '_, 'table> {
     #[inline(never)]
     fn initialize(&self, index: usize) -> &[Option<EntryRef<'table>>] {
@@ -194,6 +193,7 @@ fn resolve_on_demand<'r, 'link, 'table, T: ExtractionInput<'link>>(
     ResolvedMembers {
         starts: Vec::new(),
         entries: Vec::new(),
+        published: None,
         on_demand: Some(OnDemand {
             cells: (0..files.len()).map(|_| std::sync::OnceLock::new()).collect(),
             syms: files.iter().map(lazy_syms).collect(),
@@ -230,7 +230,7 @@ fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
         let syms = lazy_syms(&files[index]);
         resolver.resolve(index, start, &syms[start.min(syms.len())..], slots);
     });
-    ResolvedMembers { starts, entries, on_demand: None }
+    ResolvedMembers { starts, entries, published: None, on_demand: None }
 }
 
 #[cfg(test)]

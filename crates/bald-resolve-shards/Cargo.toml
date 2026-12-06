@@ -9,6 +9,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-resolve-name-keys.workspace = true
+bald-resolve-names.workspace = true
+bald-resolve-occ.workspace = true
+bald-resolve-lazy-table.workspace = true
+bytemuck.workspace = true
 bald-wrap-rename.workspace = true
 rustc-hash.workspace = true
 bald-error.workspace = true

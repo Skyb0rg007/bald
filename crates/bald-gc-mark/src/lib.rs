@@ -336,12 +336,7 @@ pub fn gc_early<'link>(
     policy: (bool, bool, bool, bool),
     discarded: &[Option<Vec<bool>>],
 ) -> GcEarly<'link> {
-    let mut shard_base = Vec::with_capacity(mid.shard_out.len());
-    let mut keys = 0usize;
-    for shard in &mid.shard_out {
-        shard_base.push(keys);
-        keys += shard.globals.len();
-    }
+    let keys = mid.globals.len();
     let mut early = prepare_gc(
         storage,
         files,
@@ -351,8 +346,7 @@ pub fn gc_early<'link>(
         |file, symbol| {
             let obj = &files[file.index()];
             let local = symbol.index().checked_sub(obj.first_global)?;
-            let (shard, index) = mid.def_slot(file.index(), local);
-            Some((shard_base[shard] + index, mid.peek_def(file.index(), local)))
+            Some((mid.def_slot(file.index(), local), mid.peek_def(file.index(), local)))
         },
         discarded,
     );

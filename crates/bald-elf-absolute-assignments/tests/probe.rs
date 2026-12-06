@@ -10,7 +10,7 @@ fn probes_cache_final_values_and_leave_unseeded_cycles_unknown() {
     let storage = LinkStorage::new();
     let keys = storage.name_hash().keys();
     let mut resolution = empty_resolution(keys, Vec::new());
-    resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect();
+    resolution.shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect(), None);
     let mut script = Sections::default();
     let mut ids = Vec::new();
     for (name, expr) in [

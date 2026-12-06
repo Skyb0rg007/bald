@@ -1,12 +1,12 @@
 //! Forced real-name aliases retain their literal binding until wrapping is captured.
 use bald_input_name::NameHashKeys;
-use bald_resolve_types::{Global, RANK_STRONG, RANK_WEAK, Shard, lookup_gidx};
+use bald_resolve_types::{Global, RANK_STRONG, RANK_WEAK, NameIndex, lookup_gidx};
 use bald_script_name::Name;
 
 /// Normalize only real aliases. `-u X` must not strengthen a resolved weak X.
 /// Calling after `intern` preserves the original weak binding of __wrap_X.
 pub fn real(
-    shards: &[Shard],
+    shards: &NameIndex<'_>,
     keys: &NameHashKeys,
     globals: &mut [Global<'_>],
     files: &[bald_input_types::FileRef<'_>],

@@ -39,6 +39,9 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--threads", type=int, default=4, help="0 selects automatic width")
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--equivalent", action="store_true",
+                        help="accept candidate output that bald-elf-equiv finds equivalent to the control's "
+                        "(for changes to cosmetic orders, clanker-docs/output-order-policy.md)")
     args = parser.parse_args()
     if args.rounds < 2 or args.threads < 0:
         parser.error("rounds must be >= 2 and threads >= 0")
@@ -104,9 +107,18 @@ def main():
                         raise RuntimeError((name, arm, "output changed between runs"))
                 if index:
                     samples[arm].append(ms)
-                output.unlink()
+                if index == 0 and args.equivalent and arm in ("control", "candidate"):
+                    output.replace(output_dir / (name + "-" + arm + ".first"))
+                else:
+                    output.unlink()
         if goldens["control"] != goldens["candidate"]:
-            raise RuntimeError((name, "control/candidate output bytes differ"))
+            firsts = [output_dir / (name + "-" + arm + ".first") for arm in ("control", "candidate")]
+            if not args.equivalent or subprocess.run(
+                [str(ROOT / "target/release/bald-elf-equiv"), *map(str, firsts)], capture_output=True
+            ).returncode != 0:
+                raise RuntimeError((name, "control/candidate outputs differ"))
+        for arm in ("control", "candidate"):
+            (output_dir / (name + "-" + arm + ".first")).unlink(missing_ok=True)
         speedup = math.exp(statistics.mean(
             math.log(a / b) for a, b in zip(samples["control"], samples["candidate"], strict=True)
         ))

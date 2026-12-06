@@ -2,7 +2,7 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{
-    Definition, Global, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
+    Definition, Global, RANK_STRONG, RANK_UNDEF, RANK_WEAK, NameIndex, StrongReference, intern_extra, lookup_gidx,
     merge_visibility,
 };
 
@@ -10,7 +10,7 @@ pub fn apply<'link>(
     files: &[FileRef<'link>],
     wrap: &[String],
     file_globals: &[&mut [GlobalId]],
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     keys: &NameHashKeys,
     globals: &mut Vec<Global<'link>>,
 ) {
@@ -128,7 +128,7 @@ pub fn transfer<'a>(
     shared_references: impl Iterator<Item = (&'a [u8], bool)>,
     wrap: &[String],
     literal_roots: impl Iterator<Item = &'a [u8]>,
-    shards: &[Shard],
+    shards: &NameIndex<'_>,
     keys: &NameHashKeys,
     globals: &mut [Global],
 ) {

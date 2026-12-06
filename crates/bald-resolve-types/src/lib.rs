@@ -5,43 +5,9 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{DsoId, FileId, GlobalId, InputSymbolId, SymbolValue};
 use rustc_hash::FxHashMap;
 pub const NSHARDS: usize = bald_input_types::NAME_SHARDS;
-#[repr(C)]
-pub struct ShardEntry {
-    confirm: u64,
-    name_len: u32,
-    global_index: u32,
-}
-
-impl ShardEntry {
-    #[inline(always)]
-    pub const fn new(confirm: u64, name_len: u32, global_index: u32) -> Self {
-        Self { confirm, name_len, global_index }
-    }
-
-    #[inline(always)]
-    pub fn matches(&self, confirm: u64, name_len: usize) -> bool {
-        same_name(self.confirm, self.name_len as usize, confirm, name_len)
-    }
-
-    #[inline(always)]
-    pub const fn global_index(&self) -> u32 {
-        self.global_index
-    }
-
-    #[inline(always)]
-    pub const fn table_hash(&self) -> u64 {
-        self.confirm
-    }
-
-    #[inline(always)]
-    pub fn rebase(&mut self, base: u32) {
-        self.global_index += base;
-    }
-}
-
-const _: [(); 16] = [(); std::mem::size_of::<ShardEntry>()];
-
-pub type Shard = hashbrown::HashTable<ShardEntry, bald_input_storage::ArenaAlloc>;
+pub type ShardEntry = bald_resolve_names::ShardEntry;
+pub type Shard = bald_resolve_names::Shard;
+pub type NameIndex<'link> = bald_resolve_names::NameIndex<'link>;
 
 #[inline]
 pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
@@ -512,10 +478,8 @@ pub struct Resolution<'link> {
     pub globals: Vec<Global<'link>>,
     /// For each file, maps (symbol index - first_global) to a global index.
     pub file_globals: Vec<&'link mut [GlobalId]>,
-    /// Interning table, sharded by deterministic name route: each shard maps
-    /// a name to its index in `globals`. Sharding is what lets resolution run
-    /// in parallel; `lookup` recomputes the shard from the name.
-    pub shards: Vec<Shard>,
+    /// Every global by name (see `NameIndex`).
+    pub shards: NameIndex<'link>,
     /// Indices of `__start_`/`__stop_` encapsulation globals that resolved
     /// to LinkerDefined, recorded at assignment so gc-sections reads a
     /// short list for roots and collected-marker diagnostics.
@@ -630,9 +594,7 @@ impl<'link> Resolution<'link> {
     /// already computed under `name_hash_keys` (as parse-time `GsymMeta` is).
     #[inline]
     pub fn lookup_hashed(&self, h: u64, c: u64, len: usize) -> Option<GlobalId> {
-        self.shards[shard_of_hash(h)]
-            .find(c, |entry| entry.matches(c, len))
-            .map(|entry| GlobalId::from_u32(entry.global_index()))
+        self.shards.find(shard_of_hash(h), h, c, len).map(GlobalId::from_u32)
     }
 
     /// How the script assignment that defines `global` is typed and placed.
@@ -707,40 +669,35 @@ pub enum ScriptSection {
     RelativeTo(GlobalId),
 }
 
-pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option<GlobalId> {
+pub fn lookup_gidx(shards: &NameIndex<'_>, keys: &NameHashKeys, name: &[u8]) -> Option<GlobalId> {
     let h = name_hash(name);
-    let c = name_confirm(keys, name);
-    shards[shard_of_hash(h)]
-        .find(c, |entry| entry.matches(c, name.len()))
-        .map(|entry| GlobalId::from_u32(entry.global_index()))
+    shards.find(shard_of_hash(h), h, name_confirm(keys, name), name.len()).map(GlobalId::from_u32)
 }
 
 /// Intern a linker-injected name (--defsym, -u, alias) into the sharded table, appending a placeholder undefined global if it is new. Used only for the handful of command-line-driven names, after the parallel phase.
 pub fn intern_extra<'link>(
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     keys: &NameHashKeys,
     name: &'link [u8],
 ) -> GlobalId {
     let h = name_hash(name);
     let c = name_confirm(keys, name);
-    let shard = &mut shards[shard_of_hash(h)];
-    if let Some(entry) = shard.find(c, |entry| entry.matches(c, name.len())) {
-        return GlobalId::from_u32(entry.global_index());
+    if let Some(global) = shards.find(shard_of_hash(h), h, c, name.len()) {
+        return GlobalId::from_u32(global);
     }
     let g = globals.len() as u32;
     globals.push(Global::undefined(name));
-    shard.insert_unique(c, ShardEntry::new(c, name.len() as u32, g), |entry| entry.table_hash());
+    shards.insert_new(shard_of_hash(h), c, name.len(), g);
     GlobalId::from_u32(g)
 }
 
 /// Make `name`, which no global has, another spelling of `target`: `lookup` then answers it with `target`. For `foo@@V`, which defines `foo` for a shared library's reference that no object shares.
-pub fn intern_alias(shards: &mut [Shard], keys: &NameHashKeys, name: &[u8], target: GlobalId) {
+pub fn intern_alias(shards: &mut NameIndex<'_>, keys: &NameHashKeys, name: &[u8], target: GlobalId) {
+    let h = name_hash(name);
     let c = name_confirm(keys, name);
-    let shard = &mut shards[shard_of_hash(name_hash(name))];
-    if shard.find(c, |entry| entry.matches(c, name.len())).is_none() {
-        let entry = ShardEntry::new(c, name.len() as u32, target.index() as u32);
-        shard.insert_unique(c, entry, |entry| entry.table_hash());
+    if shards.find(shard_of_hash(h), h, c, name.len()).is_none() {
+        shards.insert_new(shard_of_hash(h), c, name.len(), target.index() as u32);
     }
 }
 
@@ -880,88 +837,6 @@ pub fn redirect_wrapped_definitions(
     });
 }
 
-/// One global-symbol occurrence from phase 1: symbol index, final (post
-/// --wrap) name length, and keyed identity. Its deterministic route is already
-/// represented by which shard slice owns the entry, so it is not stored.
-#[derive(Clone, Copy)]
-pub struct Occ {
-    pub sym: u32,
-    /// Name byte length; the slice itself is rebuilt from the symbol's
-    /// strtab offset in phase 2 (16-byte entries instead of 40 — these
-    /// tables are fresh arena pages, and pages are faults).
-    name_len: OccNameLength,
-    /// Keyed identity for an original name, or the direct side-table index
-    /// for a wrapped name. The private discriminant above controls access.
-    identity_or_wrapped: u64,
-}
-
-/// Input parsing rejects string tables large enough to produce `u32::MAX`,
-/// so that otherwise-unreachable value denotes a --wrap side-table name.
-/// Keeping the encoding private keeps it from escaping as a section or
-/// symbol index, and keeps the 16-byte occurrence record.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-struct OccNameLength(u32);
-
-impl OccNameLength {
-    const WRAPPED: Self = Self(u32::MAX);
-
-    #[inline(always)]
-    const fn original(length: u32) -> Self {
-        debug_assert!(length != u32::MAX);
-        Self(length)
-    }
-
-    #[inline(always)]
-    const fn original_len(self) -> Option<usize> {
-        if self.0 == Self::WRAPPED.0 { None } else { Some(self.0 as usize) }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum OccName {
-    Original { len: usize, confirm: u64 },
-    Wrapped { index: usize },
-}
-
-impl Occ {
-    #[inline(always)]
-    pub const fn original(sym: u32, name_len: u32, confirm: u64) -> Self {
-        Self { sym, name_len: OccNameLength::original(name_len), identity_or_wrapped: confirm }
-    }
-
-    #[inline]
-    pub const fn wrapped(sym: u32, index: u32) -> Self {
-        Self { sym, name_len: OccNameLength::WRAPPED, identity_or_wrapped: index as u64 }
-    }
-
-    #[inline]
-    pub fn name(self) -> OccName {
-        match self.name_len.original_len() {
-            Some(len) => OccName::Original { len, confirm: self.identity_or_wrapped },
-            None => OccName::Wrapped { index: self.identity_or_wrapped as usize },
-        }
-    }
-}
-
-const _: [(); 16] = [(); std::mem::size_of::<Occ>()];
-
-pub type FileOccurrences<'link> = (&'link [Occ], &'link [u32; NSHARDS + 1]);
-
-/// Ordinary occurrences rebuild their name from the input string table;
-/// wrapped names live in retained storage, so they carry the slice and
-/// its recomputed routing keys here.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct WrappedOccurrence<'link> {
-    pub sym: u32,
-    pub name: &'link [u8],
-    pub hash: u64,
-    pub confirm: u64,
-}
-
-const _: [(); size_of::<WrappedOccurrence<'static>>()] = [(); size_of::<(u32, &'static [u8], u64, u64)>()];
-
 /// What first marked each section a garbage collection kept: a chain of
 /// them from a section ends at a root, and is one reason it is live.
 pub struct GcParents {
@@ -982,16 +857,4 @@ impl GcParents {
 #[inline]
 pub fn start_stop_section_name<'a>(renamed: &[(&'a [u8], &'a [u8])], suffix: &'a [u8]) -> &'a [u8] {
     renamed.iter().find(|(spelled, _)| *spelled == suffix).map_or(suffix, |(_, section)| section)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Occ, OccName};
-
-    #[test]
-    fn occurrence_name_state_round_trips_without_growing_the_record() {
-        let occurrence = Occ::original(3, 17, 23);
-        assert!(matches!(occurrence.name(), OccName::Original { len: 17, confirm: 23 }));
-        assert!(matches!(Occ::wrapped(3, 7).name(), OccName::Wrapped { index: 7 }));
-    }
 }

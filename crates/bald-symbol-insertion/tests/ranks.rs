@@ -12,7 +12,7 @@ use rayon::ThreadPoolBuilder;
 
 fn resolution<'a>(keys: &'a NameHashKeys, storage: &'a LinkStorage) -> Resolution<'a> {
     Resolution {
-        shards: (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(storage))).collect(),
+        shards: bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(storage))).collect(), None),
         ..empty_resolution(keys, Vec::new())
     }
 }

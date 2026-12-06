@@ -17,6 +17,7 @@ bald-elf-types.workspace = true
 bald-input-name.workspace = true
 bald-input-storage.workspace = true
 bald-input-types.workspace = true
+bald-resolve-names.workspace = true
 
 [lints]
 workspace = true

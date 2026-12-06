@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-resolve-name-keys.workspace = true
 bald-resolve-extract-seed-inputs.workspace = true
 bald-input-materialize.workspace = true
 bald-resolve-extract-shadows.workspace = true
@@ -16,6 +17,7 @@ anyhow.workspace = true
 bald-error.workspace = true
 bald-resolve-extract-chosen.workspace = true
 bald-input-name.workspace = true
+bald-input-storage.workspace = true
 bald-input-types.workspace = true
 bald-performance-policy.workspace = true
 bald-resolve-extract-queue.workspace = true

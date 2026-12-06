@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
 [dependencies]
+bald-resolve-occ.workspace = true
 bald-args-diagnostics.workspace = true
 bald-elf-types.workspace = true
 bald-input-name.workspace = true

@@ -8,7 +8,7 @@ fn gnu_seeds_an_alias_cycle_only_when_it_precedes_its_external_user() {
         [([("user", "a"), ("a", "b"), ("b", "a")], false), ([("a", "b"), ("b", "a"), ("user", "a")], true)]
     {
         let storage = LinkStorage::new();
-        let mut shards: Vec<_> = (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect();
+        let mut shards = bald_resolve_types::NameIndex::new((0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect(), None);
         let aliases: Vec<_> = pairs.into_iter().map(|(a, b)| (a.to_owned(), b.to_owned())).collect();
         let mut errors = Vec::new();
         let mut globals = Vec::new();

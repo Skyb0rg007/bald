@@ -1,19 +1,17 @@
 //! Parallel final ELF symbol resolution.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bald_args_diagnostics::{ResolveError, ResolveErrorKind};
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId};
-use bald_parallel_write::UninitVec;
 use bald_resolve_section_names as section_names;
-use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, ShardedGlobalId, UndefinedClassification};
+use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
-    Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_UNDEF, Resolution, StrongReference,
-    intern_extra, lookup_gidx, visibility_name,
+    Definition, DynamicSource, Global, RANK_UNDEF, Resolution, StrongReference, intern_extra, lookup_gidx,
+    visibility_name,
 };
 use bald_script_gc_roots::ScriptReads;
-use rayon::prelude::*;
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
 pub struct ResolveInputs<'a, 'link> {
@@ -82,82 +80,37 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     pub ld_lld: bool,
     pub debug: bald_layout_bin_names::DebugOutput,
 }
+/// Globals few enough that `merge_mid` copies them.
+const SMALL_GLOBALS: usize = 1 << 16;
 /// Concatenate the shard-local tables and rebase every encoded global index.
 fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolution<'link>> {
-    let ResolveMid { name_hash_keys, shard_out, mut file_globals, mut errors } = mid;
+    let ResolveMid { name_hash_keys, mut globals, shard_out, file_globals, mut errors, keyed } = mid;
     // This may conservatively remain true when a later strong definition overrides every COMMON, which is harmless.
     let has_common = shard_out.iter().any(|out| out.saw_common);
-    let mut shard_base = [0u32; NSHARDS];
-    let mut acc = 0u32;
-    for (shard, out) in shard_out.iter().enumerate() {
-        shard_base[shard] = acc;
-        acc = u32::try_from(out.globals.len())
-            .ok()
-            .and_then(|len| acc.checked_add(len))
-            .context("global-symbol count exceeds u32")?;
+    globals.reserve(spare);
+    // Small links: later stages read the records faster from a fresh copy
+    // than from the shards' parallel writes (rust-release layout -0.9 ms);
+    // the copy costs more than it saves past a few megabytes.
+    if globals.len() <= SMALL_GLOBALS {
+        let mut fresh = Vec::with_capacity(globals.capacity());
+        fresh.append(&mut globals);
+        globals = fresh;
     }
-    let mut globals = UninitVec::<Global<'link>>::with_spare(acc as usize, spare);
-    let globals_out = globals.writer();
-    let serial = rayon::current_num_threads() == 1;
-    let merge_shard = |(shard, out): (usize, ShardOut<'link>)| {
-        let base = shard_base[shard];
-        let ShardOut {
-            mut map,
-            globals: mut shard_globals,
-            errors,
-            saw_common: _,
-            positional_history,
-            undefined,
-            tls_candidates,
-        } = out;
-        // SAFETY: this shard owns [base, base + len), every Global is moved exactly once, and the source is forgotten before drop.
-        unsafe {
-            globals_out.copy_from_nonoverlapping(base as usize, shard_globals.as_ptr(), shard_globals.len());
-            shard_globals.set_len(0);
-        }
-        for entry in map.iter_mut() {
-            entry.rebase(base);
-        }
-        let positional_history: Vec<PositionalHistory> =
-            positional_history.into_iter().map(|history| history.rebase(base)).collect();
-        let rebase = |locals: Vec<u32>| -> Vec<GlobalId> {
-            (locals.into_iter()).map(|local| GlobalId::from_usize_unchecked((base + local) as usize)).collect()
-        };
-        let undefined = rebase(undefined);
-        let tls_candidates = rebase(tls_candidates);
-        (map, errors, positional_history, undefined, tls_candidates)
-    };
-    let merged_shards: Vec<_> = if serial {
-        shard_out.into_iter().enumerate().map(merge_shard).collect()
-    } else {
-        shard_out.into_par_iter().enumerate().map(merge_shard).collect()
-    };
-    let mut positional_history = Vec::new();
-    let mut undefined = Vec::new();
-    let mut tls_candidates = Vec::new();
-    let shards = merged_shards
+    let total = |count: fn(&ShardOut<'link>) -> usize| shard_out.iter().map(count).sum::<usize>();
+    let mut positional_history = Vec::with_capacity(total(|out| out.positional_history.len()));
+    let mut undefined = Vec::with_capacity(total(|out| out.undefined.len()));
+    let mut tls_candidates = Vec::with_capacity(total(|out| out.tls_candidates.len()));
+    let shards = shard_out
         .into_iter()
-        .map(|(map, shard_errors, history, shard_undefined, shard_tls)| {
-            errors.extend(shard_errors);
-            positional_history.extend(history);
-            undefined.extend(shard_undefined);
-            tls_candidates.extend(shard_tls);
-            map
+        .map(|out| {
+            errors.extend(out.errors);
+            positional_history.extend(out.positional_history);
+            undefined.extend(out.undefined);
+            tls_candidates.extend(out.tls_candidates);
+            out.map
         })
         .collect();
-    // SAFETY: shard prefix sums partition [0, acc), each shard moved its full local vector into its assigned range, and all workers have joined.
-    let globals = unsafe { globals.assume_init() };
-    let rebase_file = |symbols: &mut &'link mut [ShardedGlobalId]| {
-        for value in symbols.iter_mut() {
-            value.rebase_in_place(&shard_base);
-        }
-    };
-    if serial {
-        file_globals.iter_mut().for_each(rebase_file);
-    } else {
-        file_globals.par_iter_mut().for_each(rebase_file);
-    }
-    let file_globals = file_globals.into_iter().map(bytemuck::cast_slice_mut).collect();
+    let shards = bald_resolve_types::NameIndex::new(shards, keyed);
     Ok(MergedResolution {
         name_hash_keys,
         globals,

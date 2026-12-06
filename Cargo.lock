@@ -2227,6 +2227,7 @@ dependencies = [
  "bald-elf-diagnostics",
  "bald-elf-driver-state",
  "bald-elf-finish-resolution",
+ "bald-elf-gc-report",
  "bald-elf-header-symbols",
  "bald-elf-link-options",
  "bald-elf-map",
@@ -2380,6 +2381,17 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-gc-report"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
 ]
 
 [[package]]
@@ -5250,7 +5262,7 @@ dependencies = [
 
 [[package]]
 name = "bald-input-policy"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -5434,7 +5446,7 @@ dependencies = [
 
 [[package]]
 name = "bald-input-storage"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "allocator-api2",
  "anyhow",
@@ -16793,6 +16805,7 @@ dependencies = [
  "bald-resolve-lazy-table",
  "bald-resolve-load-order",
  "bald-resolve-map-walk",
+ "bald-resolve-name-keys",
  "bald-resolve-queries",
  "bald-resolve-script-opening",
  "bald-resolve-types",
@@ -16900,6 +16913,7 @@ dependencies = [
  "bald-error",
  "bald-input-materialize",
  "bald-input-name",
+ "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
  "bald-rayon",
@@ -16910,6 +16924,7 @@ dependencies = [
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-name-keys",
  "bald-resolve-queries",
  "bald-resolve-types",
 ]
@@ -17156,6 +17171,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-buffers",
  "bald-resolve-lazy-providers",
+ "bald-resolve-names",
  "bald-resolve-queries",
  "bald-resolve-scan-order",
  "bald-resolve-types",
@@ -17195,6 +17211,30 @@ dependencies = [
  "bald-script-name",
  "hashbrown 0.15.5",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-name-keys"
+version = "1.0.0"
+dependencies = [
+ "bald-input-storage",
+ "bald-resolve-lazy-table",
+]
+
+[[package]]
+name = "bald-resolve-names"
+version = "1.0.0"
+dependencies = [
+ "bald-input-storage",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-resolve-occ"
+version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+ "bald-parallel-write",
 ]
 
 [[package]]
@@ -17296,6 +17336,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-types",
  "bald-resolve-defsym",
+ "bald-resolve-occ",
  "bald-resolve-types",
  "bytemuck",
  "rustc-hash",
@@ -17319,9 +17360,14 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-resolve-lazy-table",
+ "bald-resolve-name-keys",
+ "bald-resolve-names",
+ "bald-resolve-occ",
  "bald-resolve-shard-state",
  "bald-resolve-types",
  "bald-wrap-rename",
+ "bytemuck",
  "rustc-hash",
  "tempfile",
 ]
@@ -17366,6 +17412,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+ "bald-resolve-names",
  "hashbrown 0.15.5",
  "rustc-hash",
 ]

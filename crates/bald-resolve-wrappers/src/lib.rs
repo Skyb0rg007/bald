@@ -1,10 +1,10 @@
 //! LLD's defined-symbol wrapping creates the wrapper reference before binding.
 pub mod roots;
-use bald_resolve_types::{Definition, Global, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx};
+use bald_resolve_types::{Definition, Global, RANK_WEAK, NameIndex, StrongReference, intern_extra, lookup_gidx};
 pub fn intern<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     keys: &bald_input_name::NameHashKeys,
-    shards: &mut [Shard],
+    shards: &mut NameIndex<'_>,
     globals: &mut Vec<Global<'link>>,
     wrap: &[String],
     strong_ir: &[Vec<u8>],
