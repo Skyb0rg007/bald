@@ -2,7 +2,7 @@ pub mod gnu_text;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_section_contracts::{Contract, ContractOptions, FileContracts, NameKind, contract};
-use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE};
 use bald_input_policy::warnings::Sections as WarningSections;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
@@ -918,9 +918,7 @@ fn pack_section<'link>(
     if obj.e_machine == bald_elf_types::EM_X86_64 {
         c.wx |= shdr.sh_flags & 0x1000_0000;
     }
-    if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
-        c.sh_type = shdr.sh_type;
-    }
+    lookup.merge_type(&mut c.sh_type, shdr.sh_type);
     c.align = c.align.max(align);
     c.size = align_up(c.size, align).context("input section alignment overflows u64")?;
     if c.size > u32::MAX as u64 {

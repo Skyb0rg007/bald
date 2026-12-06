@@ -23,6 +23,18 @@ impl<'link> ChunkLookup<'link> {
     pub fn new(lld: bool, default_script: bool) -> Self {
         Self { lld, default_script: default_script && !lld, hashed: None }
     }
+    /// Accumulate the section type just as successive output lookups would.
+    #[inline]
+    pub fn merge_type(&self, output: &mut u32, input: u32) {
+        if *output != input {
+            if self.lld {
+                *output = bald_elf_types::SHT_PROGBITS;
+            } else if *output == bald_elf_types::SHT_NOBITS {
+                *output = input;
+            }
+        }
+    }
+
     #[inline(always)]
     pub fn find(
         &self,

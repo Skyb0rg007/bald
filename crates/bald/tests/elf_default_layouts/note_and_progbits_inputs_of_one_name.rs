@@ -60,3 +60,35 @@ fn note_payloads_do_not_cover_progbits_of_the_same_name() {
         }
     }
 }
+
+#[test]
+fn parallel_lld_merges_different_array_types_into_progbits() {
+    let Some(t) = AsmLinks::ready(&["clang", "objcopy", "readelf"], false) else { return };
+    let init = ".section .rodata.first,\"a\",@init_array\n.quad 1\n";
+    let fini = ".section .rodata.second,\"a\",@fini_array\n.quad 2\n";
+    let both = t.obj("both", &format!("{init}{fini}"));
+    let first = t.obj("first", init);
+    let second = t.obj("second", fini);
+    // Keep the two lookups adjacent even in a binary where .text shares their cache slot.
+    for object in [&first, &second] {
+        t.tool("objcopy", &["-R", ".text", "-R", ".data", "-R", ".bss", object]);
+    }
+    let source: String = (0..8200).map(|i| format!(".section .text.empty.{i},\"ax\",@progbits\n")).collect();
+    let filler = t.obj("filler", &source);
+    for linker in t.lld_pair(bald_test_support_lld::Flavor::LdLld) {
+        for pieces in [vec![both.as_str()], vec![first.as_str(), second.as_str()]] {
+            for parallel in [false, true] {
+                let mut inputs = vec!["entry.o"];
+                inputs.extend_from_slice(&pieces);
+                if parallel {
+                    inputs.push(&filler);
+                }
+                t.link_ok(&linker, &inputs);
+                let headers = t.readelf("-SW");
+                let mut row = headers.lines().find(|l| l.contains(" .rodata ")).unwrap().split_whitespace();
+                assert!(row.any(|field| field == ".rodata"));
+                assert_eq!(row.next(), Some("PROGBITS"), "{} {inputs:?}", linker.display());
+            }
+        }
+    }
+}

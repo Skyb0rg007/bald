@@ -108,13 +108,17 @@ pub(super) fn bin<'link>(
                     outsecs.get_script_sec(c.name, c.first_flags, c.sh_type, command)
                 } else if (e.0, e.1) == key && {
                     let previous = &outsecs.secs[e.2];
-                    bald_layout_section_init::same_class(
-                        previous.flags,
-                        previous.sh_type,
-                        c.first_flags,
-                        c.sh_type,
-                        opts.mode.lld(),
-                    ) || script.is_none() && !opts.mode.lld() && bald_layout_section_init::default_statement(c.name)
+                    if !scripted && opts.mode.lld() {
+                        previous.sh_type == c.sh_type
+                    } else {
+                        bald_layout_section_init::same_class(
+                            previous.flags,
+                            previous.sh_type,
+                            c.first_flags,
+                            c.sh_type,
+                            opts.mode.lld(),
+                        ) || script.is_none() && !opts.mode.lld() && bald_layout_section_init::default_statement(c.name)
+                    }
                 } {
                     e.2
                 } else {
