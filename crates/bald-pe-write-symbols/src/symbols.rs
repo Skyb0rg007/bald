@@ -37,6 +37,9 @@ pub struct OneHop<'r> {
     /// holds as lazy symbols.
     pub imports: &'r [ShortImport],
 }
+/// Prefer a nonzero weak, MinGW driver, leading underscore, GNU ld,
+/// MSVC weak defaults and strict MSVC absolutes.
+type Flags = (bool, bool, bool, bool, bool, bool);
 /// `one_hop`: apply `/ALTERNATENAME` as lld-link does (see
 /// [`one_hop_alternate_names`]) rather than following every chain.
 /// `stdcall`: select the driver's common alignment and MinGW list policy.
@@ -47,14 +50,7 @@ pub fn plan<'a>(
     imports: &[ShortImport],
     one_hop: Option<OneHop<'_>>,
     stdcall: bald_pe_write_types::StdcallExports,
-    (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld, msvc_weak, strict_msvc_absolutes): (
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-        bool,
-    ),
+    (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld, msvc_weak, strict_msvc_absolutes): Flags,
 ) -> Result<SymbolPlan<'a>> {
     let bald_pe_symbol_declarations::Definitions {
         mut defined,
