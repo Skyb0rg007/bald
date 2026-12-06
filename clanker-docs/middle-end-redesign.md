@@ -768,6 +768,70 @@ or slower alone; they are judged together.
 5. By-name index: `Resolution` lookups go through the table; shard maps
    are no longer built.
 
+### Survey: what a single table must serve (2026-12-06)
+
+Two code surveys mapped the name structures before the rewrite.
+
+Resolution side (before the rewrite):
+
+- `GlobalId` order was hash shard, then first occurrence in file order
+  within the shard, then late additions. GNU `.symtab` follows it, and so
+  do non-LLD `.dynsym` exports (`scan_exports` walks globals by index).
+  `undefined`, `defsym_aliases`, `script_symbols` and `absolute_assigned`
+  must stay sorted by id.
+- `Resolution.shards` was the only by-name index after resolution:
+  - `lookup_idx`: 83 calls in 39 files;
+  - `lookup` and its wrappers: about 60 calls;
+  - raw `lookup_gidx`: 34 calls in 9 files;
+  - `lookup_hashed` reuses parse-time `GsymMeta` (symbol insertion, DSO
+    types).
+- Names are added after resolution:
+  - `intern_extra`, about 21 sites: defsym, `-u`, PROVIDE, version nodes,
+    wrap;
+  - `intern_alias`, in symver: several names for one global;
+  - `layout-dyn-version-nodes` pops its appended globals and removes their
+    entries again.
+- Between `resolve_mid` and `resolve_finish`:
+  - `gc_early` needs per-(file, symbol) definitions and final-id-compatible
+    numbering;
+  - `script-rejected` and `eh_frame_hdr` look names up;
+  - `saw_common` gates the GC overlap.
+- `file_globals` has about 280 readers in 87 crates, mostly relocation and
+  output. Its writers are symver alias folding, LLD wrap redirection and
+  synthetic COMMON files.
+
+Extraction side:
+
+- The archive table holds only lazy members' definitions (plus `foo` /
+  `foo@V` aliases for `foo@@V`). Objects, DSOs and undefined names are
+  only probed against it.
+- Its keys were computation-local:
+  - they depended on the worker count, through the table's shard count;
+  - they depended on the definition filter;
+  - the table was rebuilt on every `select_live_inputs` run (expression
+    pass, gc-backrefs replay, LTO rescans) and dropped with it.
+- The only identity shared with resolution is `GsymMeta {h, c}`: `h`
+  routes, `c` confirms. A member's metadata rows are 1:1 with its ELF
+  globals. That fails for LTO summaries, and for LLD `@@` reference
+  rewrites, which force a rehash.
+
+How the landed design meets these constraints (see Result):
+
+| Constraint | How it is met |
+|---|---|
+| Keys depend on the worker count | The table now has a fixed 16 shards. |
+| The definition filter makes table membership vary by run | Links with a filtered table never number by key. |
+| Only the final selection's table is valid | Only it is published (`bald-resolve-name-keys`); provisional runs keep theirs private. |
+| Rows exist only for members | Object occurrences probe the table. Above 1/8 of occurrences that costs more than keys save, so those links use first-occurrence numbering. |
+| `--wrap` and alias spellings | Rows are not published under `--wrap`. Alias keys past the partition are treated as unkeyed. |
+| The by-name API | It stays as it was, behind `NameIndex`: keyed names via the table, all others plus late additions via shard maps. Version-node removal goes through `NameIndex::remove_mapped`. |
+| `gc_early` | Its numbering became the final `GlobalId`s directly. |
+
+The stage-5 goal of building no shard maps at all is not reachable while
+unkeyed names exist. Bulk by-name lookups (version checks on shared
+outputs) are also about 4x slower through the archive table than through
+a map.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
