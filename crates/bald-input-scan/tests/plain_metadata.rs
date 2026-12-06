@@ -5,10 +5,15 @@ use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheOutputIdentity
 use bald_input_name::NameHashContext;
 use bald_input_scan::scan_member_retained;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{GsymMeta, LazySym};
+use bald_input_types::{GsymMeta, LazyKind, LazySym};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const NATIVE_SECTION_DEFINITION: u32 = 1 << 20;
+
+/// `flags` with a strong definition's summary kind, as archive scans record it.
+fn strong_definition(flags: u32) -> u32 {
+    GsymMeta { len: 0, flags, h: 0, c: 0 }.with_kind(LazyKind::StrongDef).flags
+}
 
 fn object(name: &[u8], info: u8, shndx: u16, section: &[u8], kind: u32, flags: u64) -> Vec<u8> {
     let mut names = vec![0];
@@ -68,7 +73,7 @@ fn plain_certificate_is_an_independent_first_row_bit() {
     assert!(matches!(scan.symbols, [LazySym::StrongDef(b"f")]));
     assert_eq!(
         scan.metadata[0].flags,
-        GsymMeta::NON_DATA_DEFINITION | GsymMeta::PLAIN_NATIVE_MEMBER | NATIVE_SECTION_DEFINITION
+        strong_definition(GsymMeta::NON_DATA_DEFINITION | GsymMeta::PLAIN_NATIVE_MEMBER | NATIVE_SECTION_DEFINITION)
     );
     assert_eq!(size_of::<GsymMeta>(), 24);
     let semantic = GsymMeta::DEFAULT_VERSION
@@ -96,7 +101,7 @@ fn only_the_first_of_multiple_global_rows_carries_the_certificate() {
     let scan = scan_member_retained(&storage, "two.o", &bytes).unwrap();
     assert_eq!(scan.metadata.len(), 2);
     assert_ne!(scan.metadata[0].flags & GsymMeta::PLAIN_NATIVE_MEMBER, 0);
-    assert_eq!(scan.metadata[1].flags, GsymMeta::NON_DATA_DEFINITION | NATIVE_SECTION_DEFINITION);
+    assert_eq!(scan.metadata[1].flags, strong_definition(GsymMeta::NON_DATA_DEFINITION | NATIVE_SECTION_DEFINITION));
 }
 
 #[test]
