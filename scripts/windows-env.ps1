@@ -69,8 +69,12 @@ $msys2Root = [Environment]::GetEnvironmentVariable('BALD_MSYS2', 'User')
 
 # VsDevCmd preserves its inherited PATH but prepends the MSVC/SDK tools. Add
 # our portable tools afterwards so this pinned clang wins over any optional
-# Visual Studio LLVM component.
-Import-VsDevEnvironment
+# Visual Studio LLVM component. A shell that already has the x64 environment
+# keeps it: each VsDevCmd run prepends its tools again, and a few repeats
+# exceed cmd's command-line limit ("The input line is too long").
+if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or $env:VSCMD_ARG_HOST_ARCH -ne 'x64') {
+    Import-VsDevEnvironment
+}
 foreach ($path in @(
     (Join-Path $env:USERPROFILE '.cargo\bin'),
     $radRoot,
