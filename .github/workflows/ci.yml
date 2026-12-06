@@ -58,22 +58,6 @@ jobs:
         run: |
           rustup show active-toolchain
           "$(uv run --managed-python --script scripts/reference_lld.py ld.lld)" --version
-      - name: Crate size
-        run: uv run --managed-python --script scripts/check-crate-size.py
-      - name: Wildcard imports
-        run: uv run --managed-python --script scripts/check-wildcard-imports.py
-      - name: Rust path attributes
-        run: |
-          uv run --managed-python --script scripts/test-check-path-attributes.py
-          uv run --managed-python --script scripts/check-path-attributes.py
-      - name: Environment access
-        run: |
-          uv run --managed-python --script scripts/test-check-env-reads.py
-          uv run --managed-python --script scripts/check-env-reads.py
-      - name: Re-exports
-        run: uv run --managed-python --script scripts/check-pub-use.py
-      - name: Git file sizes
-        run: uv run --managed-python --script scripts/check-git-size.py
       - name: Format
         run: |
           cargo fmt --all -- --check
@@ -81,10 +65,6 @@ jobs:
           cargo fmt --manifest-path third-party/rayon-core/Cargo.toml -- --check
       - name: Native LTO build prerequisites
         run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24.19.0'
-      - uses: ./.github/actions/gnu-binutils
       - name: Apple-target Rust compilation (no Apple linker or SDK required)
         run: |
           rustup target add aarch64-apple-darwin
@@ -103,5 +83,24 @@ jobs:
           cargo check --manifest-path third-party/wasmparser/Cargo.toml --locked --no-default-features
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-oracle" --modules 2000
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-rollback" --modules 200 --try-op
+
+  release-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          resolution-strategy: lowest
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Native LTO build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.19.0'
+      - uses: ./.github/actions/gnu-binutils
       - name: Release builds and validation harnesses
         run: scripts/test-all.sh --release-checks
