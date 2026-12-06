@@ -295,3 +295,33 @@ fn infer_asan_libs_adds_the_runtime_for_the_crt() {
         assert!(error.contains("asan_runtime"), "{error}");
     }
 }
+
+/// link.exe forms lld-link leaves out, for Bald under its own name: `/NOD`
+/// for `/NODEFAULTLIB`, an extensionless `/DEFAULTLIB` naming an explicitly
+/// supplied library, and a `.idata$2` section that holds no import descriptors.
+#[test]
+fn link_exe_spellings_and_non_descriptor_idata() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = t.assemble(
+        "main.obj",
+        TRIPLE,
+        ".text\n.globl entry\nentry: call provided\nret\n.section .idata$2,\"dr\"\n.long 1\n\
+         .section .drectve,\"yn\"\n.ascii \" /defaultlib:missing\"\n",
+    );
+    std::fs::create_dir(t.path("sdk libs")).unwrap();
+    let provider = t.assemble("provider.obj", TRIPLE, ".text\n.globl provided\nprovided: ret\n");
+    let library = t.llvm_lib("sdk libs/provider.lib", &[&provider]);
+    let link = |extra: &[&str]| {
+        let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+        command.args(["--no-fork", "/entry:entry", "/subsystem:console"]).args(extra);
+        command.arg(format!("/out:{}", t.path("a.exe").display())).arg(&main).arg(&library);
+        command
+    };
+    // Without /NOD, the directive's missing library stops the link.
+    assert!(run_err(&mut link(&[])).contains("missing"));
+    run(&mut link(&["/nod", "/defaultlib:provider"]));
+    run(&mut link(&["/NOD:missing.lib", "/defaultlib:PROVIDER"]));
+}

@@ -215,7 +215,7 @@ pub fn retain_reachable_reusing<'a>(
     }
     if !options.gnu_ld {
         let resolved = std::cell::OnceCell::new();
-        choices.stop_anti_chains(|name| {
+        choices.stop_anti_chains(&mut Vec::new(), |name| {
             name == b"__ImageBase"
                 || resolved
                     .get_or_init(|| {

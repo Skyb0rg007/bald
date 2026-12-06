@@ -77,11 +77,13 @@ impl<'a> Selection<'a> {
         self
     }
     /// Anti-dependencies can resolve directly, but cannot be traversed
-    /// from another weak alias unless a real definition supplants them.
-    pub fn stop_anti_chains(&mut self, resolved: impl Fn(&[u8]) -> bool) {
+    /// from another weak alias, or an `/ALTERNATENAME` (whose pair is
+    /// dropped), unless a real definition supplants them.
+    pub fn stop_anti_chains(&mut self, alternates: &mut Vec<(&[u8], &[u8])>, resolved: impl Fn(&[u8]) -> bool) {
         if self.anti.is_empty() {
             return;
         }
+        alternates.retain(|&(_, to)| !self.anti.contains_key(to) || resolved(to));
         for (&name, target) in &mut self.names {
             if self.anti.contains_key(*target) && !resolved(target) {
                 *target = name;

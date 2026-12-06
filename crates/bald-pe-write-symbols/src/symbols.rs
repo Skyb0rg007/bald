@@ -138,7 +138,7 @@ pub fn plan<'a>(
     };
     if !gnu_ld {
         let imported = std::cell::OnceCell::new();
-        choices.stop_anti_chains(|name| {
+        choices.stop_anti_chains(&mut directive_aliases, |name| {
             defined.contains_key(name)
                 || absolute_names.contains(name)
                 || name == b"__ImageBase"

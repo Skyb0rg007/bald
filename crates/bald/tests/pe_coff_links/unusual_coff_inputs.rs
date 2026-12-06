@@ -356,6 +356,27 @@ fn a34_coffin_07_weak_chains_stop_at_anti_dependencies() {
     assert!(!output.status.success() && stderr.contains("undefined symbol"), "LLD 23: undefined symbol a; {stderr}");
 }
 
+/// Neither does an `/ALTERNATENAME`, in LLD or RAD: `a=b` leaves `a`
+/// undefined when `b` is only an anti-dependency alias, but not when it is
+/// an ordinary one.
+#[test]
+fn alternate_names_stop_at_anti_dependencies() {
+    let t = P::new();
+    for (search, links) in [(4, false), (3, true)] {
+        let mut object = Coff::new(AMD64);
+        object.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3], &[(1, 4, REL32)]);
+        object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+        let c = object.symbol("c", 6, 1, 0, EXTERNAL, &[]);
+        object.weak("b", c, search);
+        object.symbol("a", 0, 0, 0x20, EXTERNAL, &[]);
+        let input = object.write(&t, &format!("a{search}.obj"));
+        let (output, _) = lld_link(&t, &format!("a{search}.exe"), &[&input], &["/alternatename:a=b"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), links, "search {search}: {stderr}");
+        assert!(links || stderr.contains("undefined symbol"), "{stderr}");
+    }
+}
+
 /// A weak external whose name also has a strong definition is one symbol in LLD
 /// (the definition), so `createSymbolAndStringTable` writes it once.
 #[test]

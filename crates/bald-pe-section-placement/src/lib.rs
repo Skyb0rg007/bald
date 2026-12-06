@@ -162,12 +162,10 @@ pub fn traditional_import(
             let name = object.section_name_at(si);
             let size = section.size_of_raw_data as u64;
             if name == b".idata$2" && size > 0 {
+                // Not whole descriptors, so not an import directory: like
+                // lld-link and link.exe, place the bytes as ordinary data.
                 if !size.is_multiple_of(20) {
-                    bail!(
-                        "{}: traditional import descriptor section has size {}, not a multiple of 20",
-                        object.name,
-                        size
-                    );
+                    return Ok(None);
                 }
                 dir_start = Some(dir_start.map_or(placement.off, |start| start.min(placement.off)));
                 descriptors_end = descriptors_end.max(placement.off + size);

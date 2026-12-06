@@ -337,8 +337,12 @@ impl Request<'_> {
         // A bare /DEFAULTLIB names an already supplied archive by its
         // filename, even when that archive lives outside every /LIBPATH.
         // Keep explicit path requests distinct.
+        // link.exe gives an extensionless name `.lib` first, as resolution does.
         if !name.contains(&b'/') && !name.contains(&b'\\') {
-            let filename = name.to_ascii_lowercase();
+            let mut filename = name.to_ascii_lowercase();
+            if !filename.contains(&b'.') {
+                filename.extend_from_slice(b".lib");
+            }
             if cache.loaded_names.contains(&filename) {
                 return Ok(None);
             }

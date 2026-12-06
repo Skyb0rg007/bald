@@ -131,7 +131,8 @@ pub fn handle(
         "include" | "alternatename" | "defaultlib" | "section" | "merge" | "failifmismatch" => {
             state.pe.directives.push(format!("/{}:{}", key.to_ascii_lowercase(), required()?));
         }
-        "nodefaultlib" | "disallowlib" => {
+        // link.exe also takes /NOD for /NODEFAULTLIB.
+        "nodefaultlib" | "nod" | "disallowlib" => {
             if let Some(name) = value {
                 if !name.is_empty() {
                     state.pe.directives.push(format!("/nodefaultlib:{name}"));
