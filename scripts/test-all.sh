@@ -42,8 +42,29 @@ FUZZ_SECS=${FUZZ_SECS:-20}
 
 LOG=
 TEST_TMPDIR_BASE=
+release_section=
+release_section_start=0
+report_release_section() {
+    [ -n "$release_section" ] || return 0
+    local elapsed=$((SECONDS - release_section_start))
+    printf 'Timing: %s: %ds\n' "$release_section" "$elapsed"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        printf -- '- %s: %ds\n' "$release_section" "$elapsed" >> "$GITHUB_STEP_SUMMARY"
+    fi
+}
+
+start_release_section() {
+    if [ "$MODE" = "--release-checks" ]; then
+        report_release_section
+        release_section=$1
+        release_section_start=$SECONDS
+    fi
+    echo "== $1 =="
+}
+
 cleanup_test_all() {
     local status=$?
+    report_release_section
     [ -z "$LOG" ] || rm -f -- "$LOG"
     [ -z "$TEST_TMPDIR_BASE" ] || rm -rf -- "$TEST_TMPDIR_BASE"
     return "$status"
@@ -106,38 +127,38 @@ if [ "$MODE" = "--deep-tests" ]; then
 else
 
 if [ "$(uname -s)" = Linux ]; then
-    echo "== test process reaping =="
+    start_release_section "test process reaping"
     uv run --managed-python --script scripts/test-test-subreaper.py || exit 1
     echo
 fi
 
-echo "== Rust crate-size guard =="
+start_release_section "Rust crate-size guard"
 uv run --managed-python --script scripts/check-crate-size.py || exit 1
 echo
 
-echo "== Wildcard-import guard =="
+start_release_section "Wildcard-import guard"
 uv run --managed-python --script scripts/check-wildcard-imports.py || exit 1
 echo
 
-echo "== Rust path-attribute guard =="
+start_release_section "Rust path-attribute guard"
 uv run --managed-python --script scripts/test-check-path-attributes.py || exit 1
 uv run --managed-python --script scripts/check-path-attributes.py || exit 1
 echo
 
-echo "== Environment-access guard =="
+start_release_section "Environment-access guard"
 uv run --managed-python --script scripts/test-check-env-reads.py || exit 1
 uv run --managed-python --script scripts/check-env-reads.py || exit 1
 echo
 
-echo "== Re-export guard =="
+start_release_section "Re-export guard"
 uv run --managed-python --script scripts/check-pub-use.py || exit 1
 echo
 
-echo "== Git file-size guard =="
+start_release_section "Git file-size guard"
 uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo
 
-echo "== benchmark and routing harness checks =="
+start_release_section "benchmark and routing harness checks"
 uv run --managed-python --script scripts/test-publish-crate.py || exit 1
 uv run --managed-python --script scripts/test-reference-lld.py || exit 1
 uv run --managed-python --script scripts/test-difftest-cli.py || exit 1
@@ -187,25 +208,25 @@ uv run --managed-python --script scripts/test-route-capture-compiler.py || exit 
 uv run --managed-python --script scripts/test-route-replay-compiler.py || exit 1
 echo
 
-echo "== native fuzz harness check =="
+start_release_section "native fuzz harness check"
 # The cargo-fuzz package is outside the workspace, so check it here.
 cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked || exit 1
 cargo test --manifest-path fuzz/Cargo.toml --test codec_contracts --locked || exit 1
 echo
 
-echo "== production release build =="
+start_release_section "production release build"
 # Build the shipping ThinLTO configuration once. Tests use the ci-test profile
 # below so Cargo does not repeat whole-program optimization for every crate's
 # independently linked test harness.
 cargo build --release --locked -p bald -p bald-elf -p bald-macho -p bald-pe -p bald-wasm || exit 1
 echo
 
-echo "== standalone format binaries =="
+start_release_section "standalone format binaries"
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 
-echo "== required native LTO helper =="
+start_release_section "required native LTO helper"
 # The LTO tests build their helper into the profile directory on demand;
 # this copy serves the scripts. Here a missing LLVM fails instead of skipping.
 cargo run --quiet --locked -p bald-lto-build -- || exit 1
@@ -216,17 +237,17 @@ echo
 # deliberately uses a symlinked temporary directory and rejects skip-passes.
 [ "$MODE" = "--release-checks" ] || linux_portability_tests || exit 1
 
-echo "== Mach-O relocation verifier =="
+start_release_section "Mach-O relocation verifier"
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
 echo
 
-echo "== PE relocation verifier =="
+start_release_section "PE relocation verifier"
 uv run --managed-python --script scripts/test-verify-coff-relocs.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
 echo
 
-echo "== Wasm semantic regressions =="
+start_release_section "Wasm semantic regressions"
 uv run --managed-python --script scripts/test-wasm-lto-companion.py target/release/bald-wasm || exit 1
 echo
 
