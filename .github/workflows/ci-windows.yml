@@ -30,6 +30,9 @@ jobs:
       # Match workspace-test settings on Linux and macOS. Only the test lane
       # builds with ci-test; the production binary still uses profile.release.
       CARGO_PROFILE_CI_TEST_OPT_LEVEL: '1'
+      SCCACHE_DIR: ${{ github.workspace }}/target/native-tests-sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: '0'
       CARGO_PROFILE_CI_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v7
@@ -94,12 +97,16 @@ jobs:
       - name: Production release build
         if: matrix.job == 'windows-release'
         run: cargo build --release --locked -p bald
+      - uses: ./.github/actions/windows-rust-cache
+        if: matrix.job == 'windows'
+        with:
+          key-prefix: bald-native-tests-sccache-v1
       - name: Workspace unit tests
         if: matrix.job == 'windows'
-        run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
+        run: cargo test --config "build.rustc-wrapper='sccache'" --profile ci-test --workspace --lib --bins --locked -- --nocapture
       - name: LTO helper builder tests
         if: matrix.job == 'windows'
-        run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -- --nocapture
+        run: cargo test --config "build.rustc-wrapper='sccache'" --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -- --nocapture
       - name: Native PE integration tests
         if: matrix.job == 'windows'
         shell: powershell
@@ -108,7 +115,7 @@ jobs:
         run: |
           . .\scripts\windows-env.ps1 -Quiet
           Get-Command mt.exe -ErrorAction Stop | Out-Null
-          cargo test --profile ci-test --locked -p bald `
+          cargo test --config "build.rustc-wrapper='sccache'" --profile ci-test --locked -p bald `
           --test pe `
           --test pe_archives_comdat `
           --test pe_arm64 `
@@ -120,6 +127,9 @@ jobs:
           --test pe_runtime `
           -- --nocapture
           exit $LASTEXITCODE
+      - name: Report compiler cache statistics
+        if: matrix.job == 'windows'
+        run: sccache --stop-server
 
   windows-msys2-lto:
     # Use the prebuilt SDK with the ordinary MSVC Rust host. LLVM and the
@@ -156,16 +166,9 @@ jobs:
           if (-not ($rust -match 'host: x86_64-pc-windows-msvc')) { throw 'Expected the MSVC Rust host' }
           & $env:LLVM_CONFIG --host-target --version --shared-mode lto all-targets
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - uses: ./.github/actions/windows-rust-cache
         with:
-          version: v0.16.0
-          disable_annotations: true
-      - uses: actions/cache@v5
-        with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: bald-msys2-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: |
-            bald-msys2-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          key-prefix: bald-msys2-sccache-v1
       - name: Cargo source installation with packaged LLVM
         shell: pwsh
         run: |

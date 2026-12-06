@@ -1,0 +1,19 @@
+name: Windows Rust compiler cache
+description: Install sccache and restore the compiler results for one Windows toolchain
+inputs:
+  key-prefix:
+    description: Cache namespace for this build configuration
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: v0.16.0
+        disable_annotations: true
+    - uses: actions/cache@v5
+      with:
+        path: ${{ env.SCCACHE_DIR }}
+        key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+        restore-keys: |
+          ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
