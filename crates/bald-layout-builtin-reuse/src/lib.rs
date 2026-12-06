@@ -172,6 +172,31 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
     Ok(())
 }
 
+/// Decide whether the built-in layout needs a separate header LOAD and
+/// count its ordinary LOADs before the caller adds its other program headers.
+#[inline(always)]
+pub fn load_headers(
+    segments: &[Segment],
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    order: &[bald_layout_merge_types::OutputSectionId],
+    header_policy: (&[(String, u64)], &bald_layout_control::LayoutControl, bool, bool),
+    (arch, magic, headerless, lld): (bald_elf_types::Arch, bald_args_elf::Magic, bool, bool),
+    base: u64,
+    page: u64,
+) -> (bool, u64) {
+    let (_, control, _, default_layout) = header_policy;
+    let map_headers = magic == bald_args_elf::Magic::Normal && !headerless;
+    let apart = map_headers
+        && control.headers_off_code(arch)
+        && bald_layout_builtin_segments::headers_apart(segments, outsecs, order, header_policy, base, page);
+    let loads = if !lld && default_layout {
+        bald_layout_segments::mapped_load_count(segments, outsecs, order, map_headers && !apart)
+    } else {
+        segments.len()
+    };
+    (apart, loads as u64)
+}
+
 /// Cold policy for freezing the default-owned prefix before positional replay.
 #[derive(Clone, Copy)]
 pub struct SnapshotOptions<'a> {
@@ -208,7 +233,7 @@ pub fn positional_snapshot(
     order: &[bald_layout_merge_types::OutputSectionId],
     options: SnapshotOptions<'_>,
 ) -> anyhow::Result<AddressSnapshot> {
-    use bald_layout_builtin_segments::{headers_apart, in_ld_relro};
+    use bald_layout_builtin_segments::in_ld_relro;
     use bald_layout_control::SeparateCode;
     use bald_layout_placement::{ehdr_size, phdr_size};
     let SnapshotOptions {
@@ -241,10 +266,15 @@ pub fn positional_snapshot(
         (execute_only, lld, control.xosegment),
         (false, gnu_insert, true, base),
     );
-    let apart = magic == bald_args_elf::Magic::Normal
-        && !headerless
-        && control.headers_off_code(arch)
-        && headers_apart(&segments, outsecs, order, (section_start, control, rosegment, true), base, page);
+    let (apart, loads) = load_headers(
+        &segments,
+        outsecs,
+        order,
+        (section_start, control, rosegment, true),
+        (arch, magic, headerless, lld),
+        base,
+        page,
+    );
     let relro_enabled = relro && (dynamic || !headerless);
     let ordinary_relro = relro_enabled
         && order.iter().any(|id| {
@@ -253,17 +283,7 @@ pub fn positional_snapshot(
                 && section.size != 0
                 && bald_layout_builtin_segments::in_relro_for(section, now, control.ld_lld)
         });
-    let loads = if !lld {
-        bald_layout_segments::mapped_load_count(
-            &segments,
-            outsecs,
-            order,
-            magic == bald_args_elf::Magic::Normal && !headerless && !apart,
-        )
-    } else {
-        segments.len()
-    };
-    let count = loads as u64 + extra_phdrs - u64::from(relro_phdr) + u64::from(ordinary_relro) + u64::from(apart);
+    let count = loads + extra_phdrs - u64::from(relro_phdr) + u64::from(ordinary_relro) + u64::from(apart);
     bald_layout_segments::validate_elf_program_header_count(count)?;
     let headers_size = (ehdr_size(arch) + count * phdr_size(arch)).max(minimum_headers);
     let (mut vaddr, mut off) = if headerless {

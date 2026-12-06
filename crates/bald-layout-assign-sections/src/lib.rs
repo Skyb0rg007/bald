@@ -666,40 +666,26 @@ pub fn prepare<'link>(
     {
         extra_phdrs -= 1;
     }
-    let headers_apart = script_plan.is_none()
-        && ordered.is_none()
-        && opts.magic == Magic::Normal
-        && !opts.headerless
-        && (opts.control).headers_off_code(arch)
-        && bald_layout_builtin_segments::headers_apart(
-            &segments,
-            &outsecs,
-            &order,
-            (
-                opts.section_start,
-                opts.control,
-                opts.rosegment,
-                opts.script.is_none_or(|script| script.default_precedes),
-            ),
-            base,
-            page,
-        );
     let phdr_counted = script_plan.is_none();
-    let phnum = match (&script_plan, &ordered) {
-        (Some(p), _) => p.phnum,
-        (None, Some(o)) => o.phnum,
+    let (headers_apart, phnum) = match (&script_plan, &ordered) {
+        (Some(p), _) => (false, p.phnum),
+        (None, Some(o)) => (false, o.phnum),
         (None, None) => {
-            let loads = if !opts.lld && opts.script.is_none_or(|script| script.default_precedes) {
-                bald_layout_segments::mapped_load_count(
-                    &segments,
-                    &outsecs,
-                    &order,
-                    opts.magic == Magic::Normal && !opts.headerless && !headers_apart,
-                )
-            } else {
-                segments.len()
-            };
-            loads as u64 + extra_phdrs + u64::from(headers_apart)
+            let (apart, loads) = bald_layout_builtin_reuse::load_headers(
+                &segments,
+                &outsecs,
+                &order,
+                (
+                    opts.section_start,
+                    opts.control,
+                    opts.rosegment,
+                    opts.script.is_none_or(|script| script.default_precedes),
+                ),
+                (arch, opts.magic, opts.headerless, opts.lld),
+                base,
+                page,
+            );
+            (apart, loads + extra_phdrs + u64::from(apart))
         }
     };
     let spare_program_headers = if let Some(plan) = &script_plan {
