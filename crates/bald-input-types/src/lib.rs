@@ -368,7 +368,7 @@ impl GsymMeta {
     pub const NATIVE_PLUGIN_OBJECT: u32 = 1 << 13;
     /// First IR summary row: COMMON may require a modeled pre-codegen rescan.
     pub const PLUGIN_HAS_COMMON: u32 = 1 << 14;
-    /// First archive-summary row: a member name holds `@`, so definitions may be versioned.
+    /// First archive-summary row: a member's global name holds `@`, so definitions may be versioned.
     pub const MEMBER_NAMES_HOLD_AT: u32 = 1 << 16;
     /// The row's [`LazyKind`] (bits 21-23), recorded by archive scans so
     /// extraction's hot loops need not read the summary's [`LazySym`] row.

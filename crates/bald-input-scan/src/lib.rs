@@ -14,10 +14,7 @@ use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_llvm_irsymtab::SymbolKind;
-use bald_parallel_write::{assume_init_prefix, prefetch_read};
-
-/// Section headers ahead of the member scan whose names are fetched.
-const SECTION_NAME_AHEAD: usize = 16;
+use bald_parallel_write::assume_init_prefix;
 
 pub fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
@@ -432,9 +429,17 @@ fn scan_member_impl<'link>(
     let sparc_registers = view.machine() == bald_elf_types::EM_SPARCV9;
     let shnum = view.section_count();
     let shstr = view.section_name_table();
-    // Small name tables fit within a page; fetching future headers merely
-    // to prefetch their nearby names adds work to every tiny archive member.
-    let prefetch_names = shstr.len() >= 4096;
+    // A large name table is cold and its names are scattered: reading each
+    // section's name costs a cache miss per section. Only a name starting
+    // with `.gnu` or `.llvm` matters below, and such a name starts exactly
+    // where that text occurs in the table (tail-merged names included), so
+    // find those offsets in one sequential pass and read no other name.
+    let special_names: Option<Vec<usize>> = (shstr.len() >= 4096).then(|| {
+        let mut at: Vec<usize> =
+            memchr::memmem::find_iter(shstr, b".gnu").chain(memchr::memmem::find_iter(shstr, b".llvm")).collect();
+        at.sort_unstable();
+        at
+    });
 
     // One walk over the headers: spot `.gnu.lto_*` sections (LTO input) and
     // find the symbol table. The summary is still collected for an LTO
@@ -449,14 +454,6 @@ fn scan_member_impl<'link>(
     let mut plain = native && view.object_type() == bald_elf_types::ET_REL;
     for (i, sh) in view.sections().enumerate() {
         has_deplibs |= sh.section_type() == bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES;
-        // Names sit scattered through a cold section-name table; fetch the
-        // name a few headers ahead.
-        if prefetch_names
-            && let Some(ahead) = view.section(i + SECTION_NAME_AHEAD)
-            && let Some(byte) = shstr.get(ahead.name_offset() as usize)
-        {
-            prefetch_read(byte);
-        }
         let name_off = sh.name_offset() as usize;
         if name_off >= shstr.len() {
             bail!("{name}: section {i} name offset {name_off} is outside the section-name string table");
@@ -467,7 +464,8 @@ fn scan_member_impl<'link>(
         plain &= sh.section_type() != bald_elf_types::SHT_GROUP && sh.flags() & SHF_GROUP == 0;
         // Most section names cannot name either special container. Share their
         // discriminator with the preexisting GNU LTO check.
-        match rest.get(1) {
+        let special = special_names.as_ref().is_none_or(|at| at.binary_search(&name_off).is_ok());
+        match rest.get(1).filter(|_| special) {
             Some(b'g') => {
                 if let Some(gnu_name) = rest.strip_prefix(b".gnu.") {
                     plain &= !gnu_name.starts_with(b"linkonce.");
@@ -557,6 +555,9 @@ fn scan_member_impl<'link>(
                 )
             }
         });
+        // Whether a global's name holds `@` (a symbol version), checked while
+        // each name is in cache; local names never need versions.
+        let mut holds_at = false;
         for (gi, symbol) in symtab.globals().enumerate() {
             let st_name = symbol.name_offset();
             if st_name as usize >= strtab.len() {
@@ -570,6 +571,7 @@ fn scan_member_impl<'link>(
             // Find the NUL and build both hashes in the summary's first walk.
             // Resolution and any later full parse consume these exact bits.
             let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
+            holds_at |= memchr::memchr(b'@', nm).is_some();
             let undefined = st_shndx == SHN_UNDEF;
             // Local visibility also prevents a shared definition from
             // displacing a tentative definition in a selected member.
@@ -625,9 +627,7 @@ fn scan_member_impl<'link>(
         // SAFETY: the validated typed table yields exactly `nglobals` records,
         // and the loop initialized the correspondingly indexed slot each time.
         syms = unsafe { assume_init_prefix(sym_slots, sym_slots.len()) };
-        // One pass over the whole table finds the rare member with a
-        // versioned name; checking each name would cost every member.
-        if bald_byte_search::find(b'@', strtab).is_some() {
+        if holds_at {
             plain = false;
             if let Some(first) = globals.first_mut() {
                 first.flags |= GsymMeta::MEMBER_NAMES_HOLD_AT;

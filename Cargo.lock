@@ -5348,6 +5348,7 @@ dependencies = [
  "bald-llvm-irsymtab",
  "bald-parallel-write",
  "bytemuck",
+ "memchr",
 ]
 
 [[package]]

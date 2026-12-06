@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+memchr.workspace = true
 bald-byte-search.workspace = true
 anyhow.workspace = true
 bald-error.workspace = true

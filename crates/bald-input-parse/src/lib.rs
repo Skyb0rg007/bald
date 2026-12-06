@@ -255,6 +255,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     name: &str,
     headers: Headers<'link>,
     scan: &SectionScan<'link>,
+    prehashed_globals: Option<&[GsymMeta]>,
 ) -> Result<SymbolTables<'link>> {
     let mut symbols: &'link [Sym] = &[];
     let mut strtab: &'link [u8] = &[];
@@ -356,7 +357,13 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         common.inspect(|symbol| symbol_features.observe(symbol));
     }
     let mut renamed_references = false;
-    if LLD {
+    // An archive member's scan noted whether any global name holds `@`;
+    // without one there is no reference to rename.
+    let scanned_without_at = prehashed_globals.is_some_and(|metadata| {
+        metadata.len() == symbols.len().saturating_sub(first_global)
+            && metadata.first().is_some_and(|row| row.flags & GsymMeta::MEMBER_NAMES_HOLD_AT == 0)
+    });
+    if LLD && !scanned_without_at {
         let raw = strtab;
         (symbols, strtab) = bald_input_scan::lld_reference_names(storage, symbols, strtab);
         renamed_references = !std::ptr::eq(raw, strtab);
@@ -609,9 +616,9 @@ fn object_parse_impl<'link>(
         bald_input_policy::missing_symtab(name, headers.sections)?;
     }
     let symbols = if options.lld {
-        parse_symbol_tables::<true>(storage, name, headers, &scan)
+        parse_symbol_tables::<true>(storage, name, headers, &scan, options.prehashed_globals)
     } else {
-        parse_symbol_tables::<false>(storage, name, headers, &scan)
+        parse_symbol_tables::<false>(storage, name, headers, &scan, options.prehashed_globals)
     }?;
     reject_slim_lto(storage, name, symbols, scan.has_lto, options.allow_slim_lto)?;
     let bald_input_relocations::Parsed { relas, alloc_rela_count, lazy: lazy_relas, allocated_ordered } =
@@ -643,7 +650,7 @@ fn object_parse_impl<'link>(
     };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(storage, name_hash_keys, symbols, lookup, options.prehashed_globals);
-    // An archive member's scan already searched this string table for `@`
+    // An archive member's scan already searched its global names for `@`
     // and noted the answer on its first metadata row: reuse it rather than
     // read every symbol name again.
     let scanned = options.prehashed_globals.filter(|metadata| {
