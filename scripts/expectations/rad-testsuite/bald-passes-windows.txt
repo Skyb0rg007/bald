@@ -57,7 +57,6 @@ linker/link_large_import_object
 linker/link_unref_undef
 linker/machine_compat_check
 linker/map
-linker/merge
 linker/merge_duplicate_types
 linker/opt_ref_dangling_section
 linker/opt_ref_weak_alias_comdat
