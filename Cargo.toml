@@ -339,7 +339,7 @@ bald-gnu-property-metadata = { path = "crates/bald-gnu-property-metadata", versi
 bald-gnu-section-policy = { path = "crates/bald-gnu-section-policy", version = "1.0.0" }
 bald-got-reach = { path = "crates/bald-got-reach", version = "1.0.0" }
 bald-got-types = { path = "crates/bald-got-types", version = "1.0.0" }
-bald-graph-components = { path = "crates/bald-graph-components", version = "1.0.0" }
+bald-graph-components = { path = "crates/bald-graph-components", version = "1.1.0" }
 bald-i386-tls = { path = "crates/bald-i386-tls", version = "1.0.0" }
 bald-icf = { path = "crates/bald-icf", version = "1.0.0" }
 bald-icf-candidates = { path = "crates/bald-icf-candidates", version = "1.0.0" }
