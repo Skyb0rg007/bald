@@ -113,4 +113,5 @@ jobs:
             ${{ runner.temp }}/rad-suite/bald-passes.txt
             ${{ runner.temp }}/rad-suite/reference/**
             ${{ runner.temp }}/rad-suite/bald/**
+            ${{ runner.temp }}/rad-suite/lld-parity/**/*.log
             ${{ runner.temp }}/rad-suite/pe-compatibility/**/*.log

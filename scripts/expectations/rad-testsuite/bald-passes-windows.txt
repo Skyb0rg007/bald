@@ -1,6 +1,7 @@
 # Shared passes on the native windows-2025 runner with MSVC and the Windows SDK.
 # https://github.com/kevinheavey/bald/actions/runs/46548082934/job/142304012963
 # https://github.com/kevinheavey/bald/actions/runs/47214164190/job/144639118608
+# https://github.com/kevinheavey/bald/actions/runs/47632298462/job/146027389951
 linker/abs_vs_common
 linker/abs_vs_regular
 linker/abs_vs_weak
@@ -38,6 +39,7 @@ linker/icf_fold_with_largest_align
 linker/icf_identical_bytes_different_color_spaces_do_not_fold
 linker/icf_llvm_addrsig_external_symbol
 linker/icf_multihop_reloc_target_colors_do_not_fold
+linker/icf_nonzero_local_reloc_targets_do_not_fold
 linker/icf_pdata_differs_by_function_color
 linker/icf_pdata_xdata_fold
 linker/icf_same_but_different
@@ -46,11 +48,15 @@ linker/icf_vftable_external_symbol_at_nonzero_offset
 linker/image_base
 linker/import_export
 linker/import_kernel32
+linker/import_name_no_prefix
+linker/import_undecorate
 linker/include
 linker/invalid_bss
 linker/lib_member_imp_and_regular_symbol_queued_once
+linker/link_large_import_object
 linker/link_unref_undef
 linker/machine_compat_check
+linker/map
 linker/merge
 linker/merge_duplicate_types
 linker/opt_ref_dangling_section
