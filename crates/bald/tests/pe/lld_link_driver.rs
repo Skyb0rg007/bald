@@ -261,17 +261,22 @@ fn infer_asan_libs_adds_the_runtime_for_the_crt() {
         let object = t.cc(&format!("{name}.c"), src);
         t.llvm_lib(&format!("{name}.lib"), &[&object])
     };
-    library("msvcrt", "int msvcrt_marker = 1;\n");
-    library("libcmt", "int libcmt_marker = 1;\n");
+    // Each CRT names a library that defines the allocator the static thunk
+    // replaces, as libcmt names libucrt: the thunk must load before it.
+    library("ucrt", "int crt_free(void){ return 1; }\n");
+    for crt in ["msvcrt", "libcmt"] {
+        library(crt, &format!("#pragma comment(lib, \"ucrt\")\nint {crt}_marker = 1;\n"));
+    }
     library("clang_rt.asan_dynamic-x86_64", "int asan_runtime(void){ return 3; }\n");
-    for thunk in ["dynamic", "static"] {
-        let src = format!("__attribute__((section(\".{thunk}\"), used)) static int registered = 7;\n");
+    for (thunk, free) in [("dynamic", ""), ("static", "int crt_free(void){ return 2; }\n")] {
+        let src = format!("__attribute__((section(\".{thunk}\"), used)) static int registered = 7;\n{free}");
         library(&format!("clang_rt.asan_{thunk}_runtime_thunk-x86_64"), &src);
     }
     let main = |crt: &str| {
         let src = format!(
             "#pragma comment(lib, \"{crt}\")\n#pragma comment(linker, \"/InferAsanLibs\")\n\
-             int asan_runtime(void);\nint entry(void){{ return asan_runtime(); }}\n"
+             extern int {crt}_marker;\nint asan_runtime(void);\nint crt_free(void);\n\
+             int entry(void){{ return asan_runtime() + {crt}_marker + crt_free(); }}\n"
         );
         t.cc(&format!("main-{crt}.c"), &src)
     };

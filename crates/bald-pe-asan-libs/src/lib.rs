@@ -36,6 +36,11 @@ pub fn crt_kind(name: &[u8]) -> Option<bool> {
 }
 
 impl Inference {
+    /// Whether an object or the command line has asked, without `:NO`.
+    pub fn requested(&self) -> bool {
+        self.requested.is_some() && !self.disabled
+    }
+
     /// Note one directive of an object for `machine` (or of the command line).
     pub fn observe(&mut self, option: &[u8], value: Option<&[u8]>, command_line: bool, machine: u16) {
         if DirectiveOption::InferAsanLibs.is(option) {

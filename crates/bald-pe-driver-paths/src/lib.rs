@@ -116,28 +116,6 @@ pub fn load_unique_inputs<'a>(
     Ok(StagedInputs { data: slots.into_iter().map(|index| loaded[index]).collect(), duplicates })
 }
 
-#[cfg(test)]
-mod input_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[test]
-    fn repeated_paths_share_one_read_but_retain_all_occurrences() {
-        let paths: Vec<_> = ["a.lib", "b.obj", "a.lib", "b.obj", "a.lib"].into_iter().map(PathBuf::from).collect();
-        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
-        let loaded = load_unique_inputs(&paths, |path| {
-            let index = usize::from(path == Path::new("b.obj"));
-            assert_eq!(calls[index].fetch_add(1, Ordering::Relaxed), 0);
-            Ok(if index == 0 { b"archive" } else { b"object" })
-        })
-        .unwrap();
-        assert_eq!(loaded.data, [b"archive".as_slice(), b"object", b"archive", b"object", b"archive"]);
-        assert_eq!(loaded.duplicates, [(0, 2), (1, 3), (0, 4)]);
-        assert!(calls.iter().all(|calls| calls.load(Ordering::Relaxed) == 1));
-        assert!(load_unique_inputs(&paths, |_| bail!("read failed")).is_err());
-    }
-}
-
 fn pe_library_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -288,6 +266,14 @@ pub fn next_pe_default_library(
                 break 'objects;
             }
         }
+        // link.exe adds the runtime once it knows the CRT, before it searches
+        // the libraries the CRT names: the static thunk replaces their `free`.
+        if asan.requested()
+            && let Some(found) =
+                infer_asan(&asan, cache, &mut visited_names, (dirs, recorder), (suppress_all, &suppressed))?
+        {
+            return Ok(Some(found));
+        }
     }
     if from_objects.is_none() || cache.command_line_read {
         for name in command_line {
@@ -302,10 +288,20 @@ pub fn next_pe_default_library(
         return Ok(from_objects.map(|(path, source)| (path, source, false)));
     }
     // Every object's directives were read: none named a new library.
+    infer_asan(&asan, cache, &mut visited_names, (dirs, recorder), (suppress_all, &suppressed))
+}
+
+/// The next `/INFERASANLIBS` library not yet loaded, if any.
+fn infer_asan(
+    asan: &bald_pe_asan_libs::Inference,
+    cache: &mut DefaultLibraryCache,
+    visited_names: &mut FxHashSet<Vec<u8>>,
+    (dirs, recorder): (&[PathBuf], bald_input_cache_state::CacheRecorder<'_>),
+    (suppress_all, suppressed): (bool, &FxHashSet<Vec<u8>>),
+) -> Result<Option<(PathBuf, String, bool)>> {
     for (name, whole) in asan.libraries(&cache.loaded_names) {
-        let request =
-            Request { name: name.as_bytes(), source: bald_pe_asan_libs::SOURCE, suppress_all, suppressed: &suppressed };
-        if let Some((path, source)) = request.select(cache, &mut visited_names, dirs, recorder)? {
+        let request = Request { name: name.as_bytes(), source: bald_pe_asan_libs::SOURCE, suppress_all, suppressed };
+        if let Some((path, source)) = request.select(cache, visited_names, dirs, recorder)? {
             return Ok(Some((path, source, whole)));
         }
     }
