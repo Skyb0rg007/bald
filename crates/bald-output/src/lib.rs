@@ -91,7 +91,7 @@ pub struct WriteRequest<'a, 'link> {
     /// fork parent is released: macOS writes back the mapping's dirty pages
     /// when the descriptor closes.
     pub defer_close: bool,
-    /// Nothing executes the output and the exiting process joins teardown.
+    /// Nothing executes the output and the exiting process joins teardown (not on macOS: write-back moves its mtime).
     pub teardown_after_release: bool,
 }
 

@@ -868,7 +868,7 @@ pub fn finish_link_expanded<'link>(
                 retained_build_id: Some(&retained_build_id),
                 final_bytes: bald_elf_link_options::output_final_at_write(args),
                 defer_close: cfg!(target_os = "macos") && args.common.fork && storage.is_one_shot(),
-                teardown_after_release: storage.is_one_shot() && !executable,
+                teardown_after_release: !cfg!(target_os = "macos") && storage.is_one_shot() && !executable,
             },
             args.common.stats,
         )
