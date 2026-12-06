@@ -328,10 +328,16 @@ impl MemoryPolicy {
 
     /// How far preparation may continue once GC has fixed the live input.
     /// Copied section bytes predict the image before symbol tables and
-    /// merge deduplication; the margin covers the tables.
+    /// merge deduplication; the margin covers the tables. A small image's
+    /// margin scales with it: pages prepared past the image are truncated
+    /// again, serially, beside the write, and layout's data-end hook still
+    /// extends preparation to where the image is known to reach. A 16 MiB
+    /// margin on a 4 MB image cost a synthetic link with mostly collected
+    /// sections 2 ms (10%).
     #[inline]
     pub fn prepopulate_after_gc(self, live_bytes: u64) -> usize {
-        live_bytes.saturating_add(live_bytes / 4).saturating_add(16 << 20) as usize
+        let margin = (live_bytes / 4).min(16 << 20);
+        live_bytes.saturating_add(live_bytes / 4).saturating_add(margin) as usize
     }
 
     /// Limit shared-file dirty-page contention while a full SMT host links.
