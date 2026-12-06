@@ -695,6 +695,17 @@ over cold-memory reads in many passes: member parse (~9.5 ms against
 Wild's ~5 ms section resolution), the member scan, start-up and the
 hand-offs between phases.
 
+### Definition rows from the build (dropped, 2026-12-06)
+
+Member row resolution probes the archive table for every row, including
+the definitions the build has just inserted. The build recorded each
+definition row's slot (a zeroed u32 per row, written by the row's shard)
+and the final ordinal of every slot; the resolver then read those for
+definition rows and probed only references. Against a control from the
+same base: synthetic archive-scan +1.5 ms (+5%), sections +0.5 ms, Zed and
+rustc-driver within noise. Recording rows costs more than the probes it
+saves. Patch: /root/scratch/recorded-def-rows.patch.
+
 ### Out of scope for now
 
 - Per-symbol summary shrinking (`LazySym` and `GsymMeta`): measured at ~0.5%
