@@ -156,14 +156,6 @@ pub fn retain_reachable_reusing<'a>(
             let mut weak = Vec::new();
             let mut section_names = Vec::new();
             for (index, symbol) in object.symbols.iter().enumerate() {
-                if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                    && let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)?
-                {
-                    weak.push(alias);
-                }
-                if symbol.storage_class == IMAGE_SYM_CLASS_SECTION && symbol.section_number == 0 {
-                    section_names.push(bald_pe_write_plan::canonical(object.symbol_name(symbol)));
-                }
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
                     let name = object.symbol_name(symbol);
                     if symbol.section_number > 0 {
@@ -197,6 +189,12 @@ pub fn retain_reachable_reusing<'a>(
                             },
                         ));
                     }
+                } else if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    && let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)?
+                {
+                    weak.push(alias);
+                } else if symbol.storage_class == IMAGE_SYM_CLASS_SECTION && symbol.section_number == 0 {
+                    section_names.push(bald_pe_write_plan::canonical(object.symbol_name(symbol)));
                 }
             }
             Ok((definitions, weak, section_names))

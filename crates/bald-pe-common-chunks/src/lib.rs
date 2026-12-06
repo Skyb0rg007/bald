@@ -65,3 +65,32 @@ pub fn collect<'a>(
     }
     Ok(chunks)
 }
+
+pub fn gnu<'a>(objects: &'a [CoffObject<'a>], defined: impl Fn(&[u8]) -> bool, max_align: u64) -> Vec<Chunk<'a>> {
+    let mut commons: Vec<(&[u8], u64, u64, bool)> = Vec::new();
+    let mut indices: FxHashMap<&[u8], usize> = FxHashMap::default();
+    for object in objects {
+        for symbol in &object.symbols {
+            let Some(size) = symbol.common_size() else {
+                continue;
+            };
+            let name = object.symbol_name(symbol);
+            if defined(name) {
+                continue;
+            }
+            let size = size as u64;
+            let align = size.next_power_of_two().clamp(1, max_align);
+            match indices.get(name) {
+                Some(&index) => {
+                    commons[index].1 = commons[index].1.max(size);
+                    commons[index].2 = commons[index].2.max(align);
+                }
+                None => {
+                    indices.insert(name, commons.len());
+                    commons.push((name, size, align, true));
+                }
+            }
+        }
+    }
+    commons
+}

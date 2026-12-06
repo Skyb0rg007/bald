@@ -58,6 +58,7 @@ pub fn plan<'a>(
         dtor: references_dtor_list,
         absolutes: absolute_names,
         header_refs,
+        kinds,
     } = bald_pe_symbol_declarations::collect(
         objects,
         &sections.placements,
@@ -90,7 +91,9 @@ pub fn plan<'a>(
     }
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::for_link(gnu_ld, prefer_nonzero_weak, msvc_weak);
-    choices.add_objects::<true>(objects, prefer_nonzero_weak, Some(imports))?;
+    if kinds.weak {
+        choices.add_objects::<true>(objects, prefer_nonzero_weak, Some(imports))?;
+    }
     // GNU/MinGW runtime lists need sentinels even when empty; i386 uses decorated 4-byte lists.
     let i386 = objects.iter().any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
     let (ctor, dtor): (&'static [u8], &'static [u8]) =
@@ -120,15 +123,19 @@ pub fn plan<'a>(
         && (linker_lists || !stdcall.msvc || !(defined.contains_key(dtor) || absolute_names.contains(dtor))))
     .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
     .flatten();
-    let (common_place, common_out, common_spans) = allocate_commons(
-        objects,
-        sections,
-        &mut defined,
-        script.and_then(bald_script_sections::Sections::common_place),
-        if stdcall.msvc { 32 } else { 16 },
-        !gnu_ld,
-        strict_msvc_absolutes,
-    )?;
+    let (common_place, common_out, common_spans) = if kinds.common {
+        allocate_commons(
+            objects,
+            sections,
+            &mut defined,
+            script.and_then(bald_script_sections::Sections::common_place),
+            if stdcall.msvc { 32 } else { 16 },
+            !gnu_ld,
+            strict_msvc_absolutes,
+        )?
+    } else {
+        Default::default()
+    };
     if !gnu_ld {
         let imported = std::cell::OnceCell::new();
         choices.stop_anti_chains(|name| {
@@ -422,7 +429,7 @@ fn allocate_commons<'a>(
     let mut commons = if keep_history {
         bald_pe_common_chunks::collect(objects, &sections.placements, max_align, strict_msvc_absolutes)?
     } else {
-        gnu_commons(objects, defined, max_align)
+        bald_pe_common_chunks::gnu(objects, |name| defined.contains_key(name), max_align)
     };
     if commons.is_empty() {
         return Ok((FxHashMap::default(), None, Vec::new()));
@@ -504,39 +511,6 @@ fn output_section<'a>(
     });
     sections.out_index.insert(name, index);
     index
-}
-
-fn gnu_commons<'a>(
-    objects: &'a [CoffObject<'a>],
-    defined: &NameMap<'a, ()>,
-    max_align: u64,
-) -> Vec<bald_pe_common_chunks::Chunk<'a>> {
-    let mut commons: Vec<(&[u8], u64, u64, bool)> = Vec::new();
-    let mut indices: FxHashMap<&[u8], usize> = FxHashMap::default();
-    for object in objects {
-        for symbol in &object.symbols {
-            let Some(size) = symbol.common_size() else {
-                continue;
-            };
-            let name = object.symbol_name(symbol);
-            if defined.contains_key(name) {
-                continue;
-            }
-            let size = size as u64;
-            let align = size.next_power_of_two().clamp(1, max_align);
-            match indices.get(name) {
-                Some(&index) => {
-                    commons[index].1 = commons[index].1.max(size);
-                    commons[index].2 = commons[index].2.max(align);
-                }
-                None => {
-                    indices.insert(name, commons.len());
-                    commons.push((name, size, align, true));
-                }
-            }
-        }
-    }
-    commons
 }
 
 /// The same exact directive policy is used by scoped incremental proofs.
