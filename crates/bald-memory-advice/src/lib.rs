@@ -167,9 +167,20 @@ pub unsafe fn large_heap(address: *mut libc::c_void, bytes: usize) {
     }
 }
 
+/// Link arenas stay on small pages on x86-64. Their per-worker blocks are
+/// partly used and each huge-page fault zeroes 2 MiB synchronously; with
+/// no arena advice (heap and large-buffer advice unchanged), on a 16-core
+/// Zen 4 host with free huge memory, Zed's debug link took 29 ms less (-3.2%),
+/// Bevy's dylib 13 ms, Chrome debug 85 ms, Clang debug 143 ms (-6.4%), and
+/// no scorecard workload got slower.
+const ARENA_HUGE_PAGES: bool = !cfg!(target_arch = "x86_64");
+
 /// # Safety
 /// The range must be a retained page-aligned anonymous mapping.
 pub unsafe fn arena(address: *mut libc::c_void, bytes: usize) {
+    if !ARENA_HUGE_PAGES {
+        return;
+    }
     #[cfg(target_os = "linux")]
     pressure::poll();
     unsafe {
