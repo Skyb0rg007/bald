@@ -298,9 +298,9 @@ pub fn check(
         use rayon::prelude::*;
         let needed = versioned_possible
             || exact.par_iter().with_min_len(1024).any(|&(name, _, _)| {
-                resolution.lookup_idx(name).is_none_or(|id| {
-                    !defined(resolution.globals[id.index()].def) || explicit(id, name)
-                })
+                resolution
+                    .lookup_idx(name)
+                    .is_none_or(|id| !defined(resolution.globals[id.index()].def) || explicit(id, name))
             });
         if needed {
             answer(b"");
