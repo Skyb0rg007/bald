@@ -25,15 +25,7 @@ foreach ($case in $cases) {
     New-Item -ItemType Directory -Force $work | Out-Null
     Push-Location $work
     try {
-        'struct Shared { int value; Shared *next; };' | Set-Content -Encoding Ascii shared.h
-        @'
-#include "shared.h"
-extern "C" __declspec(noinline) int helper(Shared *);
-extern "C" int entry() {
-    Shared local = {41, nullptr};
-    return helper(&local);
-}
-'@ | Set-Content -Encoding Ascii first.cpp
+        Copy-Item (Join-Path $PSScriptRoot 'fixtures/debug-reader/*') .
         if ($GcSections) {
             @'
 volatile int gc_unused_data = 99;
@@ -43,15 +35,6 @@ extern "C" __declspec(noinline) int gc_unused_function() {
 }
 '@ | Add-Content -Encoding Ascii first.cpp
         }
-        @'
-#include "shared.h"
-int global_value = 1;
-static volatile int file_static = 0;
-extern "C" __declspec(noinline) int helper(Shared *input) {
-    volatile int answer = input->value + global_value;
-    return answer + file_static + (input->next != nullptr);
-}
-'@ | Set-Content -Encoding Ascii second.cpp
         if ($Icf) {
             $first = Get-Content -Raw first.cpp
             $first = $first.Replace('extern "C" int entry()', 'extern "C" __declspec(noinline) int helper_alias(Shared *);' + "`n" + 'extern "C" int entry()')

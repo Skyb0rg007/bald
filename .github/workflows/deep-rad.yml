@@ -42,10 +42,16 @@ jobs:
       - name: Build release linker
         run: cargo build --release --locked -p bald
       - name: RAD Linker upstream suite on Linux
+        id: suite
         run: |
           uv run --managed-python --script scripts/difftest-rad-testsuite.py "$RUNNER_TEMP/rad-suite" \
             --expect scripts/expectations/rad-testsuite/bald-passes-linux.txt \
             --check-pe-compatibility
+      - name: Read Bald ELF debug information with RAD
+        if: ${{ !cancelled() && steps.suite.outcome != 'skipped' }}
+        run: |
+          uv run --managed-python --script scripts/test-rad-debug-reader.py "$RUNNER_TEMP/rad-suite/readers" \
+            --format elf --bald target/release/bald --radbin "$RUNNER_TEMP/rad-suite/build-tree/build/radbin"
       - name: Preserve RAD Linux suite evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -55,6 +61,7 @@ jobs:
             ${{ runner.temp }}/rad-suite/*.json
             ${{ runner.temp }}/rad-suite/*.log
             ${{ runner.temp }}/rad-suite/*.tsv
+            ${{ runner.temp }}/rad-suite/readers/**/reader.dump
             ${{ runner.temp }}/rad-suite/bald-passes.txt
             ${{ runner.temp }}/rad-suite/reference/**
             ${{ runner.temp }}/rad-suite/bald/**
@@ -77,6 +84,7 @@ jobs:
       - name: RAD harness checks
         run: uv run --managed-python --script scripts/test-rad-testsuite.py
       - name: RAD Linker native Windows upstream suite
+        id: suite
         shell: pwsh
         run: |
           [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', 'C:\Program Files\LLVM', 'User')
@@ -84,6 +92,13 @@ jobs:
           # The pinned rust-lld can depend on DLLs from the Rust toolchain.
           $env:PATH += ";$(rustc --print sysroot)\bin"
           uv run --managed-python --script scripts/difftest-rad-testsuite.py "$env:RUNNER_TEMP/rad-suite" --bald target/ci-test/bald-pe.exe --expect scripts/expectations/rad-testsuite/bald-passes-windows.txt --check-windows-results
+          exit $LASTEXITCODE
+      - name: Read Bald PDB debug information with RAD
+        if: ${{ !cancelled() && steps.suite.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          . .\scripts\windows-env.ps1 -Quiet
+          uv run --managed-python --script scripts/test-rad-debug-reader.py "$env:RUNNER_TEMP/rad-suite/readers" --format pdb --bald target/ci-test/bald-pe.exe --radbin "$env:RUNNER_TEMP/rad-suite/build-tree/build/radbin.exe"
           exit $LASTEXITCODE
       - name: Preserve RAD Windows suite evidence
         if: always()
@@ -94,6 +109,7 @@ jobs:
             ${{ runner.temp }}/rad-suite/*.json
             ${{ runner.temp }}/rad-suite/*.log
             ${{ runner.temp }}/rad-suite/*.tsv
+            ${{ runner.temp }}/rad-suite/readers/**/reader.dump
             ${{ runner.temp }}/rad-suite/bald-passes.txt
             ${{ runner.temp }}/rad-suite/reference/**
             ${{ runner.temp }}/rad-suite/bald/**
