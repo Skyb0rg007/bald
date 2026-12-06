@@ -120,8 +120,11 @@ jobs:
     # Use the prebuilt SDK with the ordinary MSVC Rust host. LLVM and the
     # helper use MSYS2's GNU C++ ABI behind Bald's C interface.
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
+      SCCACHE_DIR: ${{ github.workspace }}/target/msys2-sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: '0'
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/msys2
     steps:
       - uses: actions/checkout@v7
@@ -148,11 +151,21 @@ jobs:
           if (-not ($rust -match 'host: x86_64-pc-windows-msvc')) { throw 'Expected the MSVC Rust host' }
           & $env:LLVM_CONFIG --host-target --version --shared-mode lto all-targets
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+          disable_annotations: true
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: bald-msys2-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            bald-msys2-sccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Cargo source installation with packaged LLVM
         shell: pwsh
         run: |
           Remove-Item Env:CXX -ErrorAction SilentlyContinue
-          cargo install --locked --profile ci-test --path crates/bald --root "$env:RUNNER_TEMP/msys2-bald"
+          cargo install --locked --config 'build.rustc-wrapper="sccache"' --profile ci-test --path crates/bald --root "$env:RUNNER_TEMP/msys2-bald"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Installed linker and Windows LTO correctness
         shell: pwsh
@@ -162,10 +175,12 @@ jobs:
         run: |
           Remove-Item Env:CXX -ErrorAction SilentlyContinue
           $env:BALD_TEST_INSTALLED_BALD = "$env:RUNNER_TEMP/msys2-bald/bin/bald.exe"
-          cargo test --profile ci-test --locked -p bald --test native_lto_runtime -- msys2_sdk:: liblto_c_api:: coff_comdats:: --nocapture
+          cargo test --profile ci-test --config 'build.rustc-wrapper="sccache"' --locked -p bald --test native_lto_runtime -- msys2_sdk:: liblto_c_api:: coff_comdats:: --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: SDK discovery and compiler regression tests
-        run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -p bald-llvm-locate -- --nocapture
+        run: cargo test --profile ci-test --config 'build.rustc-wrapper="sccache"' --locked -p bald-lto-build -p bald-lto-build-lib -p bald-llvm-locate -- --nocapture
+      - name: Report compiler cache statistics
+        run: sccache --stop-server
 
   windows-gnullvm:
     # MSVC rustc speaks link.exe syntax. This host toolchain exercises the
