@@ -714,7 +714,7 @@ fn finish_parse<'arg>(
     if state.common.lld && state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
         bail!("--strip-all and --emit-relocs may not be used together");
     }
-    state.elf_link.keep_shared_unresolved(&state.common);
+    let left_shared_mode = state.common.shared_seen && !state.common.shared;
     bald_args_incremental::finish(&mut state, incremental);
     let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
         finalize_state(diagnostics, &mut state)?;
@@ -785,7 +785,7 @@ fn finish_parse<'arg>(
     pe.call_graph_order_file = optimization.call_graph_order_file;
     let elf = build_elf_args(
         ElfBuildStates { layout: elf_layout, link: elf_link, dynamic: elf_dynamic, diagnostics, script, optimization },
-        output_kind,
+        (output_kind, left_shared_mode),
         separate_debug_file,
         aux_hash,
         (standard_library_dirs, no_standard_libraries),

@@ -33,7 +33,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
-            state.elf_link.set_unresolved(bald_args_elf::Unresolved::ReportAll);
+            state.elf_link.z.unresolved.set_mode(bald_args_elf::Unresolved::ReportAll);
         }
         "-O" => {
             state.macho.optimize = opt_level(next("-O")?, state.common.lld || state.common.llvm_grammar)?;
@@ -388,16 +388,12 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         }
         return Ok(());
     }
-    match value {
-        "defs" => link.set_no_undefined(),
-        "undefs" => link.set_undefs(),
-        _ => bald_args_values::handle_z_with_warning(value, &mut link.z, lld, |value| {
-            if lld {
-                diagnostics.warn(format_args!("unknown -z value: {value}"));
-            } else {
-                link.ignored_z.push(value.to_owned());
-            }
-        })?,
-    }
+    bald_args_values::handle_z_with_warning(value, &mut link.z, lld, |value| {
+        if lld {
+            diagnostics.warn(format_args!("unknown -z value: {value}"));
+        } else {
+            link.ignored_z.push(value.to_owned());
+        }
+    })?;
     Ok(())
 }

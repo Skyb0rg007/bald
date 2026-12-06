@@ -1,7 +1,7 @@
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::{
     Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling, SectionOrder, UndefAction,
-    Unresolved, ZFlags,
+    ZFlags,
 };
 use bald_args_elf_formats::Memtag;
 use bald_args_macho::MachoArgs;
@@ -296,9 +296,6 @@ pub struct ElfLinkState {
     pub retain_symbols: Option<Vec<Vec<u8>>>,
     pub undef_action: UndefAction,
     pub noinhibit_exec: bool,
-    pub allow_shlib_undefined: bool,
-    /// The final shlib-reference option requested reporting, even in shared output.
-    pub report_shlib_undefined: bool,
     pub just_symbols: Vec<String>,
     pub just_symbol_positions: Vec<usize>,
     pub z: ZOptions,
@@ -314,7 +311,6 @@ pub struct ElfLinkState {
     pub export_dynamic: bool,
     pub sysroot: Option<PathBuf>,
     pub spare_dynamic_tags: Option<u64>,
-    pub unresolved: Unresolved,
     pub fini: Option<String>,
     /// The incremental layout. On by default; see `default_incremental`.
     pub incremental: bool,
@@ -359,49 +355,6 @@ impl ElfLinkState {
             return;
         }
         self.plugin_opts.push(option);
-    }
-
-    /// `--unresolved-symbols` replaces both policies in command-line order.
-    pub fn set_unresolved(&mut self, mode: Unresolved) {
-        self.unresolved = mode;
-        if matches!(mode, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles) {
-            self.z.no_undefined = false;
-        }
-        self.allow_shlib_undefined = mode.ignores_shared_libs();
-        self.report_shlib_undefined = !mode.ignores_shared_libs();
-    }
-
-    /// `--no-undefined`/`-z defs`: report undefined references from objects,
-    /// replacing that half of an earlier `--unresolved-symbols=MODE`.
-    pub fn set_no_undefined(&mut self) {
-        self.z.no_undefined = true;
-        if matches!(self.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles) {
-            self.unresolved = Unresolved::ReportAll.with_shlib_undefined(self.allow_shlib_undefined);
-        }
-    }
-    pub fn set_undefs(&mut self) {
-        self.z.no_undefined = false;
-        self.unresolved = Unresolved::IgnoreInObjectFiles.with_shlib_undefined(self.allow_shlib_undefined);
-    }
-
-    /// `--(no-)allow-shlib-undefined` replaces only the shared-library policy.
-    pub fn set_allow_shlib_undefined(&mut self, allow: bool) {
-        self.allow_shlib_undefined = allow;
-        self.report_shlib_undefined = !allow;
-        self.unresolved = self.unresolved.with_shlib_undefined(allow);
-    }
-
-    /// GNU keeps -shared's defaults after switching back to an executable.
-    /// Object-only options leave the shared-library default in force, and vice versa.
-    pub fn keep_shared_unresolved(&mut self, common: &CommonState) {
-        if common.shared_seen && !common.shared {
-            if !self.report_shlib_undefined {
-                self.set_allow_shlib_undefined(true);
-            }
-            if self.unresolved == Unresolved::Default && !self.z.no_undefined {
-                self.set_undefs();
-            }
-        }
     }
 }
 
@@ -818,8 +771,6 @@ impl Default for ElfLinkState {
             retain_symbols: None,
             undef_action: UndefAction::default(),
             noinhibit_exec: false,
-            allow_shlib_undefined: false,
-            report_shlib_undefined: false,
             just_symbols: Vec::new(),
             just_symbol_positions: Vec::new(),
             z: ZOptions::default(),
@@ -835,7 +786,6 @@ impl Default for ElfLinkState {
             export_dynamic: false,
             sysroot: None,
             spare_dynamic_tags: None,
-            unresolved: Unresolved::Default,
             fini: None,
             incremental: false,
             incremental_explicit: false,
@@ -966,7 +916,7 @@ pub struct ZOptions {
     pub packing_format: bald_args_elf_formats::relocation_packing::PackingFormat,
     /// -z mark-plt: PLT tags and JUMP_SLOT addends for glibc rewriting.
     pub mark_plt: bool,
-    pub no_undefined: bool,
+    pub unresolved: bald_args_unresolved::UnresolvedPolicy,
     pub multiple_definitions: bald_args_common::MultipleDefinitions,
     pub max_page_size: Option<u64>,
     pub no_section_headers: bool,
@@ -985,7 +935,7 @@ impl Default for ZOptions {
             pack_relative_relocs: false,
             packing_format: Default::default(),
             mark_plt: false,
-            no_undefined: false,
+            unresolved: bald_args_unresolved::UnresolvedPolicy::default(),
             multiple_definitions: Default::default(),
             max_page_size: None,
             no_section_headers: false,

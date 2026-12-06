@@ -97,7 +97,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             state.elf_dynamic.dynamic_list_explicit = true;
         }
         s if s.starts_with("--unresolved-symbols=") => {
-            state.elf_link.set_unresolved(parse_unresolved(&s["--unresolved-symbols=".len()..])?)
+            state.elf_link.z.unresolved.set_mode(parse_unresolved(&s["--unresolved-symbols=".len()..])?)
         }
         "--no-undefined-version" => state.elf_dynamic.no_undefined_version = true,
         "--undefined-version" => state.elf_dynamic.no_undefined_version = false,
@@ -115,7 +115,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         "--Bsymbolic-non-weak-functions" | "-Bsymbolic-non-weak-functions" => {
             state.elf_dynamic.bsymbolic = Bsymbolic::NonWeakFunctions
         }
-        "--no-undefined" | "-no-undefined" => state.elf_link.set_no_undefined(),
+        "--no-undefined" | "-no-undefined" => state.elf_link.z.unresolved.set_defs(),
         s if s.starts_with("--section-start=") => state.elf_layout.set_section_start(
             parse_section_start(&s["--section-start=".len()..], state.common.lld)?,
             false,
@@ -141,8 +141,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             state.elf_layout.build_id_ignored = false;
             state.elf_layout.build_id_error = None;
         }
-        "--allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(true),
-        "--no-allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(false),
+        "--allow-shlib-undefined" => state.elf_link.z.unresolved.set_allow_shlib_undefined(true),
+        "--no-allow-shlib-undefined" => state.elf_link.z.unresolved.set_allow_shlib_undefined(false),
         s if s.starts_with("--orphan-handling=") => {
             state.elf_link.orphan_handling = parse_orphan_handling(&s["--orphan-handling=".len()..], state.common.lld)?
         }

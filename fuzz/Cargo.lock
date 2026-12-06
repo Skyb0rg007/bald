@@ -183,6 +183,7 @@ dependencies = [
  "anyhow",
  "bald-args-elf",
  "bald-args-state",
+ "bald-args-unresolved",
 ]
 
 [[package]]
@@ -661,6 +662,7 @@ dependencies = [
  "bald-args-macho",
  "bald-args-pe",
  "bald-args-targets",
+ "bald-args-unresolved",
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
@@ -687,6 +689,13 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-pe",
+]
+
+[[package]]
+name = "bald-args-unresolved"
+version = "1.0.0"
+dependencies = [
+ "bald-args-elf",
 ]
 
 [[package]]

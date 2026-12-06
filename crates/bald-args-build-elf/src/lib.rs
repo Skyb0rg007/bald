@@ -5,6 +5,7 @@ use bald_args_elf::{
 use bald_args_state::{
     DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, OptimizationState, ScriptState,
 };
+use bald_args_unresolved::Preference;
 use std::path::PathBuf;
 pub struct ElfBuildStates {
     pub layout: ElfLayoutState,
@@ -18,7 +19,7 @@ pub struct ElfBuildStates {
 #[inline(always)]
 pub fn build_elf_args(
     states: ElfBuildStates,
-    output_kind: OutputKind,
+    (output_kind, left_shared_mode): (OutputKind, bool),
     separate_debug_file: Option<PathBuf>,
     aux_hash: u64,
     library_dirs: (bool, bool),
@@ -67,8 +68,6 @@ pub fn build_elf_args(
         retain_symbols,
         undef_action,
         noinhibit_exec,
-        allow_shlib_undefined,
-        report_shlib_undefined,
         just_symbols,
         just_symbol_positions,
         z,
@@ -84,7 +83,6 @@ pub fn build_elf_args(
         export_dynamic,
         sysroot,
         spare_dynamic_tags,
-        unresolved,
         fini,
         incremental,
         incremental_explicit,
@@ -103,6 +101,7 @@ pub fn build_elf_args(
         fat_lto_objects,
         ignored_z: _,
     } = link;
+    let policy = z.unresolved.resolve(left_shared_mode);
     let ElfDynamicState {
         rpath_link,
         legacy_rpath,
@@ -293,17 +292,17 @@ pub fn build_elf_args(
             z_flags: z.flags,
             just_symbols,
             just_symbol_positions,
-            allow_shlib_undefined,
-            report_shlib_undefined,
+            allow_shlib_undefined: policy.libraries() == Preference::Ignore,
+            report_shlib_undefined: policy.libraries() == Preference::Report,
             ld_lld: false,
             lld_bracket_error: None,
             lld_options: false,
             retain_symbols,
             sysroot,
             export_dynamic,
-            no_undefined: z.no_undefined,
+            no_undefined: policy.no_undefined(),
             spare_dynamic_tags,
-            unresolved,
+            unresolved: policy.mode(),
             fini,
             incremental,
             incremental_requested: incremental_explicit,

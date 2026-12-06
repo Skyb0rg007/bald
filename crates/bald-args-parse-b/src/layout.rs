@@ -86,7 +86,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             false,
             state.common.lld,
         ),
-        "--unresolved-symbols" => state.elf_link.set_unresolved(parse_unresolved(next(arg)?)?),
+        "--unresolved-symbols" => state.elf_link.z.unresolved.set_mode(parse_unresolved(next(arg)?)?),
         "--undefined-glob" => state.elf_dynamic.undefined_glob.push(next(arg)?.to_string()),
         s if s.starts_with("--undefined-glob=") => {
             state.elf_dynamic.undefined_glob.push(s["--undefined-glob=".len()..].to_string())
