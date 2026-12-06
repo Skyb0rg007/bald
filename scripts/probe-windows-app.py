@@ -82,6 +82,19 @@ def functional_cases(name: str, fixture: Path, directory: Path | None = None) ->
                  'stdout_contains': 'uv-cache'},
                 {'arguments': ['definitely-not-a-command'], 'exit_code': 2,
                  'stderr_contains': 'unrecognized subcommand'}]
+    if name == 'cmake':
+        return [{'arguments': ['--version'], 'exit_code': 0, 'stdout_contains': 'cmake version 3.31.12'},
+                {'arguments': ['-P', str(fixture / 'check.cmake')], 'exit_code': 0,
+                 'stdout_contains': 'BALD_CMAKE_OK:42'},
+                {'arguments': ['-E', 'not-a-command'], 'exit_code': 1}]
+    if name == 'duckdb':
+        return [{'arguments': ['-list', '-noheader', '-c', 'select 40 + 2'], 'exit_code': 0, 'stdout': '42\n'},
+                {'arguments': ['-list', '-noheader', '-c',
+                               # count is built in; sum lives in the skipped core_functions extension.
+                               "select count(*) from range(12) t(i) where regexp_matches(i::varchar, '^[0-9]$')"],
+                 'exit_code': 0, 'stdout': '10\n'},
+                {'arguments': ['-c', 'select * from missing_table'], 'exit_code': 1,
+                 'stderr_contains': 'Catalog Error'}]
     raise ValueError(f'No validation adapter for {name}')
 
 
@@ -90,7 +103,8 @@ def debug_config(name: str, source: Path, fixture: Path) -> dict:
                 'clang': 'clang/tools/driver/driver.cpp', 'lld': 'lld/tools/lld/lld.cpp',
                 'blender': 'source/creator/creator.cc', 'zstd': 'programs/zstdcli.c',
                 'cpython': 'Python/pythonrun.c', 'curl': 'lib/transfer.c',
-                'uv': 'crates/uv/src/commands/cache_dir.rs'}[name]
+                'uv': 'crates/uv/src/commands/cache_dir.rs', 'cmake': 'Source/cmakemain.cxx',
+                'duckdb': 'tools/shell/shell.cpp'}[name]
     path = source / relative
     lines = path.read_text(encoding='utf-8').splitlines()
     if name == 'blender':
@@ -143,6 +157,21 @@ def debug_config(name: str, source: Path, fixture: Path) -> dict:
                              r'\(const char \*\) srcFileName = 0x[0-9a-fA-F]+ "[^"]*sample\.txt"',
                              r'\(int\) prefs->overwrite = 1\b'],
                 'stack': [r'FIO_compressFilename\b', r'\bmain\b']}
+    if name == 'cmake':
+        start = next(i for i, text in enumerate(lines) if text.startswith('int do_command('))
+        line = next(i + 1 for i in range(start, len(lines)) if 'args.reserve(ac - 1);' in lines[i])
+        return {'file': path, 'line': line, 'arguments': ['-E', 'echo', 'bald'],
+                'variables': ['ac', 'av[1]'],
+                'patterns': [r'\(int\) ac = 4\b', r'\(const char \*const\) av\[1\] = 0x[0-9a-fA-F]+ "-E"'],
+                'stack': [r'\bdo_command\b', r'\bmain\b']}
+    if name == 'duckdb':
+        start = next(i for i, text in enumerate(lines) if text.startswith('int ShellState::RunInitialCommand('))
+        line = next(i + 1 for i in range(start, len(lines)) if 'int rc = 0;' in lines[i])
+        return {'file': path, 'line': line, 'arguments': ['-list', '-noheader', '-c', 'select 40 + 2'],
+                'variables': ['sql', 'this->mode'],
+                'patterns': [r'\(const char \*\) sql = 0x[0-9a-fA-F]+ "select 40 \+ 2"',
+                             r'\((?:duckdb_shell::)?RenderMode\) this->mode = LIST\b'],
+                'stack': [r'ShellState::RunInitialCommand\b', r'\bw?main\b']}
     if name == 'uv':
         line = next(i + 1 for i, text in enumerate(lines) if text.strip() == 'writeln!(')
         return {'file': path, 'line': line,
@@ -207,6 +236,12 @@ def validate(manifest: dict, executable: Path, directory: Path, lldb: Path, pyth
         runtime_dir = Path(manifest['runtime_directory'])
         runtime_env['PATH'] = str(runtime_dir) + os.pathsep + runtime_env['PATH']
         runtime_env['BLENDER_SYSTEM_RESOURCES'] = str(runtime_dir / '4.5')
+    if manifest['name'] == 'cmake':
+        # A build-tree CMake finds its Modules through this marker above its
+        # directory; the copied image has no install tree of its own.
+        marker = executable.parent.parent / 'CMakeFiles/CMakeSourceDir.txt'
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_text(manifest['source']['directory'].replace('\\', '/') + '\n', encoding='utf-8')
     # A linked DLL runs and is debugged through its host program, copied
     # beside it so the loader picks the measured DLL by name.
     program = executable

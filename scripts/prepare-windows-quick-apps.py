@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 import windows_app_common as common
@@ -58,10 +59,44 @@ RECIPES = {
                       'RUSTFLAGS': '-C link-arg=/DEBUG:FULL -C link-arg=/INCREMENTAL:NO -C link-arg=/OPT:REF,ICF'},
         'source_file': 'crates/uv/src/lib.rs',
     },
+    # Mid-size C++ compiled by MSVC cl.exe (/Z7) rather than clang-cl.
+    'cmake': {
+        'url': 'https://github.com/Kitware/CMake.git', 'tag': 'v3.31.12',
+        'revision': '6acf7153156bb45038be62e79a32ed5a6ea2d00e',
+        'cmake_source': '.', 'target': 'cmake', 'output': 'cmake.exe', 'compiler': 'cl',
+        'cmake_args': ['-DBUILD_TESTING=OFF', '-DBUILD_CursesDialog=OFF', '-DBUILD_QtDialog=OFF'],
+        'source_file': 'Source/cmakemain.cxx',
+    },
+    # A large template-heavy C++ program: the DuckDB shell without extensions,
+    # compiled by MSVC as upstream's Windows releases are (clang-cl 22 rejects it).
+    'duckdb': {
+        'url': 'https://github.com/duckdb/duckdb.git', 'tag': 'v1.5.6',
+        'revision': '069cc9f9b5be802405797faecc284961b07c70ef',
+        'cmake_source': '.', 'target': 'shell', 'output': 'duckdb.exe', 'compiler': 'cl',
+        'cmake_args': ['-DBUILD_EXTENSIONS=', '-DSKIP_EXTENSIONS=parquet;jemalloc;core_functions;json',
+                       '-DBUILD_UNITTESTS=OFF', '-DBUILD_SHELL=ON', '-DENABLE_EXTENSION_AUTOLOADING=OFF',
+                       '-DENABLE_EXTENSION_AUTOINSTALL=OFF'],
+        'source_file': 'tools/shell/shell.cpp',
+    },
 }
 # The upstream Release build compiles /GL and links /LTCG. Keep every other
 # upstream choice (/Zi, /OPT:REF,NOICF); turn off only whole-program code
 # generation, which the corpus excludes and lld-link cannot read.
+CMAKE_CHECK = '''cmake_policy(VERSION 3.31)
+math(EXPR value "6 * 7")
+string(REGEX REPLACE "^([a-z]+)-.*$" "\\\\1" word "bald-linker")
+list(APPEND items 3 1 2)
+list(SORT items)
+string(JOIN "," joined ${items})
+if(NOT word STREQUAL "bald" OR NOT joined STREQUAL "1,2,3")
+  message(FATAL_ERROR "unexpected ${word} ${joined}")
+endif()
+string(SHA256 digest "bald")
+if(NOT digest MATCHES "^62cc")
+  message(FATAL_ERROR "unexpected digest ${digest}")
+endif()
+message(STATUS "BALD_CMAKE_OK:${value}")
+'''
 CPYTHON_OVERRIDES = '''<Project>
   <ItemDefinitionGroup>
     <ClCompile><WholeProgramOptimization>false</WholeProgramOptimization></ClCompile>
@@ -83,6 +118,8 @@ def fixtures(root: Path, name: str) -> Path:
         (directory / 'message.txt').write_text('bald curl fixture\nβeta line\n', encoding='utf-8')
     if name == 'uv':
         (directory / 'requirements.in').write_text('# no dependencies\n', encoding='utf-8')
+    if name == 'cmake':
+        (directory / 'check.cmake').write_text(CMAKE_CHECK, encoding='utf-8')
     if name == 'cpython':
         (directory / 'check.py').write_text('''import ctypes, hashlib, json, re, sqlite3, sys, zlib
 assert sys.version_info[:2] == (3, 13), sys.version
@@ -169,10 +206,10 @@ def prepare_cmake(name: str, recipe: dict, root: Path, llvm: Path, jobs: int, pr
     prepare.shim(root)
     build = root / f'{name}-build'
     cmake = python.parent / 'cmake.exe'
+    # MSVC cl.exe from the loaded Visual Studio environment, or LLVM's clang-cl.
+    compiler = 'cl.exe' if recipe.get('compiler') == 'cl' else str(llvm / 'bin/clang-cl.exe')
     configure = [str(cmake), '-G', 'Ninja', '-S', str(source / recipe['cmake_source']), '-B', str(build),
-                 *RELWITHDEBINFO,
-                 '-DCMAKE_C_COMPILER=' + str(llvm / 'bin/clang-cl.exe'),
-                 '-DCMAKE_CXX_COMPILER=' + str(llvm / 'bin/clang-cl.exe'),
+                 *RELWITHDEBINFO, '-DCMAKE_C_COMPILER=' + compiler, '-DCMAKE_CXX_COMPILER=' + compiler,
                  '-DCMAKE_LINKER=' + str(root / 'capture-bin/lld-link.exe'), *recipe['cmake_args']]
     env = prepare.capture_environment(root, name, llvm, python)
     env['PATH'] = str(python.parent) + os.pathsep + env['PATH']
@@ -186,8 +223,9 @@ def prepare_cmake(name: str, recipe: dict, root: Path, llvm: Path, jobs: int, pr
 
 
 def preparation(name: str, recipe: dict, llvm: Path, configure: list) -> dict:
+    compiler = Path(shutil.which('cl.exe')) if recipe.get('compiler') == 'cl' else llvm / 'bin/clang-cl.exe'
     return {'source': {key: recipe[key] for key in ('url', 'tag', 'revision')}, 'configure': configure,
-            'compiler': common.record(llvm / 'bin/clang-cl.exe'),
+            'compiler': common.record(compiler),
             'reference_linker': common.record(llvm / 'bin/lld-link.exe'), 'cmake': '3.31.6', 'ninja': '1.11.1.4'}
 
 
