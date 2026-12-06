@@ -1,4 +1,4 @@
-use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link};
+use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link, null_link};
 use std::process::Command;
 
 fn leb(bytes: &mut Vec<u8>, mut value: u64, signed: bool) {
@@ -122,7 +122,7 @@ fn compressed_inputs_preserve_cross_object_size_dependencies() {
                     if step > 0 {
                         assert_eq!(log.contains("patch-link:"), !size_reloc, "{log}");
                     }
-                    assert!(link(dir, &args, false).contains("null-link:"));
+                    null_link(dir, &args);
                 }
             }
         }

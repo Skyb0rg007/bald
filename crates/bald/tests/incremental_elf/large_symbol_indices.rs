@@ -1,5 +1,5 @@
 use bald_elf_types::SHT_SYMTAB;
-use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
+use bald_test_support_incremental::{compile, fixture, fresh_equal, link, null_link};
 
 fn low_symtab(path: &std::path::Path) {
     let mut bytes = std::fs::read(path).unwrap();
@@ -54,7 +54,7 @@ fn extended_symbols_use_their_own_sections_size_and_relaxation() {
             if step > 0 {
                 assert!(log.contains("patch-link:"), "{log}");
             }
-            assert!(link(dir, &args, false).contains("null-link:"));
+            null_link(dir, &args);
         }
     }
 }
@@ -79,6 +79,6 @@ fn unencodable_patch_geometry_still_records_parse_and_null_cache() {
         // Leave the symtab above the compact patch header's u16 limit.
         link(dir, &args, false);
         fresh_equal(dir, &args);
-        assert!(link(dir, &args, false).contains("null-link:"));
+        null_link(dir, &args);
     }
 }

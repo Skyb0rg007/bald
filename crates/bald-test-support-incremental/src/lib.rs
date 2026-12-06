@@ -40,6 +40,13 @@ pub fn link(dir: &Path, args: &[&str], fresh: bool) -> String {
     )
 }
 
+/// Relink unchanged inputs, which must take the null-link path; a failure
+/// shows Bald's reasons.
+pub fn null_link(dir: &Path, args: &[&str]) {
+    let log = link(dir, args, false);
+    assert!(log.contains("null-link:"), "{args:?} relinked unchanged inputs without a null link:\n{log}");
+}
+
 pub fn fresh_equal(dir: &Path, args: &[&str]) {
     link(dir, args, true);
     assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());

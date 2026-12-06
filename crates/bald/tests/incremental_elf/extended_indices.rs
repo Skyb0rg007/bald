@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 use bald_elf_types::{SHN_XINDEX, SHT_SYMTAB, SHT_SYMTAB_SHNDX};
-use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link};
+use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link, null_link};
 use std::process::Command;
 
 fn extended_symbol(base: &[u8], second: bool) -> Vec<u8> {
@@ -90,7 +90,7 @@ fn extended_index_edits_rebind_references_in_unchanged_code() {
             if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
                 assert_eq!(Command::new(dir.join("out")).status().unwrap().code(), Some(if second { 9 } else { 7 }));
             }
-            assert!(link(dir, &args, false).contains("null-link:"));
+            null_link(dir, &args);
         }
         // Keeping the index table fixed must still admit ordinary body edits.
         let mut edited = extended_symbol(&base, true);

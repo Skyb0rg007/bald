@@ -1,4 +1,4 @@
-use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
+use bald_test_support_incremental::{compile, fixture, fresh_equal, link, null_link};
 
 fn assert_sizes(dir: &std::path::Path, expected: &[(&str, u64)]) {
     let bytes = std::fs::read(dir.join("out")).unwrap();
@@ -46,7 +46,7 @@ fn size_edits(
             }
             fresh_equal(dir, &args);
             assert_sizes(dir, &expected(size));
-            assert!(link(dir, &args, false).contains("null-link:"));
+            null_link(dir, &args);
         }
     }
 }

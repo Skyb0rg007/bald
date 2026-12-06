@@ -1,5 +1,5 @@
 #![cfg(not(windows))]
-use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link};
+use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link, null_link};
 use std::process::Command;
 
 #[test]
@@ -38,7 +38,7 @@ fn folded_archived_targets_and_compressed_debug_compose_across_edits() {
                 if step > 0 {
                     assert!(bald_test_support_incremental::hits(&log, "compression") > 0, "{log}");
                 }
-                assert!(link(dir, &args, false).contains("null-link:"));
+                null_link(dir, &args);
             }
         }
     }
