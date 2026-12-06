@@ -4,6 +4,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -43,7 +44,11 @@ def run(command, cwd, log, *, env=None, timeout=1800):
 
 def checkout(work, repository, revision, supplied=None):
     source = supplied.resolve() if supplied else work / "source"
-    if not source.exists():
+    if not source.exists() and re.fullmatch(r"[0-9a-f]{40}", revision):
+        subprocess.run(["git", "init", "--quiet", str(source)], check=True)
+        subprocess.run(["git", "fetch", "--quiet", "--depth", "1", repository, revision], cwd=source, check=True)
+        subprocess.run(["git", "checkout", "--quiet", "--detach", revision], cwd=source, check=True)
+    elif not source.exists():
         subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", revision,
                         repository, str(source)], check=True)
     actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source,

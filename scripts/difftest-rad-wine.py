@@ -39,8 +39,6 @@ def main():
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     source, revision = checkout(work, rad.REPOSITORY, rad.REVISION, args.source)
-    if revision != rad.COMMIT:
-        parser.error(f"expected upstream commit {rad.COMMIT}")
     torture = source / "build/torture.exe"
     binaries = {"runner": torture, "reference": args.reference, "bald": args.bald}
     compilers = {name: path for name in ("cl", "clang") if (path := getattr(args, name))}

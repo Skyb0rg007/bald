@@ -5,7 +5,7 @@
         [--source CHECKOUT] [--reference PATH] [--test GLOB ...]
         [--expect FILE [--update]] [--check-pe-compatibility]
 
-Pins v0.9.28-alpha. Builds radlink, radbin and torture in a fresh private
+Pins the upstream commit following v0.9.29-alpha. Builds radlink, radbin and torture in a fresh private
 clone, without editing tests or assertions. Each case runs in its own process
 and fresh artifact directory. The original runner's -linker option selects
 the linker; -verbose supplies the invocation trace, including negative links.
@@ -15,7 +15,7 @@ remain visible. Only shared passes enter the regression gate.
 
 Windows needs a Visual Studio developer environment (cl/Windows SDK) and
 standalone clang, lld-link and llvm-rc on PATH. Linux needs clang, pkg-config,
-libfreetype-dev, libx11-dev, libxext-dev, libgl-dev and libegl-dev. Linux runs
+libfreetype-dev, libx11-dev, libxext-dev, libxfixes-dev, libxrandr-dev, libgl-dev and libegl-dev. Linux runs
 the upstream Linux-enabled structural tests, not Windows loader acceptance.
 No private test-data download is attempted. --reference can select another
 native PE linker, such as lld-link or MSVC link; it defaults to the built RAD.
@@ -34,8 +34,7 @@ from pathlib import Path
 from upstream_testsuite import arguments, checkout, identity, report, run, snapshot, validate
 
 REPOSITORY = "https://github.com/EpicGames/raddebugger.git"
-REVISION = "v0.9.28-alpha"
-COMMIT = "bf7e2f7655e43bd09b4589924e5f5cf83a673aa3"
+REVISION = "5b0d5f67a46af5fffa52322e95a116dabf393103"
 EXE = ".exe" if os.name == "nt" else ""
 DECLARATION = re.compile(r"^(?:TEST|SKIP)\((\w+)\)", re.MULTILINE)
 STATUS = re.compile(r"\x1b\[(?:31|32|33)m(PASS|FAIL|CRASH|SKIP)\x1b\[0m")
@@ -173,8 +172,6 @@ def main():
     (work / "candidate-bin").mkdir(exist_ok=True)
     bald = snapshot(args.bald, work / "candidate-bin" / ("bald" + EXE))
     source, revision = checkout(work, REPOSITORY, REVISION, args.source)
-    if revision != COMMIT:
-        raise SystemExit(f"RAD {REVISION} resolved to {revision}, expected {COMMIT}")
     names = cases(source, args.test)
     tree = build(source, work, args.build_timeout)
     reference = args.reference.absolute() if args.reference else tree / "build" / ("radlink" + EXE)
@@ -194,7 +191,7 @@ def main():
     candidate = check(tree, work, "bald", bald, names, available, args.timeout, tools)
     if identity(reference) != reference_identity:
         raise SystemExit("reference binary changed during the run")
-    metadata = {"suite": "RAD Linker torture", "revision": revision, "tag": REVISION,
+    metadata = {"suite": "RAD Linker torture", "revision": revision,
                 "platform": sys.platform, "tests": args.test, "tools": tools,
                 "bald_binary": identity(bald), "reference_binary": reference_identity,
                 "runner_binary": identity(tree / "build" / ("torture" + EXE)),

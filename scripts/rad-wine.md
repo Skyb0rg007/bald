@@ -7,7 +7,7 @@ rustup target add x86_64-pc-windows-gnu
 cargo build --profile ci-test --target x86_64-pc-windows-gnu --locked -p bald-pe --no-default-features
 ```
 
-Use a clean RAD checkout at `v0.9.28-alpha`, put the Windows torture runner built from that commit in its `build/torture.exe`, and use the release’s `radlink.exe` as the reference. Keep RAD’s `src` directory layout when building torture. Its compiler uses the first `src/` in each test’s source path to identify the suite. The historical MinGW cross-build records the Clang and GCC invocations, the supplemental RIO header and the case alias for `Shlobj.h`. [Cross-build record](https://github.com/kevinheavey/bald/blob/e80a879ec02e6d337ccc1aef5d33d572f71bad18/scripts/results/rad-testsuite/wine/build.json.gz)
+Use a clean RAD checkout at the commit pinned in `scripts/difftest-rad-testsuite.py`, put the Windows torture runner built from that commit in its `build/torture.exe`, and use the same build’s `radlink.exe` as the reference. Keep RAD’s `src` directory layout when building torture. Its compiler uses the first `src/` in each test’s source path to identify the suite. The historical MinGW cross-build records the Clang and GCC invocations, the supplemental RIO header and the case alias for `Shlobj.h`. [Cross-build record](https://github.com/kevinheavey/bald/blob/e80a879ec02e6d337ccc1aef5d33d572f71bad18/scripts/results/rad-testsuite/wine/build.json.gz)
 
 Run from Bald’s checkout with Linux paths for file arguments. Wine’s standard Z drive must map the host root. The Windows compilers and CRT must target x64. Dedicated output directories keep Wine results independent of native Linux expectations.
 

@@ -38,7 +38,7 @@ jobs:
       - name: Install uv-managed Python
         run: uv python install
       - name: Install validation toolchains
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y clang llvm-dev pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y clang llvm-dev pkg-config libfreetype-dev libx11-dev libxext-dev libxfixes-dev libxrandr-dev libgl-dev libegl-dev
       - name: Build release linker
         run: cargo build --release --locked -p bald
       - name: RAD Linker upstream suite on Linux

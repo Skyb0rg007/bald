@@ -9,12 +9,15 @@ import subprocess
 
 # These declarations are inside #if 0 in the pinned upstream source.
 DISABLED = {
+    "compressed_obj", "infer_asan_command_line_no", "mixed_segment_sizes", "msvc_cpp_module", "pressure_cfm_cache",
     "defer_imp_link", "lib_member_reloc_apply_off_out_of_bounds",
     "ms_link_icf_section_flag_eligibility", "reloc_apply_off_out_of_bounds",
 }
-# Four internal RAD unit tests and one test that invokes Microsoft link.exe directly.
+# Internal RAD unit tests and one test that invokes Microsoft link.exe directly.
 NO_LINKER = {
-    "get_msf_stream_pages", "patch_cv_symbol_tree", "psi_addr_map_radix_sort",
+    "coff_section_name_offsets", "coff_writer_bigobj", "msf_contiguous_stream",
+    "msf_header_matches_saved_extent", "msf_stream_growth_and_page_references", "u64_array_radix_sort_parallel",
+    "patch_cv_symbol_tree", "psi_addr_map_radix_sort",
     "validate_info_stream", "ms_link_icfs_identical_comdats",
 }
 RAD_ONLY = {"section_directive_align_grouped_section", "zero_length_static_comdat_referenced_by_reloc"}
