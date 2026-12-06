@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_SECTION, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_comdat::Comdat;
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_plan::collect_forced_symbols;
@@ -18,6 +18,7 @@ pub struct GcOptions<'a> {
     pub gnu_ld: bool,
     pub i386: bool,
     pub prefer_nonzero_weak: bool,
+    pub msvc_weak: bool,
     pub retain_mingw_personalities: bool,
     /// Parsed exports with targets resolved to COFF spellings.
     pub exports: &'a [ExportRequest],
@@ -153,11 +154,15 @@ pub fn retain_reachable_reusing<'a>(
         .map(|(oi, object)| {
             let mut definitions = Vec::new();
             let mut weak = Vec::new();
+            let mut section_names = Vec::new();
             for (index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     && let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)?
                 {
                     weak.push(alias);
+                }
+                if symbol.storage_class == IMAGE_SYM_CLASS_SECTION && symbol.section_number == 0 {
+                    section_names.push(bald_pe_write_plan::canonical(object.symbol_name(symbol)));
                 }
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
                     let name = object.symbol_name(symbol);
@@ -194,15 +199,17 @@ pub fn retain_reachable_reusing<'a>(
                     }
                 }
             }
-            Ok((definitions, weak))
+            Ok((definitions, weak, section_names))
         })
         .collect();
     let mut definition_groups = Vec::with_capacity(objects.len());
-    let mut choices = bald_pe_weak::Selection::default()
-        .last_wins(!options.gnu_ld && !options.prefer_nonzero_weak)
-        .gnu_ld(options.gnu_ld);
+    let mut choices = bald_pe_weak::Selection::for_link(options.gnu_ld, options.prefer_nonzero_weak, options.msvc_weak);
+    let mut section_groups = FxHashMap::default();
     for scanned in scanned {
-        let (definitions, aliases) = scanned?;
+        let (definitions, aliases, section_names) = scanned?;
+        for name in section_names {
+            section_groups.entry(name).or_insert_with(Vec::new);
+        }
         definition_groups.push(definitions);
         for alias in aliases {
             choices.insert_imported::<false>(objects, alias, options.prefer_nonzero_weak, Some(options.imports));
@@ -258,7 +265,21 @@ pub fn retain_reachable_reusing<'a>(
     drop(definition_groups);
     let alternate: FxHashMap<_, _> = bald_coff::alternate_names(objects)?.into_iter().collect();
     let imports: FxHashSet<_> = options.imports.iter().map(|import| import.name.as_bytes()).collect();
-    let bindings = Bindings { definitions, weak, alternate, imports };
+    // A live section-class relocation addresses the group as a whole. Index
+    // selected contributions only when an object declares such a symbol.
+    if !section_groups.is_empty() {
+        for (oi, object) in objects.iter().enumerate() {
+            for (si, &selected) in kept[oi].iter().enumerate() {
+                if selected
+                    && let Some(group) =
+                        section_groups.get_mut(bald_pe_write_plan::canonical(object.section_name_at(si)))
+                {
+                    group.push(InputSectionRef::from_indices_unchecked(oi, si));
+                }
+            }
+        }
+    }
+    let bindings = Bindings { definitions, weak, alternate, imports, section_groups };
 
     phase("pe-gc-bindings");
     // Build direct, deduplicated edges while memoizing each external lookup.
@@ -451,6 +472,11 @@ pub fn retain_reachable_reusing<'a>(
                     .symbols
                     .get(relocation.symbol.index())
                     .context("COFF relocation symbol is outside the symbol table")?;
+                if symbol.storage_class == IMAGE_SYM_CLASS_SECTION && symbol.section_number == 0 {
+                    for &target in bindings.section_targets(objects[oi].symbol_name(symbol)) {
+                        enqueue(target, &mut live, &mut work);
+                    }
+                }
                 let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
                     bindings.resolve(objects[oi].symbol_name(symbol))
                 } else {
@@ -527,6 +553,11 @@ fn relocation_graph(
                 }
                 continue;
             };
+            if symbol.storage_class == IMAGE_SYM_CLASS_SECTION && symbol.section_number == 0 {
+                for &target in bindings.section_targets(object.symbol_name(symbol)) {
+                    push_edge(&mut graph.targets, &mut seen, start, target);
+                }
+            }
             let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
                 *targets[index].get_or_insert_with(|| bindings.resolve(object.symbol_name(symbol)))
             } else {
@@ -581,9 +612,18 @@ struct Bindings<'a, 'imports> {
     weak: FxHashMap<&'a [u8], &'a [u8]>,
     alternate: FxHashMap<&'a [u8], &'a [u8]>,
     imports: FxHashSet<&'imports [u8]>,
+    section_groups: FxHashMap<&'a [u8], Vec<InputSectionRef>>,
 }
 
 impl Bindings<'_, '_> {
+    fn section_targets(&self, name: &[u8]) -> &[InputSectionRef] {
+        // An ordinary definition takes precedence in the final symbol table.
+        if self.definitions.names.get(name).is_some() {
+            return &[];
+        }
+        self.section_groups.get(bald_pe_write_plan::canonical(name)).map_or(&[], Vec::as_slice)
+    }
+
     fn resolve<'s>(&'s self, mut name: &'s [u8]) -> Option<InputSectionRef> {
         let mut hops = 0;
         loop {
@@ -655,6 +695,7 @@ mod tests {
                 command_absolute_values: &[],
                 gnu_ld: false,
                 prefer_nonzero_weak: false,
+                msvc_weak: false,
                 retain_mingw_personalities: false,
                 i386: false,
                 entry: "target",
@@ -733,6 +774,7 @@ mod tests {
             weak: FxHashMap::default(),
             alternate: FxHashMap::default(),
             imports: FxHashSet::default(),
+            section_groups: FxHashMap::default(),
         };
         for (symbol_index, error) in [(0u32, 1), (1, 2)] {
             Le::put_at::<u32>(&mut bytes, 68, symbol_index);
@@ -763,6 +805,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             imports: [b"import".as_slice()].into_iter().collect(),
+            section_groups: FxHashMap::default(),
         };
         assert_eq!(bindings.resolve(b"alias"), Some(target));
         assert_eq!(bindings.resolve(b"import"), None);

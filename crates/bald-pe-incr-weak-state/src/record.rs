@@ -86,7 +86,7 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
     let mut recorded = Vec::new();
     let mut managed = FxHashSet::default();
     let mut strong_names = FxHashSet::default();
-    let policy = if inputs.options.gnu_ld {
+    let policy = if inputs.options.gnu_ld || inputs.options.msvc_weak {
         Policy::First
     } else if inputs.options.duplicate_weak.is_some() {
         Policy::Last

@@ -85,7 +85,7 @@ pub fn finish<'link>(
         !ld_lld || module_definition.as_ref().is_none_or(|definition| definition.excluded_symbols.is_empty()),
         "unknown module-definition directive EXCLUDE_SYMBOLS"
     );
-    directives::validate(&objects, !pe_args.lld_link && !ld_lld, diagnostics)?;
+    directives::validate(&objects, !pe_args.lld_link && !ld_lld, pe_args.native_msvc, diagnostics)?;
     let mut excluded_symbols = pe_args.excluded_symbols.clone();
     directives::excluded_symbols(&objects, &mut excluded_symbols);
     if !pe_args.lld_link
@@ -377,6 +377,7 @@ pub fn finish<'link>(
         dependent_load_flags: pe_args.dependent_load_flags,
         force_unresolved: pe_args.force_unresolved || noinhibit_exec,
         force_multiple: pe_args.force_multiple || noinhibit_exec,
+        msvc_weak: pe_args.msvc_weak_defaults(),
         duplicate_weak: (pe_args.lld_link && !pe_args.allow_duplicate_weak.unwrap_or(pe_args.lld_mingw))
             .then_some(pe_args.force_multiple),
         order: pe_args.order.clone(),
@@ -488,7 +489,9 @@ pub fn finish<'link>(
         // The DLL defaults of lld-link and GNU ld; EXEs keep 0x140000000,
         // or 0x400000 for i386.
         opts.image_base = if i386 { 0x1000_0000 } else { 0x1_8000_0000 };
-    } else if i386 {
+    } else if i386 || machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64 && !opts.large_address_aware {
+        // An x64 EXE restricted to the low 2 GiB needs a usable preferred
+        // base even when /FIXED prevents the loader from rebasing it.
         opts.image_base = 0x40_0000;
     }
     for name in

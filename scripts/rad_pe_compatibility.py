@@ -41,6 +41,24 @@ def data_resolution(name, image):
                 "the regular definition did not replace the common")
 
 
+def common_block(image):
+    sections = PE.pe_sections(image)
+    base = PE.pe_image_base(image)
+    rva, size, contents = sections[".comm"]
+    # The fixture places one byte of BSS before the two commons. The two
+    # objects reference A through ADDR32 and B through ADDR64 respectively.
+    data = sections[".data"][2]
+    require(len(data) == 15 and not any(data[4:6] + data[14:]), "unexpected common pointer layout")
+    a = struct.unpack_from("<I", data)[0] - base - rva
+    b = struct.unpack_from("<Q", data, 6)[0] - base - rva
+    require(0 < base < 2**31 and base + rva + size <= 2**31, "common exceeds the low address space")
+    require(a > 0 and a % 4 == 0 and a + 3 <= size, "A does not address three aligned bytes in .comm")
+    require(b > 0 and b % 8 == 0 and b + 6 <= size, "B does not address six aligned bytes in .comm")
+    require(a + 3 <= b or b + 6 <= a, "the two commons overlap")
+    require(size <= 19, ".comm uses more padding than the RAD fixture")
+    require(not any(contents), ".comm contains nonzero initializers")
+
+
 def icf_targets(image, count):
     sections = PE.pe_sections(image)
     text_rva, text_size, _ = sections[".text"]

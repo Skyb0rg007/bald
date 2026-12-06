@@ -4,11 +4,9 @@ use bald_pe_warning::Warning;
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// lld-link's duplicate weak definitions, without `/lld-allow-duplicate-weak`
-/// (outside its MinGW mode): a name two objects give weak definitions
-/// (weak externals) with different fallbacks, and no strong definition, is
-/// a duplicate symbol, as GCC's `.weak.<name>.<other>` fallbacks make it.
-pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bool + Sync) -> Vec<Warning> {
+/// Diagnose incompatible weak defaults from different objects, taking strong
+/// definitions and the active linker's order-dependent search rules into account.
+pub fn definitions(objects: &[CoffObject<'_>], msvc: bool, live: impl Fn(usize, usize) -> bool + Sync) -> Vec<Warning> {
     #[derive(PartialEq)]
     enum Target<'a> {
         External(&'a [u8]),
@@ -53,7 +51,7 @@ pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bo
             let Some((id, search)) = object.weak_external(SymbolId::from_usize_unchecked(index)) else {
                 continue;
             };
-            if search == bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
+            if !msvc && search == bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
                 continue;
             }
             let Some(fallback) = object.symbols.get(id.index()) else {
@@ -65,15 +63,16 @@ pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bo
                 Target::Local(fallback as *const _)
             };
             let name = object.symbol_name(symbol);
-            match first.get(name) {
-                None => _ = first.insert(name, target),
-                Some(previous) if *previous != target && !strong.contains(name) => {
+            if let Some(previous) = first.get_mut(name) {
+                if bald_coff_types::conflicting_weak_default(previous, (target, search), msvc) && !strong.contains(name)
+                {
                     duplicates.push(Warning::DuplicateWeak {
                         symbol: String::from_utf8_lossy(name).into_owned(),
                         file: object.name.to_string(),
-                    })
+                    });
                 }
-                Some(_) => {}
+            } else {
+                first.insert(name, (target, search));
             }
         }
     }

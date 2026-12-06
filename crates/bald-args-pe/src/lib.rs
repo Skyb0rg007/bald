@@ -186,6 +186,8 @@ pub struct PeArgs {
     /// program is named `lld-link` or `link`, or the command line uses a
     /// recognised `/option`. Selects lld-link's defaults (see `pe_defaults`).
     pub lld_link: bool,
+    /// Native Microsoft-style input selection (explicit lld-link keeps its own policy).
+    pub native_msvc: bool,
     /// `/TSAWARE[:NO]`; `None` is lld-link's default (on for EXEs).
     pub terminal_server_aware: Option<bool>,
     /// `/HIGHENTROPYVA[:NO]` (on by default for 64-bit images).
@@ -242,6 +244,10 @@ pub struct PeArgs {
 }
 
 impl PeArgs {
+    pub fn msvc_weak_defaults(&self) -> bool {
+        self.native_msvc && !self.force_multiple && self.allow_duplicate_weak.is_none()
+    }
+
     #[inline]
     pub fn ignore_warning(&mut self, code: &str) {
         self.warning_flags |= match code {
@@ -414,6 +420,7 @@ impl Default for PeArgs {
             large_address_aware: None,
             no_default_libraries: false,
             lld_link: false,
+            native_msvc: false,
             terminal_server_aware: None,
             high_entropy_va: true,
             allow_bind: true,

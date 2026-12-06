@@ -2,6 +2,7 @@
 # https://github.com/kevinheavey/bald/actions/runs/46548082934/job/142304012963
 # https://github.com/kevinheavey/bald/actions/runs/47214164190/job/144639118608
 linker/abs_vs_weak
+linker/base_relocs
 linker/comdat_any
 linker/comdat_associative
 linker/comdat_associative_loop
@@ -23,6 +24,7 @@ linker/fail_if_mismatch
 linker/find_merged_pdata
 linker/first_member_header
 linker/flag_conf
+linker/function_pad_min
 linker/guard_cf_pulls_load_config
 linker/guardsym_directive
 linker/icf_associative_child_prevents_fold
@@ -47,11 +49,13 @@ linker/invalid_bss
 linker/lib_member_imp_and_regular_symbol_queued_once
 linker/link_unref_undef
 linker/machine_compat_check
+linker/merge
 linker/merge_duplicate_types
 linker/opt_ref_dangling_section
 linker/opt_ref_weak_alias_comdat
 linker/out_of_bounds_section_number
 linker/pch_sig_fallback
+linker/relocate_undefined_section_symbol
 linker/removed_section
 linker/second_member_header
 linker/sect_align
@@ -69,11 +73,18 @@ linker/validate_psi
 linker/weak_alias_comdat_duplicate_fallback
 linker/weak_alias_vs_weak_antidep
 linker/weak_alias_vs_weak_lib
+linker/weak_alias_vs_weak_nolib
 linker/weak_antidep_vs_weak_alias
 linker/weak_antidep_vs_weak_antidep
+linker/weak_antidep_vs_weak_lib
+linker/weak_antidep_vs_weak_nolib
 linker/weak_cycle
 linker/weak_lib_vs_weak_antidep
+linker/weak_lib_vs_weak_lib
+linker/weak_lib_vs_weak_nolib
 linker/weak_nolib_vs_weak_antidep
+linker/weak_nolib_vs_weak_lib
+linker/weak_nolib_vs_weak_nolib
 linker/weak_tag
 linker/whole_archive
 linker/zero_length_comdat_referenced_by_reloc

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import struct
 import subprocess
 
 # These declarations are inside #if 0 in the pinned upstream source.
@@ -56,6 +57,10 @@ def check_case(work, name, reference, bald, pe_checks):
 
     mixed = name == "debug_p_and_debug_t_in_obj"
     stale = name == "debug_p_sig_mismatch"
+    if name == "common_block":
+        from rad_pe_compatibility import common_block
+        for side in ("reference", "bald"):
+            common_block(work / side / name / "artifacts" / name / "a.exe")
     if bald["status"] == "PASS" and not (mixed or stale):
         return
     case = work / "bald" / name
@@ -75,6 +80,8 @@ def check_case(work, name, reference, bald, pe_checks):
         diagnostic = "PCH signature mismatch for `a.obj`: expected 0xdeadbeef, got 0xcafebabe"
         if pdb.exists():
             raise ValueError("stale PCH produced a PDB")
+    elif name == "common_block":
+        assertion, codes, diagnostic = "comm_sect->vsize == 0x13", [0], ""
     elif name in PE_CHECKS:
         if pe_checks.get(name, {}).get("status") != "PASS":
             raise ValueError("missing or unsuccessful PE compatibility check")
@@ -98,7 +105,7 @@ def check(work, names, reference, candidate):
         key = "linker/" + name
         try:
             check_case(work, name, reference[key], candidate[key], pe_checks)
-        except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        except (KeyError, OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
             failures[key] = str(error)
             print(f"Windows RAD check failed for {key}: {error}", flush=True)
     (work / "windows-failures.json").write_text(json.dumps(failures, indent=2) + "\n")

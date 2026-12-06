@@ -54,6 +54,7 @@ pub struct Selection<'a> {
     anti: FxHashMap<&'a [u8], (Alias<'a>, usize, usize)>,
     nonzero: Option<FxHashSet<&'a [u8]>>,
     last: bool,
+    msvc: bool,
     gnu_ld: bool,
     auto_imports_loaded: bool,
     imports: std::cell::OnceCell<FxHashSet<Vec<u8>>>,
@@ -64,6 +65,11 @@ impl<'a> Selection<'a> {
     pub fn last_wins(mut self, last: bool) -> Self {
         self.last = last;
         self
+    }
+    /// LINK keeps the first library-search default. Only SEARCH_ALIAS can
+    /// supersede an existing anti-dependency.
+    pub fn for_link(gnu_ld: bool, prefer_nonzero: bool, msvc: bool) -> Self {
+        Self { last: !gnu_ld && !prefer_nonzero && !msvc, gnu_ld, msvc, ..Self::default() }
     }
     /// GNU direct-DLL exports replace optional aliases after the input scan.
     pub fn gnu_ld(mut self, gnu: bool) -> Self {
@@ -190,7 +196,9 @@ impl<'a> Selection<'a> {
                 }
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if alias.search == IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
+                if alias.search == IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY
+                    || self.msvc && alias.search != bald_coff_types::IMAGE_WEAK_EXTERN_SEARCH_ALIAS
+                {
                     return;
                 }
                 let replacement = if !self.anti.is_empty() { self.anti.remove(alias.name) } else { None };

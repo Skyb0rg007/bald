@@ -106,8 +106,24 @@ pub const IMAGE_SYM_CLASS_STATIC: u8 = 3;
 pub const IMAGE_SYM_CLASS_LABEL: u8 = 6;
 pub const IMAGE_SYM_CLASS_SECTION: u8 = 104;
 pub const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
-/// A weak anti-dependency yields to every other weak search kind.
+pub const IMAGE_WEAK_EXTERN_SEARCH_ALIAS: u32 = 3;
+/// A weak anti-dependency can be superseded by a search alias.
 pub const IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY: u32 = 4;
+
+/// Compare weak defaults in input order. LINK lets library-search records
+/// coexist; only SEARCH_ALIAS can replace an anti-dependency or conflict.
+pub fn conflicting_weak_default<T: PartialEq>(first: &mut (T, u32), next: (T, u32), msvc: bool) -> bool {
+    if msvc {
+        if next.1 != IMAGE_WEAK_EXTERN_SEARCH_ALIAS {
+            return false;
+        }
+        if first.1 == IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
+            *first = next;
+            return false;
+        }
+    }
+    first.0 != next.0
+}
 
 // Normalized to i32 for bigobj.
 pub const IMAGE_SYM_UNDEFINED: i32 = 0;

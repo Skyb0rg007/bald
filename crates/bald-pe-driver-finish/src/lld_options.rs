@@ -1,8 +1,7 @@
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
-/// `/FUNCTIONPADMIN`: the padding, given to every object compiled for hot
-/// patching (an S_COMPILE3 record with the HotPatch flag), as lld-link pads.
+/// Apply the requested hot-patch padding to eligible input objects.
 pub fn function_padding(objects: &mut [CoffObject<'_>], pe_args: &PeArgs, machine: u16) -> Result<u32> {
     let arm64 = machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
     let padding = match pe_args.function_pad_min {
@@ -23,7 +22,10 @@ pub fn function_padding(objects: &mut [CoffObject<'_>], pe_args: &PeArgs, machin
         bail!("/hotpatchcompatible: requires at least 6 bytes of /functionpadmin");
     }
     if padding != 0 {
-        for object in objects.iter_mut().filter(|object| hot_patchable(object)) {
+        // MSVC treats x64 functions as hot-patchable even in objects without
+        // CodeView. x86 still needs the compiler's /hotpatch record.
+        let x64 = pe_args.native_msvc && machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
+        for object in objects.iter_mut().filter(|object| x64 || hot_patchable(object)) {
             object.hotpatch_padding = padding;
         }
     }

@@ -449,6 +449,7 @@ pub fn load<'link>(
             !pe_args.lld_link || pe_args.lld_mingw,
             pe_args.force_multiple || allow_multiple_definition || request.noinhibit_exec,
             pe_args.lld_link && !pe_args.allow_duplicate_weak.unwrap_or(pe_args.lld_mingw),
+            pe_args.msvc_weak_defaults(),
         ),
     )
     .with_gnu_comdats(gnu)

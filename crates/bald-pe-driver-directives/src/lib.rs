@@ -10,6 +10,7 @@ use bald_binary_read::endian::{ByteOrder, Le};
 pub fn validate(
     objects: &[bald_coff::CoffObject<'_>],
     gnu: bool,
+    native_msvc: bool,
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<()> {
     let mut unsupported = std::collections::BTreeMap::new();
@@ -48,7 +49,15 @@ pub fn validate(
             // auto-export exclusions, as emitted by rustc; `aligncomm` applies
             // when commons are laid out; and LLD accepts the compiler's
             // annotations (`editandcontinue` to `inferasanlibs`) as no-ops.
-            if Directive::of(name).is_some_and(|option| !matches!(option, Directive::Heap | Directive::Attr)) {
+            let option = Directive::of(name);
+            if native_msvc
+                && option == Some(Directive::Merge)
+                && let Some(value) = value
+                && let Some(at) = value.iter().position(|&c| c == b'=')
+            {
+                ensure!(value[..at] != value[at + 1..], "cyclic /MERGE directives: {}", String::from_utf8_lossy(value));
+            }
+            if option.is_some_and(|option| !matches!(option, Directive::Heap | Directive::Attr)) {
                 continue;
             }
             let lower = name.to_ascii_lowercase();
@@ -308,7 +317,7 @@ mod tests {
             -subsystem:console /stack:0x400000 /RELEASE";
         let bytes = directive_object(0x8664, data).unwrap();
         let parsed = bald_coff::CoffObject::parse("pragma.obj", &bytes).unwrap();
-        validate(std::slice::from_ref(&parsed), false, &bald_args_diagnostics::Diagnostics::default()).unwrap();
+        validate(std::slice::from_ref(&parsed), false, false, &bald_args_diagnostics::Diagnostics::default()).unwrap();
         let settings = image_settings([&parsed]).unwrap();
         assert_eq!(
             settings,
@@ -331,9 +340,9 @@ mod tests {
         let bytes = directive_object(0x8664, b"foo.lib /include:x").unwrap();
         let parsed = bald_coff::CoffObject::parse("bare.obj", &bytes).unwrap();
         let objects = std::slice::from_ref(&parsed);
-        let error = validate(objects, false, &bald_args_diagnostics::Diagnostics::default()).unwrap_err();
+        let error = validate(objects, false, false, &bald_args_diagnostics::Diagnostics::default()).unwrap_err();
         assert_eq!(error.to_string(), "foo.lib is not allowed in .drectve (bare.obj)");
-        validate(objects, true, &bald_args_diagnostics::Diagnostics::default()).unwrap();
+        validate(objects, true, false, &bald_args_diagnostics::Diagnostics::default()).unwrap();
     }
 
     #[test]
@@ -364,7 +373,7 @@ mod tests {
         let bytes = object(0x8664, &["-exclude-symbols:a,b".into()]).unwrap();
         let parsed = bald_coff::CoffObject::parse("rust.o", &bytes).unwrap();
         let objects = [parsed];
-        validate(&objects, false, &bald_args_diagnostics::Diagnostics::default()).unwrap();
+        validate(&objects, false, false, &bald_args_diagnostics::Diagnostics::default()).unwrap();
         let mut symbols = vec!["cli".to_owned()];
         excluded_symbols(&objects, &mut symbols);
         assert_eq!(symbols, ["cli", "a", "b"]);

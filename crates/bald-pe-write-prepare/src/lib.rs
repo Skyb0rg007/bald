@@ -172,6 +172,7 @@ pub struct PrepareOptions<'a> {
     pub safe_seh: bool,
     /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
     pub duplicate_weak: Option<bool>,
+    pub msvc_weak: bool,
     pub entry: &'a str,
 }
 #[derive(Clone, Copy)]
@@ -263,6 +264,7 @@ pub fn prepare_timed<'a>(
             command_absolute_values: opts.command_absolute_values,
             gnu_ld: opts.gnu_ld,
             i386,
+            msvc_weak: opts.msvc_weak,
             prefer_nonzero_weak: !opts.gnu_ld && opts.duplicate_weak.is_none(),
             retain_mingw_personalities: !opts.gnu_ld && opts.discovery.mingw,
             entry,
@@ -297,9 +299,16 @@ pub fn prepare_timed<'a>(
         one_hop,
         opts.exports.stdcall,
         (!opts.gnu_ld && opts.duplicate_weak.is_none(), opts.mingw_driver, opts.exports.filter.i386, opts.gnu_ld),
+        opts.msvc_weak,
     )?;
     if let Some(warn) = opts.duplicate_weak {
-        sections.warnings.extend(symbols::check_duplicate_weak(objects, &symbols, &sections.placements, warn)?);
+        sections.warnings.extend(symbols::check_duplicate_weak(
+            objects,
+            &symbols,
+            &sections.placements,
+            warn,
+            opts.msvc_weak,
+        )?);
     }
     symbols::constant_import_aliases(source_imports, &symbols.defined, &mut symbols.alternate_by_source);
     phase("pe-symbol-plan");

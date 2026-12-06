@@ -272,3 +272,85 @@ fn arm64_overridden_absolutes_do_not_reserve_unused_islands() {
     assert_eq!(get32(actual, 0), get32(expected, 0));
     assert_eq!(&actual[actual.len() - 4..], &expected[expected.len() - 4..]);
 }
+
+#[test]
+fn live_section_class_reference_keeps_the_selected_group_under_gc() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = entry(dir.path());
+    let refs = dir.path().join("refs.obj");
+    object(
+        &refs,
+        0x8664,
+        &[Section(".rdata", vec![0; 4], 0x40000040, vec![(0, 0, 3)])],
+        &[Symbol(".group$x", 0x40000040, 0, 104, vec![])],
+    );
+    let mut members = Vec::new();
+    for (name, key, marker) in
+        [(".group$z", "last", 3), (".group$a", "first", 1), (".group$a", "first", 2), (".unused", "unused", 4)]
+    {
+        let path = dir.path().join(format!("{marker}.obj"));
+        let mut aux = vec![0; 18];
+        aux[14] = 2; // IMAGE_COMDAT_SELECT_ANY
+        object(
+            &path,
+            0x8664,
+            &[Section(name, vec![marker], 0x40101040, vec![])],
+            &[Symbol(name, 0, 1, 3, aux), symbol(key, 0, 1)],
+        );
+        members.push(path);
+    }
+    let mut inputs = vec![main.as_path(), refs.as_path()];
+    inputs.extend(members.iter().map(PathBuf::as_path));
+    // Large symbol tables use the precomputed parallel GC graph.
+    let large = dir.path().join("locals.obj");
+    let locals: Vec<_> = (0..16384).map(|_| Symbol("local", 0, -1, 3, Vec::new())).collect();
+    object(&large, 0x8664, &[], &locals);
+    for threads in ["--threads=1", "--threads=4"] {
+        if threads == "--threads=4" {
+            inputs.push(&large);
+        }
+        let image = link(dir.path(), &inputs, &["/opt:ref,noicf", "/incremental:no", threads], false);
+        let (group_rva, group) = section(&image, b".group");
+        assert_eq!(group, [1, 3]);
+        assert_eq!(get32(section(&image, b".rdata").1, 0), group_rva);
+        assert!(!image.windows(8).any(|name| name == b".unused\0"));
+    }
+}
+
+#[test]
+fn low_address_x64_executable_uses_a_representable_default_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = entry(dir.path());
+    let refs = dir.path().join("pointer.obj");
+    object(&refs, 0x8664, &[Section(".data", vec![0; 4], 0xc0000040, vec![(0, 0, 2)])], &[symbol("entry", 0, 0)]);
+    for (extra, base) in [("/fixed", 0x400000), ("/base:0x10000000", 0x10000000)] {
+        let image = link(dir.path(), &[&main, &refs], &["/largeaddressaware:no", "/incremental:no", extra], false);
+        let pe = get32(&image, 60) as usize;
+        let base_offset = pe + 24 + 24;
+        assert_eq!(u64::from_le_bytes(image[base_offset..base_offset + 8].try_into().unwrap()), base);
+        assert_eq!(base + u64::from(section(&image, b".text").0), u64::from(get32(section(&image, b".data").1, 0)));
+    }
+}
+
+#[test]
+fn native_weak_search_defaults_follow_input_order_across_relinks() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = entry(dir.path());
+    let reference = dir.path().join("reference.obj");
+    object(&reference, 0x8664, &[Section(".data", vec![0; 4], 0xc0000040, vec![(0, 0, 2)])], &[symbol("weak", 0, 0)]);
+    let weak = |name: &str, value, search| {
+        let path = dir.path().join(format!("{name}.obj"));
+        let mut aux = vec![0; 18];
+        put32(&mut aux, 4, search); // Fallback is the first symbol.
+        object(&path, 0x8664, &[], &[symbol(name, value, -1), Symbol("weak", 0, 0, 105, aux)]);
+        path
+    };
+    for mode in ["/incremental:no", "/incremental"] {
+        for (left, right, expected) in [(1, 2, 17), (2, 1, 17), (4, 2, 17), (4, 3, 34), (3, 1, 17)] {
+            let a = weak("a", 17, left);
+            let b = weak("b", 34, right);
+            let image = link(dir.path(), &[&main, &reference, &a, &b], &[mode], false);
+            assert_eq!(get32(section(&image, b".data").1, 0), expected, "{mode} {left} {right}");
+        }
+    }
+}

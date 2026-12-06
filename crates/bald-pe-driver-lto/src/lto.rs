@@ -191,7 +191,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         (cache, mut tuning): (Option<PathBuf>, bald_llvm_lto_types::Tuning),
         backend: &[String],
         worker: Option<PathBuf>,
-        (mingw, force_multiple, duplicate_weak): (bool, bool, bool),
+        (mingw, force_multiple, duplicate_weak, msvc_weak): (bool, bool, bool, bool),
     ) -> Self {
         // A PE link keeps a relink cache only under /INCREMENTAL. One naming
         // no ThinLTO cache keeps that beside it, as other formats do.
@@ -213,7 +213,13 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             locally_imported_definitions: Default::default(),
             visible: Default::default(),
             optional: Default::default(),
-            comdats: bald_pe_lto_selection::Selection { mingw, force_multiple, duplicate_weak, ..Default::default() },
+            comdats: bald_pe_lto_selection::Selection {
+                mingw,
+                force_multiple,
+                duplicate_weak,
+                weak: bald_pe_lto_selection::weak::Selection::msvc(msvc_weak),
+                ..Default::default()
+            },
             session: None,
             inputs: FxHashMap::default(),
             summaries: FxHashMap::default(),

@@ -2,6 +2,7 @@
 """Check RAD suite routing, verdicts, isolation and timeout handling."""
 
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -139,6 +140,22 @@ class RadSuiteChecks(unittest.TestCase):
         (artifacts / "a.pdb").touch()
         with self.assertRaisesRegex(ValueError, "produced a PDB"):
             check(stale, "g_last_exit_code == 0", 1, reason)
+
+    def test_common_block_requires_two_valid_addresses(self):
+        from rad_pe_compatibility import PE, common_block
+
+        base, rva = 0x400000, 0x3000
+        for a, b, size, valid in [(4, 8, 14, True), (16, 8, 19, True), (8, 8, 19, False),
+                                  (2, 8, 14, False), (4, 16, 14, False), (0, 8, 14, False), (4, 8, 64, False)]:
+            data = struct.pack("<I2xQx", base + rva + a, base + rva + b)
+            sections = {".comm": (rva, size, b""), ".data": (0x2000, len(data), data)}
+            with self.subTest(a=a, b=b, size=size), patch.object(PE, "pe_image_base", return_value=base), \
+                    patch.object(PE, "pe_sections", return_value=sections):
+                if valid:
+                    common_block(self.work / "a.exe")
+                else:
+                    with self.assertRaises(ValueError):
+                        common_block(self.work / "a.exe")
 
     def test_windows_gate_rejects_lost_coverage_and_bad_reference(self):
         for name, reference, candidate in [

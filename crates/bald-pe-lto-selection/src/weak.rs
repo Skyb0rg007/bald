@@ -7,11 +7,16 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Default)]
 pub struct Selection {
+    msvc_weak: bool,
     losers: FxHashMap<usize, Vec<(usize, usize)>>,
     commons: FxHashMap<usize, Vec<usize>>,
     pub duplicates: Vec<bald_pe_warning::Warning>,
 }
 impl Selection {
+    pub fn msvc(msvc_weak: bool) -> Self {
+        Self { msvc_weak, ..Self::default() }
+    }
+
     pub fn apply(&mut self, object: &mut CoffObject<'_>) {
         if let Some(commons) = self.commons.get(&(object.data.as_ptr() as usize)) {
             for &index in commons {
@@ -85,7 +90,7 @@ impl Selection {
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
                     strong.insert(name);
                 } else if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                    && let Some((target, _)) = object.weak_external(SymbolId::from_usize_unchecked(index))
+                    && let Some((target, search)) = object.weak_external(SymbolId::from_usize_unchecked(index))
                     // An optional native declaration may use absolute zero
                     // as its fallback; a real IR weak definition replaces it.
                     && (object.symbols[target.index()].section_number > 0
@@ -99,8 +104,8 @@ impl Selection {
                     } else {
                         Target::Local(fallback as *const _)
                     };
-                    if let Some(previous) = first.get(name) {
-                        if *previous != target_name
+                    if let Some(previous) = first.get_mut(name) {
+                        if bald_coff_types::conflicting_weak_default(previous, (target_name, search), self.msvc_weak)
                             && !earlier_strong.contains(name)
                             && defined_at >= positions[native_index]
                         {
@@ -110,7 +115,7 @@ impl Selection {
                             });
                         }
                     } else {
-                        first.insert(name, target_name);
+                        first.insert(name, (target_name, search));
                     }
                     self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
                 }

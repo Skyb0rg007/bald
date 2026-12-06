@@ -10,6 +10,7 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub struct Flags {
     program_is_lld_link: bool,
+    program_is_ms_link: bool,
     native_subsystem: bool,
     explicit_os_version: bool,
     explicit_ref: bool,
@@ -23,7 +24,9 @@ impl Flags {
     pub fn for_program(program: Option<&std::ffi::OsStr>) -> Self {
         let program_is_lld_link =
             bald_args_spelling::program::flavor(program) == Some(bald_args_spelling::program::Flavor::Coff);
-        Self { program_is_lld_link, ..Self::default() }
+        let program_is_ms_link =
+            bald_args_spelling::program::name(program).is_some_and(|name| name.eq_ignore_ascii_case("link"));
+        Self { program_is_lld_link, program_is_ms_link, ..Self::default() }
     }
     /// Note the GNU spellings that also decide lld-link's late defaults.
     pub fn gnu_option(&mut self, arg: &str) {
@@ -170,6 +173,8 @@ pub fn check_input(arg: &str) -> Result<()> {
 /// the GNU defaults.
 pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     state.pe.lld_link = flags.program_is_lld_link || (state.pe.lld_link && !flags.gnu);
+    state.pe.native_msvc =
+        state.pe.lld_link && (!flags.program_is_lld_link || flags.program_is_ms_link) && !state.pe.lld_mingw;
     if state.pe.lld_link {
         bald_args_pe_defaults::apply(state);
         if !state.pe.manifest_explicit && !state.pe.manifest_dependencies.is_empty() {
