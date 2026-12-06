@@ -75,6 +75,9 @@ jobs:
   install-with-llvm:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      CARGO_PROFILE_CI_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_CI_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v7
       - name: LLVM SDK and MinGW binutils
