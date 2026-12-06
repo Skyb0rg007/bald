@@ -173,7 +173,7 @@ impl Arguments {
         let has_defaults = has_defaults && !options.ignore_link_env;
         let msvc = named || options.msvc;
         let quoting = if msvc {
-            self.add_link_environment(&mut spans, std::mem::take(&mut settings))?;
+            self.add_link_environment(&mut spans, std::mem::take(&mut settings), !named)?;
             if has_defaults {
                 self.response_options(&spans, false, false).windows_quoting
             } else {
@@ -196,7 +196,7 @@ impl Arguments {
             self.buffers.truncate(buffers);
             self.decoded.truncate(decoded);
             self.native_argv = native;
-            self.add_link_environment(&mut spans, settings)?;
+            self.add_link_environment(&mut spans, settings, true)?;
             let quoting = self.response_options(&spans, false, false).windows_quoting;
             self.set_quoting(true, explicit, gnu, quoting);
             return self.expand_all(spans, 0);
@@ -244,14 +244,21 @@ impl Arguments {
         self.gnu_response = gnu && !windows && self.quoting != Quoting::Windows;
     }
 
-    /// Prepend lld-link's Windows-quoted defaults in `_LINK_ LINK argv` order.
-    fn add_link_environment(&mut self, spans: &mut Vec<Span>, settings: [Option<std::ffi::OsString>; 2]) -> Result<()> {
+    /// Add the Windows-quoted defaults in lld-link's `_LINK_ LINK argv`
+    /// order, or for Bald under its own name in link.exe's `LINK argv _LINK_`.
+    fn add_link_environment(
+        &mut self,
+        spans: &mut Vec<Span>,
+        settings: [Option<std::ffi::OsString>; 2],
+        link_exe: bool,
+    ) -> Result<()> {
         if let Some(&first) = spans.first()
             && ["/lib", "-lib"].iter().any(|lib| self.text(first).eq_ignore_ascii_case(lib))
         {
             bail!("lld-link /lib (llvm-lib's librarian mode) is not supported; use llvm-lib");
         }
         let mut defaults = Vec::new();
+        let mut appended = Vec::new();
         for (variable, value) in [bald_env::Var::UnderscoreLink, bald_env::Var::Link].into_iter().zip(settings) {
             let Some(value) = value else { continue };
             let value = value
@@ -259,10 +266,13 @@ impl Arguments {
                 .map_err(|_| anyhow::anyhow!("non-UTF-8 {} environment variable", variable.name()))?;
             let buffer = self.buffers.len();
             self.buffers.push(value);
-            defaults.extend(self.tokenize_windows_response(buffer)?);
+            let tokens = self.tokenize_windows_response(buffer)?;
+            if link_exe && variable == bald_env::Var::UnderscoreLink { &mut appended } else { &mut defaults }
+                .extend(tokens);
         }
         let at = usize::from(spans.first().is_some_and(|&span| self.text(span) == bald_native_argv::HEADER));
         spans.splice(at..at, defaults);
+        spans.extend(appended);
         Ok(())
     }
 
