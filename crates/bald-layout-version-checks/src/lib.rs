@@ -284,10 +284,27 @@ pub fn check(
         Reassigned,
         Missing,
     }
-    // The answers are needed below; build them here, outside the parallel
-    // loop, so no worker waits on another's initialization.
+    // A lazy definition answers `Versioned` only through a `name@@VER`
+    // alias or an expected spelling that holds `@`. Without either, the
+    // anonymous-node test below cannot pass, so it skips the lookup.
+    let versioned_possible = !resolution.lazy_default_versions.is_empty()
+        || expected.keys().any(|name| bald_byte_search::find(b'@', name).is_some());
+    // The answers are needed below when some name is not defined by a live
+    // global (or may be versioned); build them here, outside the parallel
+    // loop, so no worker waits on another's initialization. A script whose
+    // names are all defined by loaded objects (a Rust dylib exports
+    // hundreds of thousands) never scans the lazy definitions.
     if !expected.is_empty() {
-        answer(b"");
+        use rayon::prelude::*;
+        let needed = versioned_possible
+            || exact.par_iter().with_min_len(1024).any(|&(name, _, _)| {
+                resolution.lookup_idx(name).is_none_or(|id| {
+                    !defined(resolution.globals[id.index()].def) || explicit(id, name)
+                })
+            });
+        if needed {
+            answer(b"");
+        }
     }
     let verdicts: Vec<Verdict> = {
         use rayon::prelude::*;
@@ -301,6 +318,7 @@ pub fn check(
                         || (live.is_none_or(|id| !defined(resolution.globals[id.index()].def))
                             || !assigned
                             || version.is_none())
+                            && versioned_possible
                             && lazy_definition(name) == LazyDefinition::Versioned)
                 {
                     return Verdict::Defined;
