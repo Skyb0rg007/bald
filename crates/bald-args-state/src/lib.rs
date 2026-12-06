@@ -1,7 +1,6 @@
 use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::{
-    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling, SectionOrder, UndefAction,
-    ZFlags,
+    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, OrphanHandling, SectionOrder, ZFlags,
 };
 use bald_args_elf_formats::Memtag;
 use bald_args_macho::MachoArgs;
@@ -294,8 +293,7 @@ pub struct ElfLayoutState {
 pub struct ElfLinkState {
     pub ignored_z: Vec<String>,
     pub retain_symbols: Option<Vec<Vec<u8>>>,
-    pub undef_action: UndefAction,
-    pub noinhibit_exec: bool,
+    pub unresolved_diagnostics: bald_args_unresolved::DiagnosticPolicy,
     pub just_symbols: Vec<String>,
     pub just_symbol_positions: Vec<usize>,
     pub z: ZOptions,
@@ -769,8 +767,7 @@ impl Default for ElfLinkState {
         Self {
             ignored_z: Vec::new(),
             retain_symbols: None,
-            undef_action: UndefAction::default(),
-            noinhibit_exec: false,
+            unresolved_diagnostics: Default::default(),
             just_symbols: Vec::new(),
             just_symbol_positions: Vec::new(),
             z: ZOptions::default(),

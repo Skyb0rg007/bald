@@ -771,6 +771,7 @@ fn finish_parse<'arg>(
 
     let no_section_headers = elf_link.z.no_section_headers;
     let allow_multiple_def = elf_link.z.multiple_definitions.allowed();
+    let lld = common.lld;
     let aux_hash = common.aux_hash;
     let output_kind = OutputKind::resolve(common.shared, elf_layout.pie, common.relocatable)
         .ok_or_else(|| anyhow::anyhow!("-r cannot be combined with -shared or -pie"))?;
@@ -783,8 +784,8 @@ fn finish_parse<'arg>(
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort.enabled();
     pe.call_graph_order = optimization.call_graph_order.clone();
     pe.call_graph_order_file = optimization.call_graph_order_file;
-    let elf = build_elf_args(
-        ElfBuildStates { layout: elf_layout, link: elf_link, dynamic: elf_dynamic, diagnostics, script, optimization },
+    let mut elf = build_elf_args(
+        ElfBuildStates { lld, elf_layout, elf_link, elf_dynamic, diagnostics, script, optimization },
         (output_kind, left_shared_mode),
         separate_debug_file,
         aux_hash,
@@ -792,7 +793,6 @@ fn finish_parse<'arg>(
         link_static,
         as_needed,
     )?;
-    let mut elf = elf;
     bald_args_ordering_fragment::apply(&mut elf)?;
     elf.linking.lld_bracket_error = lld_bracket_error;
     elf.linking.lld_options = lld_options;

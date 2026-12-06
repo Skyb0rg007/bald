@@ -366,6 +366,7 @@ dependencies = [
  "bald-args-script",
  "bald-args-spelling",
  "bald-args-state",
+ "bald-args-unresolved",
  "bald-args-values",
  "bald-driver-options",
  "bald-env",

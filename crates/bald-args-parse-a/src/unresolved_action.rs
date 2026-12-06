@@ -1,12 +1,9 @@
 use bald_args_diagnostics::Diagnostics;
-use bald_args_elf::UndefAction;
 use bald_args_state::{CommonState, ElfLinkState};
+use bald_args_unresolved::Severity;
 
-fn keep_output(link: &mut ElfLinkState, diagnostics: &Diagnostics, lld: bool) {
-    link.noinhibit_exec = true;
-    if lld || link.undef_action != UndefAction::Warn {
-        link.undef_action = UndefAction::ReportOnly;
-    }
+fn keep_output(link: &mut ElfLinkState, diagnostics: &Diagnostics) {
+    link.unresolved_diagnostics.retain_output();
     diagnostics.allow_recovered_errors();
 }
 
@@ -19,16 +16,10 @@ pub fn apply(
     flag: &str,
 ) -> bool {
     match flag {
-        "--warn-unresolved-symbols" => {
-            if !common.lld || !link.noinhibit_exec {
-                link.undef_action = UndefAction::Warn;
-            }
-        }
-        "--error-unresolved-symbols" => {
-            link.undef_action = if link.noinhibit_exec { UndefAction::ReportOnly } else { UndefAction::Fail };
-        }
+        "--warn-unresolved-symbols" => link.unresolved_diagnostics.severity = Severity::Warning,
+        "--error-unresolved-symbols" => link.unresolved_diagnostics.severity = Severity::Error,
         "--noinhibit-exec" | "--noinhibit_exec" if !common.lld || flag == "--noinhibit-exec" => {
-            keep_output(link, diagnostics, common.lld);
+            keep_output(link, diagnostics);
         }
         "-w" | "--no-warnings" => {
             if !ld64 || !diagnostics.warnings_are_errors() {
@@ -36,7 +27,7 @@ pub fn apply(
             }
             common.no_warnings = diagnostics.silenced();
             if !common.lld && !ld64 {
-                keep_output(link, diagnostics, false);
+                keep_output(link, diagnostics);
             }
         }
         "--fatal-warnings" => {

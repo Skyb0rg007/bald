@@ -8,9 +8,10 @@ use bald_args_state::{
 use bald_args_unresolved::Preference;
 use std::path::PathBuf;
 pub struct ElfBuildStates {
-    pub layout: ElfLayoutState,
-    pub link: ElfLinkState,
-    pub dynamic: ElfDynamicState,
+    pub lld: bool,
+    pub elf_layout: ElfLayoutState,
+    pub elf_link: ElfLinkState,
+    pub elf_dynamic: ElfDynamicState,
     pub diagnostics: DiagnosticsState,
     pub script: ScriptState,
     pub optimization: OptimizationState,
@@ -26,7 +27,7 @@ pub fn build_elf_args(
     late_static: bool,
     late_as_needed: bool,
 ) -> anyhow::Result<ElfArgs> {
-    let ElfBuildStates { layout, link, dynamic, diagnostics, script, optimization } = states;
+    let ElfBuildStates { lld, elf_layout, elf_link, elf_dynamic, diagnostics, script, optimization } = states;
     let ElfLayoutState {
         xosegment,
         gc_sections,
@@ -63,11 +64,10 @@ pub fn build_elf_args(
         section_start_short: _,
         content,
         mut control,
-    } = layout;
+    } = elf_layout;
     let ElfLinkState {
         retain_symbols,
-        undef_action,
-        noinhibit_exec,
+        unresolved_diagnostics,
         just_symbols,
         just_symbol_positions,
         z,
@@ -100,7 +100,7 @@ pub fn build_elf_args(
         plugin_opts,
         fat_lto_objects,
         ignored_z: _,
-    } = link;
+    } = elf_link;
     let policy = z.unresolved.resolve(left_shared_mode);
     let ElfDynamicState {
         rpath_link,
@@ -131,7 +131,7 @@ pub fn build_elf_args(
         require_defined,
         exclude_libs,
         undefined_glob,
-    } = dynamic;
+    } = elf_dynamic;
     let DiagnosticsState {
         warn_execstack,
         warn_execstack_explicit,
@@ -277,8 +277,8 @@ pub fn build_elf_args(
             static_mode,
             late_static,
             late_as_needed,
-            undef_action,
-            noinhibit_exec,
+            undef_action: unresolved_diagnostics.action(lld),
+            noinhibit_exec: unresolved_diagnostics.retains_output(),
             verbose,
             gc_keep_exported,
             ignore_unresolved,

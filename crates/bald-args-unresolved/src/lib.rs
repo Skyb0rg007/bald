@@ -1,5 +1,38 @@
 //! Positional ELF undefined-reference options, before output defaults are applied.
-use bald_args_elf::Unresolved;
+use bald_args_elf::{UndefAction, Unresolved};
+
+/// The most recent explicit choice between --warn- and --error-unresolved-symbols.
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub enum Severity {
+    #[default]
+    Error,
+    Warning,
+}
+
+/// Diagnostic requests are independent until the driver resolves them.
+#[derive(Clone, Copy, Default)]
+pub struct DiagnosticPolicy {
+    pub severity: Severity,
+    keep_output: bool,
+}
+
+impl DiagnosticPolicy {
+    pub fn retain_output(&mut self) {
+        self.keep_output = true;
+    }
+
+    pub fn retains_output(self) -> bool {
+        self.keep_output
+    }
+
+    pub fn action(self, lld: bool) -> UndefAction {
+        match (self.severity, self.keep_output, lld) {
+            (_, true, true) | (Severity::Error, true, false) => UndefAction::ReportOnly,
+            (Severity::Warning, _, _) => UndefAction::Warn,
+            (Severity::Error, false, _) => UndefAction::Fail,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub enum Preference {

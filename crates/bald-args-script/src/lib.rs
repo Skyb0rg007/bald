@@ -846,7 +846,7 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> R
 /// The whole command line's addresses, for the script it ended with.
 pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {
-        sections.noinhibit_exec = state.elf_link.noinhibit_exec;
+        sections.noinhibit_exec = state.elf_link.unresolved_diagnostics.retains_output();
         if state.common.lld && state.script.defsyms_only {
             let end = sections.commands().len();
             if let [insert] = sections.inserts.as_mut_slice()
