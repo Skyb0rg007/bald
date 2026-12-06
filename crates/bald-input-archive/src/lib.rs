@@ -209,10 +209,9 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
                 );
             }
             if context.storage().lld_input_validation() {
-                let body = member_body(data, body_start, size, archive_name)?;
-                if let Some((names, run)) = insertion::gnu(body, name_field.starts_with(b"/SYM64/")) {
-                    context.storage().note_archive_index(archive_name, &names, run);
-                }
+                let (body, wide) =
+                    (member_body(data, body_start, size, archive_name)?, name_field.starts_with(b"/SYM64/"));
+                context.storage().note_archive_index(archive_name, body, wide, insertion::gnu);
             }
             pos = next_inline_member(data, body_start, size, archive_name)?;
             continue;

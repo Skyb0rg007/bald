@@ -2,6 +2,11 @@ use super::LinkStorage;
 
 /// An archive index's copied bytes and its names' `(offset, length)` spans.
 pub type ArchiveSpans<'a> = (&'a [u8], &'a [(u32, u32)]);
+/// Reads a GNU index (`body`, 64-bit when `wide`): its names in order and
+/// the run of bytes they and their NULs fill.
+pub type GnuIndexReader = for<'a> fn(&'a [u8], bool) -> Option<(Vec<&'a [u8]>, &'a [u8])>;
+/// The count marking an index recorded but not yet read.
+const UNREAD: usize = usize::MAX - 1;
 impl LinkStorage {
     /// Register only native names; ordinary links never initialize this table.
     pub fn note_native_name(&self, name: &str, bytes: Vec<u8>, archive_len: usize) {
@@ -56,40 +61,78 @@ impl LinkStorage {
             }
             let spans: &[(u32, u32)] = arena.copy_slice(&spans);
             let indexed = u32::try_from(len).is_ok();
-            [bytes.as_ptr() as usize, len, spans.as_ptr() as usize, if indexed { spans.len() } else { usize::MAX }]
+            [bytes.as_ptr() as usize, len, spans.as_ptr() as usize, if indexed { spans.len() } else { usize::MAX }, 0]
         });
         self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), stored);
     }
-    /// Note a GNU index's `names`, which with their NULs fill `run` exactly.
-    /// `run` is the archive's own bytes, mapped for the whole link, so only
-    /// the names' spans in it are stored.
-    pub fn note_archive_index<'link>(&'link self, path: &str, names: &[&'link [u8]], run: &'link [u8]) {
+    /// Note a GNU index (`body`, 64-bit when `wide`) without reading it:
+    /// only links whose symbol order is observable read the names, with
+    /// `read`, on first use. `body` is the archive's own bytes, mapped for
+    /// the whole link.
+    pub fn note_archive_index<'link>(&'link self, path: &str, body: &'link [u8], wide: bool, read: GnuIndexReader) {
+        let entry = [body.as_ptr() as usize, body.len(), usize::from(wide), UNREAD, read as usize];
+        self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), entry);
+    }
+    /// An archive's recorded index entry, reading a deferred GNU index now;
+    /// `None` for an index that does not read, as if never noted. The map
+    /// is not locked while reading: the reader runs Rayon tasks, and a
+    /// thread waiting on them may run one that asks for an index too.
+    fn archive_entry(&self, path: &str) -> Option<[usize; 4]> {
+        let map = self.parse.archive_symbols.get()?;
+        let entry = *map.lock().unwrap().get(path)?;
+        if entry[3] != UNREAD {
+            return Some([entry[0], entry[1], entry[2], entry[3]]);
+        }
+        // SAFETY: `note_archive_index` stored a `GnuIndexReader` and the
+        // address and length of bytes the link keeps mapped until the
+        // storage is dropped.
+        let (read, body) = unsafe {
+            (
+                std::mem::transmute::<usize, GnuIndexReader>(entry[4]),
+                std::slice::from_raw_parts(entry[0] as *const u8, entry[1]),
+            )
+        };
+        let read = read(body, entry[2] != 0).map(|(names, run)| self.index_spans(&names, run));
+        let mut map = map.lock().unwrap();
+        match read {
+            // Another reader may have finished first; both read the same.
+            Some(entry) => {
+                map.insert(path.to_owned(), entry);
+                Some([entry[0], entry[1], entry[2], entry[3]])
+            }
+            None => {
+                map.remove(path);
+                None
+            }
+        }
+    }
+    /// `names`, which with their NULs fill `run` exactly, as spans of `run`.
+    fn index_spans(&self, names: &[&[u8]], run: &[u8]) -> [usize; 5] {
         use rayon::prelude::*;
         let base = run.as_ptr() as usize;
         let Ok(len) = u32::try_from(run.len()) else {
-            return self.note_archive_symbols(path, names.to_vec());
+            return [base, run.len(), 0, usize::MAX, 0];
         };
         debug_assert_eq!(names.iter().map(|name| name.len() + 1).sum::<usize>(), run.len());
-        let stored = self.with_arena(|arena| {
+        self.with_arena(|arena| {
             let spans: Vec<(u32, u32)> = (names.par_iter().with_min_len(4096))
                 .filter(|name| !name.is_empty())
                 .map(|name| ((name.as_ptr() as usize - base) as u32, name.len() as u32))
                 .collect();
             let spans: &[(u32, u32)] = arena.copy_slice(&spans);
-            [base, len as usize, spans.as_ptr() as usize, spans.len()]
-        });
-        self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), stored);
+            [base, len as usize, spans.as_ptr() as usize, spans.len(), 0]
+        })
     }
     /// The copy of an archive's index and its non-empty names' spans in it,
     /// when they were recorded.
     pub fn archive_symbol_spans<'a>(&'a self, path: &str) -> Option<ArchiveSpans<'a>> {
-        let [address, len, spans, count] = *self.parse.archive_symbols.get()?.lock().unwrap().get(path)?;
+        let [address, len, spans, count] = self.archive_entry(path)?;
         if count == usize::MAX || len == 0 {
             return None;
         }
-        // SAFETY: `note_archive_symbols` or `note_archive_index` copied `len`
-        // bytes and `count` spans into this storage's arena, which keeps
-        // them in place, unchanged, until the storage is dropped.
+        // SAFETY: `note_archive_symbols` copied `len` bytes and `count` spans
+        // into this storage's arena, or `index_spans` recorded spans of mapped
+        // index bytes; both stay in place, unchanged, until the storage is dropped.
         unsafe {
             Some((
                 std::slice::from_raw_parts(address as *const u8, len),
@@ -98,16 +141,14 @@ impl LinkStorage {
         }
     }
     pub fn has_archive_symbols(&self, path: &str) -> bool {
-        self.parse.archive_symbols.get().is_some_and(|map| map.lock().unwrap().contains_key(path))
+        self.archive_entry(path).is_some()
     }
     pub fn archive_symbols<'a>(&'a self, path: &str) -> Option<Vec<&'a [u8]>> {
-        let [address, len, spans, count] = *self.parse.archive_symbols.get()?.lock().unwrap().get(path)?;
+        let [address, len, spans, count] = self.archive_entry(path)?;
         if len == 0 {
             return Some(Vec::new());
         }
-        // SAFETY: `note_archive_symbols` copied these `len` bytes into this
-        // storage's arena, which keeps every allocation in place, unchanged,
-        // until the storage is dropped; the result borrows the storage.
+        // SAFETY: as in `archive_symbol_spans`; the result borrows the storage.
         let bytes: &'a [u8] = unsafe { std::slice::from_raw_parts(address as *const u8, len) };
         if count != usize::MAX {
             // SAFETY: as above, for the `count` spans recorded with the copy.

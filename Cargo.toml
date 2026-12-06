@@ -397,7 +397,7 @@ bald-input-patch-bytes = { path = "crates/bald-input-patch-bytes", version = "1.
 bald-input-patch-compare = { path = "crates/bald-input-patch-compare", version = "1.0.0" }
 bald-input-patch-relocs = { path = "crates/bald-input-patch-relocs", version = "1.0.0" }
 bald-input-patch-spans = { path = "crates/bald-input-patch-spans", version = "1.0.0" }
-bald-input-policy = { path = "crates/bald-input-policy", version = "1.0.0" }
+bald-input-policy = { path = "crates/bald-input-policy", version = "2.0.0" }
 bald-input-ppc64-opd = { path = "crates/bald-input-ppc64-opd", version = "1.0.0" }
 bald-input-prefetch = { path = "crates/bald-input-prefetch", version = "1.0.0" }
 bald-input-probe = { path = "crates/bald-input-probe", version = "1.0.0" }
@@ -411,7 +411,7 @@ bald-input-script-depth = { path = "crates/bald-input-script-depth", version = "
 bald-input-section-classify = { path = "crates/bald-input-section-classify", version = "1.0.0" }
 bald-input-shared = { path = "crates/bald-input-shared", version = "1.0.0" }
 bald-input-snapshots = { path = "crates/bald-input-snapshots", version = "1.0.0" }
-bald-input-storage = { path = "crates/bald-input-storage", version = "1.0.0" }
+bald-input-storage = { path = "crates/bald-input-storage", version = "2.0.0" }
 bald-input-types = { path = "crates/bald-input-types", version = "1.0.0" }
 bald-input-window-proof = { path = "crates/bald-input-window-proof", version = "1.0.0" }
 bald-itanium-context = { path = "crates/bald-itanium-context", version = "1.0.0" }
