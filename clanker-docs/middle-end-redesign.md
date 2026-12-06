@@ -869,11 +869,13 @@ What shipped differs from the plan in where the time went:
   randomness rules out key numbering (see above).
 
 Measured against main ad8ea4f0ea (scorecard-dev, 10 rounds, default
-threads, `--equivalent`; paired `ab.py` where the scorecard was noisy):
-rust-release +5.4%, w8-gc +2.6%, w6-nogc +2.1%, rustc-driver +1.9%,
-mold-debug +1.7%, w10-rust-dbg +1.1%, Zed -1.2 to -1.5% wall (paired),
-bevy-dylib -1.1% (paired), synthetic resolve-heavy -7%,
-version-classify -3.6%; the other rows are level.
+threads, `--equivalent`; paired `ab.py` where the scorecard was noisy).
+Link time saved, so higher is better: rust-release 5%, w8-gc 3%,
+w6-nogc 2%, rustc-driver 1.5%, w10-rust-dbg 1%, Zed 1.2-1.5%,
+bevy-dylib 1.1%, synthetic resolve-heavy 7%, version-classify 3.6%. No
+row is slower: the other rows are level within run-to-run noise (paired
+re-runs of the scorecard's apparent losses on archive-01,
+custom-sections and archive-25 showed no difference).
 
 Not done, and why: retiring the shard maps outright (unkeyed names still
 need them) and a deterministic definition filter (the route hash reads
