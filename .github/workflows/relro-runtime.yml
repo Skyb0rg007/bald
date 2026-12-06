@@ -87,6 +87,17 @@ jobs:
         if: matrix.runner == 'ubuntu-24.04-arm'
         run: |
           sudo apt-get install --no-install-recommends -y qemu-system-arm busybox-static flex bison bc libelf-dev cpio
+      - name: Cache RELRO guest kernels
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        uses: actions/cache@v5
+        with:
+          # The harness pins the kernel version and configures both page sizes.
+          key: relro-kernels-v1-${{ matrix.runner }}-${{ hashFiles('scripts/test-relro-kernels.sh') }}
+          path: |
+            ${{ runner.temp }}/relro-kernels/build-16384/arch/arm64/boot/Image
+            ${{ runner.temp }}/relro-kernels/build-16384/.config
+            ${{ runner.temp }}/relro-kernels/build-65536/arch/arm64/boot/Image
+            ${{ runner.temp }}/relro-kernels/build-65536/.config
       - name: Real 16 KiB and 64 KiB Linux kernels
         if: matrix.runner == 'ubuntu-24.04-arm'
         run: |
