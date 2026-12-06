@@ -51,10 +51,16 @@ def flush_windows_test_listing(tree):
     source.write_bytes(text.replace(exit_line, b"      fflush(stdout);" + newline + exit_line))
 
 
+def remove_writable(function, path, _error):
+    # Git keeps its object files read-only, which Windows refuses to delete.
+    os.chmod(path, 0o700)
+    function(path)
+
+
 def build(source, work, timeout):
     tree = work / "build-tree"
     if tree.exists():
-        shutil.rmtree(tree)
+        shutil.rmtree(tree, onexc=remove_writable)
     subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--shared",
                     str(source), str(tree)], check=True)
     if os.name == "nt":
