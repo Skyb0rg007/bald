@@ -110,6 +110,10 @@ fn merge_sequential(
                     Map::default()
                 }));
             }
+            if let Some(why) = plan.unusable(index) {
+                unusable.push((index, why.to_owned()));
+                return Ok(Map::default());
+            }
             let (raw, prefix) = plan.input(index, module.types, &maps)?;
             let mut references = Vec::new();
             let mut records: Vec<_> = prefix

@@ -18,6 +18,9 @@ struct Provider {
 pub(super) struct Plan {
     providers: Vec<Provider>,
     imports: FxHashMap<usize, (Provider, usize)>,
+    /// Consumers whose provider is absent or of another build: as link.exe
+    /// (LNK4206), they are linked as if they had no debug information.
+    unusable: FxHashMap<usize, String>,
 }
 fn basename(name: &str) -> &str {
     // Archive members are named archive.lib(member.obj).
@@ -84,20 +87,28 @@ impl Plan {
                     .providers
                     .iter()
                     .filter(|p| basename(modules[p.module].name).eq_ignore_ascii_case(basename(path)));
-                let p = *matches.next().with_context(|| format!("{}: no matching PCH object `{path}`", source.name))?;
+                let Some(&p) = matches.next() else {
+                    plan.unusable.insert(index, format!("no matching PCH object `{path}`"));
+                    continue;
+                };
                 ensure!(matches.next().is_none(), "{}: ambiguous PCH object `{path}`", source.name);
-                ensure!(
-                    signature == 0 || p.signature == 0,
-                    "{}: PCH signature mismatch for `{path}`: expected {signature:#x}, got {:#x}",
-                    source.name,
-                    p.signature
-                );
+                if signature != 0 && p.signature != 0 {
+                    plan.unusable.insert(
+                        index,
+                        format!("PCH signature mismatch for `{path}`: expected {signature:#x}, got {:#x}", p.signature),
+                    );
+                    continue;
+                }
                 p
             };
             ensure!(provider.count == count, "{}: PCH type count mismatch for `{path}`", source.name);
             plan.imports.insert(index, (provider, import.len()));
         }
         Ok(plan)
+    }
+    /// Why a PCH consumer is linked without its debug information.
+    pub fn unusable(&self, index: usize) -> Option<&str> {
+        self.unusable.get(&index).map(String::as_str)
     }
     pub fn order(&self, count: usize) -> impl Iterator<Item = usize> + '_ {
         let providers: rustc_hash::FxHashSet<_> = self.providers.iter().map(|p| p.module).collect();

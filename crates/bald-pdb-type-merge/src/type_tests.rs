@@ -133,13 +133,19 @@ mod tests {
         );
     }
     #[test]
-    fn precompiled_types_reject_a_stale_provider_even_with_matching_filename_and_count() {
+    fn precompiled_types_drop_a_stale_consumer_even_with_matching_filename_and_count() {
+        // As link.exe (LNK4206): the consumer links as if it had no debug
+        // information, while the provider's types still merge.
         let consumer = section(&[precomp(1, 99, "C:\\old\\PCH.OBJ"), pointer(FIRST)]);
         let stale = section(&[pointer(0x74), record(0x0014, &42u32.to_le_bytes())]);
         let mut provider = module(&stale);
         provider.name = "relocated.lib(pch.obj)".into();
-        let error = merge(&[module(&consumer), provider], None).err().unwrap();
-        assert!(error.to_string().contains("expected 0x63, got 0x2a"), "{error}");
+        let merged = merge(&[module(&consumer), provider], None).unwrap();
+        assert_eq!(merged.unusable.len(), 1);
+        assert_eq!(merged.unusable[0].0, 0);
+        assert!(merged.unusable[0].1.contains("expected 0x63, got 0x2a"), "{:?}", merged.unusable);
+        assert!(merged.maps[0].records.is_empty());
+        assert!(!merged.maps[1].records.is_empty());
 
         let unsigned = section(&[pointer(0x74), record(0x0014, &0u32.to_le_bytes())]);
         let mut provider = module(&unsigned);
@@ -147,10 +153,12 @@ mod tests {
         assert!(merge(&[module(&consumer), provider], None).is_ok());
     }
     #[test]
-    fn precompiled_types_reject_missing_mismatched_and_malformed_providers() {
+    fn precompiled_types_drop_missing_and_reject_mismatched_and_malformed_providers() {
         let provider = section(&[pointer(0x74), record(0x0014, &42u32.to_le_bytes())]);
         let consumer = section(&[precomp(1, 42, "pch.obj"), pointer(FIRST)]);
-        assert!(merge(&[module(&consumer)], None).is_err());
+        let missing = merge(&[module(&consumer)], None).unwrap();
+        assert_eq!(missing.unusable.len(), 1);
+        assert!(missing.unusable[0].1.contains("no matching PCH object `pch.obj`"), "{:?}", missing.unusable);
         let wrong_count = section(&[precomp(2, 42, "pch.obj")]);
         assert!(merge(&[module(&provider), module(&wrong_count)], None).is_err());
         assert!(merge(&[module(&provider), module(&provider), module(&consumer)], None).is_err());

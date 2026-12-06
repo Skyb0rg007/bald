@@ -146,10 +146,15 @@ def check_case(work, name, reference, bald, pe_checks, lld=None):
             raise ValueError("mixed-section PDB lost its void pointer")
         return
     if stale:
-        assertion, codes = "g_last_exit_code == 0", [1]
-        diagnostic = "PCH signature mismatch for `a.obj`: expected 0xdeadbeef, got 0xcafebabe"
-        if pdb.exists():
-            raise ValueError("stale PCH produced a PDB")
+        # As link.exe (LNK4206), RAD and lld-link, the stale consumer links
+        # without its debug information; only RAD's own error text differs.
+        assertion, codes = "found_error", [0]
+        diagnostic = (
+            "cannot use debug info for `b.obj` [LNK4099]: "
+            "PCH signature mismatch for `a.obj`: expected 0xdeadbeef, got 0xcafebabe"
+        )
+        if not pdb.exists():
+            raise ValueError("stale PCH consumer produced no PDB")
     elif name == "common_block":
         assertion, codes, diagnostic = "comm_sect->vsize == 0x13", [0], ""
     elif name in PE_CHECKS:

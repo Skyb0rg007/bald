@@ -131,15 +131,20 @@ class RadSuiteChecks(unittest.TestCase):
                     check(name, assertion, code, diagnostic)
 
         stale = "debug_p_sig_mismatch"
-        reason = "PCH signature mismatch for `a.obj`: expected 0xdeadbeef, got 0xcafebabe"
-        check(stale, "g_last_exit_code == 0", 1, reason)
-        with self.assertRaises(ValueError):
-            check(stale, "found_error", 0, "")
+        reason = (
+            "cannot use debug info for `b.obj` [LNK4099]: "
+            "PCH signature mismatch for `a.obj`: expected 0xdeadbeef, got 0xcafebabe"
+        )
+        # The stale consumer links without its debug information, into a PDB.
+        with self.assertRaisesRegex(ValueError, "produced no PDB"):
+            check(stale, "found_error", 0, reason)
         artifacts = self.work / "bald" / stale / "artifacts" / stale
         artifacts.mkdir(parents=True)
         (artifacts / "a.pdb").touch()
-        with self.assertRaisesRegex(ValueError, "produced a PDB"):
-            check(stale, "g_last_exit_code == 0", 1, reason)
+        check(stale, "found_error", 0, reason)
+        for assertion, code, diagnostic in [("g_last_exit_code == 0", 1, reason), ("found_error", 0, "")]:
+            with self.subTest(assertion=assertion, code=code), self.assertRaises(ValueError):
+                check(stale, assertion, code, diagnostic)
 
     def test_lld_outcomes_require_their_lld_link_replay(self):
         name = "gen_rrt"
