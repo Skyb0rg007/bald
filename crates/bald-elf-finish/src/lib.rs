@@ -864,6 +864,9 @@ pub fn finish_link_expanded<'link>(
                 retained_build_id: Some(&retained_build_id),
                 final_bytes: bald_elf_link_options::output_final_at_write(args),
                 defer_close: cfg!(target_os = "macos") && args.common.fork && storage.is_one_shot(),
+                teardown_after_release: storage.is_one_shot()
+                    && args.elf.output_kind.is_shared()
+                    && layout.synthetic.interp_phdr.is_none(),
             },
             args.common.stats,
         )
@@ -929,7 +932,10 @@ pub fn finish_link_expanded<'link>(
         timer.phase("debug-split");
     }
     if let Some(pending) = pending_unmap {
-        if !args.common.fork && storage.is_one_shot() {
+        // A fork parent is released before this process exits, so only an
+        // output nothing executes may still be mapped then.
+        let executable = !args.elf.output_kind.is_shared() || layout.synthetic.interp_phdr.is_some();
+        if storage.is_one_shot() && (!args.common.fork || !executable) {
             bald_output_unmap::defer_until_exit(pending);
         } else {
             pending.join();
