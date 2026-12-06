@@ -72,6 +72,7 @@ Each script's `--help` (or docstring) has its options.
 | Check Mach-O relocations | `scripts/verify-macho-relocs.py OUTPUT MAP` | Link with `-map MAP`. |
 | Check PE relocations | `scripts/verify-coff-relocs.py IMAGE MAP [ARCHIVE...]` | Link with `/lldmap:MAP /demangle:no`. |
 | Check relink crash recovery at every cache-write byte prefix | `scripts/test-relink-crash-prefixes.py BALD` | Linux x86-64, dynamically linked Bald, `cc`, and COFF-capable Clang. Compares recovered ELF and PE/PDB outputs with clean links. |
+| Check the ELF mapped-commit threshold and crash recovery | `scripts/test-relink-crash-prefixes.py --mapped target/ci-test/bald` | Build with `cargo build --locked --profile ci-test --no-default-features -p bald -p bald-fast-relink-commit --features bald-fast-relink-commit/mapped-crash-test`. On Linux x86-64 with `cc`, checks the 63-file positional control and every byte prefix of three selected stores in a 64-file mapped commit. |
 | Check relinks against full links | `scripts/test-riscv-relink.py BALD`, `scripts/test-wasm-relink.py BALD` | |
 | Check output determinism | `cargo test --release -p bald --test determinism -- --nocapture` | `BALD_DETERMINISM_LONG=1` for the long run, `BALD_DETERMINISM_KEEP=1` keeps case directories. |
 | Fuzz relinks | `BALD_RELINK_FUZZ_STEPS=40 cargo test --profile ci-test -p bald --test elf_relink_fuzz` (also `pe_`, `macho_`, `wasm_relink_fuzz`) | See [Relink fuzzing](#relink-fuzzing). |

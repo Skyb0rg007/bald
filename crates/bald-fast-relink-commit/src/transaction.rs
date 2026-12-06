@@ -3,6 +3,8 @@
 //! before fields that a code state or side output depends on change, and
 //! the patched output's identity, the commit marker, is written last.
 
+#[cfg(feature = "mapped-crash-test")]
+mod crash_test;
 mod prepare;
 
 use bald_input_cache_format::{CacheHeader, CacheHeaderPatch, CacheOutputIdentity};
@@ -62,11 +64,16 @@ impl<'c> Transaction<'c> {
 
     /// Write `bytes` at `offset`; false if they did not all land.
     fn write(&mut self, offset: usize, bytes: &[u8]) -> bool {
+        self.write_field("field", offset, bytes)
+    }
+
+    #[inline]
+    fn write_field(&mut self, kind: &str, offset: usize, bytes: &[u8]) -> bool {
         match &mut self.mapped {
             Some(cache) => offset
                 .checked_add(bytes.len())
                 .and_then(|end| cache.get_mut(offset..end))
-                .map(|field| field.copy_from_slice(bytes))
+                .map(|field| mapped_store(kind, offset, field, bytes))
                 .is_some(),
             None => write_at(&self.file, bytes, offset as u64).ok() == Some(bytes.len()),
         }
@@ -80,7 +87,13 @@ impl<'c> Transaction<'c> {
     /// cache to fail its check.
     fn reseal_notes(&mut self) -> bool {
         match &mut self.mapped {
+            #[cfg(not(feature = "mapped-crash-test"))]
             Some(cache) => bald_input_cache_format::seal_notes(cache).is_some(),
+            #[cfg(feature = "mapped-crash-test")]
+            Some(cache) => bald_input_cache_format::seal_notes_with(cache, |at, field, bytes| {
+                mapped_store("checksum", at, field, bytes);
+            })
+            .is_some(),
             None => crate::reseal_notes(&self.file),
         }
     }
@@ -115,6 +128,14 @@ impl ReadyToSeal<'_> {
     /// [`ReadyToSeal::seal`] with the identity already taken.
     pub fn seal_identity(mut self, identity: CacheOutputIdentity) -> bool {
         crate::crash_point();
-        self.0.write_header(&CacheHeader::output_identity_patch(identity))
+        let patch = CacheHeader::output_identity_patch(identity);
+        self.0.write_field("identity", patch.offset(), patch.bytes())
     }
+}
+
+#[inline]
+fn mapped_store(_kind: &str, _offset: usize, field: &mut [u8], bytes: &[u8]) {
+    #[cfg(feature = "mapped-crash-test")]
+    crash_test::before_store(_kind, _offset, field, bytes);
+    field.copy_from_slice(bytes);
 }

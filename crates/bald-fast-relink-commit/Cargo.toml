@@ -8,6 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+# Instrument shared cache stores in the crash-prefix test binary.
+mapped-crash-test = ["bald-env/mapped-crash-test"]
+
 [dependencies]
 bald-input-cache-notes.workspace = true
 bald-input-name.workspace = true

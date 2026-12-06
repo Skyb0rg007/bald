@@ -77,6 +77,8 @@ vars! {
     InternalTestPeReplace = "BALD_INTERNAL_TEST_PE_REPLACE",
     /// `1` aborts a patch commit just before its final cache marker.
     InternalTestCommitCrash = "BALD_INTERNAL_TEST_COMMIT_CRASH",
+    /// The store number and byte prefix used by the mapped-crash-test build.
+    InternalTestMappedCommit = "BALD_INTERNAL_TEST_MAPPED_COMMIT",
     /// A program that checks each output; see [`crate::verify_output`].
     InternalVerifyOutput = "BALD_INTERNAL_VERIFY_OUTPUT",
 
@@ -626,6 +628,29 @@ pub fn pe_replace() -> bool {
 /// set `BALD_INTERNAL_TEST_COMMIT_CRASH=1` to prove such a crash fails closed.
 pub fn commit_crash() -> bool {
     checked(hook_switch(Var::InternalTestCommitCrash)).unwrap_or(false)
+}
+
+/// Action on a mapped cache store in an instrumented linker.
+#[cfg(feature = "mapped-crash-test")]
+pub enum MappedCommitTest {
+    Off,
+    Trace,
+    Cut { step: usize, prefix: usize },
+}
+
+#[cfg(feature = "mapped-crash-test")]
+pub fn mapped_commit_test() -> MappedCommitTest {
+    match get_string(Var::InternalTestMappedCommit) {
+        None => MappedCommitTest::Off,
+        Some(value) if value == "trace" => MappedCommitTest::Trace,
+        Some(value) => {
+            let (step, prefix) = value.split_once(':').expect("expected store:prefix");
+            MappedCommitTest::Cut {
+                step: step.parse().expect("invalid store"),
+                prefix: prefix.parse().expect("invalid prefix"),
+            }
+        }
+    }
 }
 
 /// The program that checks every output a test link writes, from

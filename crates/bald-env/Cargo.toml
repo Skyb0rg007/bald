@@ -4,7 +4,7 @@ include.workspace = true
 license.workspace = true
 repository.workspace = true
 description.workspace = true
-version = "2.1.0"
+version = "2.2.0"
 edition.workspace = true
 rust-version.workspace = true
 
@@ -13,6 +13,8 @@ rust-version.workspace = true
 # which change what a link writes or run a program after it. Shipped builds
 # leave it off; the linker binaries' tests turn it on through a dev-dependency.
 test-hooks = []
+# Parses the store selector for the mapped-commit fault injector.
+mapped-crash-test = []
 
 [dependencies]
 bald-default-cache.workspace = true
