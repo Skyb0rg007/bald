@@ -17,9 +17,14 @@ env:
 
 jobs:
   windows:
+    name: ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [windows, windows-release]
     runs-on: windows-2025
     # An uncached PE LTO runtime build adds about 30 minutes on a 4-core runner,
-    # and the job takes about 65 minutes without it.
+    # so allow both matrix jobs time to build it on a cache miss.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +73,7 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\pe-lto-llvm\install\bin"
           Add-Content -Path $env:GITHUB_ENV -Value "LLVM_CONFIG=$env:RUNNER_TEMP\pe-lto-llvm\install\bin\llvm-config.exe"
       - name: Save PE LTO runtime
-        if: steps.pe-lto-cache.outputs.cache-hit != 'true'
+        if: matrix.job == 'windows' && steps.pe-lto-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/pe-lto-llvm/install
@@ -79,14 +84,19 @@ jobs:
           rustc --version --verbose
           uv run --managed-python --script scripts/reference_lld.py lld-link
       - name: Clippy
+        if: matrix.job == 'windows-release'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Production release build
+        if: matrix.job == 'windows-release'
         run: cargo build --release --locked -p bald
       - name: Workspace unit tests
+        if: matrix.job == 'windows'
         run: cargo test --profile ci-test --workspace --lib --bins --locked -- --nocapture
       - name: LTO helper builder tests
+        if: matrix.job == 'windows'
         run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -- --nocapture
       - name: Native PE integration tests
+        if: matrix.job == 'windows'
         shell: powershell
         env:
           BALD_REQUIRE_PE_LTO: "1"
