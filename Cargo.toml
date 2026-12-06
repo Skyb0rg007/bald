@@ -55,12 +55,12 @@ bald-arena-stock = { path = "crates/bald-arena-stock", version = "1.0.0" }
 bald-args = { path = "crates/bald-args", version = "1.0.0" }
 bald-args-build-elf = { path = "crates/bald-args-build-elf", version = "1.0.0" }
 bald-args-build-id = { path = "crates/bald-args-build-id", version = "1.0.0" }
-bald-args-common = { path = "crates/bald-args-common", version = "1.0.0" }
+bald-args-common = { path = "crates/bald-args-common", version = "1.1.0" }
 bald-args-defsym-lex = { path = "crates/bald-args-defsym-lex", version = "1.0.0" }
 bald-args-defsym-order = { path = "crates/bald-args-defsym-order", version = "1.0.0" }
 bald-args-diagnostics = { path = "crates/bald-args-diagnostics", version = "1.0.0" }
 bald-args-elf = { path = "crates/bald-args-elf", version = "1.0.0" }
-bald-args-elf-formats = { path = "crates/bald-args-elf-formats", version = "1.0.0" }
+bald-args-elf-formats = { path = "crates/bald-args-elf-formats", version = "1.1.0" }
 bald-args-gnu-defaults = { path = "crates/bald-args-gnu-defaults", version = "1.0.0" }
 bald-args-implicit-directives = { path = "crates/bald-args-implicit-directives", version = "1.0.0" }
 bald-args-incremental = { path = "crates/bald-args-incremental", version = "1.0.0" }
@@ -152,7 +152,7 @@ bald-debug-compress = { path = "crates/bald-debug-compress", version = "1.0.0" }
 bald-debug-probe = { path = "crates/bald-debug-probe", version = "1.0.0" }
 bald-demangle = { path = "crates/bald-demangle", version = "1.0.0" }
 bald-demangle-tables = { path = "crates/bald-demangle-tables", version = "1.0.0" }
-bald-driver-options = { path = "crates/bald-driver-options", version = "1.0.0" }
+bald-driver-options = { path = "crates/bald-driver-options", version = "1.1.0" }
 bald-driver-reports = { path = "crates/bald-driver-reports", version = "1.0.0" }
 bald-dso-aliases = { path = "crates/bald-dso-aliases", version = "1.0.0" }
 bald-dso-definitions = { path = "crates/bald-dso-definitions", version = "1.0.0" }
@@ -813,7 +813,7 @@ bald-output-superseded = { path = "crates/bald-output-superseded", version = "1.
 bald-output-synthetic = { path = "crates/bald-output-synthetic", version = "1.0.0" }
 bald-output-tail = { path = "crates/bald-output-tail", version = "1.0.0" }
 bald-output-tail-compare = { path = "crates/bald-output-tail-compare", version = "1.0.0" }
-bald-output-unmap = { path = "crates/bald-output-unmap", version = "1.0.0" }
+bald-output-unmap = { path = "crates/bald-output-unmap", version = "1.1.0" }
 bald-output-windows-map = { path = "crates/bald-output-windows-map", version = "1.0.0" }
 bald-parallel-write = { path = "crates/bald-parallel-write", version = "1.0.0" }
 bald-pauth-data = { path = "crates/bald-pauth-data", version = "1.0.0" }

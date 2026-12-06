@@ -180,6 +180,7 @@ dependencies = [
 name = "bald-args-build-elf"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-args-elf",
  "bald-args-state",
 ]
@@ -197,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "bald-args-common"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "bald-args-defsym-lex"
@@ -262,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "bald-args-elf-formats"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
 ]
@@ -1044,7 +1045,7 @@ version = "1.0.0"
 
 [[package]]
 name = "bald-driver-options"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bald-args-spelling",
 ]

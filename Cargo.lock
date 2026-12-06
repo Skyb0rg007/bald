@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "bald-args-common"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "bald-args-defsym-lex"
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "bald-args-elf-formats"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
 ]
@@ -1455,7 +1455,7 @@ version = "1.0.0"
 
 [[package]]
 name = "bald-driver-options"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bald-args-spelling",
 ]
@@ -12733,7 +12733,7 @@ dependencies = [
 
 [[package]]
 name = "bald-output-unmap"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bald-execution",
  "bald-output-digest",
