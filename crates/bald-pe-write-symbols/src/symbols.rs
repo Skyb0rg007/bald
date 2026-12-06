@@ -47,9 +47,14 @@ pub fn plan<'a>(
     imports: &[ShortImport],
     one_hop: Option<OneHop<'_>>,
     stdcall: bald_pe_write_types::StdcallExports,
-    (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld): (bool, bool, bool, bool),
-    msvc_weak: bool,
-    strict_msvc_absolutes: bool,
+    (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld, msvc_weak, strict_msvc_absolutes): (
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+    ),
 ) -> Result<SymbolPlan<'a>> {
     let bald_pe_symbol_declarations::Definitions {
         mut defined,
