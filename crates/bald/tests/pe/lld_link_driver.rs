@@ -344,7 +344,11 @@ fn the_later_of_entry_and_noentry_wins_under_bald_s_own_name() {
         } else {
             bald_as_lld_link(t.dir.path())
         };
-        run(command.args(["/dll", "/nodefaultlib"]).args(options).arg(format!("/out:{}", image.display())).arg(&object));
+        run(command
+            .args(["/dll", "/nodefaultlib"])
+            .args(options)
+            .arg(format!("/out:{}", image.display()))
+            .arg(&object));
         let headers = readobj(&["--file-headers"], &image);
         headers.lines().find(|line| line.contains("AddressOfEntryPoint")).unwrap().ends_with(" 0x0")
     };
