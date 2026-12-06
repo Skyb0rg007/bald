@@ -91,9 +91,7 @@ pub struct WriteRequest<'a, 'link> {
     /// fork parent is released: macOS writes back the mapping's dirty pages
     /// when the descriptor closes.
     pub defer_close: bool,
-    /// Nothing can execute the output (a shared library without an
-    /// interpreter) and a one-shot process reports completion before its
-    /// exit joins teardown: unmap it on another thread, after that report.
+    /// Nothing executes the output and the exiting process joins teardown.
     pub teardown_after_release: bool,
 }
 
@@ -984,13 +982,9 @@ fn write_inner(
     // keeps the dirty page-cache bytes); the drop below still releases the
     // writecount before the caller is notified. When .gdb_index is built from
     // this image next, the caller joins a background teardown after it.
-    if tail_follows {
-        return Ok(Some(bald_output_unmap::discard_in_background(map)));
-    }
-    // Only `execve` refuses a file with a writable mapping (ETXTBSY), and
-    // nothing executes a shared library without an interpreter: its teardown
-    // can outlast the release, joined by the exiting process.
-    if teardown_after_release && !defer_close {
+    // Only execve refuses a writably mapped file, so an output nothing
+    // executes may also be unmapped after the release.
+    if tail_follows || teardown_after_release && !defer_close {
         return Ok(Some(bald_output_unmap::discard_in_background(map)));
     }
     if !reused {

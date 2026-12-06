@@ -82,6 +82,15 @@ pub fn defer_thread_until_exit(thread: std::thread::JoinHandle<()>) {
     defer_until_exit(PendingUnmap(Some(thread)));
 }
 
+/// Join `pending` now, or with [`defer`] leave it for [`join_deferred`].
+pub fn settle(pending: Option<PendingUnmap>, defer: bool) {
+    match pending {
+        Some(pending) if defer => defer_until_exit(pending),
+        Some(pending) => pending.join(),
+        None => {}
+    }
+}
+
 pub fn join_deferred() {
     let pending = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     drop(pending);

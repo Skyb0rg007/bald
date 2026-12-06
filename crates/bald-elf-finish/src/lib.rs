@@ -838,6 +838,7 @@ pub fn finish_link_expanded<'link>(
         layout_prepopulate.as_ref().is_some_and(bald_output_prepopulate::LayoutPrepopulate::streaming_supported),
     );
     let retained_build_id = std::sync::OnceLock::new();
+    let executable = !args.elf.output_kind.is_shared() || layout.synthetic.interp_phdr.is_some();
     let write = || {
         bald_elf_replan::write(
             output::WriteRequest {
@@ -864,9 +865,7 @@ pub fn finish_link_expanded<'link>(
                 retained_build_id: Some(&retained_build_id),
                 final_bytes: bald_elf_link_options::output_final_at_write(args),
                 defer_close: cfg!(target_os = "macos") && args.common.fork && storage.is_one_shot(),
-                teardown_after_release: storage.is_one_shot()
-                    && args.elf.output_kind.is_shared()
-                    && layout.synthetic.interp_phdr.is_none(),
+                teardown_after_release: storage.is_one_shot() && !executable,
             },
             args.common.stats,
         )
@@ -931,16 +930,8 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("debug-split");
     }
-    if let Some(pending) = pending_unmap {
-        // A fork parent is released before this process exits, so only an
-        // output nothing executes may still be mapped then.
-        let executable = !args.elf.output_kind.is_shared() || layout.synthetic.interp_phdr.is_some();
-        if storage.is_one_shot() && (!args.common.fork || !executable) {
-            bald_output_unmap::defer_until_exit(pending);
-        } else {
-            pending.join();
-        }
-    }
+    // A fork parent is released first: only an output nothing executes may outlive it.
+    bald_output_unmap::settle(pending_unmap, storage.is_one_shot() && (!args.common.fork || !executable));
     if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
         bald_elf_post::cmse::import_library(&staged, args, &files, &resolution, &layout)?;
     }
