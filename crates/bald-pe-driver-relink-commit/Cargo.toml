@@ -25,7 +25,6 @@ bald-pdb-uses.workspace = true
 bald-cache-metadata-types.workspace = true
 bald-timing.workspace = true
 bald-error.workspace = true
-bald-input-cache-format.workspace = true
 bald-output-io.workspace = true
 bald-output-patch-write.workspace = true
 bald-fast-relink-commit.workspace = true

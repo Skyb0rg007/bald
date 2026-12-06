@@ -62,7 +62,6 @@ pub fn commit(
     c: &Commit<'_, '_, '_, '_, '_>,
     timer: &mut bald_timing::Timer,
 ) -> Result<bald_error_core::Result<()>, bald_pe_incremental::incremental::Miss> {
-    use bald_input_cache_format::CacheHeader;
     use bald_input_cache_io::{stat_file, write_all_at};
     const CACHE: &str = "the relink cache is unreadable";
     let request = c.request;
@@ -103,13 +102,13 @@ pub fn commit(
     } else {
         None
     };
-    let mut tx = Transaction::open(c.cache).ok_or(CACHE)?;
+    let tx = Transaction::open(c.cache).ok_or(CACHE)?;
     let result = (|| -> anyhow::Result<()> {
         side_outputs.stage(request)?;
         // Disown the output before mutation, as every format's commit does:
         // until the final identity below, no proof can reuse this cache for
         // a partly written image, PDB or patch state.
-        written(tx.disown())?;
+        let tx = tx.disown().ok_or_else(|| anyhow::anyhow!("the relink cache cannot be updated"))?;
         // Staged, so a patch interrupted outright leaves neither torn. The
         // copies `retain_outputs` kept are hard links of these on Windows.
         let stage = |path: &Path, file: &std::fs::File, mode, kept: Option<PathBuf>| match kept {
@@ -159,10 +158,7 @@ pub fn commit(
             let _ = std::fs::remove_file(path);
         }
         timer.phase("pe-patch-state");
-        for (at, bytes) in &c.repairs {
-            valid &= tx.write(*at, bytes);
-        }
-        valid &= tx.reseal_notes();
+        let repaired = tx.repair_notes(&c.repairs);
         let (finished, payload) =
             side_outputs.finish(c.cache.read(), request, if c.pdb.is_some() { Update::Pdb } else { Update::Image });
         valid &= finished;
@@ -177,21 +173,16 @@ pub fn commit(
         } else {
             c.context.record_cached_dependencies();
         }
-        if valid && let Some(identity) = patched_identity(c.cache, request.output, None) {
-            if let Some(plan) = &manifest {
-                plan.write(tx.file())?;
-            }
-            written(tx.write_header(&CacheHeader::code_root_patch(c.revision)))?;
-            for patch in [
-                CacheHeader::rename_args_hash_patch(c.args.rename_args_hash()),
-                CacheHeader::args_hash_patch(if c.renamed && manifest.is_none() {
-                    c.old_args_hash
-                } else {
-                    c.args.args_hash()
-                }),
-            ] {
-                written(tx.write_header(&patch))?;
-            }
+        if valid
+            && let Some(repaired) = repaired
+            && let Some(identity) = patched_identity(c.cache, request.output, None)
+        {
+            let tx = repaired.prepare_pe(
+                manifest.as_ref(),
+                c.revision,
+                c.args.rename_args_hash(),
+                if c.renamed && manifest.is_none() { c.old_args_hash } else { c.args.args_hash() },
+            )?;
             // The commit marker.
             written(tx.seal_identity(identity))?;
             if let Some(pending) = &c.absolute {

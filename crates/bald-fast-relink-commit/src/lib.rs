@@ -5,7 +5,7 @@ use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheHeaderPatch, CacheOutputIdentity, OUTPUT_DIGEST_LEN,
 };
 use bald_input_cache_io::output_digest::seal;
-use bald_input_cache_io::{stat_id, stat_path, touch_modified, write_at};
+use bald_input_cache_io::{stat_path, touch_modified, write_at};
 use bald_input_cache_notes::note_stamp_field_offset;
 use bald_input_cache_patch::{BuildIdDescriptor, PatchMode, PatchPlan};
 use bald_input_cache_state::{CacheCommit, mark_fast_relink_committed, output_digests};
@@ -19,35 +19,11 @@ pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::R
     if plan.code_root.is_some() {
         return Err(std::io::Error::other("code state requires a patch commit"));
     }
-    let mut transaction = Transaction::open(cache);
-    let mut fields_valid = false;
-    if let Some(tx) = &mut transaction {
-        fields_valid = write_repair_fields(plan, &mut |offset, bytes| tx.write(offset, bytes))
-            && plan
-                .rename
-                .as_ref()
-                .is_none_or(|rename| write_cache_rename_fields(&mut |offset, bytes| tx.write(offset, bytes), rename))
-            && ((plan.repairs.is_empty() && plan.rename.is_none()) || tx.reseal_notes());
-    }
-
+    let prepared = Transaction::open(cache).and_then(|tx| tx.prepare_null(plan));
     if let Some(out) = cache.output_path() {
         touch_modified(out)?;
-        if fields_valid && plan.output_restored {
-            // clonefile restores the contents into a new inode. Times alone
-            // would leave the cache naming the deleted output, rejecting the
-            // next null or patch even though this restoration was proven.
-            if let (Some(tx), Some(identity)) = (&mut transaction, patched_identity(cache, out, None)) {
-                // A failure leaves the old identity, which safely rejects
-                // the cache on the next invocation.
-                tx.write_header(&CacheHeader::output_identity_patch(identity));
-            }
-        } else if fields_valid && let (Some(tx), Ok(metadata)) = (&mut transaction, std::fs::metadata(out)) {
-            let mtime_ns = stat_id(&metadata).mtime_ns;
-            let ctime_ns = bald_input_name::change_time_ns(&metadata);
-            // The output times are the null-link commit marker. Leave their
-            // old values intact when an earlier field failed so the next run
-            // rejects this cache instead of accepting a partial update.
-            tx.write_header(&CacheHeader::output_times_patch(mtime_ns, ctime_ns));
+        if let Some(prepared) = prepared {
+            prepared.publish(out, plan.output_restored);
         }
     }
     if let Some(completion) = cache.fast_completion() {
@@ -62,30 +38,9 @@ pub fn commit_patch(cache: CacheCommit<'_>, plan: &FastPatchPlan) {
     let Some(out) = cache.output_path() else {
         return;
     };
-    let Some(mut tx) = Transaction::open(cache) else {
+    let Some(tx) = Transaction::open(cache).and_then(|tx| tx.prepare_patch(plan)) else {
         return;
     };
-    // A root is published only while the cache is disowned.
-    if plan.cache.code_root.is_some() && !tx.disown() {
-        return;
-    }
-    // Keep the established small-batch writes; the paired crossover sweep
-    // starts the mapped route at 64 patched files.
-    if bald_performance_policy::fast_relink::PRODUCTION.mapped_commit(plan.output.files.len()) {
-        tx.map();
-    }
-    let fields_valid = write_repair_fields(&plan.cache, &mut |offset, bytes| tx.write(offset, bytes))
-        && write_patch_fields(&plan.output, &mut |offset, bytes| tx.write(offset, bytes))
-        && plan
-            .cache
-            .rename
-            .as_ref()
-            .is_none_or(|rename| write_cache_rename_fields(&mut |offset, bytes| tx.write(offset, bytes), rename))
-        && tx.reseal_notes()
-        && write_code_root(&plan.cache, &mut |offset, bytes| tx.write(offset, bytes));
-    if !fields_valid {
-        return;
-    }
     settle_output_best_effort(cache);
     // The output identity is the final commit marker. A failed write
     // leaves the cache disowned or naming the old output: a safe miss.
@@ -101,37 +56,9 @@ pub fn commit_foreign(cache: CacheCommit<'_>, plan: &ForeignChanges, dirty: &[st
     let Some(out) = cache.output_path() else {
         return;
     };
-    let Some(mut tx) = Transaction::open(cache) else {
+    let Some(tx) = Transaction::open(cache).and_then(|tx| tx.prepare_foreign(plan)) else {
         return;
     };
-    if plan.cache.code_root.is_some() && !tx.disown() {
-        return;
-    }
-    // Match the established ELF batch policy while retaining the final
-    // output-identity commit marker and notes checksum ordering below.
-    if cfg!(target_os = "macos")
-        && plan.cache.rename.is_none()
-        && bald_performance_policy::fast_relink::PRODUCTION.mapped_commit(plan.files.len())
-    {
-        tx.map();
-    }
-    let mut write = |offset, bytes: &[u8]| tx.write(offset, bytes);
-    let mut fields_valid = write_repair_fields(&plan.cache, &mut write);
-    for input in &plan.files {
-        if let Some(time) = input.verified_time {
-            fields_valid &= write_note_time(&mut write, input.note_mtime_off, time);
-        }
-        fields_valid &= write(input.note_chash_off, &input.content_hash.to_le_bytes());
-        fields_valid &= write(input.note_size_off, &(input.data.len() as u64).to_le_bytes());
-    }
-    fields_valid &= plan.cache.rename.as_ref().is_none_or(|rename| write_cache_rename_fields(&mut write, rename));
-    tx.unmap();
-    if !fields_valid
-        || !tx.reseal_notes()
-        || !write_code_root(&plan.cache, &mut |offset, bytes| tx.write(offset, bytes))
-    {
-        return;
-    }
     if let Some(digests) = output_digests(cache.read()) {
         digests.note_patched(out, dirty);
     }

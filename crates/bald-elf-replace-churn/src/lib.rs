@@ -9,7 +9,7 @@ use bald_args_common::{Input, InputKind};
 use bald_fast_relink_commit::transaction::Transaction;
 use bald_fast_relink_plan::input::{FileCheck, InputManifest};
 use bald_fast_relink_plan::{CacheRenamePlan, ChangedInput, Churn, ForeignChanges};
-use bald_input_cache_format::{CacheEntryRecord, CacheHeader};
+use bald_input_cache_format::CacheEntryRecord;
 use bald_input_cache_notes::{DecodedCacheNotes, note_stamp_field_offset};
 use bald_input_cache_state::{CacheCommit, CacheRead, args_identity};
 use bald_input_name::{NoteTime, stable_input_name};
@@ -327,22 +327,12 @@ pub fn commit(cache: CacheCommit<'_>, changes: &ForeignChanges, churn: &Churn, d
     let Some(manifest) = bald_input_cache_manifest::prepare(cache.read(), &notes, &direct, &removed, &extra) else {
         return;
     };
-    let Some(mut tx) = Transaction::open(cache) else {
+    let Some(tx) = Transaction::open(cache)
+        .and_then(Transaction::disown)
+        .and_then(|tx| tx.prepare_churn(&manifest, rename, &entries))
+    else {
         return;
     };
-    // The manifest's header leaves the cache disowned, with no arguments,
-    // until the commit marker.
-    if !tx.disown() || manifest.write(tx.file()).is_err() {
-        return;
-    }
-    let mut valid = (rename.writes.iter()).all(|(at, path)| tx.write(*at, path.as_bytes()));
-    valid &= (rename.key_checks.iter()).all(|&(at, check)| tx.write(at, &check.to_le_bytes()));
-    valid &= entries.iter().all(|(at, bytes)| tx.write(*at, bytes));
-    valid &= tx.write_header(&CacheHeader::rename_args_hash_patch(rename.rename_args_hash));
-    valid &= tx.write_header(&CacheHeader::args_hash_patch(rename.args_hash));
-    if !valid {
-        return;
-    }
     if let Some(digests) = bald_input_cache_state::output_digests(cache.read()) {
         digests.note_patched(out, dirty);
     }

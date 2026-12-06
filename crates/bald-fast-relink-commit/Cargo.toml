@@ -14,6 +14,7 @@ bald-input-name.workspace = true
 memmap2.workspace = true
 bald-fast-relink-plan.workspace = true
 bald-input-cache-format.workspace = true
+bald-input-cache-manifest.workspace = true
 bald-input-cache-io.workspace = true
 bald-input-cache-patch.workspace = true
 bald-input-cache-state.workspace = true
