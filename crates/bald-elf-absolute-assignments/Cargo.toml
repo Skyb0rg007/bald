@@ -15,5 +15,9 @@ bald-resolve-types.workspace = true
 bald-script-expr.workspace = true
 bald-script-env.workspace = true
 bald-script-sections.workspace = true
+[dev-dependencies]
+bald-input-storage.workspace = true
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }
+
 [lints]
 workspace = true

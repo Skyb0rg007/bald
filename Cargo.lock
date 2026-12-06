@@ -1753,12 +1753,14 @@ dependencies = [
 name = "bald-elf-absolute-assignments"
 version = "1.0.0"
 dependencies = [
+ "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-env",
  "bald-script-expr",
  "bald-script-rejected",
  "bald-script-sections",
+ "bald-test-support-resolution",
  "rustc-hash",
 ]
 

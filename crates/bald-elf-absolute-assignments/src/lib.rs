@@ -185,15 +185,15 @@ pub fn absolute_assignments(
         shared: &shared,
         history: &history,
         base,
-        values: RefCell::new(vec![None; nodes.len()]),
+        values: RefCell::new(vec![ProbeValue::Unseen; nodes.len()]),
         pending: Cell::new(None),
     };
     let (low, high) = (probe(PROBE), probe(PROBE + SHIFT));
     // Seed preceding assignments in document order: a long sequence of x=x+1
     // reads cached values instead of recursively traversing its whole history.
     for index in 0..nodes.len() {
-        low.value(index);
-        high.value(index);
+        low.evaluate(index);
+        high.evaluate(index);
     }
     let classify = |fixed: bool| {
         let mut absolute: Vec<_> = (assigned.keys())
@@ -212,9 +212,12 @@ pub fn absolute_assignments(
             .filter(|name| {
                 let index = *history[*name].last().unwrap();
                 if !fixed {
-                    return low.absolute(index).unwrap_or(false);
+                    return matches!(low.values.borrow()[index], ProbeValue::Known(_, SymbolSection::Absolute));
                 }
-                low.value(index).is_some_and(|v| Some(v) == high.value(index))
+                matches!(
+                    (&low.values.borrow()[index], &high.values.borrow()[index]),
+                    (ProbeValue::Known(a, _), ProbeValue::Known(b, _)) if a == b
+                )
             })
             .filter_map(|name| resolution.lookup_idx(name))
             .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
@@ -242,7 +245,25 @@ pub fn absolute_assignments(
     AssignmentKinds { absolute: classify(false), fixed: classify(true) }
 }
 
-type ProbeValue = Option<Option<(u64, SymbolSection)>>;
+#[derive(Clone)]
+enum ProbeValue {
+    Unseen,
+    Evaluating,
+    Unknown,
+    Known(u64, SymbolSection),
+}
+
+impl ProbeValue {
+    fn section(&self) -> Option<&SymbolSection> {
+        match self {
+            Self::Known(_, section) => Some(section),
+            Self::Unseen | Self::Evaluating | Self::Unknown => None,
+        }
+    }
+}
+
+const _: () = assert!(size_of::<ProbeValue>() == size_of::<Option<Option<(u64, SymbolSection)>>>());
+
 /// The link with every address at `base`.
 struct Probe<'a, 'link> {
     identities: &'a RefCell<FxHashMap<Vec<u8>, u32>>,
@@ -255,17 +276,13 @@ struct Probe<'a, 'link> {
     shared: &'a [Option<usize>],
     history: &'a FxHashMap<&'a [u8], Vec<usize>>,
     base: u64,
-    /// Each assignment's value: None until visited, Some(None) while being
-    /// evaluated or on error. Cycles remain conservatively movable.
+    /// Evaluating entries are on the current dependency path. A read of
+    /// one cannot request more work. Failed evaluations cache Unknown.
     values: RefCell<Vec<ProbeValue>>,
     pending: Cell<Option<usize>>,
 }
 
 impl Probe<'_, '_> {
-    fn absolute(&self, index: usize) -> Option<bool> {
-        self.value(index)?;
-        Some(matches!(self.values.borrow()[index].as_ref()?.as_ref()?.1, SymbolSection::Absolute))
-    }
     fn identity(&self, name: &[u8]) -> SectionRef {
         let mut identities = self.identities.borrow_mut();
         if let Some(&id) = identities.get(name) {
@@ -297,8 +314,9 @@ impl Probe<'_, '_> {
     // only operands actually read (including conditional branches) are visited.
     fn read(&self, index: usize) -> Option<u64> {
         match self.values.borrow()[index] {
-            Some(ref value) => value.as_ref().map(|value| value.0),
-            None => {
+            ProbeValue::Known(number, _) => Some(number),
+            ProbeValue::Evaluating | ProbeValue::Unknown => None,
+            ProbeValue::Unseen => {
                 if self.pending.get().is_none() {
                     self.pending.set(Some(index));
                 }
@@ -306,19 +324,18 @@ impl Probe<'_, '_> {
             }
         }
     }
-    fn value(&self, root: usize) -> Option<u64> {
-        if let Some(ref known) = self.values.borrow()[root] {
-            return known.as_ref().map(|value| value.0);
+    fn evaluate(&self, root: usize) {
+        if !matches!(self.values.borrow()[root], ProbeValue::Unseen) {
+            return;
         }
         if let Some(first) = self.shared.get(root).copied().flatten() {
-            let known = self.values.borrow()[first].clone();
-            if let Some(value) = known {
-                let number = value.as_ref().map(|value| value.0);
-                self.values.borrow_mut()[root] = Some(value);
-                return number;
+            let mut values = self.values.borrow_mut();
+            if matches!(values[first], ProbeValue::Known(..) | ProbeValue::Unknown) {
+                values[root] = values[first].clone();
+                return;
             }
         }
-        self.values.borrow_mut()[root] = Some(None);
+        self.values.borrow_mut()[root] = ProbeValue::Evaluating;
         let mut stack = Vec::new();
         let mut index = root;
         loop {
@@ -331,15 +348,17 @@ impl Probe<'_, '_> {
             )
             .ok();
             if let Some(dependency) = self.pending.take() {
-                self.values.borrow_mut()[dependency] = Some(None);
+                self.values.borrow_mut()[dependency] = ProbeValue::Evaluating;
                 stack.push(index);
                 index = dependency;
             } else {
-                let number = value.as_ref().map(|value| value.0);
-                self.values.borrow_mut()[index] = Some(value);
+                self.values.borrow_mut()[index] = match value {
+                    Some((number, section)) => ProbeValue::Known(number, section),
+                    None => ProbeValue::Unknown,
+                };
                 match stack.pop() {
                     Some(parent) => index = parent,
-                    None => return number,
+                    None => return,
                 }
             }
         }
@@ -391,7 +410,7 @@ impl BaseEnv for At<'_, '_, '_> {
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
         if let Some(index) = self.probe.symbol_index(name, self.index) {
-            return match self.probe.values.borrow()[index].as_ref()?.as_ref()?.1.clone() {
+            return match self.probe.values.borrow()[index].section()?.clone() {
                 SymbolSection::Absolute => None,
                 SymbolSection::Dot => Some(SectionRef::Output(u32::MAX)),
                 SymbolSection::DotIn(section)
