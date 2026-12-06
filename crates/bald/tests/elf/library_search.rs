@@ -60,6 +60,9 @@ fn indirect_search_paths_and_dynamic_tags() {
     if cfg!(target_os = "linux") && Command::new("ld.bfd").arg("--version").output().is_ok() {
         linkers.push(Path::new("ld.bfd"));
     }
+    // Host directory lists use the host's separator, as in GNU ld: `;` on
+    // Windows, where a drive letter holds a colon.
+    let separator = if cfg!(windows) { ';' } else { ':' };
     for linker in linkers {
         // Mold/LLD compatibility: unavailable dependencies leave the closure
         // incomplete. GNU ld alone rejects this baseline.
@@ -68,7 +71,7 @@ fn indirect_search_paths_and_dynamic_tags() {
         }
         for flags in [
             vec!["-rpath-link".into(), good.clone()],
-            vec![format!("--rpath-link={}:{good}", root.join("missing").display())],
+            vec![format!("--rpath-link={}{separator}{good}", root.join("missing").display())],
             vec!["--rpath-link".into(), root.join("missing").display().to_string(), format!("-rpath-link={good}")],
         ] {
             success(&mut link(linker, &flags));
@@ -79,7 +82,7 @@ fn indirect_search_paths_and_dynamic_tags() {
         // The first existing dependency wins; a later directory must not
         // replace it merely because it would satisfy more symbols.
         if linker != lld {
-            assert!(!link(linker, &[format!("-rpath-link={bad}:{good}")]).output().unwrap().status.success());
+            assert!(!link(linker, &[format!("-rpath-link={bad}{separator}{good}")]).output().unwrap().status.success());
         }
         assert!(!link(linker, &[format!("-rpath-link={good}"), "-lchild".into()]).output().unwrap().status.success());
         for (flags, expected, absent) in [

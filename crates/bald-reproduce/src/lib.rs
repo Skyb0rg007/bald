@@ -65,9 +65,12 @@ fn stored_library_dir(value: &str, base: &Base<'_>) -> String {
         stored_dir(bald_input_file_name::path(value).as_ref(), base)
     }
 }
+/// An `-rpath-link` list: host directories, separated as the host separates
+/// them (`;` on Windows, where a drive letter holds a colon).
 fn stored_search_path(value: &str, base: &Base<'_>) -> String {
+    let separator = if cfg!(windows) { ";" } else { ":" };
     value
-        .split(':')
+        .split(separator)
         .map(|entry| {
             if entry.contains("$ORIGIN") || entry.contains("${ORIGIN}") {
                 entry.to_string()
@@ -76,7 +79,7 @@ fn stored_search_path(value: &str, base: &Base<'_>) -> String {
             }
         })
         .collect::<Vec<_>>()
-        .join(":")
+        .join(separator)
 }
 
 /// Write a tar holding the input files, response file, and replay command.

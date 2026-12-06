@@ -13,14 +13,28 @@ pub(crate) fn option_lists(values: &[String], sysroot: &str) -> anyhow::Result<V
     }
     Ok(out)
 }
+/// GNU ld splits host directory lists (`-rpath-link`, `LD_LIBRARY_PATH`) at
+/// the host's path separator: `;` on Windows, where `C:` holds a colon.
+pub(crate) const HOST_LIST_SEPARATOR: u8 = if cfg!(windows) { b';' } else { b':' };
+/// `-rpath-link` directories: host paths, split at the host's separator.
+pub(crate) fn host_option_lists(values: &[String]) -> anyhow::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for value in values {
+        out.extend(split_list(&restore(value.as_bytes()), "", HOST_LIST_SEPARATOR)?);
+    }
+    Ok(out)
+}
 /// Target (ELF loader) paths: `/x` is absolute on every host, so these
 /// check `has_root`, which Windows also reports for a drive-less `/x`.
 pub(crate) fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+    split_list(value, sysroot, b':')
+}
+fn split_list(value: &[u8], sysroot: &str, separator: u8) -> anyhow::Result<Vec<PathBuf>> {
     if value.is_empty() {
         return Ok(Vec::new());
     }
     value
-        .split(|&byte| byte == b':')
+        .split(|&byte| byte == separator)
         .map(|entry| {
             let path = bald_script_text::native_path(entry).map_err(anyhow::Error::msg)?;
             Ok(if !sysroot.is_empty() && path.has_root() {
@@ -281,6 +295,13 @@ mod tests {
     fn sysroot_prefixes_absolute_entries() {
         assert_eq!(native_list(b"/a:b:/c", "/s").unwrap(), ["/s/a", "b", "/s/c"].map(std::path::PathBuf::from));
         assert_eq!(native_list(b"/a", "").unwrap(), [std::path::PathBuf::from("/a")]);
+        // Host lists keep a drive letter's colon on Windows.
+        let host = if cfg!(windows) { &br"C:\a;D:\b"[..] } else { &b"/a:/b"[..] };
+        let expected = if cfg!(windows) { [r"C:\a", r"D:\b"] } else { ["/a", "/b"] };
+        assert_eq!(
+            super::split_list(host, "", super::HOST_LIST_SEPARATOR).unwrap(),
+            expected.map(std::path::PathBuf::from)
+        );
     }
     #[test]
     fn globs_match_like_fnmatch() {

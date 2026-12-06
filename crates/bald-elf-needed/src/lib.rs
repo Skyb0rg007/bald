@@ -104,7 +104,7 @@ fn search<'link>(
     let sysroot = (args.elf.linking.sysroot.as_deref())
         .map(|root| root.to_string_lossy().trim_end_matches('/').to_string())
         .unwrap_or_default();
-    let rpath_link = paths::option_lists(&args.elf.dynamic.rpath_link, "")?;
+    let rpath_link = paths::host_option_lists(&args.elf.dynamic.rpath_link)?;
     let rpath = paths::option_lists(&args.common.rpath, &sysroot)?;
     let mut environment = Vec::new();
     if paths::native(arch) {
@@ -116,7 +116,7 @@ fn search<'link>(
             if let Some(value) = bald_env::get(variable)
                 && !value.is_empty()
             {
-                environment.extend(bald_input_file_name::split_paths(&value, b':'));
+                environment.extend(bald_input_file_name::split_paths(&value, paths::HOST_LIST_SEPARATOR));
             }
         }
     }
