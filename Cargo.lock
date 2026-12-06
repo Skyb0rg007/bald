@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "bald-codeview-reindex"
-version = "1.0.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "bald-codeview-types"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -12819,7 +12819,7 @@ dependencies = [
 
 [[package]]
 name = "bald-pdb-incremental"
-version = "1.0.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -12880,7 +12880,7 @@ dependencies = [
 
 [[package]]
 name = "bald-pdb-incremental-state"
-version = "1.0.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-bumpalloc",
@@ -13008,7 +13008,7 @@ dependencies = [
 
 [[package]]
 name = "bald-pdb-type-parallel"
-version = "1.0.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
