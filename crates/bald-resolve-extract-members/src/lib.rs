@@ -38,18 +38,19 @@ pub struct MemberResolver<'r, 'link, 'table> {
 }
 
 impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
-    fn resolve(&self, index: usize, syms: &[LazySym<'link>], slots: &mut [Option<EntryRef<'table>>]) {
+    fn resolve(&self, index: usize, start: usize, syms: &[LazySym<'link>], slots: &mut [Option<EntryRef<'table>>]) {
         // Static links keep the existing loop: no per-symbol shadow test.
         if self.shadows.is_empty() {
-            self.resolve_with::<false>(index, syms, slots);
+            self.resolve_with::<false>(index, start, syms, slots);
         } else {
-            self.resolve_with::<true>(index, syms, slots);
+            self.resolve_with::<true>(index, start, syms, slots);
         }
     }
 
     fn resolve_with<const SHADOWS: bool>(
         &self,
         index: usize,
+        start: usize,
         syms: &[LazySym<'link>],
         slots: &mut [Option<EntryRef<'table>>],
     ) {
@@ -59,30 +60,32 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                 .first()
                 .is_some_and(|meta| meta.flags & (GsymMeta::PLUGIN_IR_SOURCE | GsymMeta::NATIVE_PLUGIN_SUMMARY) != 0)
         {
-            self.resolve_kind::<SHADOWS, true>(index, syms, slots);
+            self.resolve_kind::<SHADOWS, true>(index, start, syms, slots);
         } else {
-            self.resolve_kind::<SHADOWS, false>(index, syms, slots);
+            self.resolve_kind::<SHADOWS, false>(index, start, syms, slots);
         }
     }
     fn resolve_kind<const SHADOWS: bool, const PLUGIN: bool>(
         &self,
         index: usize,
+        start: usize,
         syms: &[LazySym<'link>],
         slots: &mut [Option<EntryRef<'table>>],
     ) {
         if self.lazy.filters_definitions() {
-            self.resolve_filtered::<SHADOWS, true, PLUGIN>(index, syms, slots);
+            self.resolve_filtered::<SHADOWS, true, PLUGIN>(index, start, syms, slots);
         } else {
-            self.resolve_filtered::<SHADOWS, false, PLUGIN>(index, syms, slots);
+            self.resolve_filtered::<SHADOWS, false, PLUGIN>(index, start, syms, slots);
         }
     }
     fn resolve_filtered<const SHADOWS: bool, const FILTER: bool, const PLUGIN: bool>(
         &self,
         index: usize,
+        start: usize,
         syms: &[LazySym<'link>],
         slots: &mut [Option<EntryRef<'table>>],
     ) {
-        let metadata = self.lazy_metadata[index].0;
+        let metadata = self.lazy_metadata[index].0.get(start..).unwrap_or_default();
         let rows = slots.len().min(syms.len()).min(metadata.len());
         for (row, (slot, meta)) in slots[..rows].iter_mut().zip(metadata).enumerate() {
             // An archive scan records each row's kind and name length in its
@@ -159,7 +162,7 @@ impl<'table> OnDemand<'_, '_, 'table> {
         self.cells[index].get_or_init(|| {
             let syms = self.syms[index];
             let mut slots = vec![None; syms.len()].into_boxed_slice();
-            self.resolver.resolve(index, syms, &mut slots);
+            self.resolver.resolve(index, 0, syms, &mut slots);
             slots
         })
     }
@@ -219,8 +222,13 @@ fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
         slots.push(head);
         rest = tail;
     }
-    slots.into_par_iter().zip(files).enumerate().for_each(|(index, (slots, file))| {
-        resolver.resolve(index, lazy_syms(file), slots);
+    // Bounded chunks: members with hundreds of thousands of rows finished alone.
+    let chunks: Vec<_> = (slots.into_iter().enumerate())
+        .flat_map(|(index, slots)| slots.chunks_mut(4096).enumerate().map(move |(at, slots)| (index, at * 4096, slots)))
+        .collect();
+    chunks.into_par_iter().for_each(|(index, start, slots)| {
+        let syms = lazy_syms(&files[index]);
+        resolver.resolve(index, start, &syms[start.min(syms.len())..], slots);
     });
     ResolvedMembers { starts, entries, on_demand: None }
 }
