@@ -24,7 +24,7 @@ pub fn build_elf_args(
     library_dirs: (bool, bool),
     late_static: bool,
     late_as_needed: bool,
-) -> ElfArgs {
+) -> anyhow::Result<ElfArgs> {
     let ElfBuildStates { layout, link, dynamic, diagnostics, script, optimization } = states;
     let ElfLayoutState {
         xosegment,
@@ -224,7 +224,11 @@ pub fn build_elf_args(
     if let Some(list) = &mut dynamic_list {
         list.set_explicit_input(dynamic_list_explicit);
     }
-    ElfArgs {
+    let packing = z
+        .packing_format
+        .resolve(z.pack_relative_relocs)
+        .map_err(|mode| anyhow::anyhow!("unknown --pack-dyn-relocs format: {mode}"))?;
+    Ok(ElfArgs {
         output_kind,
         layout: LayoutArgs {
             xosegment,
@@ -257,9 +261,9 @@ pub fn build_elf_args(
             eh_frame_hdr: eh_frame_hdr || incremental && !eh_frame_hdr_explicit && !output_kind.is_relocatable(),
             no_ld_generated_unwind_info,
             now: z.now,
-            pack_relative_relocs: z.pack_relative_relocs || z.pack_dyn_relr,
-            pack_relative_relocs_glibc: z.pack_relative_relocs,
-            android_packed_relocs: z.android_packed_relocs && !z.pack_relative_relocs,
+            pack_relative_relocs: packing.relr,
+            pack_relative_relocs_glibc: packing.glibc,
+            android_packed_relocs: packing.android,
             mark_plt: z.mark_plt,
             hash_style,
             compress_debug,
@@ -416,5 +420,5 @@ pub fn build_elf_args(
             emit_relocs,
             check_sections,
         },
-    }
+    })
 }

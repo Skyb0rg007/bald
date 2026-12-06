@@ -59,6 +59,28 @@ impl Default for ImportFlags {
     }
 }
 impl ImportFlags {
+    pub fn before_demotion(candidates: &[GlobalId], resolution: &Resolution<'_>) -> Self {
+        // A forced root with no corresponding input symbol has no relocation
+        // to diagnose. Preserve the real (including weak) object references.
+        let mut flags: FxHashMap<_, _> = candidates
+            .iter()
+            .map(|&id| {
+                let forced = resolution.globals[id.index()].strong_reference()
+                    == Some(bald_resolve_types::StrongReference::Forced);
+                (id, RefFlags(if forced { 0 } else { RefFlags::DIRECT }))
+            })
+            .collect();
+        if flags.values().any(|flags| !flags.direct()) {
+            for file in &resolution.file_globals {
+                for id in file.iter() {
+                    if let Some(flags) = flags.get_mut(id) {
+                        flags.set(RefFlags::DIRECT);
+                    }
+                }
+            }
+        }
+        Self::Sparse(flags)
+    }
     pub fn contains_key(&self, global: &GlobalId) -> bool {
         match self {
             Self::Sparse(flags) => flags.contains_key(global),
@@ -111,7 +133,6 @@ pub struct UnresolvedPolicy {
 pub struct SelectionOptions<'a> {
     pub script_facts: Option<&'a [bald_script_early::Defined]>,
     pub undefined_glob: &'a [String],
-    pub require_defined: &'a [String],
     pub gc_sections: bool,
     pub order: InputOrder<'a>,
     pub unresolved: UnresolvedPolicy,

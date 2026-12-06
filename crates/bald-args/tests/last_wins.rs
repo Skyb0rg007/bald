@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_diagnostics::Diagnostics;
-use bald_args_elf::{BuildId, OutputKind, Unresolved};
+use bald_args_elf::{BuildId, OutputKind, UndefAction, Unresolved};
 use bald_args_types::Args;
 
 fn parse_as<'arg>(program: &str, argv: &'arg [&'arg str]) -> anyhow::Result<Args<'arg>> {
@@ -39,6 +39,28 @@ fn no_undefined_and_unresolved_symbols_take_the_later_one() {
         let args = parse(&["-z", "defs", "--unresolved-symbols=ignore-in-shared-libs", "a.o"]);
         assert!(args.elf.linking.no_undefined);
     }
+}
+
+#[test]
+fn lld_muldefs_survives_disabling_the_long_option() {
+    assert!(lld(&["-z", "muldefs", "--no-allow-multiple-definition", "a.o"]).common.allow_multiple_def);
+    assert!(lld(&["--no-allow-multiple-definition", "-zmuldefs", "a.o"]).common.allow_multiple_def);
+    assert!(!lld(&["--allow-multiple-definition", "--no-allow-multiple-definition", "a.o"]).common.allow_multiple_def);
+}
+
+#[test]
+fn lld_copyreloc_can_reenable_copy_relocations() {
+    assert!(lld(&["-z", "nocopyreloc", "a.o"]).elf.linking.z_flags.no_copy_reloc);
+    assert!(!lld(&["-z", "nocopyreloc", "-z", "copyreloc", "a.o"]).elf.linking.z_flags.no_copy_reloc);
+}
+
+#[test]
+fn forced_output_keeps_the_drivers_unresolved_severity() {
+    let args = gnu(&["--warn-unresolved-symbols", "--noinhibit-exec", "a.o"]);
+    assert!(args.elf.linking.noinhibit_exec);
+    assert_eq!(args.elf.linking.undef_action, UndefAction::Warn);
+    let args = lld(&["--noinhibit-exec", "--error-unresolved-symbols", "a.o"]);
+    assert_eq!(args.elf.linking.undef_action.diagnostic(true), UndefAction::Warn);
 }
 
 #[test]
@@ -133,7 +155,9 @@ fn lld_ignores_collect2_plugin_routing_but_keeps_llvm_options() {
 fn gnu_no_pie_replaces_relocatable_like_any_other_output_type() {
     // GNU ld keeps one output type: -no-pie replaces -r, so a later -pie
     // only replaces a position-dependent executable.
-    assert_eq!(gnu(&["-r", "-no-pie", "a.o"]).elf.output_kind, OutputKind::Executable);
+    let args = gnu(&["-lr0", "-r", "-no-pie", "-lr1", "-Bdynamic", "-lr2"]);
+    assert_eq!(args.elf.output_kind, OutputKind::Executable);
+    assert_eq!(args.common.inputs.iter().map(|i| i.link_static).collect::<Vec<_>>(), [false, true, false]);
     assert_eq!(gnu(&["-no-pie", "-r", "a.o"]).elf.output_kind, OutputKind::Relocatable);
     assert_eq!(gnu(&["-r", "-no-pie", "-pie", "a.o"]).elf.output_kind, OutputKind::Pie);
     for argv in [

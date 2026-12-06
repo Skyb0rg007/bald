@@ -230,11 +230,6 @@ fn diagnose_undefined<'link>(
         // an unsatisfied one undefined without complaint. A live reference
         // from an object is still one, as in ld and lld.
         let reference = match (reference, referenced.get(&index)) {
-            (StrongReference::Forced, _)
-                if inputs.require_defined.iter().any(|name| name.as_bytes() == global.name()) =>
-            {
-                reference
-            }
             (StrongReference::Forced, Some(&file)) => StrongReference::File(FileId::from_usize_unchecked(file)),
             (StrongReference::Forced, None) => continue,
             (reference, _) => reference,
@@ -265,15 +260,12 @@ fn diagnose_undefined<'link>(
             continue;
         }
         let referenced_by = match reference {
-            StrongReference::Forced => "--require-defined",
+            StrongReference::Forced => unreachable!("an extraction root alone has no object reference"),
             StrongReference::Expression => "linker script expression",
             StrongReference::File(file) => inputs.files[file.index()].name,
         };
-        // Like ld and lld: a shared library has no version requirement to record an
-        // unprovided `name@VERSION` against, and GNU ld's `required symbol not defined`
-        // is an error, whatever the policy; only a Forced reference left here is one.
-        let unwaivable = matches!(reference, StrongReference::Forced)
-            || (inputs.shared && bald_byte_search::find(b'@', global.name()).is_some());
+        // A shared library cannot record an unprovided version requirement.
+        let unwaivable = inputs.shared && bald_byte_search::find(b'@', global.name()).is_some();
         let ignored = match inputs.unresolved {
             Unresolved::IgnoreAll => true,
             Unresolved::IgnoreInObjectFiles => {
@@ -307,7 +299,7 @@ fn diagnose_undefined<'link>(
                 format!("undefined symbol: {}\n>>> referenced by {}", diagnostics.symbol(global.name()), referenced_by)
             }
         };
-        match inputs.undef_action {
+        match inputs.undef_action.diagnostic(inputs.ld_lld) {
             _ if unwaivable => errors.push(ResolveError::other(text)),
             UndefAction::Fail => errors.push(ResolveError::other(text)),
             UndefAction::Warn => warnings.push(text),
@@ -341,10 +333,6 @@ fn diagnose_undefined<'link>(
         diagnostics.warn(format_args!("{text}"));
     }
     for text in reports {
-        if inputs.ld_lld {
-            diagnostics.warn(format_args!("{text}"));
-            continue;
-        }
         // GNU ld reports it as it would an error, and writes the output.
         diagnostics.recovered_error(format_args!("{text}"));
     }
@@ -793,15 +781,10 @@ pub fn diagnose_live_undefined<'link>(
             {
                 return None;
             }
-            // A shared link leaves a missing name to the loader, but not a
-            // `--require-defined` one.
+            // Shared output may retain an ordinary import while reporting it as a warning.
             let import = matches!(global.def,
                 Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED);
-            // A required import, or one kept as its refusal is only a warning, is reported.
-            let reported_import = import
-                && ((warn && global.strong_ref().is_some())
-                    || (matches!(global.strong_ref(), Some(StrongReference::Forced))
-                        && (inputs.require_defined.iter()).any(|n| n.as_bytes() == global.name())));
+            let reported_import = import && warn && global.strong_ref().is_some();
             if global.rank != RANK_UNDEF || !(matches!(global.def, Definition::WeakUndef) || reported_import) {
                 return None;
             }
@@ -823,6 +806,11 @@ pub fn diagnose_live_undefined<'link>(
         })
         .collect();
     let mut errors = Vec::new();
+    if let Err(error) =
+        bald_dso_selection_policy::required::check(inputs.require_defined, resolution, false, |_| false, diagnostics)
+    {
+        errors.push(ResolveError::other(error));
+    }
     let inputs_ld_lld = inputs.ld_lld;
     diagnose_undefined(
         diagnostics,

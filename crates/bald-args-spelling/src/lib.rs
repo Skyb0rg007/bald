@@ -418,28 +418,6 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         Self { rest, value: None, lld }
     }
 
-    /// The `-L` directories in the arguments not yet read, which ld.lld
-    /// collects before it reads any `-T` script: a script, and what it
-    /// INCLUDEs, is searched in every one, given before or after it. ld
-    /// searches only those given before, so for ld this is empty.
-    pub fn lld_library_dirs(&self) -> Vec<std::path::PathBuf>
-    where
-        I: Clone,
-    {
-        let mut argv = self.rest.clone();
-        let mut dirs = Vec::new();
-        while let Some(arg) = argv.next().filter(|_| self.lld) {
-            let dir = match arg {
-                "-L" | "--library-path" | "-library-path" => argv.next(),
-                _ => {
-                    ["-L", "--library-path=", "-library-path="].into_iter().find_map(|prefix| arg.strip_prefix(prefix))
-                }
-            };
-            dirs.extend(dir.map(std::path::PathBuf::from));
-        }
-        dirs
-    }
-
     /// Retry an expanded option before reading another operand.
     pub fn prepend(&mut self, value: &'arg str) {
         debug_assert!(self.value.is_none());
@@ -671,19 +649,4 @@ pub fn gnu_abbreviation_target<'a>(
         Some(v) => format!("--{full}={v}"),
         None => format!("--{full}"),
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::JoinedValues;
-    use std::path::PathBuf;
-
-    #[test]
-    fn lld_collects_every_library_path_ahead_of_the_parse() {
-        let argv = ["-T", "t.ld", "-L", "a", "-Lb", "--library-path=c", "-library-path", "d"];
-        let mut rest = argv.into_iter();
-        let dirs = JoinedValues::new(&mut rest, true).lld_library_dirs();
-        assert_eq!(dirs, ["a", "b", "c", "d"].map(PathBuf::from));
-        assert!(JoinedValues::new(&mut rest, false).lld_library_dirs().is_empty());
-    }
 }

@@ -1185,7 +1185,7 @@ fn single_dash_long_options_are_long_options() {
 }
 
 /// GNU ld's -shared makes unresolved symbols ignored, and a later -pie
-/// makes a PIE that keeps that; -z defs or an explicit policy still wins.
+/// keeps that default for each source unless an explicit option overrides it.
 #[test]
 fn shared_then_pie_keeps_ignoring_unresolved_symbols() {
     let a = ok_bfd(&["-shared", "-pie", "a.o"]);
@@ -1195,6 +1195,8 @@ fn shared_then_pie_keeps_ignoring_unresolved_symbols() {
     assert_eq!(a.elf.linking.unresolved, Unresolved::Default);
     let a = ok_bfd(&["-shared", "-pie", "-z", "defs", "a.o"]);
     assert_eq!(a.elf.linking.unresolved, Unresolved::Default);
+    assert!(a.elf.linking.no_undefined);
+    assert!(!a.elf.checks_shlib_undefined());
     let a = ok_bfd(&["-shared", "-pie", "--unresolved-symbols=report-all", "a.o"]);
     assert_eq!(a.elf.linking.unresolved, Unresolved::ReportAll);
     let a = ok_bfd(&["-pie", "-shared", "a.o"]);

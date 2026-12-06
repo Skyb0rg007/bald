@@ -115,7 +115,7 @@ pub struct InputState<'arg> {
     /// Last -Y [P,]DIRS default list, searched after -L.
     pub default_dirlist: Option<String>,
 }
-impl InputState<'_> {
+impl<'arg> InputState<'arg> {
     /// Inside `--start-group` ... `--end-group`.
     fn in_group(&self) -> bool {
         self.group_depth > 0
@@ -146,8 +146,6 @@ impl InputState<'_> {
         }
         self.lld_in_group = start;
     }
-}
-impl InputState<'_> {
     pub fn named_file_position(&self, index: usize) -> bald_args_common::NamedFilePosition {
         bald_args_common::NamedFilePosition {
             index,
@@ -158,8 +156,6 @@ impl InputState<'_> {
             link_static: self.link_static,
         }
     }
-}
-impl<'arg> InputState<'arg> {
     #[inline]
     pub fn input(&self, kind: InputKind<'arg>, direct: bool) -> Input<'arg> {
         Input {
@@ -365,8 +361,7 @@ impl ElfLinkState {
         self.plugin_opts.push(option);
     }
 
-    /// `--unresolved-symbols` replaces the shlib policy; it and `-z defs` are last-wins.
-    /// GNU and LLD both apply command-line order.
+    /// `--unresolved-symbols` replaces both policies in command-line order.
     pub fn set_unresolved(&mut self, mode: Unresolved) {
         self.unresolved = mode;
         if matches!(mode, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles) {
@@ -384,23 +379,28 @@ impl ElfLinkState {
             self.unresolved = Unresolved::ReportAll.with_shlib_undefined(self.allow_shlib_undefined);
         }
     }
+    pub fn set_undefs(&mut self) {
+        self.z.no_undefined = false;
+        self.unresolved = Unresolved::IgnoreInObjectFiles.with_shlib_undefined(self.allow_shlib_undefined);
+    }
 
-    /// `--(no-)allow-shlib-undefined`, replacing the shared-library half of
-    /// an earlier `--unresolved-symbols=MODE`.
+    /// `--(no-)allow-shlib-undefined` replaces only the shared-library policy.
     pub fn set_allow_shlib_undefined(&mut self, allow: bool) {
         self.allow_shlib_undefined = allow;
         self.report_shlib_undefined = !allow;
         self.unresolved = self.unresolved.with_shlib_undefined(allow);
     }
 
-    /// GNU ld's -shared makes unresolved symbols ignored unless a policy was
-    /// given, and a later -pie or -no-pie makes an executable that keeps it;
-    /// -z defs is a policy too. An explicit --no-allow-shlib-undefined still
-    /// has shared libraries' references reported.
+    /// GNU keeps -shared's defaults after switching back to an executable.
+    /// Object-only options leave the shared-library default in force, and vice versa.
     pub fn keep_shared_unresolved(&mut self, common: &CommonState) {
-        if common.shared_seen && !common.shared && self.unresolved == Unresolved::Default && !self.z.no_undefined {
-            self.unresolved =
-                if self.report_shlib_undefined { Unresolved::IgnoreInObjectFiles } else { Unresolved::IgnoreAll };
+        if common.shared_seen && !common.shared {
+            if !self.report_shlib_undefined {
+                self.set_allow_shlib_undefined(true);
+            }
+            if self.unresolved == Unresolved::Default && !self.z.no_undefined {
+                self.set_undefs();
+            }
         }
     }
 }
@@ -963,12 +963,11 @@ pub struct ZOptions {
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
-    pub pack_dyn_relr: bool,
-    pub android_packed_relocs: bool,
+    pub packing_format: bald_args_elf_formats::relocation_packing::PackingFormat,
     /// -z mark-plt: PLT tags and JUMP_SLOT addends for glibc rewriting.
     pub mark_plt: bool,
     pub no_undefined: bool,
-    pub allow_multiple_def: bool,
+    pub multiple_definitions: bald_args_common::MultipleDefinitions,
     pub max_page_size: Option<u64>,
     pub no_section_headers: bool,
     pub relro_explicit: bool,
@@ -984,11 +983,10 @@ impl Default for ZOptions {
             relro: true,
             now: false,
             pack_relative_relocs: false,
-            pack_dyn_relr: false,
-            android_packed_relocs: false,
+            packing_format: Default::default(),
             mark_plt: false,
             no_undefined: false,
-            allow_multiple_def: false,
+            multiple_definitions: Default::default(),
             max_page_size: None,
             no_section_headers: false,
             relro_explicit: false,

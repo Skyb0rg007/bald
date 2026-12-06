@@ -13,13 +13,13 @@ use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 pub type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
-pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
+pub fn parse_options<'arg>(
     diagnostics: &Diagnostics,
     (chroot, pe_gnu, mut pe_flags, lld, driver): (Option<PathBuf>, bool, slash::Flags, bool, Driver),
     native_argv: bald_native_argv::Parse,
     script_remap: Option<bald_args_elf::InputRemap>,
     requested_incremental: Option<bool>,
-    argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
+    (words, split_lld): (&[&'arg str], bool),
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     // BALD_INCREMENTAL stands for `--[no-]incremental` ahead of every
@@ -31,7 +31,14 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.common.chroot = chroot;
     state.script.file_remap = script_remap;
     state.input.native_argv = native_argv;
-    state.set_lld(lld, argv.lld_library_dirs());
+    let dirs = if split_lld {
+        bald_driver_options::scan::lld_library_paths(words, driver).map(PathBuf::from).collect()
+    } else {
+        Vec::new()
+    };
+    state.set_lld(lld, dirs);
+    let mut rest = words.iter().copied();
+    let argv = &mut bald_args_spelling::JoinedValues::new(&mut rest, split_lld);
     diagnostics.set_lld(lld);
     state.common.llvm_grammar = driver.llvm();
     // The automatic driver accepts GNU spellings even with LLD's ELF rules.

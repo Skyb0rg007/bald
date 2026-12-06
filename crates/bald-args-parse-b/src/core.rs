@@ -59,18 +59,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--target-help" => {
             return Ok(ParseAction::Print(PrintRequest::TargetHelp));
         }
-        "-w" | "--no-warnings" => {
-            // An explicitly selected ld64 driver has already read its fatal policy.
-            if !state.macho.ld64_syntax || !diagnostics.warnings_are_errors() {
-                diagnostics.silence();
-            }
-            state.common.no_warnings = diagnostics.silenced();
-            if !state.common.lld && !state.macho.ld64_syntax {
-                state.elf_link.noinhibit_exec = true;
-                state.elf_link.undef_action = bald_args_elf::UndefAction::ReportOnly;
-                diagnostics.allow_recovered_errors();
-            }
-        }
         "--verbose" => state.elf_link.verbose = true,
         // GNU ld's lexsup.c alias of --verbose, in every emulation.
         "--dll-verbose" if !state.common.lld => state.elf_link.verbose = true,
@@ -126,13 +114,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
         "--start-stop" => state.elf_link.z.flags.symbols.start_stop_all = true,
-        "--fatal-warnings" => {
-            if !state.common.lld && !state.common.fatal_warnings {
-                diagnostics.begin_fatal_warnings();
-            }
-            state.common.fatal_warnings = true;
-        }
-        "--no-fatal-warnings" => state.common.fatal_warnings = false,
         s if s == "--retain-symbols-file" || s.starts_with("--retain-symbols-file=") => {
             let path = if s == "--retain-symbols-file" { next(arg)? } else { &s["--retain-symbols-file=".len()..] };
             state.elf_link.retain_symbols = Some(read_symbol_list(
@@ -189,8 +170,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
         "-z" => z_option(diagnostics, next("-z")?, &mut state)?,
         s if s.starts_with("-z") && s.len() > 2 => z_option(diagnostics, &s[2..], &mut state)?,
-        "--pack-dyn-relocs" => pack_dyn_relocs(state.elf_link, next(arg)?)?,
-        s if s.starts_with("--pack-dyn-relocs=") => pack_dyn_relocs(state.elf_link, &s["--pack-dyn-relocs=".len()..])?,
+        "--pack-dyn-relocs" => pack_dyn_relocs(&mut state, next(arg)?)?,
+        s if s.starts_with("--pack-dyn-relocs=") => pack_dyn_relocs(&mut state, &s["--pack-dyn-relocs=".len()..])?,
         "-u" | "--undefined" => state.elf_dynamic.undefined.push(next(arg)?.into()),
         "--require-defined" => {
             let name = next(arg)?.to_string();
@@ -225,19 +206,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // GNU ld names the archive members it extracts too under -t -t.
         "-t" | "--trace" => state.common.trace = state.common.trace.saturating_add(1),
         "-why_load" | "-whyload" => state.macho.why_load = true,
-        // GNU -Ur also binds start/stop symbols within this partial output.
-        "-r" | "--relocatable" | "-i" | "-Ur" => {
-            if state.macho.ld64_syntax || state.macho.output_option.is_some() {
-                state.common.shared = false;
-                state.macho.bundle = false;
-            } else if !state.common.lld && (state.common.shared || state.elf_layout.pie) {
-                return Err(literal("-r and -shared/-pie may not be used together"));
-            }
-            state.macho.static_executable = false;
-            state.elf_link.relocatable_constructors |= arg == "-Ur";
-            state.common.relocatable = true;
-        }
-        "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
+        "--allow-multiple-definition" => state.elf_link.z.multiple_definitions.set_long_option(true),
         "--defsym" => push_defsym(
             state.elf_dynamic,
             next(arg)?,
@@ -334,14 +303,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(ParseAction::Handled)
 }
-fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
-    link.z.android_packed_relocs = matches!(mode, "android" | "android+relr");
-    link.z.pack_dyn_relr = match mode {
-        "relr" | "android+relr" => true,
-        "none" | "android" => false,
-        other => return Err(msg(format!("unsupported --pack-dyn-relocs mode: {other}"))),
-    };
-    Ok(())
+fn pack_dyn_relocs(state: &mut State<'_, '_>, mode: &str) -> Result<()> {
+    state
+        .elf_link
+        .z
+        .packing_format
+        .set(mode, state.common.lld)
+        .map_err(|other| msg(format!("unsupported --pack-dyn-relocs mode: {other}")))
 }
 /// A `-O` level: lld accepts 0 through 3 (larger values act as 3).
 fn opt_level(level: &str, lld: bool) -> Result<u8> {
@@ -420,18 +388,16 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         }
         return Ok(());
     }
-    bald_args_values::handle_z_with_warning(value, &mut link.z, lld, |value| {
-        if lld {
-            diagnostics.warn(format_args!("unknown -z value: {value}"));
-        } else {
-            link.ignored_z.push(value.to_owned());
-        }
-    })?;
-    if value == "undefs" {
-        link.unresolved =
-            bald_args_elf::Unresolved::IgnoreInObjectFiles.with_shlib_undefined(link.allow_shlib_undefined);
-    } else if value == "defs" {
-        link.set_no_undefined();
+    match value {
+        "defs" => link.set_no_undefined(),
+        "undefs" => link.set_undefs(),
+        _ => bald_args_values::handle_z_with_warning(value, &mut link.z, lld, |value| {
+            if lld {
+                diagnostics.warn(format_args!("unknown -z value: {value}"));
+            } else {
+                link.ignored_z.push(value.to_owned());
+            }
+        })?,
     }
     Ok(())
 }

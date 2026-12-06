@@ -2,7 +2,6 @@ use crate::{SelectionOptions, UnresolvedPolicy};
 use anyhow::Result;
 use bald_args_elf::Unresolved;
 use bald_dso_group_rescan::required;
-use bald_dso_selection_policy::check_required;
 use bald_dso_selection_policy::common_positions;
 use bald_dso_selection_policy::order::InputOrder;
 use bald_dynamic::{DsoRefKind, SharedObject};
@@ -89,7 +88,6 @@ pub fn select_needed<'link>(
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
     state.forgive_dso_demands(naked_dynamic_imports.iter().map(|id| resolution.globals[id.index()].name()));
     check_unresolved(dsos, options.unresolved, &state)?;
-    check_required(dsos, resolution, options.require_defined, &state.used_dsos)?;
     Ok(crate::NeededSelection {
         used_dsos: state.used_dsos,
         dso_identities: identities,

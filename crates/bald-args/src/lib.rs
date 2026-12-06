@@ -151,14 +151,13 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     if silent {
         diagnostics.silence();
     }
-    let mut argv = argv.into_iter();
     let parsed = bald_args_parser::parse_options(
         diagnostics,
         (chroot, pe_gnu, slash::Flags::for_program(program), lld, driver),
         native_argv,
         script_remap,
         incremental.requested,
-        &mut bald_args_spelling::JoinedValues::new(&mut argv, syntax),
+        (&argv, syntax),
     );
     let parsed = match parsed {
         Ok(parsed) => parsed,
@@ -771,7 +770,7 @@ fn finish_parse<'arg>(
     } = input;
 
     let no_section_headers = elf_link.z.no_section_headers;
-    let allow_multiple_def = elf_link.z.allow_multiple_def;
+    let allow_multiple_def = elf_link.z.multiple_definitions.allowed();
     let aux_hash = common.aux_hash;
     let output_kind = OutputKind::resolve(common.shared, elf_layout.pie, common.relocatable)
         .ok_or_else(|| anyhow::anyhow!("-r cannot be combined with -shared or -pie"))?;
@@ -792,7 +791,7 @@ fn finish_parse<'arg>(
         (standard_library_dirs, no_standard_libraries),
         link_static,
         as_needed,
-    );
+    )?;
     let mut elf = elf;
     bald_args_ordering_fragment::apply(&mut elf)?;
     elf.linking.lld_bracket_error = lld_bracket_error;

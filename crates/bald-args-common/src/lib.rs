@@ -1,5 +1,31 @@
 use std::path::PathBuf;
 
+/// Selection of the policy for duplicate strong definitions.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub enum MultipleDefinitions {
+    #[default]
+    Reject,
+    Allow,
+    /// ELF LLD tests for the presence of -z muldefs independently of both long options.
+    LldMuldefs,
+}
+
+impl MultipleDefinitions {
+    pub fn set_long_option(&mut self, allow: bool) {
+        if *self != Self::LldMuldefs {
+            *self = if allow { Self::Allow } else { Self::Reject };
+        }
+    }
+
+    pub fn allow_from_z(&mut self, lld: bool) {
+        *self = if lld { Self::LldMuldefs } else { Self::Allow };
+    }
+
+    pub fn allowed(&self) -> bool {
+        *self != Self::Reject
+    }
+}
+
 /// A positional input: an object/archive path, or a library reference.
 /// Order is preserved because it determines symbol-resolution precedence.
 #[derive(Clone)]

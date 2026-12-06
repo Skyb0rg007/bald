@@ -40,15 +40,7 @@ fn compute_optional<'link>(
         .then(|| resolution.lookup_idx(NAME))
         .flatten()
         .filter(|id| matches!(resolution.globals[id.index()].def, Definition::LinkerDefined))
-        .filter(|_| {
-            !args.elf.dynamic.defsyms.iter().any(|(name, _)| name.as_bytes() == NAME)
-                && !args.elf.dynamic.defsym_aliases.iter().any(|(name, _)| name.as_bytes() == NAME)
-                && !inputs
-                    .options
-                    .script
-                    .sections
-                    .is_some_and(|script| script.symbols().iter().any(|&(name, _, _)| name == NAME))
-        });
+        .filter(|_| !bald_dso_selection_policy::required::explicit_header(args.elf));
     let layout =
         compute_layout(diagnostics, cache, inputs, resolution, pre).map_err(bald_error_core::Error::into_anyhow)?;
     let Some(id) = candidate.filter(|_| {
@@ -125,7 +117,8 @@ fn rebind_missing<'link>(
                 bald_args_elf::UndefAction::Fail
             },
             ignore_unresolved: &args.elf.linking.ignore_unresolved,
-            require_defined: &args.elf.dynamic.require_defined,
+            // ELF finish checks explicit header requirements after the final layout.
+            require_defined: &[],
             shared: !strict && args.elf.output_kind.is_shared(),
             no_undefined: args.elf.linking.no_undefined,
             ld_lld: false,

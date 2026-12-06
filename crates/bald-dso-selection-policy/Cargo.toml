@@ -9,6 +9,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-args-elf.workspace = true
+bald-args-diagnostics.workspace = true
 rayon.workspace = true
 bald-layout-dyn-demand.workspace = true
 anyhow.workspace = true

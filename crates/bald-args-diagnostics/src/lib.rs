@@ -75,6 +75,11 @@ pub struct Diagnostics {
     backrefs_exclude: Mutex<Vec<String>>,
 }
 
+/// GNU force_make_executable lets a completed ELF link publish even after fatal warnings.
+pub fn warnings_block_output(fatal: bool, count: u64, gnu_force_output: bool) -> bool {
+    fatal && count != 0 && !gnu_force_output
+}
+
 impl Default for Diagnostics {
     fn default() -> Self {
         Self {

@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_dynamic::SharedObject;
-use bald_elf_driver_inputs::check_shlib_undefined;
+use bald_elf_driver_inputs::check_shlib_undefined_with_action;
 use bald_elf_map::{MapLayout, render_map};
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::needed::{NeededLibraries, closure};
@@ -74,8 +74,7 @@ pub struct SharedObjectOptions<'a> {
     ignore_regular: bool,
     dynamic_linker: &'a str,
     gc_sections: bool,
-    /// `--warn-unresolved-symbols`: a missing name is a warning.
-    warn: bool,
+    unresolved_action: bald_args_elf::UndefAction,
     /// Run as ld.lld, which loads no library for DT_NEEDED.
     ld_lld: bool,
     regular_weak: Option<&'a bald_args_elf::ElfArgs>,
@@ -106,7 +105,7 @@ impl<'a> SharedObjectOptions<'a> {
             ignore_regular,
             dynamic_linker: interp,
             gc_sections: elf.layout.gc_sections,
-            warn: elf.linking.undef_action != bald_args_elf::UndefAction::Fail,
+            unresolved_action: elf.linking.undef_action,
             ld_lld: elf.linking.ld_lld,
             regular_weak: (!elf.linking.ld_lld
                 && !elf.output_kind.is_shared()
@@ -479,7 +478,11 @@ pub fn partial_warnings(
             if args.common.entry_explicit || args.common.entry_from_script { args.common.entry_name() } else { &[] };
         report_link_warnings(files, warnings, resolution, entry, args.elf.layout.gc_sections, diagnostics)?;
     }
-    if args.common.fatal_warnings && diagnostics.fatal_warnings() > 0 {
+    if bald_args_diagnostics::warnings_block_output(
+        args.common.fatal_warnings,
+        diagnostics.fatal_warnings(),
+        !args.elf.linking.ld_lld && args.elf.linking.noinhibit_exec,
+    ) {
         return Err(bald_error::fatal_warnings().into());
     }
     Ok(())
@@ -598,7 +601,14 @@ fn check_shared_objects<'link>(
             .filter(|dso| (dso.needed.iter()).all(|needed| dsos.iter().any(|other| other.soname.as_slice() == *needed)))
             .collect();
         if let Some(dynamic) = dynamic {
-            check_non_exported(diagnostics, files, (dsos, &kept), resolution, dynamic, options.warn)?;
+            check_non_exported(
+                diagnostics,
+                files,
+                (dsos, &kept),
+                resolution,
+                dynamic,
+                options.unresolved_action != bald_args_elf::UndefAction::Fail,
+            )?;
         }
         kept
     } else {
@@ -630,13 +640,13 @@ fn check_shared_objects<'link>(
     if !options.check_undefined {
         return Ok(());
     }
-    check_shlib_undefined(
+    check_shlib_undefined_with_action(
         diagnostics,
         options.dynamic_linker,
         (dsos, &kept, options.ld_lld),
         resolution,
         (options.gc_sections, options.ignore_regular, options.weak_ir, options.ir_definitions),
-        options.warn,
+        options.unresolved_action,
     )
 }
 

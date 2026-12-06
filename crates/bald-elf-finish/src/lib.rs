@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
+use bald_dso_selection_policy::required::RequiredSymbols;
 use bald_elf_diagnostics::{SharedObjectOptions, partial_warnings};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
@@ -225,6 +226,7 @@ pub fn finish_link_expanded<'link>(
         [args.common.init.as_deref().unwrap_or("_init"), args.elf.linking.fini.as_deref().unwrap_or("_fini")];
     let archive_visibility =
         bald_elf_common_policy::ArchiveVisibility::new(&args.elf.dynamic.exclude_libs, &excluded_lto_symbols);
+    let required = RequiredSymbols::new(args.elf, &dsos);
     let resolution::ResolutionOutput { mut discarded, mut resolution, mut pre_core } = resolution::run(
         input_context,
         diagnostics,
@@ -261,7 +263,7 @@ pub fn finish_link_expanded<'link>(
                 moving_got: bald_elf_common_policy::targets::moving_got(arch, opts.dynamic.pack_relative_relocs),
                 undef_action: args.elf.linking.undef_action,
                 ignore_unresolved: &args.elf.linking.ignore_unresolved,
-                require_defined: &args.elf.dynamic.require_defined,
+                require_defined: &required,
                 wrap: &args.elf.dynamic.wrap,
                 warn_common: args.elf.diagnostics.warn_common,
                 just_symbols: &args.elf.linking.just_symbols,
@@ -692,6 +694,7 @@ pub fn finish_link_expanded<'link>(
     // Under the image bound's conditions nothing shrinks the image after layout sizes it.
     let data_end = layout_prepopulate.as_ref().filter(|_| image_lower_bound).map(|p| p.data_end_hook());
     opts.image.data_end = data_end.as_deref();
+    opts.dynamic.required_providers = required.providers();
     let mut layout = bald_elf_header_symbols::compute(
         diagnostics,
         input_context.cache_recorder(),
@@ -708,6 +711,7 @@ pub fn finish_link_expanded<'link>(
         pre_core,
         args,
     )?;
+    required.finish(&resolution, &dsos, diagnostics).map_err(bald_error::resolution)?;
     timer.phase("layout");
     gc_report::merge_sections(args, &files, &discarded, &layout.sections.merge_inputs, &layout.sections.merge)?;
     let effective_interp = bald_elf_link_options::interpreter(args, arch, layout.target.e_flags, opts.dynamic.interp);

@@ -244,11 +244,11 @@ where
     'opts: 'a,
 {
     bald_layout_dyn_options::DynamicOptions {
+        required_providers: opts.dynamic.required_providers,
         scan,
         selection: bald_layout_dyn_select::SelectionOptions {
             script_facts: opts.script.early_defined.map(Vec::as_slice),
             undefined_glob: opts.dynamic.undefined_glob,
-            require_defined: opts.dynamic.require_defined,
             gc_sections: opts.sections.gc_sections,
             order: bald_dso_selection_policy::order::InputOrder {
                 positional: opts.dynamic.positional_input_order,

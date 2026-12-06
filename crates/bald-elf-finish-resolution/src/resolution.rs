@@ -33,7 +33,7 @@ pub struct ResolveOptions<'a> {
     pub moving_got: bool,
     pub undef_action: UndefAction,
     pub ignore_unresolved: &'a [String],
-    pub require_defined: &'a [String],
+    pub require_defined: &'a bald_dso_selection_policy::required::RequiredSymbols<'a>,
     pub wrap: &'a [String],
     pub warn_common: bool,
     pub just_symbols: &'a [String],
@@ -153,7 +153,7 @@ pub fn run<'link>(
     let mut script_reads = resolve.script.map(bald_script_gc_roots::script_reads).unwrap_or_default();
     if !script_reads.provides.is_empty() {
         script_reads.always.extend(undefined.iter().map(|name| name.as_bytes()));
-        script_reads.always.extend(resolve.require_defined.iter().map(String::as_bytes));
+        script_reads.always.extend(resolve.require_defined.names.iter().map(String::as_bytes));
         if !resolve.symbols.ld_lld && !gc.entry.is_empty() {
             script_reads.always.push(gc.entry);
         }
@@ -552,7 +552,7 @@ pub fn run<'link>(
         unresolved: resolve.unresolved,
         undef_action: resolve.undef_action,
         ignore_unresolved: resolve.ignore_unresolved,
-        require_defined: resolve.require_defined,
+        require_defined: resolve.require_defined.early(),
         shared: resolve.shared && !resolve.relocatable,
         no_undefined: resolve.no_undefined,
         ld_lld: resolve.symbols.ld_lld,

@@ -46,13 +46,14 @@ pub enum OrphanHandling {
 pub enum UndefAction {
     #[default]
     Fail,
-    /// `--warn-unresolved-symbols`: a warning, and the output is written
-    /// with the reference left at zero.
     Warn,
-    /// `--noinhibit-exec`: reported as the error it is, but the output is
-    /// kept and the link succeeds — for the case where a partly-wrong
-    /// executable is more use than none.
+    /// Retain output despite the unresolved reference.
     ReportOnly,
+}
+impl UndefAction {
+    pub fn diagnostic(self, lld: bool) -> Self {
+        if lld && self == Self::ReportOnly { Self::Warn } else { self }
+    }
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildId {
@@ -102,10 +103,7 @@ impl BuildId {
 }
 /// --unresolved-symbols=<mode>: which undefined references are errors.
 ///
-/// Measured against GNU ld on a reference from a regular object: ignore-all
-/// and ignore-in-object-files link, report-all and ignore-in-shared-libs
-/// fail, and report-all fails even for a shared library, where undefined
-/// symbols are otherwise allowed.
+/// Reporting policy for unresolved references in regular objects and shared libraries.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Unresolved {
     #[default]
@@ -116,12 +114,18 @@ pub enum Unresolved {
     IgnoreInSharedLibs,
 }
 impl Unresolved {
+    pub fn checks_object_undefined(self, kind: OutputKind, defs: bool) -> bool {
+        !kind.is_relocatable()
+            && !matches!(self, Self::IgnoreAll | Self::IgnoreInObjectFiles)
+            && (!kind.is_shared() || defs || self != Self::Default)
+    }
     pub fn ignores_shared_libs(self) -> bool {
         matches!(self, Self::IgnoreAll | Self::IgnoreInSharedLibs)
     }
-    /// This mode after a later `--allow-shlib-undefined` (`allow`) or
-    /// `--no-allow-shlib-undefined`: GNU ld keeps one setting for shared
-    /// libraries' references, so the later option replaces that half.
+    pub fn checks_shlib_undefined(self, kind: OutputKind, allow: bool, report: bool) -> bool {
+        !allow && !self.ignores_shared_libs() && (!kind.is_shared() || report) && !kind.is_relocatable()
+    }
+    /// Replace only the DSO policy after a later `--(no-)allow-shlib-undefined`.
     pub fn with_shlib_undefined(self, allow: bool) -> Self {
         match (self, allow) {
             (Self::ReportAll, true) => Self::IgnoreInSharedLibs,
@@ -210,10 +214,11 @@ impl ElfArgs {
     /// (`--no-allow-shlib-undefined`, an executable's default; a shared
     /// library's only when asked for).
     pub fn checks_shlib_undefined(&self) -> bool {
-        !self.linking.allow_shlib_undefined
-            && !self.linking.unresolved.ignores_shared_libs()
-            && (!self.output_kind.is_shared() || self.linking.report_shlib_undefined)
-            && !self.output_kind.is_relocatable()
+        self.linking.unresolved.checks_shlib_undefined(
+            self.output_kind,
+            self.linking.allow_shlib_undefined,
+            self.linking.report_shlib_undefined,
+        )
     }
 }
 #[derive(Clone)]

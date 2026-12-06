@@ -1,5 +1,6 @@
 pub mod forced;
 pub mod order;
+pub mod required;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_types::STT_NOTYPE;
 use bald_input_types::{DsoId, FileRef, GlobalId};
@@ -69,27 +70,6 @@ pub fn selected_metadata(
 pub fn validate_undefined_globs(globs: &[String]) -> anyhow::Result<()> {
     for glob in globs {
         bald_symbol_pattern::Pattern::parse_lld(glob).map_err(anyhow::Error::msg)?;
-    }
-    Ok(())
-}
-
-pub fn check_required(
-    dsos: &[SharedObject<'_>],
-    resolution: &Resolution<'_>,
-    required: &[String],
-    used: &FxHashSet<DsoId>,
-) -> anyhow::Result<()> {
-    for name in required {
-        let satisfied = resolution.lookup(name.as_bytes()).is_some_and(|id| match id.def {
-            Definition::Dynamic { .. } => used.iter().any(|id| dsos[id.index()].defs.contains_key(name.as_bytes())),
-            Definition::WeakUndef | Definition::DeferredUndef => false,
-            Definition::Section(_)
-            | Definition::Common { .. }
-            | Definition::LinkerDefined
-            | Definition::Absolute { .. }
-            | Definition::DiscardedCommon { .. } => true,
-        });
-        anyhow::ensure!(satisfied, "required symbol `{name}' not defined");
     }
     Ok(())
 }

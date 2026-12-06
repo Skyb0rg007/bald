@@ -619,7 +619,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         undef_action: args.elf.linking.undef_action,
         no_combreloc: args.elf.linking.z_flags.no_combreloc,
         undefined_glob: &args.elf.dynamic.undefined_glob,
-        require_defined: &args.elf.dynamic.require_defined,
+        required_providers: None,
         interp: bald_elf_target_defaults::dynamic_linker(args, arch, e_flags),
         interp_given: args.elf.layout.dynamic_linker_given,
         android_relr_tags: args.elf.optimization.android_relr_tags,

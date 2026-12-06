@@ -310,6 +310,7 @@ dependencies = [
 name = "bald-args-build-elf"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-args-elf",
  "bald-args-state",
 ]
@@ -1537,6 +1538,8 @@ name = "bald-dso-selection-policy"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-storage",
@@ -2194,6 +2197,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-elf-formats",
+ "bald-dso-selection-policy",
  "bald-eh-frame-policy",
  "bald-elf-common-policy",
  "bald-elf-cross-refs",
@@ -2273,6 +2277,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-absolute-assignments",
  "bald-elf-common-policy",
@@ -2365,6 +2370,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-dso-selection-policy",
  "bald-error-core",
  "bald-input-cache-state",
  "bald-input-types",
@@ -6801,6 +6807,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-elf",
  "bald-elf-types",
+ "bald-input-types",
  "bald-layout-dyn-info",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
@@ -7189,6 +7196,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
+ "bald-input-types",
  "bald-layout-control",
  "bald-layout-dyn-common",
  "bald-script-early",
@@ -17160,6 +17168,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-byte-search",
+ "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-error-policy",
  "bald-error",

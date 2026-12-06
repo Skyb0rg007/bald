@@ -124,7 +124,6 @@ pub fn bind(
             SelectionOptions {
                 script_facts: None,
                 undefined_glob: &[],
-                require_defined: &[],
                 gc_sections: false,
                 order: InputOrder { positional: true, file_positions, dso_positions },
                 unresolved: UnresolvedPolicy {

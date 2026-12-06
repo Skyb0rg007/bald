@@ -9,6 +9,7 @@ repository.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-input-types.workspace = true
 bald-layout-dyn-scan.workspace = true
 bald-layout-dyn-select.workspace = true
 bald-layout-dyn-info.workspace = true

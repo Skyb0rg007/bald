@@ -1,3 +1,5 @@
+pub mod relocation_packing;
+
 /// `--android-memtag-mode`: how the kernel should report a tag mismatch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MemtagMode {

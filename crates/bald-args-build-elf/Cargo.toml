@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 bald-args-state.workspace = true
 bald-args-elf.workspace = true
 

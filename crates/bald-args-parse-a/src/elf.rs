@@ -1,7 +1,7 @@
 use super::{
     Bsymbolic, BuildId, CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, Result,
-    UndefAction, load_dynamic_list, load_version_script, parse_orphan_handling, parse_section_address,
-    parse_section_start, parse_u64, parse_unresolved,
+    load_dynamic_list, load_version_script, parse_orphan_handling, parse_section_address, parse_section_start,
+    parse_u64, parse_unresolved,
 };
 use bald_args_elf::ElfOnlyOption;
 pub(super) struct State<'state> {
@@ -40,13 +40,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         s if s.starts_with("--image-base=") => {
             state.common.image_base = Some(image_base(&s["--image-base=".len()..], &state)?)
         }
-        // -R is two flags wearing one name: an existing file is
-        // --just-symbols, anything else (a directory, or a path that is
-        // not there yet) is an rpath. That is ld's own rule, decided by
-        // one stat.
-        // ld.lld's -R is always an rpath.
-        // GNU's `--just-symbols` is the same option code as `-R`, so a
-        // directory operand is an rpath there too.
         "--version-script" => load_version_script(
             &mut state.common.aux_files,
             (state.common.chroot.as_deref(), state.lib_dirs),
@@ -147,12 +140,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             state.elf_layout.build_id = Some(BuildId::Hash(20));
             state.elf_layout.build_id_ignored = false;
             state.elf_layout.build_id_error = None;
-        }
-        "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
-        "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
-        "--noinhibit-exec" | "--noinhibit_exec" if arg == "--noinhibit-exec" || !state.common.lld => {
-            state.elf_link.undef_action = UndefAction::ReportOnly;
-            state.elf_link.noinhibit_exec = true;
         }
         "--allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(true),
         "--no-allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(false),

@@ -1,9 +1,11 @@
 mod driver;
 mod elf;
+mod link_mode;
 mod reporting;
+mod unresolved_action;
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
-use bald_args_elf::{Bsymbolic, BuildId, SectionOrder, UndefAction};
+use bald_args_elf::{Bsymbolic, BuildId, SectionOrder};
 use bald_args_macho::MachoArgs;
 use bald_args_script::{load_dynamic_list, load_version_script, read_symbol_list};
 use bald_args_state::{
@@ -30,7 +32,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     arg: &str,
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
-    state: State<'_, 'arg>,
+    mut state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
     if matches!(arg, "--help-all" | "--help-hidden") {
         return Ok(ParseAction::Print(bald_args_state::PrintRequest::DetailedHelp));
@@ -49,6 +51,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     {
         return Ok(ParseAction::Handled);
     }
+    if unresolved_action::apply(state.common, state.elf_link, diagnostics, state.macho.ld64_syntax, arg) {
+        return Ok(ParseAction::Handled);
+    }
+    if link_mode::apply(&mut state, arg).map_err(anyhow::Error::msg)? {
+        return Ok(ParseAction::Handled);
+    }
     let action = driver::handle(
         arg,
         argv,
@@ -57,7 +65,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             formats: state.formats,
             elf_link: &mut *state.elf_link,
             common: &mut *state.common,
-            elf_layout: &mut *state.elf_layout,
             macho: &mut *state.macho,
             elf_dynamic: &mut *state.elf_dynamic,
         },
@@ -78,9 +85,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             pe_gnu: state.pe_gnu,
         },
     )? {
-        if state.elf_link.noinhibit_exec {
-            diagnostics.allow_recovered_errors();
-        }
         return Ok(ParseAction::Handled);
     }
     Ok(

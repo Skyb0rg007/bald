@@ -37,7 +37,11 @@ pub fn complete_link(
         )
         .with_kind(ErrorKind::Environment)?;
     }
-    if args.common.fatal_warnings && diagnostics.fatal_warnings() > 0 {
+    if bald_args_diagnostics::warnings_block_output(
+        args.common.fatal_warnings,
+        diagnostics.fatal_warnings(),
+        elf && !args.elf.linking.ld_lld && args.elf.linking.noinhibit_exec,
+    ) {
         return Err(bald_error::fatal_warnings());
     }
     // Rename the finished outputs into place before anything reads them by

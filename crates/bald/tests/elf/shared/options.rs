@@ -57,6 +57,19 @@ void _start(void) { exit(7); }
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("no_such_symbol"), "wrong error: {err}");
+    let (exe, retained) = t.link(&[
+        "--require-defined=absent_a",
+        "--require-defined=absent_b",
+        "--require-defined=absent_b",
+        "--warn-unresolved-symbols",
+        "--noinhibit-exec",
+        "--fatal-warnings",
+    ]);
+    assert_success(&retained);
+    let stderr = String::from_utf8_lossy(&retained.stderr);
+    let reported: Vec<_> = stderr.lines().filter_map(|line| line.split("required symbol `").nth(1)).collect();
+    assert_eq!(reported, ["absent_b' not defined", "absent_b' not defined", "absent_a' not defined"]);
+    assert_eq!(run(&exe).status.code(), Some(7));
 }
 
 #[test]

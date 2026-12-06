@@ -110,6 +110,9 @@ fn operands(driver: Driver, arg: &str, next: Option<&str>) -> usize {
     ) {
         return 1;
     }
+    if driver == Driver::Elf && arg == "--section-ordering-file" {
+        return 1;
+    }
     let gnu = matches!(driver, Driver::Gnu | Driver::GnuPe);
     if gnu && matches!(arg, "--shuffle-sections" | "-shuffle-sections") {
         return 0; // GNU's bare shuffle control takes its optional seed joined.
@@ -259,6 +262,27 @@ impl<'a, 'arg> Iterator for Options<'a, 'arg> {
         self.at += operands(self.driver, arg, self.args.get(self.at).copied()).min(self.args.len() - self.at);
         Some((arg, &self.args[start..self.at]))
     }
+}
+
+/// Collect LLD search paths before the first linker script is opened. An
+/// operand of another option can itself be spelled like a search option.
+pub fn lld_library_paths<'a, 'arg>(args: &'a [&'arg str], driver: Driver) -> impl Iterator<Item = &'arg str> + 'a
+where
+    'arg: 'a,
+{
+    // Later positional inputs need no grammar lookup. Keep one following
+    // word for the separate form of the last possible library path.
+    let end = args
+        .iter()
+        .rposition(|arg| arg.starts_with("-L") || arg.starts_with("--library-path") || arg.starts_with("-library-path"))
+        .map_or(0, |at| (at + 2).min(args.len()));
+    Options::new(&args[..end], driver).filter_map(|(flag, values)| match flag {
+        "-L" | "--library-path" | "-library-path" => values.first().copied(),
+        _ => flag
+            .strip_prefix("-L")
+            .or_else(|| flag.strip_prefix("--library-path="))
+            .or_else(|| flag.strip_prefix("-library-path=")),
+    })
 }
 
 /// Visit candidate switches through the last possible match, skipping operands.

@@ -50,7 +50,6 @@ fn settled_ir_common_keeps_its_strong_provider_without_retaining_an_earlier_weak
             SelectionOptions {
                 script_facts: None,
                 undefined_glob: &[],
-                require_defined: &[],
                 gc_sections: false,
                 order: InputOrder { positional: true, file_positions: &[], dso_positions: &[1, 2] },
                 unresolved: UnresolvedPolicy {
@@ -152,7 +151,6 @@ fn original_ir_common_provider_survives_undefined_codegen_and_both_selection_ord
             SelectionOptions {
                 script_facts: None,
                 undefined_glob: &[],
-                require_defined: &[],
                 gc_sections: false,
                 order: InputOrder { positional, file_positions: &[], dso_positions: &[1, 2] },
                 unresolved: UnresolvedPolicy {

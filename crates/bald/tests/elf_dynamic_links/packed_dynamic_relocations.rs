@@ -60,6 +60,8 @@ fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
     let dir = scratch.dir.path();
     assemble(dir, "x86_64-linux-gnu", "t", RELATIVE_DATA);
     for (flags, relr, android) in [
+        (&["--pack-dyn-relocs=unknown", "--pack-dyn-relocs=none"][..], false, false),
+        (&["-z", "pack-relative-relocs", "--pack-dyn-relocs=unknown"][..], true, false),
         (&["-z", "pack-relative-relocs", "--pack-dyn-relocs=none"][..], true, false),
         (&["--pack-dyn-relocs=relr", "-z", "nopack-relative-relocs"][..], true, false),
         (&["-z", "pack-relative-relocs", "--pack-dyn-relocs=android"][..], true, false),
@@ -78,6 +80,25 @@ fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
             "{flags:?}: APS2; sections {types:?}"
         );
     }
+    std::fs::remove_file(dir.join("t.so")).unwrap();
+    let rejected = link(
+        dir,
+        "ld.lld",
+        &[
+            "-shared",
+            "t.o",
+            "-o",
+            "t.so",
+            "-z",
+            "pack-relative-relocs",
+            "--pack-dyn-relocs=unknown",
+            "-z",
+            "nopack-relative-relocs",
+        ],
+    );
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("unknown --pack-dyn-relocs format: unknown"));
+    assert!(!dir.join("t.so").exists());
 }
 
 #[test]

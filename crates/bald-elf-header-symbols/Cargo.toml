@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-dso-selection-policy.workspace = true
 bald-error-core.workspace = true
 anyhow.workspace = true
 bald-args-elf.workspace = true

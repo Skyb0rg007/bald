@@ -99,12 +99,7 @@ pub fn settle_dropped<'link>(
         options.unresolved.allow_shlib_undefined = true;
     }
     let flags = if waive_regular {
-        bald_layout_dyn_select::ImportFlags::Sparse(
-            candidates
-                .iter()
-                .map(|&id| (id, bald_layout_dyn_select::RefFlags(bald_layout_dyn_select::RefFlags::DIRECT)))
-                .collect(),
-        )
+        bald_layout_dyn_select::ImportFlags::before_demotion(&candidates, resolution)
     } else {
         bald_layout_dyn_select::ImportFlags::default()
     };

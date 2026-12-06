@@ -106,15 +106,26 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
 /// line or loaded for DT_NEEDED, and what none of them defines is reported.
 /// As ld.lld (`lld`), `kept` holds the libraries on the line whose every
 /// DT_NEEDED entry is on the line too, which is all LLD checks, and any
-/// library on the line answers their references. Under `warn` the missing
-/// ones are warnings.
+/// library on the line answers their references.
 pub fn check_shlib_undefined<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    dynamic_linker: &str,
+    libraries: (&[bald_dynamic::SharedObject<'link>], &[&bald_dynamic::SharedObject<'link>], bool),
+    resolution: &resolve::Resolution<'link>,
+    regular: (bool, bool, &[Vec<u8>], &[Vec<u8>]),
+    warn: bool,
+) -> Result<()> {
+    let action = if warn { bald_args_elf::UndefAction::Warn } else { bald_args_elf::UndefAction::Fail };
+    check_shlib_undefined_with_action(diagnostics, dynamic_linker, libraries, resolution, regular, action)
+}
+
+pub fn check_shlib_undefined_with_action<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     dynamic_linker: &str,
     (dsos, kept, lld): (&[bald_dynamic::SharedObject<'link>], &[&bald_dynamic::SharedObject<'link>], bool),
     resolution: &resolve::Resolution<'link>,
     (gc_sections, ignore_regular, weak_ir, ir_definitions): (bool, bool, &[Vec<u8>], &[Vec<u8>]),
-    warn: bool,
+    action: bald_args_elf::UndefAction,
 ) -> Result<()> {
     use std::path::Path;
 
@@ -228,13 +239,13 @@ pub fn check_shlib_undefined<'link>(
             }
         }
     }
-    report_shlib_undefined(diagnostics, open, warn, lld)
+    report_shlib_undefined(diagnostics, open, action, lld)
 }
 
 fn report_shlib_undefined(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     open: Vec<(std::borrow::Cow<'_, [u8]>, &str)>,
-    warn: bool,
+    action: bald_args_elf::UndefAction,
     lld: bool,
 ) -> Result<()> {
     if open.is_empty() {
@@ -252,13 +263,18 @@ fn report_shlib_undefined(
         .collect();
     missing.sort();
     missing.dedup();
-    if warn {
-        for text in missing {
+    let action = action.diagnostic(lld);
+    if action == bald_args_elf::UndefAction::Fail {
+        return Err(bald_error::resolution(diagnostics.apply_error_limit(missing).join("\n")));
+    }
+    for text in missing {
+        if action == bald_args_elf::UndefAction::ReportOnly {
+            diagnostics.recovered_error(format_args!("{text}"));
+        } else {
             diagnostics.warn(format_args!("{text}"));
         }
-        return Ok(());
     }
-    Err(bald_error::resolution(diagnostics.apply_error_limit(missing).join("\n")))
+    Ok(())
 }
 
 /// Pattern roots shared with reconstructed IR selection.

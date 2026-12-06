@@ -198,6 +198,7 @@ pub fn build_dynamic_shape(
             &import_order,
             &naked_dynamic_imports,
         )?;
+        opts.record_required_providers(selection.used_dsos.iter().copied());
         if !opts.output.lld {
             provide_overrides = bald_resolve_defsym::provides::retained(
                 access.get(),

@@ -57,7 +57,6 @@ pub fn has_needed_libraries<'link>(
             gc_sections: true,
             lld: false,
             undefined_glob: &[],
-            require_defined: &[],
             // This probe decides presence, not diagnostics. The ordinary final
             // selector retains its full unresolved/version checks after GC.
             unresolved: UnresolvedPolicy {
