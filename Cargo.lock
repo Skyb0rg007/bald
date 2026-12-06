@@ -1521,7 +1521,7 @@ dependencies = [
 
 [[package]]
 name = "bald-dso-definitions"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bald-dso-gnu-hash",
  "bald-elf-abi",
@@ -4627,7 +4627,7 @@ dependencies = [
 
 [[package]]
 name = "bald-input-arena-seed"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bald-args-common",
  "bald-elf-estimate",
@@ -4654,7 +4654,7 @@ dependencies = [
 
 [[package]]
 name = "bald-input-binary-object"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-elf-abi",
@@ -4882,7 +4882,7 @@ dependencies = [
 
 [[package]]
 name = "bald-input-decompress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -5263,7 +5263,7 @@ dependencies = [
 
 [[package]]
 name = "bald-input-ppc64-opd"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -5312,7 +5312,7 @@ dependencies = [
 
 [[package]]
 name = "bald-input-relocations"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
@@ -10844,7 +10844,7 @@ dependencies = [
 
 [[package]]
 name = "bald-merge-radix"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bald-input-storage",
  "bytemuck",
@@ -15898,7 +15898,7 @@ dependencies = [
 
 [[package]]
 name = "bald-pool"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "bald-args-common",
  "bald-bumpalloc",
