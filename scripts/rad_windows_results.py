@@ -52,7 +52,6 @@ PE_CHECKS = {
 FOO_DLL = 'str8_match(dll->name, str8((U8*)("foo.dll"), sizeof("foo.dll") - 1), StringMatchFlag_CaseInsensitive)'
 TEXT_MATCH = "str8_match(text_data, str8((U8*)(expected_text), sizeof(expected_text)), 0)"
 ANTI_DEPENDENCY = "str8_match(imm, str8((U8*)(&expected), sizeof(*(&expected))), 0)"
-ASAN_OUTPUT = 't_radlink_validate_asan_out(str8((U8*)("main_md.obj"), sizeof("main_md.obj") - 1))'
 # Bald keeps lld-link's behavior where RAD's assertion names RAD's own policy:
 # RAD-only options, RAD's symbol-conflict and ICF rules, and layout choices.
 # Each entry gives the assertion, the linker exit codes, a diagnostic Bald must
@@ -77,8 +76,6 @@ LLD_OUTCOMES = {
     # Plain /opt:icf folds address-taken functions in Bald and lld-link.
     "icf_llvm_addrsig": ("g_last_exit_code == 1", [0], "", None),
     "icf_readonly_non_vftable_data_policy": ("vaddrs[2] == vaddrs[3]", [0], "", IMAGE),
-    # Neither infers the ASan runtime libraries from /InferAsanLibs.
-    "infer_asan": (ASAN_OUTPUT, [1], "undefined symbol `__asan_", None),
     "long_section_name": ("debug_info", [0], "", IMAGE),
     "pdbstripped": ("mods->count > 0", [0], "ignoring /pdbstripped flag", None),
     "simple_link_test": ("text_section->foff == file_align", [0], "", IMAGE),

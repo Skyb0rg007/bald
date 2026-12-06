@@ -1,0 +1,17 @@
+[package]
+name = "bald-pe-asan-libs"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-coff-directive-option.workspace = true
+bald-coff-types.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

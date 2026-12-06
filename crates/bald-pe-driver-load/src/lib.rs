@@ -713,7 +713,7 @@ pub fn load<'link>(
                 continue;
             }
         }
-        let Some((path, source)) = next_pe_default_library(
+        let Some((path, source, whole)) = next_pe_default_library(
             &objects,
             &mut default_libraries,
             lib_dirs,
@@ -850,9 +850,7 @@ pub fn load<'link>(
             let path = path.display();
             ctx(e, format!("cannot read default library {path} requested by {source}"))
         })?;
-        default_libraries.mark_loaded(&path);
-        paths.push(path);
-        datas.push(data);
+        default_libraries.add((&mut paths, &mut datas), (path, data, whole), &mut extraction_cache.archive_origins)?;
     };
     drop(late_wrapping);
     let mut imports = imports;

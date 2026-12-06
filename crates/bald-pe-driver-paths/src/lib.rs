@@ -167,6 +167,31 @@ impl DefaultLibraryCache {
         Self { overlay, ..Default::default() }
     }
 
+    /// Mark a default library loaded and append it. A whole one also
+    /// contributes each of its objects, as [`inputs::expand_whole_archives`] would.
+    pub fn add<'a>(
+        &mut self,
+        (paths, datas): (&mut Vec<PathBuf>, &mut Vec<&'a [u8]>),
+        (path, data, whole): (PathBuf, &'a [u8], bool),
+        origins: &mut FxHashMap<PathBuf, u32>,
+    ) -> Result<()> {
+        self.mark_loaded(&path);
+        let (mut new_paths, mut new_datas) = (vec![path], vec![data]);
+        let mode = inputs::InputMode { whole, ..Default::default() };
+        let thin = |member: &Path| bail!("thin member {} of an inferred library", member.display());
+        inputs::expand_whole_archives(
+            &mut new_paths,
+            &mut new_datas,
+            vec![mode],
+            origins,
+            &mut Default::default(),
+            thin,
+        )?;
+        paths.append(&mut new_paths);
+        datas.append(&mut new_datas);
+        Ok(())
+    }
+
     pub fn mark_loaded(&mut self, path: &Path) {
         self.loaded.insert(pe_library_key(path));
         if let Some(name) = path.file_name() {
@@ -189,10 +214,12 @@ impl DefaultLibraryCache {
     }
 }
 
-/// Return the next new default library requested by the live objects. This is
+/// Return the next new default library requested by the live objects, and
+/// whether to link all of its members. This is
 /// deliberately a stream evaluation rather than a set reduction: LLD/link.exe
 /// load `foo` for `/DEFAULTLIB:foo /NODEFAULTLIB:foo`, but suppress it when the
-/// two directives appear in the opposite order.
+/// two directives appear in the opposite order. `/INFERASANLIBS` libraries
+/// follow every requested library, as [`bald_pe_asan_libs`] describes.
 pub fn next_pe_default_library(
     objects: &[ParsedCoff<'_>],
     cache: &mut DefaultLibraryCache,
@@ -200,7 +227,7 @@ pub fn next_pe_default_library(
     suppress_all: bool,
     lld_link: bool,
     recorder: bald_input_cache_state::CacheRecorder<'_>,
-) -> Result<Option<(PathBuf, String)>> {
+) -> Result<Option<(PathBuf, String, bool)>> {
     // GNU ld ignores MSVC's default-library directives.
     if !lld_link {
         return Ok(None);
@@ -213,9 +240,11 @@ pub fn next_pe_default_library(
     // library a later directive names.
     let mut command_line: Vec<&[u8]> = Vec::new();
     let mut from_objects = None;
+    let mut asan = bald_pe_asan_libs::Inference::default();
     'objects: for object in objects {
         let deferred = object.name == COMMAND_LINE;
         for (option, value) in object.directives() {
+            asan.observe(option, value, deferred, object.header.machine);
             if bald_coff_directive_option::DirectiveOption::NoDefaultLib.is(option)
                 || bald_coff_directive_option::DirectiveOption::DisallowLib.is(option)
             {
@@ -265,11 +294,22 @@ pub fn next_pe_default_library(
             let request = Request { name, source: COMMAND_LINE, suppress_all, suppressed: &suppressed };
             if let Some(found) = request.select(cache, &mut visited_names, dirs, recorder)? {
                 cache.command_line_read = true;
-                return Ok(Some(found));
+                return Ok(Some((found.0, found.1, false)));
             }
         }
     }
-    Ok(from_objects)
+    if from_objects.is_some() {
+        return Ok(from_objects.map(|(path, source)| (path, source, false)));
+    }
+    // Every object's directives were read: none named a new library.
+    for (name, whole) in asan.libraries(&cache.loaded_names) {
+        let request =
+            Request { name: name.as_bytes(), source: bald_pe_asan_libs::SOURCE, suppress_all, suppressed: &suppressed };
+        if let Some((path, source)) = request.select(cache, &mut visited_names, dirs, recorder)? {
+            return Ok(Some((path, source, whole)));
+        }
+    }
+    Ok(None)
 }
 
 /// The name the driver gives the object holding command-line directives.

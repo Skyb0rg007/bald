@@ -247,3 +247,46 @@ fn librarian_mode_is_refused_clearly() {
     );
     assert!(error.contains("librarian mode) is not supported"), "{error}");
 }
+
+/// `/INFERASANLIBS` (as `cl /fsanitize=address` objects ask) adds the
+/// AddressSanitizer runtime for the CRT in use: its import library, and all of
+/// that CRT's thunk library, whose registration nothing references.
+#[test]
+fn infer_asan_libs_adds_the_runtime_for_the_crt() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let library = |name: &str, src: &str| {
+        let object = t.cc(&format!("{name}.c"), src);
+        t.llvm_lib(&format!("{name}.lib"), &[&object])
+    };
+    library("msvcrt", "int msvcrt_marker = 1;\n");
+    library("libcmt", "int libcmt_marker = 1;\n");
+    library("clang_rt.asan_dynamic-x86_64", "int asan_runtime(void){ return 3; }\n");
+    for thunk in ["dynamic", "static"] {
+        let src = format!("__attribute__((section(\".{thunk}\"), used)) static int registered = 7;\n");
+        library(&format!("clang_rt.asan_{thunk}_runtime_thunk-x86_64"), &src);
+    }
+    let main = |crt: &str| {
+        let src = format!(
+            "#pragma comment(lib, \"{crt}\")\n#pragma comment(linker, \"/InferAsanLibs\")\n\
+             int asan_runtime(void);\nint entry(void){{ return asan_runtime(); }}\n"
+        );
+        t.cc(&format!("main-{crt}.c"), &src)
+    };
+    let link = |object: &Path, extra: &[&str]| {
+        let mut command = bald_as_lld_link(t.dir.path());
+        command.args(["/entry:entry", "/subsystem:console"]).arg(format!("/libpath:{}", t.dir.path().display()));
+        command.args(extra).arg(format!("/out:{}", t.path("asan.exe").display())).arg(object);
+        command
+    };
+    for (crt, thunk, other) in [("msvcrt", ".dynamic", ".static"), ("libcmt", ".static", ".dynamic")] {
+        run(&mut link(&main(crt), &[]));
+        let image = t.path("asan.exe");
+        assert!(pe_has_section(&image, thunk.as_bytes()) && !pe_has_section(&image, other.as_bytes()), "{crt}");
+        // The command line can turn the inference off.
+        let error = run_err(&mut link(&main(crt), &["/inferasanlibs:no"]));
+        assert!(error.contains("asan_runtime"), "{error}");
+    }
+}

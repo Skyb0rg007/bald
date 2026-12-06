@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 bald-error-core.workspace = true
 bald-coff-directive-option.workspace = true
+bald-pe-asan-libs.workspace = true
 bald-pe-warning.workspace = true
 bald-script-expr.workspace = true
 bald-args-common.workspace = true

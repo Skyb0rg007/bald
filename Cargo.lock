@@ -13063,6 +13063,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-asan-libs"
+version = "1.0.0"
+dependencies = [
+ "bald-coff-directive-option",
+ "bald-coff-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-auto-export"
 version = "1.0.0"
 dependencies = [
@@ -13473,6 +13482,7 @@ dependencies = [
  "bald-input-script",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-pe-asan-libs",
  "bald-pe-binary-input",
  "bald-pe-driver-directives",
  "bald-pe-extract-types",
