@@ -68,7 +68,7 @@ pub fn parse_options<'arg>(
         if arg.is_empty() {
             // ld.lld skips an empty argument (`-Wl,` leaves one); GNU ld
             // looks for a file of that name.
-            if syntax || state.common.lld {
+            if syntax || state.common.mode.lld() {
                 continue;
             }
             empty_input = true;
@@ -351,13 +351,11 @@ pub fn parse_options<'arg>(
             return Err(error);
         }
     }
-    anyhow::ensure!(
-        !(lld
-            && state.common.shared
-            && state.elf_layout.pie
-            && !(state.macho.ld64_syntax || state.macho.output_option.is_some())),
-        "-shared and -pie may not be used together"
-    );
+    state
+        .common
+        .mode
+        .check_shared_pie(state.macho.ld64_syntax || state.macho.output_option.is_some())
+        .map_err(anyhow::Error::msg)?;
     if let Some(name) = state.common.information.output_format.as_deref() {
         bald_args_parse_c::optimization::oformat(lld, name)?;
     }

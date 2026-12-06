@@ -60,11 +60,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--subsystem" => {
             let value = bald_args_values::required_value(argv, arg)?;
-            set_subsystem(diagnostics, state.pe, value, state.common.lld)?;
+            set_subsystem(diagnostics, state.pe, value, state.common.mode.lld())?;
             return Ok(true);
         }
         s if s.starts_with("--subsystem=") => {
-            set_subsystem(diagnostics, state.pe, &s["--subsystem=".len()..], state.common.lld)?;
+            set_subsystem(diagnostics, state.pe, &s["--subsystem=".len()..], state.common.mode.lld())?;
             return Ok(true);
         }
         _ => {}
@@ -77,7 +77,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     )? {
         return Ok(true);
     }
-    if let Some(mode) = bald_args_values::power10_stubs(arg, state.common.lld)? {
+    if let Some(mode) = bald_args_values::power10_stubs(arg, state.common.mode.lld())? {
         state.optimization.power10_stubs = mode;
         return Ok(true);
     }

@@ -67,7 +67,7 @@ pub fn finish(state: &mut ParseState<'_>, hints: Hints) {
     }
     state.elf_link.incremental = allowed
         && !(compiler_optimized
-            || state.common.relocatable
+            || state.common.mode.relocatable()
             || state.common.strip_all
             || state.common.icf != IcfArg::None
             || state.macho.optimize > 0

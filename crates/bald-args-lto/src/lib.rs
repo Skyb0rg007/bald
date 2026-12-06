@@ -10,7 +10,7 @@ pub fn handle<'a>(
     state: &mut ParseState<'_>,
     pe_gnu: bool,
 ) -> Result<bool> {
-    if state.common.lld
+    if state.common.mode.lld()
         && !state.macho.ld64_syntax
         && !pe_gnu
         && (arg.starts_with("--plugin-opt") || arg.starts_with("-plugin-opt"))
@@ -76,7 +76,7 @@ pub fn handle<'a>(
         let level = if level.is_empty() {
             bald_args_values::required_value(argv, arg)?
         } else {
-            if state.common.lld { level } else { level.strip_prefix('=').unwrap_or(level) }
+            if state.common.mode.lld() { level } else { level.strip_prefix('=').unwrap_or(level) }
         };
         let level = bald_args_spelling::numbers::llvm_unsigned(level, 10).filter(|n| *n <= 3);
         ensure!(level.is_some(), "{arg}: LTO optimization level must be 0, 1, 2 or 3");
@@ -129,7 +129,7 @@ pub fn handle<'a>(
 /// That second reader is decimal, even though --threads itself is base zero.
 /// An explicit --thinlto-jobs overrides it regardless of argument order.
 pub fn validate_thread_jobs(state: &ParseState<'_>) -> Result<()> {
-    if !state.common.lld || state.pe.machine.is_some() || state.macho.ld64_syntax {
+    if !state.common.mode.lld() || state.pe.machine.is_some() || state.macho.ld64_syntax {
         return Ok(());
     }
     let Some(value) = state.common.invalid_thread_jobs.as_deref() else {

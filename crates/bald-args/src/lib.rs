@@ -3,7 +3,7 @@ use anyhow::{Result, bail};
 use bald_args_build_elf::{ElfBuildStates, build_elf_args};
 use bald_args_common::{CommonArgs, Input};
 use bald_args_diagnostics::Diagnostics;
-use bald_args_elf::{OrphanHandling, OutputKind, SectionOrder};
+use bald_args_elf::{OrphanHandling, SectionOrder};
 use bald_args_pe_options::slash;
 use bald_args_spelling::{names_ld_bfd, names_ld_lld, names_lld_link_or_ld64};
 use bald_args_state::{CommonState, InputState, ParseState, PrintRequest};
@@ -337,7 +337,7 @@ struct FinalizedPaths {
 
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
     bald_args_lto::validate_thread_jobs(state)?;
-    if state.common.lld {
+    if state.common.mode.lld() {
         check_lld_globs(diagnostics, state)?;
     }
     if let Some(error) = state.elf_layout.build_id_error.take() {
@@ -351,9 +351,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.output_explicit = true;
     }
     // GNU's bare-metal emulation defaults (TARGET2 as REL32, ...) are not LLD's.
-    state.optimization.arm.bare_metal &= !state.common.lld;
-    if !state.common.lld
-        && !state.common.relocatable
+    state.optimization.arm.bare_metal &= !state.common.mode.lld();
+    if !state.common.mode.lld()
+        && !state.common.mode.relocatable()
         && state.optimization.arm.bare_metal
         && state.script.script_sections.is_none()
         && state.optimization.emulation.is_some_and(|a| a.is_aarch64())
@@ -379,18 +379,18 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
         &mut state.script.script_sections,
         dynamic,
-        state.common.relocatable,
-        state.common.lld,
+        state.common.mode.relocatable(),
+        state.common.mode.lld(),
     )?;
     state.script.defsyms_only = bald_args_script::add_defsym_assignments(
         &mut state.script.script_sections,
         &dynamic.defsym_exprs,
         &mut dynamic.defsyms,
         &mut dynamic.defsym_aliases,
-        state.common.relocatable,
-        state.common.lld,
+        state.common.mode.relocatable(),
+        state.common.mode.lld(),
     )? || ordered_defsyms_only;
-    if state.common.lld {
+    if state.common.mode.lld() {
         state.script.defsyms_only |= promote_wrapped_definitions(
             &mut state.script.script_sections,
             &mut dynamic.defsyms,
@@ -400,9 +400,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     let mut sections = state.script.script_sections.as_mut();
     if let Some(script) = sections.as_deref_mut() {
-        script.lld = state.common.lld;
+        script.lld = state.common.mode.lld();
     }
-    if state.common.lld {
+    if state.common.mode.lld() {
         bald_script_wrap::roots::original_reads(
             sections.as_deref(),
             &dynamic.defsym_aliases,
@@ -413,7 +413,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bald_script_wrap::rename_assignments(sections.as_deref_mut(), &mut dynamic.defsym_aliases, &dynamic.wrap);
     }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
-    let common_page_size = if state.common.lld && state.elf_layout.magic != bald_args_elf::Magic::Normal {
+    let common_page_size = if state.common.mode.lld() && state.elf_layout.magic != bald_args_elf::Magic::Normal {
         Some(1)
     } else {
         state.elf_link.z.flags.common_page_size
@@ -442,7 +442,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         _ => {}
     }
     bald_args_script::load_script_named_files(state)?;
-    if !state.common.lld
+    if !state.common.mode.lld()
         && let (Some(common), Some(maximum)) = (state.elf_link.z.flags.common_page_size, state.elf_link.z.max_page_size)
         && common > maximum
     {
@@ -453,23 +453,22 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         bald_script_sort_section::apply(sections, *order == SectionOrder::SortByAlignment);
     }
-    if state.common.lld && state.elf_link.orphan_handling == OrphanHandling::Discard {
+    if state.common.mode.lld() && state.elf_link.orphan_handling == OrphanHandling::Discard {
         bail!("unknown --orphan-handling mode: discard");
     }
     state.finish_output_format()?;
-    if !state.common.lld && state.optimization.oformat.is_some() {
+    if !state.common.mode.lld() && state.optimization.oformat.is_some() {
         // Keep the requested address origin while suppressing ELF-only tables.
-        if state.common.shared || state.elf_layout.pie {
+        if state.common.mode.shared() || state.common.mode.pie() {
             state.common.image_base.get_or_insert(0);
         }
-        state.common.shared = false;
-        state.elf_layout.pie = false;
+        state.common.mode.suppress_dynamic();
         state.elf_layout.static_mode = true;
         state.elf_layout.dynamic_linker.clear();
         state.elf_layout.dynamic_linker_given = false;
         state.elf_layout.eh_frame_hdr = false;
     }
-    if !state.common.lld
+    if !state.common.mode.lld()
         && state.optimization.oformat.is_none()
         && let Some(format) = &state.common.information.output_format
     {
@@ -477,7 +476,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.script.script_targets.clear();
         state.script.script_targets.push(format.clone());
     }
-    if state.common.relocatable {
+    if state.common.mode.relocatable() {
         // A partial link cannot consume a shared library, even after -Bdynamic.
         for input in &mut state.input.inputs {
             input.link_static = true;
@@ -496,7 +495,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.macho.icf_safe_thunks && state.macho.arch.is_some_and(|arch| !arch.is_arm64()) {
         bail!("--icf=safe_thunks is only supported on arm64 targets");
     }
-    if state.macho.platform_variant.is_some() && !state.common.shared && !state.macho.bundle {
+    if state.macho.platform_variant.is_some() && !state.common.mode.shared() && !state.macho.bundle {
         bail!("zippered output requires -dylib or -bundle");
     }
     if state.macho.bundle_loader.is_some() && !state.macho.bundle {
@@ -507,7 +506,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.elf_dynamic.version_script = Some(
             bald_args_implicit_directives::version_files(
                 std::mem::take(&mut state.elf_dynamic.version_text),
-                state.common.lld,
+                state.common.mode.lld(),
             )
             .map_err(|e| context_error_literal(e, "version script"))?,
         );
@@ -527,16 +526,16 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         bail!("no input files");
     }
-    if state.elf_link.inhibit_common && !state.common.shared {
+    if state.elf_link.inhibit_common && !state.common.mode.shared() {
         bail!("--no-define-common may not be used without -shared");
     }
     bald_args_script::expand_sysroot_inputs(
         &mut state.input.inputs,
         state.elf_link.sysroot.as_deref(),
-        state.common.lld,
+        state.common.mode.lld(),
     );
     for directory in &mut state.input.lib_dirs {
-        if state.common.lld {
+        if state.common.mode.lld() {
             if directory.as_os_str().as_encoded_bytes().starts_with(b"=")
                 && let Some(tail) = directory.to_str().and_then(|path| path.strip_prefix('='))
             {
@@ -610,7 +609,7 @@ fn build_common_args<'arg>(
         fatal_warnings,
         dependency_file,
         no_warnings,
-        shared,
+        mode,
         soname,
         rpath,
         aux_hash: _,
@@ -628,13 +627,10 @@ fn build_common_args<'arg>(
         thumb_entry,
         entry_from_script,
         entry_native,
-        relocatable,
         chroot,
         print_version: _,
         deferred_print: _,
-        shared_seen: _,
         pe_dll_option,
-        lld: _,
         llvm_grammar: _,
         cross_driver_options: _,
         information: _,
@@ -670,7 +666,7 @@ fn build_common_args<'arg>(
         time_trace_granularity,
         reproduce,
         aux_files: auxiliary_files,
-        shared,
+        shared: mode.shared(),
         pe_dll_option,
         soname,
         rpath,
@@ -679,7 +675,7 @@ fn build_common_args<'arg>(
         map_file,
         trace,
         image_base,
-        relocatable,
+        relocatable: mode.relocatable(),
         chroot,
     }
 }
@@ -703,38 +699,42 @@ fn finish_parse<'arg>(
         bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
     }
     // GNU ld's lexsup.c refuses the pair too.
-    if state.elf_link.z.no_section_headers && state.common.relocatable {
+    if state.elf_link.z.no_section_headers && state.common.mode.relocatable() {
         bail!("-r and -z nosectionheader may not be used together");
     }
-    if state.common.lld && state.elf_link.z.no_section_headers {
+    if state.common.mode.lld() && state.elf_link.z.no_section_headers {
         state.common.strip_all = true;
         state.diagnostics.gdb_index = false;
     }
     // The kept records would name symbols the stripped table no longer has.
-    if state.common.lld && state.optimization.emit_relocs && state.common.strip_all && !state.common.relocatable {
+    if state.common.mode.lld()
+        && state.optimization.emit_relocs
+        && state.common.strip_all
+        && !state.common.mode.relocatable()
+    {
         bail!("--strip-all and --emit-relocs may not be used together");
     }
-    let left_shared_mode = state.common.shared_seen && !state.common.shared;
+    let left_shared_mode = state.common.mode.saw_shared() && !state.common.mode.shared();
     bald_args_incremental::finish(&mut state, incremental);
     let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
         finalize_state(diagnostics, &mut state)?;
     state.finish_map_file(pe_gnu);
     // GNU ld's lang_end lists the entry as an undefined -u name, except in
     // -r output and for an implicit entry of -shared output.
-    let elf_gnu = !state.common.lld && !pe_gnu && !state.pe.lld_link && !state.macho.ld64_syntax;
+    let elf_gnu = !state.common.mode.lld() && !pe_gnu && !state.pe.lld_link && !state.macho.ld64_syntax;
     // A replacing script without ENTRY falls back on `start`, which lang_end
     // only looks up: after_parse_default lists no entry it was not given.
     let fallback_entry = (state.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none());
     let entry_listed =
-        state.common.entry_explicit || state.common.entry_from_script || !state.common.shared && !fallback_entry;
-    if elf_gnu && entry_listed && !state.common.relocatable {
+        state.common.entry_explicit || state.common.entry_from_script || !state.common.mode.shared() && !fallback_entry;
+    if elf_gnu && entry_listed && !state.common.mode.relocatable() {
         let name = state.common.entry_native.as_deref().unwrap_or(state.common.entry.as_bytes()).to_vec();
         if !name.is_empty() && !state.elf_dynamic.undefined.iter().any(|known| known.as_bytes() == name) {
             state.elf_dynamic.undefined.push(name.into());
         }
     }
     let no_standard_libraries = state.common.information.no_standard_libraries;
-    let standard_library_dirs = !no_standard_libraries && !state.common.lld && !pe_gnu;
+    let standard_library_dirs = !no_standard_libraries && !state.common.mode.lld() && !pe_gnu;
     let ParseState {
         relink_ignored_args,
         input,
@@ -771,10 +771,10 @@ fn finish_parse<'arg>(
 
     let no_section_headers = elf_link.z.no_section_headers;
     let allow_multiple_def = elf_link.z.multiple_definitions.allowed();
-    let lld = common.lld;
+    let lld = common.mode.lld();
     let aux_hash = common.aux_hash;
-    let output_kind = OutputKind::resolve(common.shared, elf_layout.pie, common.relocatable)
-        .ok_or_else(|| anyhow::anyhow!("-r cannot be combined with -shared or -pie"))?;
+    let output_kind =
+        common.mode.resolve(macho.ld64_syntax || macho.output_option.is_some()).map_err(anyhow::Error::msg)?;
     let common =
         build_common_args(inputs, lib_dirs, common, aux_files, time_trace, no_section_headers, allow_multiple_def);
     let (gcc_plugin, llvm_options) = (elf_link.plugin.is_some(), &common.llvm_options);

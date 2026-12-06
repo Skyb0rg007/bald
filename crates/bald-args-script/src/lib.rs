@@ -822,7 +822,7 @@ fn replace_layout(
 }
 /// Load the files the `-T` script's input descriptions name literally.
 pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> Result<()> {
-    if state.common.lld {
+    if state.common.mode.lld() {
         return Ok(());
     }
     state.script.literal_input_mode = Some(state.input.named_file_position(0));
@@ -847,7 +847,7 @@ pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) -> R
 pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
     if let Some(sections) = state.script.script_sections.as_mut() {
         sections.noinhibit_exec = state.elf_link.unresolved_diagnostics.retains_output();
-        if state.common.lld && state.script.defsyms_only {
+        if state.common.mode.lld() && state.script.defsyms_only {
             let end = sections.commands().len();
             if let [insert] = sections.inserts.as_mut_slice()
                 && insert.section.is_empty()
@@ -858,7 +858,8 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
         let starts = &state.elf_layout.section_start;
         let control = &state.elf_layout.control;
         sections.z = bald_script_relro_types::ZRelro::new(
-            state.elf_link.z.relro && !(state.common.lld && state.elf_layout.magic != bald_args_elf::Magic::Normal),
+            state.elf_link.z.relro
+                && !(state.common.mode.lld() && state.elf_layout.magic != bald_args_elf::Magic::Normal),
             state.elf_link.z.now,
         );
         set_address_overrides(sections, starts, state.common.image_base, control);

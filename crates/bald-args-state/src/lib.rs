@@ -208,8 +208,7 @@ pub struct CommonState {
     pub fatal_warnings: bool,
     pub dependency_file: Option<PathBuf>,
     pub no_warnings: bool,
-    pub shared: bool,
-    pub shared_seen: bool,
+    pub mode: bald_args_output_mode::OutputMode,
     /// The spelling of an explicit PE DLL switch.
     pub pe_dll_option: Option<&'static str>,
     pub soname: Option<String>,
@@ -229,14 +228,12 @@ pub struct CommonState {
     /// `--thumb-entry=SYM`: the entry is SYM, entered in Thumb state.
     pub thumb_entry: bool,
     pub entry_from_script: bool,
-    pub relocatable: bool,
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
     /// ld.lld's `--version`/`--help`: answered once the whole command line
     /// has parsed and checked, as lld does.
     pub deferred_print: Option<PrintRequest>,
-    pub lld: bool,
     pub llvm_grammar: bool,
     pub cross_driver_options: bool,
     pub information: bald_args_gnu_defaults::Information,
@@ -244,7 +241,7 @@ pub struct CommonState {
 impl CommonState {
     /// GNU uses the last map destination; LLD gives -M precedence.
     pub fn select_map_file(&mut self, reports: &mut DiagnosticsState, value: &str) {
-        if !self.lld || !reports.print_map {
+        if !self.mode.lld() || !reports.print_map {
             self.map_file = (!value.is_empty()).then(|| value.into());
             reports.print_map = false;
         }
@@ -256,7 +253,6 @@ pub struct ElfLayoutState {
     pub static_mode: bool,
     pub dynamic_linker: String,
     pub dynamic_linker_given: bool,
-    pub pie: bool,
     pub build_id: Option<BuildId>,
     /// The selected GNU style is unsupported; warn after option ordering and -w.
     pub build_id_ignored: bool,
@@ -366,7 +362,7 @@ pub enum DefsymKind {
 impl ParseState<'_> {
     pub fn finish_map_file(&mut self, pe_gnu: bool) {
         if !pe_gnu
-            && !self.common.lld
+            && !self.common.mode.lld()
             && !self.macho.ld64_syntax
             && let Some(path) = &mut self.common.map_file
         {
@@ -382,7 +378,7 @@ impl ParseState<'_> {
 
     /// Select ld.lld defaults and its -L directories collected before -T scripts.
     pub fn set_lld(&mut self, lld: bool, lib_dirs: Vec<PathBuf>) {
-        self.common.lld = lld;
+        self.common.mode = bald_args_output_mode::OutputMode::new(lld);
         self.input.lib_dirs = lib_dirs;
         self.elf_link.z.flags.symbols.start_stop_gc = lld;
         // ld.lld 16 and later default to --no-undefined-version.
@@ -409,18 +405,18 @@ impl ParseState<'_> {
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.macho.finish_syslibroots();
         if self.macho.ld64_syntax || self.macho.output_option.is_some() {
-            if self.elf_layout.pie && self.macho.no_pie {
+            if self.common.mode.pie() && self.macho.no_pie {
                 return Err("-pie and -no_pie may not be used together");
             }
-            if self.elf_layout.pie && self.common.relocatable {
+            if self.common.mode.pie() && self.common.mode.relocatable() {
                 return Err("-r and -pie may not be used together");
             }
-        } else if self.common.lld && self.common.shared && self.elf_layout.pie {
-            return Err("-shared and -pie may not be used together");
+        } else {
+            self.common.mode.check_shared_pie(false)?;
         }
         self.input.finish_default_dirlist();
-        if self.common.relocatable {
-            if self.common.lld {
+        if self.common.mode.relocatable() {
+            if self.common.mode.lld() {
                 self.common.icf.check_partial(self.diagnostics.gdb_index)?;
                 // LLD's checkOptions refuses -r with --export-dynamic too.
                 if self.elf_link.export_dynamic && !self.macho.ld64_syntax {
@@ -575,7 +571,9 @@ impl ParseState<'_> {
                 }
             }
             self.common.entry_from_script = true;
-        } else if !self.common.lld && (self.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none()) {
+        } else if !self.common.mode.lld()
+            && (self.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none())
+        {
             self.common.entry = String::from("start");
         }
     }
@@ -584,14 +582,14 @@ impl ParseState<'_> {
         use bald_args_elf_formats::RawFormat;
         let targets = &mut self.script.script_targets;
         let mut raw = targets.iter().find_map(|name| RawFormat::from_name(name));
-        if !self.common.lld && self.script.target_output == Some((self.input.inputs.len(), true)) {
+        if !self.common.mode.lld() && self.script.target_output == Some((self.input.inputs.len(), true)) {
             raw = Some(RawFormat::Binary);
         }
         targets.retain(|name| RawFormat::from_name(name).is_none());
         // Both frontends take only the first raw/native script OUTPUT_FORMAT.
         let mut first = None;
         for event in &self.script.format_events {
-            let keep = bald_script_clause_policy::Repeated::OutputFormat.keep(self.common.lld);
+            let keep = bald_script_clause_policy::Repeated::OutputFormat.keep(self.common.mode.lld());
             let _discarded = keep.offer(&mut first, event);
         }
         if let Some(event) = first {
@@ -604,16 +602,16 @@ impl ParseState<'_> {
             };
         }
 
-        if self.common.lld && raw.is_some_and(|format| format != RawFormat::Binary) {
+        if self.common.mode.lld() && raw.is_some_and(|format| format != RawFormat::Binary) {
             anyhow::bail!("unknown output format");
         }
         // GNU --oformat replaces the script; LLD's ELF spelling leaves script binary active.
         if !self.optimization.oformat_explicit
-            || self.common.lld && self.optimization.oformat.is_none() && raw.is_some()
+            || self.common.mode.lld() && self.optimization.oformat.is_none() && raw.is_some()
         {
             self.optimization.oformat = raw;
         }
-        if self.optimization.oformat.is_none() || self.common.lld {
+        if self.optimization.oformat.is_none() || self.common.mode.lld() {
             return Ok(());
         }
         for sections in self.script.script_sections.iter_mut() {
@@ -690,8 +688,7 @@ impl Default for CommonState {
             fatal_warnings: false,
             dependency_file: None,
             no_warnings: false,
-            shared: false,
-            shared_seen: false,
+            mode: Default::default(),
             pe_dll_option: None,
             soname: None,
             rpath: Vec::new(),
@@ -710,11 +707,9 @@ impl Default for CommonState {
             thumb_entry: false,
             entry_from_script: false,
             entry_native: None,
-            relocatable: false,
             chroot: None,
             print_version: false,
             deferred_print: None,
-            lld: false,
             llvm_grammar: false,
             cross_driver_options: true,
             information: Default::default(),
@@ -729,7 +724,6 @@ impl Default for ElfLayoutState {
             static_mode: false,
             dynamic_linker: String::from("/lib64/ld-linux-x86-64.so.2"),
             dynamic_linker_given: false,
-            pie: false,
             build_id: None,
             build_id_ignored: false,
             build_id_error: None,

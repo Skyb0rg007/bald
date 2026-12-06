@@ -14,7 +14,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        "--no-pic-executable" => state.elf_layout.pie = false,
+        "--no-pic-executable" => state.common.mode.clear_pie(),
         "--thread-count" => {
             state.common.threads =
                 Some(parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--thread-count: {e}"))? as usize);
@@ -128,7 +128,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             diagnostics.exclude_backrefs(&s["--warn-backrefs-exclude=".len()..]);
         }
         "--rsp-quoting" => {
-            if !state.common.lld && !state.common.cross_driver_options {
+            if !state.common.mode.lld() && !state.common.cross_driver_options {
                 bail!("unrecognized option '{arg}'");
             }
             let mode = next(arg)?;
@@ -137,7 +137,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
         }
         s if s.starts_with("--rsp-quoting=") => {
-            if !state.common.lld && !state.common.cross_driver_options {
+            if !state.common.mode.lld() && !state.common.cross_driver_options {
                 bail!("unrecognized option '{arg}'");
             }
             if !matches!(s.split_once('=').unwrap().1, "posix" | "windows") {

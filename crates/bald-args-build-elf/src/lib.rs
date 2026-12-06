@@ -34,7 +34,6 @@ pub fn build_elf_args(
         static_mode,
         dynamic_linker,
         dynamic_linker_given,
-        pie: _,
         build_id,
         build_id_ignored: _,
         build_id_error: _,

@@ -25,14 +25,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--rosegment" => {
             state.elf_layout.rosegment = true;
-            state.elf_layout.control.gnu_rosegment = !state.common.lld;
+            state.elf_layout.control.gnu_rosegment = !state.common.mode.lld();
         }
         "--ignore-data-address-equality" => state.elf_layout.ignore_data_address_equality = true,
         "--apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(true),
         "--no-apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(false),
         // lld's self-check that applied addends match their dynamic
         // relocations; bald writes them from one value, so it has nothing to check.
-        "--check-dynamic-relocations" | "--no-check-dynamic-relocations" if state.common.lld => {}
+        "--check-dynamic-relocations" | "--no-check-dynamic-relocations" if state.common.mode.lld() => {}
         "--zero-to-bss" => state.elf_layout.content.zero_to_bss = true,
         "--relocatable-merge-sections" => state.elf_layout.content.relocatable_merge_sections = true,
         "--discard-section" => {
@@ -81,10 +81,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // output section: what a build does to find code that depends on
         // a layout nothing promised.
         "--reverse-sections" => state.elf_layout.section_order = SectionOrder::Reverse,
-        "--shuffle-sections" if state.common.lld => shuffle(next(arg)?, state.elf_layout, true)?,
+        "--shuffle-sections" if state.common.mode.lld() => shuffle(next(arg)?, state.elf_layout, true)?,
         "--shuffle-sections" => state.elf_layout.section_order = SectionOrder::Shuffle(0),
         s if s.starts_with("--shuffle-sections=") => {
-            shuffle(&s["--shuffle-sections=".len()..], state.elf_layout, state.common.lld)?
+            shuffle(&s["--shuffle-sections=".len()..], state.elf_layout, state.common.mode.lld())?
         }
         // --compress-sections=<glob>=<zlib|zstd|none>: the general form
         // of --compress-debug-sections. Last matching rule wins, as in
@@ -112,12 +112,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--time-trace-granularity" => {
             state.common.time_trace_granularity =
-                trace_granularity(next(arg)?, state.common.llvm_grammar || state.common.lld)?;
+                trace_granularity(next(arg)?, state.common.llvm_grammar || state.common.mode.lld())?;
         }
         s if s.starts_with("--time-trace-granularity=") => {
             state.common.time_trace_granularity = trace_granularity(
                 &s["--time-trace-granularity=".len()..],
-                state.common.llvm_grammar || state.common.lld,
+                state.common.llvm_grammar || state.common.mode.lld(),
             )?;
         }
         "--print-archive-stats" => state.diagnostics.print_archive_stats = bald_driver_options::report_path(next(arg)?),
@@ -184,14 +184,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // libraries from here on (-Bstatic): one unaligned segment is no
         // image for a loader to map.
         "-N" | "--omagic" => {
-            bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, true);
+            bald_args_values::magic_mode(state.elf_layout, state.common.mode.lld(), true, true);
             state.input.link_static = true;
         }
         "-n" | "--nmagic" => {
-            bald_args_values::magic_mode(state.elf_layout, state.common.lld, false, true);
+            bald_args_values::magic_mode(state.elf_layout, state.common.mode.lld(), false, true);
             state.input.link_static = true;
         }
-        "--no-omagic" => bald_args_values::magic_mode(state.elf_layout, state.common.lld, true, false),
+        "--no-omagic" => bald_args_values::magic_mode(state.elf_layout, state.common.mode.lld(), true, false),
         _ => return Ok(false),
     }
     Ok(true)
@@ -241,7 +241,7 @@ fn section_ordering(common: &mut CommonState, layout: &mut ElfLayoutState, path:
         common.chroot.as_deref(),
         path,
         &mut common.aux_hash,
-        common.lld,
+        common.mode.lld(),
     )?;
     layout.section_ordering = order.lines;
     layout.section_ordering_script = order.script;

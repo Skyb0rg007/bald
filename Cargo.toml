@@ -59,6 +59,7 @@ bald-args-common = { path = "crates/bald-args-common", version = "1.1.0" }
 bald-args-defsym-lex = { path = "crates/bald-args-defsym-lex", version = "1.0.0" }
 bald-args-defsym-order = { path = "crates/bald-args-defsym-order", version = "1.0.0" }
 bald-args-diagnostics = { path = "crates/bald-args-diagnostics", version = "1.0.0" }
+bald-args-output-mode = { path = "crates/bald-args-output-mode", version = "1.0.0" }
 bald-args-elf = { path = "crates/bald-args-elf", version = "1.0.0" }
 bald-args-elf-formats = { path = "crates/bald-args-elf-formats", version = "1.1.0" }
 bald-args-gnu-defaults = { path = "crates/bald-args-gnu-defaults", version = "1.0.0" }

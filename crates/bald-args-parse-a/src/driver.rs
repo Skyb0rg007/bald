@@ -33,17 +33,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-o" | "--output" => {
             let output = next("-o")?;
-            let path = if output.is_empty() && state.common.lld { "a.out" } else { output };
+            let path = if output.is_empty() && state.common.mode.lld() { "a.out" } else { output };
             state.common.output = state.input.native_argv.output(path).map_err(anyhow::Error::msg)?;
-            state.common.output_explicit = !state.common.lld || !output.is_empty();
+            state.common.output_explicit = !state.common.mode.lld() || !output.is_empty();
         }
         "-e" | "--entry" => {
             state.common.entry = next("-e")?.to_string();
             if state.common.entry.is_empty() && state.macho.ld64_syntax {
                 bail!("undefined entry symbol: empty -e");
             }
-            state.common.entry_explicit = !state.common.lld || !state.common.entry.is_empty();
-            if state.common.lld && state.common.entry.is_empty() {
+            state.common.entry_explicit = !state.common.mode.lld() || !state.common.entry.is_empty();
+            if state.common.mode.lld() && state.common.entry.is_empty() {
                 state.common.entry = "_start".into();
             }
         }
@@ -57,7 +57,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // GNU interprets a directory as an rpath. LLD always treats -R as an rpath.
         "-R" | "--just-symbols" => {
-            let rpath = state.common.lld && arg == "-R";
+            let rpath = state.common.mode.lld() && arg == "-R";
             just_symbols_or_rpath(next(arg)?.to_string(), rpath, &mut state);
         }
         value if value.starts_with("--just-symbols=") => {
@@ -67,7 +67,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-F" => {
             let value = next("-F")?;
             state.macho.framework_dirs.push(PathBuf::from(value));
-            state.elf_dynamic.push_filter(value, state.common.lld);
+            state.elf_dynamic.push_filter(value, state.common.mode.lld());
         }
         "-framework" | "-weak_framework" if macho => {
             let kind = InputKind::Framework(next(arg)?.to_string());
@@ -116,7 +116,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.threads = Some(1);
             state.common.invalid_thread_jobs = None;
         }
-        "--threads" if state.common.lld || state.common.llvm_grammar => set_threads(state.common, next(arg)?)?,
+        "--threads" if state.common.mode.lld() || state.common.llvm_grammar => set_threads(state.common, next(arg)?)?,
         "--threads" => {
             match argv.next() {
                 Some(value) if bald_args_spelling::scan::thread_count_operand(value) => {
@@ -133,14 +133,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
         }
         s if s.starts_with("--threads=") => set_threads(state.common, &s["--threads=".len()..])?,
-        "--version" if state.common.lld => {
+        "--version" if state.common.mode.lld() => {
             state.common.deferred_print.get_or_insert(PrintRequest::Version);
         }
         "--version" => return Ok(ParseAction::Print(PrintRequest::Version)),
         // GNU ld's -v and -V print the version and go on to link; only a
         // command line without inputs stops there.
         "-v" | "-V" => state.common.print_version = true,
-        "--help" if state.common.lld => {
+        "--help" if state.common.mode.lld() => {
             state.common.deferred_print.get_or_insert(PrintRequest::Help);
         }
         "--help" => {
@@ -252,7 +252,7 @@ fn thread_count(value: &str, decimal: bool) -> Result<usize> {
         })
 }
 fn set_input_format(state: &mut State<'_, '_>, name: &str) -> Result<()> {
-    state.input.binary_format = input_format_checked(name, state.common.lld)?;
+    state.input.binary_format = input_format_checked(name, state.common.mode.lld())?;
     state.formats.push((state.input.inputs.len(), state.input.binary_format));
     Ok(())
 }
@@ -263,8 +263,8 @@ fn input_format_checked(name: &str, lld: bool) -> Result<bool> {
     check_input_format(if lld && name == "elf" { "default" } else { name })
 }
 fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
-    common.threads = Some(thread_count(value, common.llvm_grammar && !common.lld)?);
-    common.invalid_thread_jobs = (common.lld
+    common.threads = Some(thread_count(value, common.llvm_grammar && !common.mode.lld())?);
+    common.invalid_thread_jobs = (common.mode.lld()
         && bald_args_spelling::numbers::llvm_unsigned(value, 10).and_then(|n| u32::try_from(n).ok()).is_none())
     .then(|| value.to_owned());
     Ok(())
@@ -273,9 +273,11 @@ fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
 #[cold]
 fn just_symbols_or_rpath(value: String, rpath: bool, state: &mut State<'_, '_>) {
     let root = state.common.chroot.as_deref();
-    if rpath || !state.common.lld && !bald_args_script::r_is_just_symbols(root, &value, &mut state.common.aux_hash) {
+    if rpath
+        || !state.common.mode.lld() && !bald_args_script::r_is_just_symbols(root, &value, &mut state.common.aux_hash)
+    {
         state.common.rpath.push(value);
-    } else if !state.common.lld && bald_args_script::r_is_archive(root, &value, &mut state.common.aux_hash) {
+    } else if !state.common.mode.lld() && bald_args_script::r_is_archive(root, &value, &mut state.common.aux_hash) {
         let mut input = state.input.input(InputKind::File(value.into()), true);
         input.binary = false;
         state.input.inputs.push(input);

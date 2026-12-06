@@ -345,6 +345,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-args-output-mode"
+version = "1.0.0"
+dependencies = [
+ "bald-args-elf",
+]
+
+[[package]]
 name = "bald-args-package-metadata"
 version = "1.0.0"
 dependencies = [
@@ -607,6 +614,7 @@ version = "1.0.0"
 dependencies = [
  "bald-script-expr",
  "bald-script-sections",
+ "bytemuck",
  "rustc-hash",
 ]
 
@@ -661,6 +669,7 @@ dependencies = [
  "bald-args-elf-formats",
  "bald-args-gnu-defaults",
  "bald-args-macho",
+ "bald-args-output-mode",
  "bald-args-pe",
  "bald-args-targets",
  "bald-args-unresolved",
@@ -1508,6 +1517,7 @@ dependencies = [
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-manifest",
  "bald-input-cache-notes",
  "bald-input-cache-patch",
  "bald-input-cache-state",
@@ -1666,6 +1676,9 @@ dependencies = [
 [[package]]
 name = "bald-graph-components"
 version = "1.0.0"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "bald-id"
@@ -4850,6 +4863,7 @@ name = "bald-wasm-global-order"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-graph-components",
  "bald-wasm-binary",
  "bald-wasm-object",
  "hashbrown 0.15.5",

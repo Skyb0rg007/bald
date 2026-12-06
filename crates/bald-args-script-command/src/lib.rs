@@ -23,8 +23,8 @@ pub fn finish_default(state: &mut ParseState<'_>) -> Result<()> {
     let Some(path) = state.script.default_script.take() else {
         return Ok(());
     };
-    if state.script.search_dirs.1 || state.common.lld && state.script.explicit_script {
-        if state.common.lld {
+    if state.script.search_dirs.1 || state.common.mode.lld() && state.script.explicit_script {
+        if state.common.mode.lld() {
             bald_args_script::check_default_path(
                 state.common.chroot.as_deref(),
                 &path,
@@ -59,14 +59,14 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
         .and_then(|script| script.symbol_assignments().map(|assign| assign.id.get()).max())
         .map_or(0, |id| id + 1);
 
-    let previous_target = if state.common.lld { state.script.target_output.take() } else { None };
+    let previous_target = if state.common.mode.lld() { state.script.target_output.take() } else { None };
     apply_linker_script(
         path,
         LinkerScriptState {
             file_remap: state.script.file_remap.as_ref(),
             pages: (state.elf_link.z.max_page_size, state.elf_link.z.flags.common_page_size),
             default_max_page_size: 0x1000,
-            lld: state.common.lld,
+            lld: state.common.mode.lld(),
             no_standard_libraries: state.common.information.no_standard_libraries,
             cli_script_order: &mut state.elf_dynamic.cli_script_order,
             sections: &mut state.script.script_sections,
@@ -103,7 +103,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
             lazy: state.input.lazy_objects,
         },
     )?;
-    if state.common.lld {
+    if state.common.mode.lld() {
         if let Some((_, binary)) = state.script.target_output {
             state.input.binary_format = binary;
             state.script.input_format_events.push((state.input.inputs.len(), binary));
@@ -111,7 +111,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
             state.script.target_output = previous_target;
         }
     }
-    if !state.common.lld && state.script.search_dirs.1 {
+    if !state.common.mode.lld() && state.script.search_dirs.1 {
         let sections = state.script.script_sections.get_or_insert_with(|| {
             bald_script_sections::Sections::from_parsed(
                 Vec::new(),
@@ -124,7 +124,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
         });
         sections.inserts.retain(|insert| !insert.section.is_empty());
     }
-    if !state.common.lld
+    if !state.common.mode.lld()
         && let Some(script) = &state.script.script_sections
     {
         state.elf_dynamic.extraction_definitions.extend(

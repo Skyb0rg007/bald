@@ -475,6 +475,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-args-output-mode"
+version = "1.0.0"
+dependencies = [
+ "bald-args-elf",
+]
+
+[[package]]
 name = "bald-args-package-metadata"
 version = "1.0.0"
 dependencies = [
@@ -794,6 +801,7 @@ dependencies = [
  "bald-args-elf-formats",
  "bald-args-gnu-defaults",
  "bald-args-macho",
+ "bald-args-output-mode",
  "bald-args-pe",
  "bald-args-targets",
  "bald-args-unresolved",

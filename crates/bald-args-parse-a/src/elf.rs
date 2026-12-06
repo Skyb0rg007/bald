@@ -21,8 +21,8 @@ pub(super) struct State<'state> {
 /// prefixed.
 fn image_base(text: &str, state: &State<'_>) -> Result<u64> {
     if state.pe_gnu {
-        bald_args_pe_values::mingw::address(text, state.common.lld)
-    } else if state.common.lld {
+        bald_args_pe_values::mingw::address(text, state.common.mode.lld())
+    } else if state.common.mode.lld() {
         bald_args_spelling::numbers::llvm_unsigned(text, 0)
             .ok_or_else(|| anyhow::anyhow!("invalid address for --image-base"))
     } else {
@@ -44,7 +44,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             &mut state.common.aux_files,
             (state.common.chroot.as_deref(), state.lib_dirs),
             next(arg)?,
-            (&mut state.elf_dynamic.version_text, state.common.lld),
+            (&mut state.elf_dynamic.version_text, state.common.mode.lld()),
             &mut state.common.aux_hash,
         )?,
         // Both families feed one list; only --dynamic-list* also makes a
@@ -56,7 +56,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
-                state.common.lld,
+                state.common.mode.lld(),
             )?;
             state.elf_dynamic.dynamic_list_symbolic = true;
             state.elf_dynamic.dynamic_list_explicit = true;
@@ -82,7 +82,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
                 .elf_dynamic
                 .dynamic_list
                 .get_or_insert_with(Default::default)
-                .add_str_for(pattern, state.common.lld)?;
+                .add_str_for(pattern, state.common.mode.lld())?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }
         "--export-dynamic-symbol-list" => {
@@ -92,7 +92,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
-                state.common.lld,
+                state.common.mode.lld(),
             )?;
             state.elf_dynamic.dynamic_list_explicit = true;
         }
@@ -117,18 +117,18 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         }
         "--no-undefined" | "-no-undefined" => state.elf_link.z.unresolved.set_defs(),
         s if s.starts_with("--section-start=") => state.elf_layout.set_section_start(
-            parse_section_start(&s["--section-start=".len()..], state.common.lld)?,
+            parse_section_start(&s["--section-start=".len()..], state.common.mode.lld())?,
             false,
-            state.common.lld,
+            state.common.mode.lld(),
         ),
         // -Ttext/-Tdata/-Tbss name the same request for the three
         // sections a bare-metal link usually places by hand.
         s if s.starts_with("-Ttext=") || s.starts_with("-Tdata=") || s.starts_with("-Tbss=") => {
             let (which, addr) = s.split_once('=').unwrap();
             state.elf_layout.set_section_start(
-                (format!(".{}", &which[2..]), parse_section_address(addr, state.common.lld)?),
+                (format!(".{}", &which[2..]), parse_section_address(addr, state.common.mode.lld())?),
                 true,
-                state.common.lld,
+                state.common.mode.lld(),
             );
         }
         s if s.starts_with("--spare-dynamic-tags=") => {
@@ -144,9 +144,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         "--allow-shlib-undefined" => state.elf_link.z.unresolved.set_allow_shlib_undefined(true),
         "--no-allow-shlib-undefined" => state.elf_link.z.unresolved.set_allow_shlib_undefined(false),
         s if s.starts_with("--orphan-handling=") => {
-            state.elf_link.orphan_handling = parse_orphan_handling(&s["--orphan-handling=".len()..], state.common.lld)?
+            state.elf_link.orphan_handling =
+                parse_orphan_handling(&s["--orphan-handling=".len()..], state.common.mode.lld())?
         }
-        "--orphan-handling" => state.elf_link.orphan_handling = parse_orphan_handling(next(arg)?, state.common.lld)?,
+        "--orphan-handling" => {
+            state.elf_link.orphan_handling = parse_orphan_handling(next(arg)?, state.common.mode.lld())?
+        }
         s if s.starts_with("--dependency-file=") => {
             state.common.dependency_file = bald_driver_options::report_path(&s["--dependency-file=".len()..])
         }
@@ -163,14 +166,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         // `--filter` only: `-F` is ld's short form for it, but it is also
         // ld64's framework search path, which the Mach-O side of this
         // linker takes and drivers pass far more often.
-        "--filter" => state.elf_dynamic.push_filter(next(arg)?, state.common.lld),
-        s if s.starts_with("--filter=") => state.elf_dynamic.push_filter(&s["--filter=".len()..], state.common.lld),
+        "--filter" => state.elf_dynamic.push_filter(next(arg)?, state.common.mode.lld()),
+        s if s.starts_with("--filter=") => {
+            state.elf_dynamic.push_filter(&s["--filter=".len()..], state.common.mode.lld())
+        }
         "--auxiliary" | "-f" => state.elf_dynamic.auxiliary.push(next(arg)?.to_string()),
         s if s.starts_with("--auxiliary=") => state.elf_dynamic.auxiliary.push(s["--auxiliary=".len()..].to_string()),
         // Executable stacks and RWX segments: ld warns about both by
         // default, and so does bald. The error forms make them fatal.
         // LLD accepts `--warn-execstack` and `--warn-shared-textrel` and ignores them.
-        "--warn-execstack" | "--warn-shared-textrel" if state.common.lld => {}
+        "--warn-execstack" | "--warn-shared-textrel" if state.common.mode.lld() => {}
         "--warn-execstack" | "--warn-execstack-objects" => {
             state.diagnostics.warn_execstack = true;
             state.diagnostics.warn_execstack_explicit = arg == "--warn-execstack";
@@ -187,7 +192,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             state.elf_link.sort_common = bald_args_elf::SortCommon::Descending;
         }
         // GNU ld's lexsup.c alias, which takes no value.
-        "--sort_common" if !state.common.lld => {
+        "--sort_common" if !state.common.mode.lld() => {
             state.elf_link.sort_common = bald_args_elf::SortCommon::Descending;
         }
         "--sort-common=ascending" => state.elf_link.sort_common = bald_args_elf::SortCommon::Ascending,

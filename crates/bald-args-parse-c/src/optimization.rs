@@ -10,7 +10,7 @@ pub(super) struct State<'state> {
     pub optimization: &'state mut OptimizationState,
 }
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, state: State<'_>) -> Result<bool> {
-    let position = if state.common.lld { 0 } else { state.input_position };
+    let position = if state.common.mode.lld() { 0 } else { state.input_position };
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         "--optimize-bb-jumps" => state.optimization.optimize_bb_jumps = true,
@@ -67,7 +67,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
                 Some(bald_temporal_profile::read(&bytes).with_context(|| format!("{path}: invalid temporal profile"))?);
         }
         // Call-graph ordering defaults on for profiled LLD inputs.
-        "--call-graph-profile-sort" if !state.common.lld => {
+        "--call-graph-profile-sort" if !state.common.mode.lld() => {
             state.optimization.call_graph_profile_sort = CallGraphProfileSort::Hfsort
         }
         "--no-call-graph-profile-sort" => state.optimization.call_graph_profile_sort = CallGraphProfileSort::None,
@@ -97,12 +97,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         s if s.starts_with("--remap-inputs=") => bald_args_script_files::push_remap_rule(
             &mut state.optimization.remap_inputs,
             &s["--remap-inputs=".len()..],
-            (position, state.common.lld),
+            (position, state.common.mode.lld()),
         )?,
         "--remap-inputs" => bald_args_script_files::push_remap_rule(
             &mut state.optimization.remap_inputs,
             next(arg)?,
-            (position, state.common.lld),
+            (position, state.common.mode.lld()),
         )?,
         s if s.starts_with("--remap-inputs-file=") => bald_args_script_files::read_positioned_remap_file(
             &mut state.common.aux_files,
@@ -110,7 +110,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             &s["--remap-inputs-file=".len()..],
             &mut state.optimization.remap_inputs,
             &mut state.common.aux_hash,
-            (position, state.common.lld),
+            (position, state.common.mode.lld()),
         )?,
         s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
             return Err(message(format!(
@@ -120,7 +120,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
             )));
         }
         s if s.starts_with("--hash-size=") => {
-            if !state.common.lld
+            if !state.common.mode.lld()
                 && !bald_args_spelling::numbers::strtoul(&s["--hash-size=".len()..]).0.is_some_and(|n| n != 0)
             {
                 return Err(literal("--hash-size needs a numeric argument"));
@@ -128,13 +128,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         }
         "--oformat" => {
             let name = next("--oformat")?;
-            state.optimization.oformat = oformat(state.common.lld, name).unwrap_or(None);
+            state.optimization.oformat = oformat(state.common.mode.lld(), name).unwrap_or(None);
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
         }
         s if s.starts_with("--oformat=") => {
             let name = &s["--oformat=".len()..];
-            state.optimization.oformat = oformat(state.common.lld, name).unwrap_or(None);
+            state.optimization.oformat = oformat(state.common.mode.lld(), name).unwrap_or(None);
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
         }

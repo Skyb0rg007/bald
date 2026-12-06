@@ -71,6 +71,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     )? {
         return Ok(ParseAction::Handled);
     }
-    let lld = state.common.lld || state.pe.lld_link;
+    let lld = state.common.mode.lld() || state.pe.lld_link;
     Ok(if pe::handle(arg, argv, lld, &mut *state.pe)? { ParseAction::Handled } else { ParseAction::Unrecognized })
 }

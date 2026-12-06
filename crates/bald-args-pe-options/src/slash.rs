@@ -180,7 +180,9 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
             state.pe.manifest_side_by_side = true;
         }
     }
-    if (flags.native_subsystem || (state.common.lld && state.pe.subsystem.is_some())) && !flags.explicit_os_version {
+    if (flags.native_subsystem || (state.common.mode.lld() && state.pe.subsystem.is_some()))
+        && !flags.explicit_os_version
+    {
         state.pe.os_version = state.pe.subsystem_version;
     }
     anyhow::ensure!(
@@ -215,7 +217,7 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     let unnamed = (state.pe.pdb.as_ref()).is_some_and(|pdb| pdb.as_os_str().is_empty());
     if state.pe.lld_link && !state.pe.debug {
         state.pe.pdb = None;
-    } else if unnamed && !state.pe.lld_link && !state.common.lld {
+    } else if unnamed && !state.pe.lld_link && !state.common.mode.lld() {
         // GNU ld's `--pdb=`: the output's base name, in the working
         // directory.
         let mut name = state.common.output.file_stem().unwrap_or_default().to_owned();

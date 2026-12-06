@@ -18,7 +18,7 @@ pub fn apply(
     match flag {
         "--warn-unresolved-symbols" => link.unresolved_diagnostics.severity = Severity::Warning,
         "--error-unresolved-symbols" => link.unresolved_diagnostics.severity = Severity::Error,
-        "--noinhibit-exec" | "--noinhibit_exec" if !common.lld || flag == "--noinhibit-exec" => {
+        "--noinhibit-exec" | "--noinhibit_exec" if !common.mode.lld() || flag == "--noinhibit-exec" => {
             keep_output(link, diagnostics);
         }
         "-w" | "--no-warnings" => {
@@ -26,12 +26,12 @@ pub fn apply(
                 diagnostics.silence();
             }
             common.no_warnings = diagnostics.silenced();
-            if !common.lld && !ld64 {
+            if !common.mode.lld() && !ld64 {
                 keep_output(link, diagnostics);
             }
         }
         "--fatal-warnings" => {
-            if !common.lld && !common.fatal_warnings {
+            if !common.mode.lld() && !common.fatal_warnings {
                 diagnostics.begin_fatal_warnings();
             }
             common.fatal_warnings = true;

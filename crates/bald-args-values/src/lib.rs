@@ -924,7 +924,7 @@ pub fn retain_mode(
     link: &mut bald_args_state::ElfLinkState,
     retaining: bool,
 ) {
-    if common.lld {
+    if common.mode.lld() {
         return;
     }
     if retaining {

@@ -14,7 +14,7 @@ pub fn infer_output_format(state: &mut ParseState<'_>, frontend: Option<InputFor
         &state.input.inputs,
         &state.pe.definitions,
         remap.as_deref(),
-        state.common.lld,
+        state.common.mode.lld(),
     );
     let target = frontend.or(if state.macho.ld64_syntax || state.macho.arch.is_some() {
         Some(InputFormat::Macho)
@@ -54,7 +54,7 @@ pub fn infer_output_format(state: &mut ParseState<'_>, frontend: Option<InputFor
             let machine = state.pe.machine.or(coff_machine).ok_or_else(|| {
                 anyhow::anyhow!("--print-output-format cannot determine the PE/COFF machine; pass /machine:NAME")
             })?;
-            bald_driver_options::info::pe_output_format(machine, state.common.relocatable)
+            bald_driver_options::info::pe_output_format(machine, state.common.mode.relocatable())
         }
         InputFormat::Macho | InputFormat::Wasm => {
             anyhow::bail!("--print-output-format is only available for ELF and PE/COFF targets");
@@ -76,7 +76,7 @@ pub fn finish(state: &mut ParseState<'_>, pe_gnu: bool, program: Option<&OsStr>)
             pe_gnu || state.pe.lld_link,
             state.macho.ld64_syntax,
             state.pe.machine,
-            state.common.relocatable,
+            state.common.mode.relocatable(),
             explicit,
         )
         .map_err(anyhow::Error::msg)?;
@@ -87,7 +87,7 @@ pub fn finish(state: &mut ParseState<'_>, pe_gnu: bool, program: Option<&OsStr>)
     }
     let format = explicit.unwrap_or_else(|| bald_script_targets::canonical_format(arch));
     if state.elf_link.verbose
-        && !state.common.lld
+        && !state.common.mode.lld()
         && !pe_gnu
         && !state.pe.lld_link
         && !state.macho.ld64_syntax
@@ -103,7 +103,7 @@ pub fn finish(state: &mut ParseState<'_>, pe_gnu: bool, program: Option<&OsStr>)
                 format,
                 arch,
                 state.common.image_base.unwrap_or_else(|| {
-                    if state.common.shared || state.elf_layout.pie { 0 } else { arch.default_image_base() }
+                    if state.common.mode.shared() || state.common.mode.pie() { 0 } else { arch.default_image_base() }
                 }),
                 &dirs,
                 state.elf_link.z.now,

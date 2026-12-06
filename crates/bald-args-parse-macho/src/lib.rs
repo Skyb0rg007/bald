@@ -59,8 +59,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
                 "--dylib" => "--dylib",
                 _ => "-dylib",
             });
-            state.common.relocatable = false;
-            state.common.shared = arg != "-execute";
+            state.common.mode.set_macho_output(arg != "-execute");
             state.macho.bundle = arg == "-bundle";
             state.macho.static_executable &= arg == "-execute";
         }

@@ -71,7 +71,7 @@ pub fn handle(
         "dll" => {
             no_value()?;
             state.common.pe_dll_option = Some("/dll");
-            state.common.shared = true;
+            state.common.mode.set_platform_shared(true);
         }
         "libpath" => state.input.lib_dirs.push(required()?.into()),
         "implib" => state.pe.out_implib = Some(required()?.into()),

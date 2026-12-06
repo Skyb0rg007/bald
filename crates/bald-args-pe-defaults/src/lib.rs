@@ -16,7 +16,7 @@ pub fn apply(state: &mut ParseState<'_>) {
     if let Some(name) = definition {
         state.common.output = name;
     }
-    let extension = if state.common.shared {
+    let extension = if state.common.mode.shared() {
         "dll"
     } else if state.pe.driver {
         "sys"
@@ -38,7 +38,7 @@ pub fn apply(state: &mut ParseState<'_>) {
         name.push(extension);
         state.common.output = name.into();
     }
-    if state.common.shared && !state.pe.lld_mingw && !state.pe.no_implib && state.pe.out_implib.is_none() {
+    if state.common.mode.shared() && !state.pe.lld_mingw && !state.pe.no_implib && state.pe.out_implib.is_none() {
         state.pe.out_implib = Some(state.common.output.with_extension("lib"));
     }
 }
@@ -93,7 +93,7 @@ mod tests {
         let mut state = ParseState::default();
         state.input.push_file("dir/first.o.obj");
         state.input.push_file("second.obj");
-        state.common.shared = true;
+        state.common.mode.set_platform_shared(true);
         apply(&mut state);
         assert_eq!(state.common.output, Path::new("first.o.dll"));
         assert_eq!(state.pe.out_implib.as_deref(), Some(Path::new("first.o.lib")));
@@ -103,7 +103,7 @@ mod tests {
         state.input.push_file("missing-definition.def");
         state.pe.definitions.push("missing-definition.def".into());
         state.input.push_file("sub/g.obj");
-        state.common.shared = true;
+        state.common.mode.set_platform_shared(true);
         apply(&mut state);
         assert_eq!(state.common.output, Path::new("g.dll"));
 
@@ -123,7 +123,7 @@ mod tests {
 
         let mut state = ParseState::default();
         state.input.push_file("lib.obj");
-        state.common.shared = true;
+        state.common.mode.set_platform_shared(true);
         state.pe.no_implib = true;
         apply(&mut state);
         assert_eq!(state.pe.out_implib, None);

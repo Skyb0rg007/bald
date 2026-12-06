@@ -36,11 +36,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_link.z.unresolved.set_mode(bald_args_elf::Unresolved::ReportAll);
         }
         "-O" => {
-            state.macho.optimize = opt_level(next("-O")?, state.common.lld || state.common.llvm_grammar)?;
+            state.macho.optimize = opt_level(next("-O")?, state.common.mode.lld() || state.common.llvm_grammar)?;
             state.optimization.merge_sections = state.macho.optimize != 0;
         }
         s if s.starts_with("-O") && s.len() > 2 => {
-            state.macho.optimize = opt_level(&s[2..], state.common.lld || state.common.llvm_grammar)?;
+            state.macho.optimize = opt_level(&s[2..], state.common.mode.lld() || state.common.llvm_grammar)?;
             state.optimization.merge_sections = state.macho.optimize != 0;
         }
         "--no-accept-unknown-input-arch" | "--accept-unknown-input-arch" => {}
@@ -61,11 +61,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--verbose" => state.elf_link.verbose = true,
         // GNU ld's lexsup.c alias of --verbose, in every emulation.
-        "--dll-verbose" if !state.common.lld => state.elf_link.verbose = true,
+        "--dll-verbose" if !state.common.mode.lld() => state.elf_link.verbose = true,
         s if s.starts_with("--verbose=") => {
             // lexsup.c: strtoul of the level, refusing anything left over.
             let level = &s["--verbose=".len()..];
-            if !state.common.lld && bald_args_spelling::numbers::gnu_unsigned(level).is_none() {
+            if !state.common.mode.lld() && bald_args_spelling::numbers::gnu_unsigned(level).is_none() {
                 bail!("invalid number `{level}'");
             }
             state.elf_link.verbose = true;
@@ -76,15 +76,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_link.ignore_unresolved.push(s["--ignore-unresolved-symbol=".len()..].to_string())
         }
         "--default-symver" => state.elf_link.default_symver = true,
-        "-d" if state.common.lld => {}
+        "-d" if state.common.mode.lld() => {}
         "-d" | "-dc" | "-dp" | "--dc" | "--dp" | "--define-common" => {
-            if state.common.lld {
+            if state.common.mode.lld() {
                 return Err(msg(format!("unknown argument: {arg}")));
             }
             state.elf_link.force_common = true
         }
         "--no-define-common" => {
-            if state.common.lld {
+            if state.common.mode.lld() {
                 return Err(msg(format!("unknown argument: {arg}")));
             }
             state.elf_link.inhibit_common = true;
@@ -107,7 +107,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_link.print_gc_sections = true;
             state.elf_link.print_gc_sections_file = None;
         }
-        s if s.starts_with("--print-gc-sections=") && state.common.lld => {
+        s if s.starts_with("--print-gc-sections=") && state.common.mode.lld() => {
             let file = &s["--print-gc-sections=".len()..];
             state.elf_link.print_gc_sections = !file.is_empty();
             state.elf_link.print_gc_sections_file = (!matches!(file, "" | "-")).then(|| file.into());
@@ -121,15 +121,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 state.common.chroot.as_deref(),
                 path,
                 &mut state.common.aux_hash,
-                !state.common.lld,
+                !state.common.mode.lld(),
             )?);
             bald_args_values::retain_mode(state.common, state.elf_link, true);
         }
         s if s.starts_with("--package-metadata=") => {
             let json = &s["--package-metadata=".len()..];
-            state.elf_layout.package_metadata = parse_package_metadata(json, state.common.lld, diagnostics)?;
+            state.elf_layout.package_metadata = parse_package_metadata(json, state.common.mode.lld(), diagnostics)?;
         }
-        "--package-metadata" if !state.common.lld => state.elf_layout.package_metadata = None,
+        "--package-metadata" if !state.common.mode.lld() => state.elf_layout.package_metadata = None,
         "--ld-generated-unwind-info" | "--no-ld-generated-unwind-info" => {
             state.elf_layout.no_ld_generated_unwind_info = arg == "--no-ld-generated-unwind-info";
         }
@@ -143,7 +143,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--start-group" | "-(" => {
             state.input.lld_bracket(true, false);
-            if state.input.set_in_group(true) && state.common.lld {
+            if state.input.set_in_group(true) && state.common.mode.lld() {
                 return Err(msg(format!("{arg}: may not nest groups")));
             }
         }
@@ -188,13 +188,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-incremental" => state.elf_link.set_incremental(false),
         "-Map" | "--Map" => {
             state.common.select_map_file(state.diagnostics, next(arg)?);
-            if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
+            if state.common.map_file.is_none() && !state.common.mode.lld() && !state.common.llvm_grammar {
                 diagnostics.warn(format_args!("no file/directory name provided for map output; ignored"));
             }
         }
         s if s.starts_with("-Map=") => {
             state.common.select_map_file(state.diagnostics, &s["-Map=".len()..]);
-            if state.common.map_file.is_none() && !state.common.lld && !state.common.llvm_grammar {
+            if state.common.map_file.is_none() && !state.common.mode.lld() && !state.common.llvm_grammar {
                 diagnostics.warn(format_args!("no file/directory name provided for map output; ignored"));
             }
         }
@@ -210,12 +210,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--defsym" => push_defsym(
             state.elf_dynamic,
             next(arg)?,
-            state.common.lld,
+            state.common.mode.lld(),
             state.input_position,
             state.input_group,
             diagnostics,
         )?,
-        "-plugin" => state.elf_link.set_plugin(next("-plugin")?.to_string(), state.common.lld),
+        "-plugin" => state.elf_link.set_plugin(next("-plugin")?.to_string(), state.common.mode.lld()),
         "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
         "-dynamic-linker" | "--dynamic-linker" => {
             state.elf_layout.dynamic_linker = next(arg)?.to_string();
@@ -308,7 +308,7 @@ fn pack_dyn_relocs(state: &mut State<'_, '_>, mode: &str) -> Result<()> {
         .elf_link
         .z
         .packing_format
-        .set(mode, state.common.lld)
+        .set(mode, state.common.mode.lld())
         .map_err(|other| msg(format!("unsupported --pack-dyn-relocs mode: {other}")))
 }
 /// A `-O` level: lld accepts 0 through 3 (larger values act as 3).
@@ -322,15 +322,16 @@ fn opt_level(level: &str, lld: bool) -> Result<u8> {
 }
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     // GNU ld's ldemul_choose_mode drops a leading "gld".
-    let emulation = if state.common.lld { emulation } else { emulation.strip_prefix("gld").unwrap_or(emulation) };
+    let emulation =
+        if state.common.mode.lld() { emulation } else { emulation.strip_prefix("gld").unwrap_or(emulation) };
     let selected = match bald_args_values::emulation(emulation) {
         Ok(selected) => {
             let target = selected.target;
-            if state.common.lld && target.is_some() == state.pe.lld_mingw {
+            if state.common.mode.lld() && target.is_some() == state.pe.lld_mingw {
                 state.optimization.emulation_error = Some(format!("unknown emulation: {emulation}"));
                 return Ok(());
             }
-            if !state.common.lld && target.is_some() {
+            if !state.common.mode.lld() && target.is_some() {
                 state.pe.machine = None;
             }
             state.optimization.emulation = target;
@@ -350,7 +351,7 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     Ok(())
 }
 fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state: &mut State<'_, '_>) -> Result<()> {
-    let (link, lld) = (&mut *state.elf_link, state.common.lld);
+    let (link, lld) = (&mut *state.elf_link, state.common.mode.lld());
     if lld && value == "lrodata-after-bss" {
         state.elf_layout.control.lrodata_after_bss = true;
         return Ok(());
