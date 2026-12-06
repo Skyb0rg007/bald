@@ -693,9 +693,8 @@ pub fn finish_link_expanded<'link>(
     drop(early_sparse_prepopulate);
     // Under the image bound's conditions nothing shrinks the image after layout sizes it.
     let keeps = !args.common.strip_all && !args.common.discard_locals;
-    let data_end = layout_prepopulate.as_ref().filter(|_| image_lower_bound).map(|p| {
-        p.data_end_hook(memory::symbol_tail_lower_bound(keeps, &files, &discarded, &resolution.globals))
-    });
+    let symbol_tail = || memory::symbol_tail_lower_bound(keeps, &files, &discarded, &resolution.globals);
+    let data_end = layout_prepopulate.as_ref().filter(|_| image_lower_bound).map(|p| p.data_end_hook(symbol_tail()));
     opts.image.data_end = data_end.as_deref();
     opts.dynamic.required_providers = required.providers();
     let mut layout = bald_elf_header_symbols::compute(
