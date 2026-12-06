@@ -1,2 +1,4 @@
-required-version = "==0.12.8"
+# The oldest supported uv. Any newer uv runs the scripts; CI, Nix and the
+# Rust tests' uvx install exactly this version.
+required-version = ">=0.12.8"
 python-preference = "only-managed"

@@ -1,12 +1,12 @@
-# uv at the exact version uv.toml requires (`required-version`), as the upstream static binary:
-# nixpkgs' uv moves on and uv refuses to run under a mismatched version.
+# uv at the oldest version uv.toml accepts (`required-version`), as the upstream static binary,
+# so Nix shells match CI whatever nixpkgs' uv is.
 {
   lib,
   stdenvNoCC,
   fetchurl,
 }:
 let
-  version = lib.removePrefix "==" (lib.importTOML ../uv.toml).required-version;
+  version = lib.removePrefix ">=" (lib.importTOML ../uv.toml).required-version;
   targets = {
     x86_64-linux = {
       triple = "x86_64-unknown-linux-musl";

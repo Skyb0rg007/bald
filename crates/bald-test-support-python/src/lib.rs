@@ -3,13 +3,13 @@ use std::ffi::OsStr;
 use std::io;
 use std::process::{Command, Output};
 
-/// The uv the repository's uv.toml requires, through `uvx`: an installed uv
-/// of any other version refuses to run inside the repository.
+/// The oldest uv the repository's uv.toml accepts, through `uvx`, so tests
+/// run the same uv whichever newer one is installed.
 pub fn uv() -> Command {
     let pin = include_str!("../../../uv.toml")
         .lines()
-        .find_map(|line| line.strip_prefix("required-version = \"==")?.strip_suffix('"'))
-        .expect("uv.toml pins one uv version");
+        .find_map(|line| line.strip_prefix("required-version = \">=")?.strip_suffix('"'))
+        .expect("uv.toml gives the oldest supported uv");
     let mut command = Command::new("uvx");
     command.arg(format!("uv@{pin}"));
     command

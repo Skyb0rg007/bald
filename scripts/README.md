@@ -1,8 +1,8 @@
 # Developer scripts
 
 Use [uv](https://docs.astral.sh/uv/) for Python tooling:
-`uv run --script scripts/NAME.py`. `uv.toml` and `.python-version` pin the
-tools and interpreter; `scripts/setup.sh` provisions them. Scripts call one
+`uv run --script scripts/NAME.py`. `uv.toml` sets the oldest supported uv and `.python-version` pins the
+interpreter; `scripts/setup.sh` provisions them. Scripts call one
 another by `scripts/<name>` paths, so the directory stays flat; new scripts
 should join an existing prefix family (`bench-*`, `difftest-*`, `fuzz-*`,
 `verify-*`, `test-*`, `pgo-*`, ...) and reuse its shared helpers.
@@ -75,8 +75,8 @@ Each script's `--help` (or docstring) has its options.
 | Check output determinism | `cargo test --release -p bald --test determinism -- --nocapture` | `BALD_DETERMINISM_LONG=1` for the long run, `BALD_DETERMINISM_KEEP=1` keeps case directories. |
 | Fuzz relinks | `BALD_RELINK_FUZZ_STEPS=40 cargo test --profile ci-test -p bald --test elf_relink_fuzz` (also `pe_`, `macho_`, `wasm_relink_fuzz`) | See [Relink fuzzing](#relink-fuzzing). |
 | Incremental fallback coverage | `scripts/test-incremental-fallbacks.py target/ci-test/bald --work /tmp/bald-fallbacks --rounds 2` | |
-| Run a PE program without Windows | `uvx uv@0.12.8 run --managed-python --script scripts/pe-emulate.py IMAGE [--relocate]` | Unicorn with a stand-in kernel32/msvcrt. |
-| Fuzz PE `/incremental` by behaviour | `uvx uv@0.12.8 run --managed-python --script scripts/fuzz-pe-relink-behavior.py --arch x64\|arm64\|i386` | |
+| Run a PE program without Windows | `uv run --managed-python --script scripts/pe-emulate.py IMAGE [--relocate]` | Unicorn with a stand-in kernel32/msvcrt. |
+| Fuzz PE `/incremental` by behaviour | `uv run --managed-python --script scripts/fuzz-pe-relink-behavior.py --arch x64\|arm64\|i386` | |
 
 The gold, ld64 and RAD runners rerun the reference on each invocation;
 reference failures stay visible but are not Bald findings. Without `--expect`,
