@@ -12664,6 +12664,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-strtab"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-execution",
+ "bald-output-digest",
+ "bald-parallel-write",
+ "bald-rayon",
+ "bytemuck",
+ "libc",
+]
+
+[[package]]
 name = "bald-output-superseded"
 version = "1.0.1"
 dependencies = [
@@ -12722,10 +12735,12 @@ dependencies = [
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-error",
+ "bald-execution",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-digest",
+ "bald-output-strtab",
  "bald-output-tail-compare",
  "bald-parallel-write",
  "bald-rayon",

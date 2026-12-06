@@ -30,6 +30,17 @@ pub(super) fn write<const UNNAMED: bool>(
     }
 }
 
+/// [`write`] without the names, which `strtab_stage` writes.
+pub(super) fn write_entries<const UNNAMED: bool>(entries: &[(Sym, &[u8])], symbols: &mut [u8], mut offset: usize) {
+    let symbols: &mut [Sym] = bytemuck::cast_slice_mut(symbols);
+    debug_assert_eq!(symbols.len(), entries.len());
+    for (&(mut symbol, name), destination) in entries.iter().zip(symbols) {
+        symbol.st_name = if UNNAMED { 0 } else { offset as u32 };
+        *destination = symbol;
+        offset += name.len() + 1;
+    }
+}
+
 #[inline(always)]
 fn copy_name(source: &[u8], destination: &mut [u8]) {
     let n = source.len();

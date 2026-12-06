@@ -9,6 +9,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-output-strtab.workspace = true
+bald-execution.workspace = true
 bald-error.workspace = true
 bald-aarch64-pauth.workspace = true
 bald-android-relocs.workspace = true

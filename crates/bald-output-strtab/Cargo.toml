@@ -1,0 +1,21 @@
+[package]
+name = "bald-output-strtab"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-elf-abi.workspace = true
+bald-execution.workspace = true
+bald-output-digest.workspace = true
+bald-parallel-write.workspace = true
+bytemuck.workspace = true
+libc.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

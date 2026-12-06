@@ -242,6 +242,7 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
     } = request;
     #[cfg(not(target_os = "linux"))]
     let _ = (streaming_write, giant_write);
+    let mut background = None;
     let tail_off = usize::try_from(symtab_off).map_err(|e| int_context(e, "symbol-table offset exceeds usize"))?;
     if !strip {
         // Assemble .symtab/.strtab in place. Fresh mmap pages are zero, so
@@ -330,6 +331,13 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
             )));
         }
         let class32 = layout.arch.is_32bit();
+        // A large table is assembled by digest chunk after the entries.
+        let staged = !class32
+            && shndx_region.is_none()
+            && !compare_reused
+            && strtab_size >= bald_output_strtab::MIN
+            && cfg!(target_os = "linux")
+            && !bald_execution::embedded();
         // On a reused mapping nothing is pre-zeroed: the null symbol,
         // the strtab's leading NUL, and every terminator are written
         // explicitly (free on a fresh mapping, required on reuse).
@@ -404,7 +412,13 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                 let (symbols, strings) = unsafe {
                     (view.0.range(first * stride..end * stride), view.1.range(start..start + unit.name_bytes))
                 };
-                if unnamed {
+                if staged {
+                    if unnamed {
+                        symbols64::write_entries::<true>(unit.entries, symbols, start);
+                    } else {
+                        symbols64::write_entries::<false>(unit.entries, symbols, start);
+                    }
+                } else if unnamed {
                     symbols64::write::<true>(unit.entries, symbols, strings, start);
                 } else {
                     symbols64::write::<false>(unit.entries, symbols, strings, start);
@@ -481,6 +495,18 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
         );
         locals?;
         globals?;
+        if staged {
+            let names: Vec<bald_output_strtab::NameUnit> =
+                units.iter().map(|unit| (unit.string_offset, unit.entries)).collect();
+            // SAFETY: every symbol unit has joined; the table is this pass's.
+            let strings = unsafe { view.1.range(0..strtab_len) };
+            let (chunks, hashed) = bald_output_strtab::write(&names, strings, strtab_off as usize, hash_id);
+            background = bald_output_strtab::in_background(tail, tail_off, (strtab_off, strtab_size), false)
+                .map(|(range, handle)| (range, Some((chunks, hashed)), handle));
+        } else if !compare_reused {
+            background = bald_output_strtab::in_background(tail, tail_off, (strtab_off, strtab_size), hash_id)
+                .map(|(range, handle)| (range, None, handle));
+        }
     }
     // -z nosectionheader: the file ends with the last section. No
     // header table, and none of the name and symbol tables that only
@@ -767,8 +793,10 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
         }
     }
     if !hash_id {
+        drop(background.map(|(_, _, handle)| handle.join()));
         return Ok(None);
     }
+    let inside = |chunk: usize| background.as_ref().is_some_and(|(range, _, _)| range.contains(&chunk));
     let tail_start = tail_chunk
         .checked_mul(DIGEST_CHUNK)
         .ok_or_else(|| missing("tail digest offset overflows usize"))?
@@ -787,6 +815,10 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
             // The complete chunk range was checked once above, keeping
             // this parallel hashing loop branch-free.
             let chunk_index = tail_chunk + k;
+            if inside(chunk_index) {
+                // The background pass hashes and discards it.
+                return DigestPartial::default();
+            }
             let partial = digest_chunk_partial(chunk_index, chunk);
             #[cfg(target_os = "linux")]
             if (streaming_write && !giant_write) || compare_reused {
@@ -800,6 +832,19 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
             partial
         })
         .collect();
+    let mut partials = partials;
+    if let Some((range, staged, handle)) = background {
+        let joined = handle.join().map_err(|_| literal("string-table digest thread panicked"))?;
+        let (range, hashed) = match staged {
+            Some(staged) => staged,
+            None => (range, joined),
+        };
+        for (chunk, partial) in range.zip(hashed) {
+            if let Some(slot) = chunk.checked_sub(tail_chunk).and_then(|at| partials.get_mut(at)) {
+                *slot = partial;
+            }
+        }
+    }
     Ok(Some(partials))
 }
 

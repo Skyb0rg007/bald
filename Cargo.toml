@@ -813,6 +813,7 @@ bald-output-stage = { path = "crates/bald-output-stage", version = "1.0.0" }
 bald-output-superseded = { path = "crates/bald-output-superseded", version = "1.0.1" }
 bald-output-synthetic = { path = "crates/bald-output-synthetic", version = "1.0.0" }
 bald-output-tail = { path = "crates/bald-output-tail", version = "1.0.0" }
+bald-output-strtab = { path = "crates/bald-output-strtab", version = "1.0.0" }
 bald-output-tail-compare = { path = "crates/bald-output-tail-compare", version = "1.0.0" }
 bald-output-unmap = { path = "crates/bald-output-unmap", version = "1.1.0" }
 bald-output-windows-map = { path = "crates/bald-output-windows-map", version = "1.0.0" }
