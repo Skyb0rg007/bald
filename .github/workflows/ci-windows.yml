@@ -101,6 +101,30 @@ jobs:
         if: matrix.job == 'windows'
         with:
           key-prefix: bald-native-tests-sccache-v1
+      - name: PDB debugger validation
+        # Links Clang and MSVC objects with the release build and checks the
+        # PDB with llvm-pdbutil and CDB: plain, ICF, GC with ICF, and MSVC
+        # type-server PDBs.
+        if: matrix.job == 'windows-release'
+        shell: powershell
+        run: |
+          $cdb = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (-not (Test-Path $cdb)) {
+            # Windows SDK 10.0.28000.2957 installer; its debugger feature alone.
+            $sdk = Join-Path $env:RUNNER_TEMP 'winsdksetup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2382519' -OutFile $sdk
+            $signature = Get-AuthenticodeSignature $sdk
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+              throw 'Windows SDK installer signature is not a valid Microsoft signature'
+            }
+            $install = Start-Process -FilePath $sdk -ArgumentList '/features', 'OptionId.WindowsDesktopDebuggers', '/quiet', '/norestart' -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Windows SDK debugger installation failed: $($install.ExitCode)" }
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'pdb-validation'
+          .\scripts\test-pdb-windows.ps1 -OutputDirectory "$root\plain"
+          .\scripts\test-pdb-windows.ps1 -Icf -OutputDirectory "$root\icf"
+          .\scripts\test-pdb-windows.ps1 -GcSections -Icf -OutputDirectory "$root\gc-icf"
+          .\scripts\test-pdb-windows.ps1 -TypeServer -GcSections -Icf -OutputDirectory "$root\type-server"
       - name: Workspace unit tests
         if: matrix.job == 'windows'
         run: cargo test --config "build.rustc-wrapper='sccache'" --profile ci-test --workspace --lib --bins --locked -- --nocapture
@@ -126,6 +150,10 @@ jobs:
           --test pe_options_debug `
           --test pe_runtime `
           -- --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Windows reuses any existing output in place (no execute bit to
+          # check), so a refused report must leave the previous output intact.
+          cargo test --config "build.rustc-wrapper='sccache'" --profile ci-test --locked -p bald --test host_process_behaviour native_report_protection:: -- --nocapture
           exit $LASTEXITCODE
       - name: Report compiler cache statistics
         if: matrix.job == 'windows'

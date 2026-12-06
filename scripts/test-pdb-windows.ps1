@@ -58,7 +58,16 @@ extern "C" __declspec(noinline) int helper_alias(Shared *input) {
             & cl.exe /nologo /c $debug /Fdcompiler.pdb $opt @msvcSections /GS- /Zl /GR- /EHs-c- first.cpp second.cpp
             if ($LASTEXITCODE) { throw 'MSVC compile failed' }
         }
-        & $bald --no-fork @gcFlags -e entry "--pdb=$case.pdb" -o "$case.exe" first.obj second.obj
+        if ($GcSections) {
+            # The GNU personality follows GNU ld's built-in KEEP(*(.pdata*)),
+            # which roots every function with unwind records and the data it
+            # reaches (crates/bald/tests/pe/gc.rs). Check collection through
+            # the lld-link personality, whose /OPT:REF discards them.
+            $opt = if ($Icf) { '/opt:ref,icf' } else { '/opt:ref,noicf' }
+            & $bald -flavor link --no-fork /entry:entry /subsystem:console /nodefaultlib $opt /debug:full "/pdb:$case.pdb" "/out:$case.exe" first.obj second.obj
+        } else {
+            & $bald --no-fork @gcFlags -e entry "--pdb=$case.pdb" -o "$case.exe" first.obj second.obj
+        }
         if ($LASTEXITCODE) { throw 'Bald link failed' }
         & "$work\$case.exe"
         if ($LASTEXITCODE -ne 42) { throw "Executable returned $LASTEXITCODE, expected 42" }

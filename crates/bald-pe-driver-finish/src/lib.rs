@@ -50,6 +50,12 @@ pub fn finish<'link>(
         ld_lld,
         ..
     } = request;
+    // Refuse a map that would replace an input before the image is written:
+    // reusing the previous output's file consumes it. Maps are small and
+    // rare, unlike the PDB, whose early check would rescan every input.
+    for map in &map_files {
+        output_transaction.check_artifact(map)?;
+    }
     let command_dll = dll;
     let dll = dll
         || !pe_args.lld_link
