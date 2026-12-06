@@ -169,7 +169,8 @@ def generate(shape: Shape, scale: int, root: Path) -> Path:
         subprocess.run(["llvm-ar", "rcs", str(path), *members], check=True)
         inputs.append(str(path))
     inputs += [str(directory / "src" / f"u{unit:05}.o") for unit in range(in_archives, units)]
-    args = ["-m", "elf_x86_64", "--hash-style=gnu", "--build-id", "-z", "relro", "-z", "now"]
+    # As rustc passes it; Wild collects sections by default, so say it to both.
+    args = ["-m", "elf_x86_64", "--hash-style=gnu", "--build-id", "-z", "relro", "-z", "now", "--gc-sections"]
     if shape.shared:
         exported = [name for unit in names for name in unit if rng.random() < shape.exported]
         script = directory / "exports.map"

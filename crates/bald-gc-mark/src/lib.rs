@@ -146,6 +146,19 @@ impl<'link> TargetCache<'link> {
         // that would first be cleared serially: only referenced globals'
         // words are touched.
         let words = storage.with_arena(|arena| arena.slice_zeroed::<u64>(len));
+        // Lookups read a slot before they write it. A first read of a virgin
+        // page maps the shared zero page, and the write after it copies the
+        // page and flushes every worker's TLB, while workers contend for the
+        // page-table lock. Fault a large table in for writing first, one
+        // span per worker.
+        if len >= 1 << 16 {
+            words.par_chunks_mut(1 << 15).for_each(|span| {
+                for word in span.iter_mut().step_by(4096 / std::mem::size_of::<u64>()) {
+                    // SAFETY: `word` is a valid, exclusive reference.
+                    unsafe { std::ptr::write_volatile(word, 0) };
+                }
+            });
+        }
         // SAFETY: AtomicU64 has u64's size, alignment and bit validity
         // (checked above), and the words are reached only through this view.
         Self(unsafe { &*(std::ptr::from_mut(words) as *const [AtomicU64]) })
