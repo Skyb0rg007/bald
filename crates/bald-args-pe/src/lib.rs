@@ -95,6 +95,9 @@ pub struct PeArgs {
     pub dll_search_prefix: Option<String>,
     /// `/NOENTRY`: a DLL with no entry point (resources only, or no CRT).
     pub no_entry: bool,
+    /// An `/ENTRY` followed `/NOENTRY`. link.exe takes the later option;
+    /// lld-link always takes `/NOENTRY`.
+    pub entry_after_no_entry: bool,
     /// `/DEMANGLE[:NO]`: demangle names in the map (the default).
     pub demangle: bool,
     pub profile: bool,
@@ -385,6 +388,7 @@ impl Default for PeArgs {
             ignore_env: false,
             dll_search_prefix: None,
             no_entry: false,
+            entry_after_no_entry: false,
             demangle: true,
             profile: false,
             subsystem: None,

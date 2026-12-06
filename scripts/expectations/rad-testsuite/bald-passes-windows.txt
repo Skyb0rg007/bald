@@ -69,7 +69,6 @@ linker/second_member_header
 linker/sect_align
 linker/sect_symbol
 linker/section_directive_read_only_grouped_section
-linker/section_sort
 linker/simple_lib_test
 linker/undef_reloc_section
 linker/undef_section

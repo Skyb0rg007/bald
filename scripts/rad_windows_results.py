@@ -60,8 +60,27 @@ ANTI_DEPENDENCY = "str8_match(imm, str8((U8*)(&expected), sizeof(*(&expected))),
 # and contents of each image, and None skips the replay.
 EXIT, IMAGE = "exit", "image"
 LLD_OUTCOMES = {
-    # RAD rejects /alternatename:foo=test=bar.
-    "alt_name": ("g_last_exit_code != 0", [0, 1, 1, 1, 1, 0], "", IMAGE),
+    # Both reject a reference from a kept associative section into a discarded COMDAT.
+    "asan_discarded_associative_metadata": (
+        "g_last_exit_code == 0", [1],
+        "relocation against local symbol `filename` in a discarded section", EXIT),
+    "comdat_any_nonzero_prefix": ("g_last_exit_code == 0", [1], "unknown option /rad_workers", EXIT),
+    # The COMDAT keeps its .rdata definition and no .bss is made.
+    "comdat_vs_larger_common": ("bss != 0", [0], "", IMAGE),
+    # RAD only warns about a missing /DEFAULTLIB; link.exe and lld-link stop.
+    "default_lib_matches_explicit_path": (
+        "g_last_exit_code == 0", [0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        "cannot find default library `missing_provider.lib`", None),
+    # A merged group follows the destination's own groups. Bald also rejects
+    # /MERGE:.test=.test, as link.exe does and lld-link does not.
+    "merge": ('str8_match(data, str8((U8*)("az"), sizeof("az") - 1), 0)', [1, 1, 0, 1, 1, 0, 0], "", None),
+    # Bald writes an S_OBJNAME for a module without symbols.
+    "pdb_c13_without_symbols": (
+        "mod->range_off[PDB_DbiCompUnitRange_Symbols] == mod->range_off[PDB_DbiCompUnitRange_Symbols + 1]",
+        [0], "", None),
+    "pdb_header_matches_file_size": ("pdb.size >= sizeof(MSF_Header70)", [0], "ignoring /pdbstripped flag", None),
+    # Both place .idata in .rdata; RAD expects it in .data.
+    "section_sort": ("str8_match(data, expected_data, 0)", [0], "", EXIT),
     "cyclic_type": ("g_last_exit_code == 0", [1], "unknown option /rad_ignore", IMAGE),
     "def_file_full": ("g_last_exit_code == 0", [1], "unknown directive: SECTIONS", IMAGE),
     "defer_duplicate_imp_link": (FOO_DLL, [0], "", IMAGE),

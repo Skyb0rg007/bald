@@ -325,3 +325,31 @@ fn link_exe_spellings_and_non_descriptor_idata() {
     run(&mut link(&["/nod", "/defaultlib:provider"]));
     run(&mut link(&["/NOD:missing.lib", "/defaultlib:PROVIDER"]));
 }
+
+/// link.exe takes the later of `/ENTRY` and `/NOENTRY`; lld-link always
+/// takes `/NOENTRY`.
+#[test]
+fn the_later_of_entry_and_noentry_wins_under_bald_s_own_name() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.assemble("dll.obj", TRIPLE, ".text\nret\n.globl custom\ncustom: ret\n");
+    let image = t.path("a.dll");
+    let entry = |native: bool, options: &[&str]| {
+        let mut command = if native {
+            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+            command.arg("--no-fork");
+            command
+        } else {
+            bald_as_lld_link(t.dir.path())
+        };
+        run(command.args(["/dll", "/nodefaultlib"]).args(options).arg(format!("/out:{}", image.display())).arg(&object));
+        let headers = readobj(&["--file-headers"], &image);
+        headers.lines().find(|line| line.contains("AddressOfEntryPoint")).unwrap().ends_with(" 0x0")
+    };
+    assert!(!entry(true, &["/noentry", "/entry:custom"]));
+    for (native, options) in [(true, ["/entry:custom", "/noentry"]), (false, ["/noentry", "/entry:custom"])] {
+        assert!(entry(native, &options), "{options:?}");
+    }
+}

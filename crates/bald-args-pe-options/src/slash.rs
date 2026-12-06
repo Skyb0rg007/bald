@@ -175,6 +175,7 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
     state.pe.lld_link = flags.program_is_lld_link || (state.pe.lld_link && !flags.gnu);
     state.pe.native_msvc =
         state.pe.lld_link && (!flags.program_is_lld_link || flags.program_is_ms_link) && !state.pe.lld_mingw;
+    state.pe.no_entry &= !(state.pe.native_msvc && state.pe.entry_after_no_entry);
     if state.pe.lld_link {
         bald_args_pe_defaults::apply(state);
         if !state.pe.manifest_explicit && !state.pe.manifest_dependencies.is_empty() {
