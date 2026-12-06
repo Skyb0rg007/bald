@@ -57,3 +57,32 @@ fn elf_search_path_scan_matches_the_whole_driver_schema() {
         }
     }
 }
+
+#[test]
+fn path_lookahead_respects_consumed_terminators_and_chained_operands() {
+    let words = ["-o", "-Map", "-Lfirst", "-o", "--", "-Lsecond", "--", "-Lignored"];
+    assert_eq!(lld_library_paths(&words, Driver::Elf).collect::<Vec<_>>(), ["first", "second"]);
+    let words = ["-sectcreate", "section", "-Ldecoy", "--", "-Lreal"];
+    assert_eq!(lld_library_paths(&words, Driver::Macho).collect::<Vec<_>>(), ["real"]);
+}
+
+#[test]
+fn sparse_lookahead_agrees_with_full_option_scan() {
+    use bald_driver_options::scan::Options;
+    let tokens = ["input", "-o", "-L", "-Ldir", "--library-path=dir", "--", "-sectcreate"];
+    for driver in [Driver::Elf, Driver::Mingw, Driver::Macho, Driver::Native] {
+        for mut combination in 0..tokens.len().pow(5) {
+            let words = std::array::from_fn::<_, 5, _>(|_| {
+                let word = tokens[combination % tokens.len()];
+                combination /= tokens.len();
+                word
+            });
+            let expected = Options::new(&words, driver).filter_map(|(arg, values)| match arg {
+                "-L" => values.first().copied(),
+                "-Ldir" | "--library-path=dir" => Some("dir"),
+                _ => None,
+            });
+            assert!(lld_library_paths(&words, driver).eq(expected), "{driver:?}: {words:?}");
+        }
+    }
+}

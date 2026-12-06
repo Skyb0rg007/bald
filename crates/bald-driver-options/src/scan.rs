@@ -264,24 +264,76 @@ impl<'a, 'arg> Iterator for Options<'a, 'arg> {
     }
 }
 
+// Extension and GNU spelling rules take at most one separate value. Driver
+// table entries can take more (for example, Mach-O's -sectcreate takes three).
+const fn table_max(nodes: &[Node]) -> usize {
+    let mut max = 1;
+    let mut i = 0;
+    while i < nodes.len() {
+        if nodes[i].5 as usize > max {
+            max = nodes[i].5 as usize;
+        }
+        i += 1;
+    }
+    max
+}
+
+fn max_operands(driver: Driver) -> usize {
+    match driver {
+        Driver::Elf => const { table_max(crate::ELF) },
+        Driver::Mingw => const { table_max(crate::MINGW) },
+        Driver::Macho => const { table_max(crate::MACHO) },
+        Driver::Coff => const { table_max(crate::COFF) },
+        Driver::Gnu | Driver::GnuPe | Driver::Native => const { table_max(GNU) },
+    }
+}
+
 /// Collect LLD search paths before the first linker script is opened. An
 /// operand of another option can itself be spelled like a search option.
 pub fn lld_library_paths<'a, 'arg>(args: &'a [&'arg str], driver: Driver) -> impl Iterator<Item = &'arg str> + 'a
 where
     'arg: 'a,
 {
-    // Later positional inputs need no grammar lookup. Keep one following
-    // word for the separate form of the last possible library path.
-    let end = args
-        .iter()
-        .rposition(|arg| arg.starts_with("-L") || arg.starts_with("--library-path") || arg.starts_with("-library-path"))
-        .map_or(0, |at| (at + 2).min(args.len()));
-    Options::new(&args[..end], driver).filter_map(|(flag, values)| match flag {
-        "-L" | "--library-path" | "-library-path" => values.first().copied(),
-        _ => flag
-            .strip_prefix("-L")
-            .or_else(|| flag.strip_prefix("--library-path="))
-            .or_else(|| flag.strip_prefix("-library-path=")),
+    let mut options = Options::new(args, driver);
+    std::iter::from_fn(move || {
+        loop {
+            let rest = &args[options.at..];
+            let offset = rest.iter().position(|&arg| {
+                arg == "--"
+                    || arg.starts_with("-L")
+                    || arg.starts_with("--library-path")
+                    || arg.starts_with("-library-path")
+            })?;
+            let target = options.at + offset;
+            // An option can only own tokens within its operand count. If none of
+            // the preceding options can reach this candidate, it starts a new
+            // option even if some of those predecessors were themselves operands.
+            let mut start = target;
+            while (1..=max_operands(driver).min(start - options.at)).any(|distance| {
+                let pos = start - distance;
+                operands(driver, args[pos], Some(args[pos + 1])) >= distance
+            }) {
+                start -= 1;
+            }
+            options.at = start;
+            while options.at < target {
+                options.next()?;
+            }
+            if options.at > target {
+                continue;
+            }
+            let (flag, values) = options.next()?;
+            let dir = match flag {
+                "-L" | "--library-path" | "-library-path" => values.first().copied(),
+                _ => flag
+                    .strip_prefix("-L")
+                    .or_else(|| flag.strip_prefix("--library-path="))
+                    .or_else(|| flag.strip_prefix("-library-path=")),
+            };
+            if dir.is_some() {
+                return dir;
+            }
+        }
     })
 }
 
