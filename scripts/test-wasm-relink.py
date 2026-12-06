@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 # Each is drawn independently, so combinations come up as often as the
 # flags themselves.
@@ -137,6 +138,17 @@ def run(node, path):
     return done.returncode, done.stdout.strip()
 
 
+def remove(directory):
+    # Bald's forked worker may still be writing the relink cache after the
+    # linking process exits.
+    for _ in range(100):
+        try:
+            return shutil.rmtree(directory)
+        except OSError:
+            time.sleep(0.1)
+    shutil.rmtree(directory)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('linker', type=Path, help='bald (run as -flavor wasm)')
@@ -178,7 +190,7 @@ def main():
                         break
             else:
                 if not args.directory:
-                    shutil.rmtree(directory)
+                    remove(directory)
     print(' '.join(f'{verdict}={count}' for verdict, count in sorted(verdicts.items())))
     if failures:
         sys.exit('\n'.join(failures))
