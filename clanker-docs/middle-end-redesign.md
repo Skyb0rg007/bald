@@ -672,13 +672,23 @@ domain:
 | Archive table build (`build_lazy_table_query_for_driver`) | +1.6 ms | +0.8 ms |
 | Member row resolution (`resolve_eagerly`) | +0.6 ms (CI crosses 0) | +0.5 ms |
 
-A repeat runs on warm caches, so its cost is each stage's work, about
-1 ms; the rest of the stage's 3-4 ms window is the first, cold read of
-symbols, names and metadata. A single table must still read every
-symbol once, as Wild does in its load phase, so it removes the repeat
-passes but not that read: about 3 ms on rustc-driver at best, for a
-rewrite of the GNU/LLD resolution rules. With the earlier key-sharing
-step measured slower, the single table is a no-go on this evidence.
+A repeat runs straight after the first, on warm caches, so it prices each
+stage's own work and not the cold re-reads a single pass would also save:
+it is a lower bound, not a ceiling. The stages' own wall times, timed in
+the link (medians):
+
+| Link | Archive table | Member rows | Shard walk | Sum | Share |
+|---|---:|---:|---:|---:|---:|
+| synthetic archive-scan | 1.0 | 0.7 | 1.4 | 3.2 ms | ~11% |
+| synthetic sections | 0.7 | 1.0 | 1.2 | 2.9 ms | ~18% |
+| rustc-driver | 1.5 | 1.0 | 3.1 | 5.6 ms | ~6% |
+| Zed debug | 32 | 14 | 34 | 80 ms | ~10% |
+
+A single table still reads every symbol once and applies the resolution
+rules per occurrence; about half of these windows is a realistic saving
+(~40 ms on Zed). It stays a candidate, measured against Zed and the
+synthetic links, but must remove per-occurrence record work (the key-
+sharing step above did not).
 
 The front-end gap to Wild on rustc-driver (46 vs 28 ms) is instead spread
 over cold-memory reads in many passes: member parse (~9.5 ms against
