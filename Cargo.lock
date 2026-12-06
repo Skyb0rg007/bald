@@ -2679,6 +2679,7 @@ dependencies = [
  "bald-pool-policy",
  "bald-pool-topology",
  "bald-rayon",
+ "bald-resolve-types",
  "tempfile",
 ]
 

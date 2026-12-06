@@ -68,11 +68,13 @@ impl LayoutPrepopulate {
     }
 
     /// What a layout calls with the end of the file's section data: lets
-    /// preparation continue to it. The live input bounds the reservation
-    /// from below before layout, short of merged and `--incremental` room.
-    pub fn data_end_hook(&self) -> Box<dyn Fn(u64) + Sync> {
+    /// preparation continue to it and `tail` bytes on, a lower bound on the
+    /// symbol and string tables that follow the data. The live input bounds
+    /// the reservation from below before layout, short of merged and
+    /// `--incremental` room.
+    pub fn data_end_hook(&self, tail: usize) -> Box<dyn Fn(u64) + Sync> {
         let control = self.control.clone();
-        Box::new(move |end| control.reach(usize::try_from(end).unwrap_or(usize::MAX)))
+        Box::new(move |end| control.reach(usize::try_from(end).unwrap_or(usize::MAX).saturating_add(tail)))
     }
 
     pub fn hold_while_fast(&self, (bytes, bytes_per_second): (usize, usize)) {
