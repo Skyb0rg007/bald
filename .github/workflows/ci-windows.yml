@@ -2,6 +2,9 @@ name: Windows acceptance
 
 on:
   workflow_dispatch:
+  # Pushing a ci-windows/* branch runs this without API access to dispatch it.
+  push:
+    branches: ['ci-windows/**']
 
 permissions:
   contents: read
