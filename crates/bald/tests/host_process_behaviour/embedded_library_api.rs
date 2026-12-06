@@ -475,8 +475,13 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     assert!(format!("{error:#}").contains("with_isolated_linker"));
     let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &options.with_program("ld.bfd")).unwrap_err();
-    assert!(format!("{error:#}").contains("missing-plugin.so"), "{error:#}");
-    assert!(!format!("{error:#}").contains("isolated linker"), "{error:#}");
+    if cfg!(unix) {
+        assert!(format!("{error:#}").contains("missing-plugin.so"), "{error:#}");
+        assert!(!format!("{error:#}").contains("isolated linker"), "{error:#}");
+    } else {
+        // The isolated plugin host exists only on Unix; Windows says so.
+        assert!(format!("{error:#}").contains("isolated GNU LTO plugins require Unix"), "{error:#}");
+    }
     // A failed plugin load must not poison the next ordinary in-process link.
     args.drain(..2);
     *args.last_mut().unwrap() = input.display().to_string();

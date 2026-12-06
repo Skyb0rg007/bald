@@ -8,8 +8,16 @@ pub fn make_file_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> std
     }
     #[cfg(windows)]
     {
-        // File symlinks require an optional Windows privilege.
-        std::fs::hard_link(original, link)
+        // File symlinks require an optional Windows privilege, and a hard
+        // link cannot cross volumes: a checkout on D: with %TEMP% on C:
+        // places Bald and the test directories on different volumes.
+        const ERROR_NOT_SAME_DEVICE: i32 = 17;
+        match std::fs::hard_link(original.as_ref(), link.as_ref()) {
+            Err(error) if error.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE) => {
+                std::fs::copy(original, link).map(drop)
+            }
+            result => result,
+        }
     }
 }
 

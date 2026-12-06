@@ -31,7 +31,9 @@ impl Search {
     fn library(&self, directory: &str, value: u32, name: &str) -> String {
         std::fs::create_dir_all(self.twins.path(directory)).unwrap();
         let object = self.twins.obj("provider", &format!(".data\n.globl value\nvalue:.long {value}\n"), "x86_64");
-        let archive = self.path(&format!("{directory}/{name}.lib"));
+        // Join natively: on Windows a library search yields `dir\name.lib`,
+        // and suppression compares that spelling, not `dir/name.lib`.
+        let archive = self.twins.path(directory).join(format!("{name}.lib")).display().to_string();
         let _ = std::fs::remove_file(&archive);
         self.twins.links.tool("llvm-ar", &["rcs", &archive, &object]);
         archive
