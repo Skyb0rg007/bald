@@ -792,6 +792,7 @@ mod tests {
         panic!("{} stayed busy", path.display())
     }
 
+    #[cfg(unix)]
     #[test]
     fn lto_wrapper_applies_quoted_values_only_to_its_child() {
         let mut wrapper = GccLtoWrapper::create(std::path::Path::new("/usr/bin/env")).unwrap();
