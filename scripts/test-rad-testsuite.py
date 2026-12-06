@@ -141,6 +141,32 @@ class RadSuiteChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "produced a PDB"):
             check(stale, "g_last_exit_code == 0", 1, reason)
 
+    def test_lld_outcomes_require_their_lld_link_replay(self):
+        name = "gen_rrt"
+        case = self.work / "bald" / name
+        case.mkdir(parents=True)
+        (case / "links.json").write_text(json.dumps([{"returncode": 1}]))
+        (case / "torture.log").write_text(
+            'unknown option /rad_type_server\n  ERROR: tree/linker_tests.c:1: condition: "g_last_exit_code == 0"\n')
+        status = {"status": "PASS"}, {"status": "FAIL"}, {}
+        rad_windows_results.check_case(self.work, name, *status, {name: {"status": "PASS"}})
+        for replay in ({}, {name: {"status": "FAIL"}}):
+            with self.subTest(replay=replay), self.assertRaisesRegex(ValueError, "lld-link replay"):
+                rad_windows_results.check_case(self.work, name, *status, replay)
+        # A case without a replay still needs its recorded diagnostic.
+        case = self.work / "bald" / "undef_weak_lib"
+        case.mkdir()
+        (case / "links.json").write_text(json.dumps([{"returncode": 1}]))
+        assertion = "g_last_exit_code == LNK_Error_UnresolvedSymbol"
+        for diagnostic in ("absolute ADDR32NB relocation value", "duplicate symbol: w"):
+            (case / "torture.log").write_text(
+                f'{diagnostic}\n  ERROR: tree/linker_tests.c:1: condition: "{assertion}"\n')
+            if diagnostic.startswith("absolute"):
+                rad_windows_results.check_case(self.work, "undef_weak_lib", *status, {})
+            else:
+                with self.assertRaises(ValueError):
+                    rad_windows_results.check_case(self.work, "undef_weak_lib", *status, {})
+
     def test_absolute_collision_requires_both_link_orders_even_on_upstream_pass(self):
         status = {"status": "PASS"}
         name = "abs_vs_common"

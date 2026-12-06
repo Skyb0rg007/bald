@@ -221,7 +221,8 @@ def main():
     if args.check_windows_results:
         from rad_windows_results import check as check_windows
 
-        windows_status = check_windows(work, names, baseline, candidate)
+        windows_status = check_windows(work, names, baseline, candidate, bald, args.timeout,
+                                       dict(os.environ, BALD_CACHE="0"))
         status = status or windows_status
     return status
 

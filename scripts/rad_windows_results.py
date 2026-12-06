@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import struct
 import subprocess
 
@@ -37,6 +38,7 @@ DATA_EXTENT = 'str8_match(data, str8((U8*)("test"), sizeof("test") - 1), 0)'
 PE_CHECKS = {
     "communal_var_vs_regular": (DATA_EXTENT, [0, 0], ""),
     "communal_var_vs_regular_comdat": (DATA_EXTENT, [0, 0], ""),
+    "icf_comdat_symlink_chain": ("vaddrs[0] == vaddrs[1]", [0], ""),
     "weak_vs_common": ("bss", [0, 0], ""),
     "icf_reloc_target_symbol_types_do_not_fold": ("g_last_exit_code == 0", [1], "exceeds signed 32 bits"),
     "icf_unresolved_reloc_targets_do_not_fold": ("g_last_exit_code == 0", [1], "exceeds signed 32 bits"),
@@ -44,7 +46,48 @@ PE_CHECKS = {
 }
 
 
-def check_case(work, name, reference, bald, pe_checks):
+FOO_DLL = 'str8_match(dll->name, str8((U8*)("foo.dll"), sizeof("foo.dll") - 1), StringMatchFlag_CaseInsensitive)'
+TEXT_MATCH = "str8_match(text_data, str8((U8*)(expected_text), sizeof(expected_text)), 0)"
+ANTI_DEPENDENCY = "str8_match(imm, str8((U8*)(&expected), sizeof(*(&expected))), 0)"
+ASAN_OUTPUT = 't_radlink_validate_asan_out(str8((U8*)("main_md.obj"), sizeof("main_md.obj") - 1))'
+# Bald keeps lld-link's behavior where RAD's assertion names RAD's own policy:
+# RAD-only options, RAD's symbol-conflict and ICF rules, and layout choices.
+# Each entry gives the assertion, the linker exit codes, a diagnostic Bald must
+# print, and how lld_parity replays the original command lines with lld-link:
+# EXIT requires the same exit codes, IMAGE also the same base, section headers
+# and contents of each image, and None skips the replay.
+EXIT, IMAGE = "exit", "image"
+LLD_OUTCOMES = {
+    # RAD rejects /alternatename:foo=test=bar.
+    "alt_name": ("g_last_exit_code != 0", [0, 1, 1, 1, 1, 0], "", IMAGE),
+    "cyclic_type": ("g_last_exit_code == 0", [1], "unknown option /rad_ignore", IMAGE),
+    "def_file_full": ("g_last_exit_code == 0", [1], "unknown directive: SECTIONS", IMAGE),
+    "defer_duplicate_imp_link": (FOO_DLL, [0], "", IMAGE),
+    # Both leave the bound and unload delay-import tables empty. RAD-only /rad_time_stamp.
+    "delay_import": ("a_import->bound_table_voff != 0", [0, 0, 0], "", None),
+    "determ_test": ("g_last_exit_code == 0", [1], "unknown option /rad_workers", None),
+    "gen_rrt": ("g_last_exit_code == 0", [1], "unknown option /rad_type_server", IMAGE),
+    "icf_comdat_reloc_targets_fold": (
+        "g_last_exit_code == 0", [1],
+        "relocation against local symbol `shared_local_b` in a discarded section", IMAGE),
+    "icf_fold_two_funcs": (TEXT_MATCH, [0], "", IMAGE),
+    # Plain /opt:icf folds address-taken functions in Bald and lld-link.
+    "icf_llvm_addrsig": ("g_last_exit_code == 1", [0], "", None),
+    "icf_readonly_non_vftable_data_policy": ("vaddrs[2] == vaddrs[3]", [0], "", IMAGE),
+    # Neither infers the ASan runtime libraries from /InferAsanLibs.
+    "infer_asan": (ASAN_OUTPUT, [1], "undefined symbol `__asan_", None),
+    "long_section_name": ("debug_info", [0], "", IMAGE),
+    "pdbstripped": ("mods->count > 0", [0], "ignoring /pdbstripped flag", None),
+    "simple_link_test": ("text_section->foff == file_align", [0], "", IMAGE),
+    # RAD reports the weak search-library alias as unresolved. lld-link links
+    # it and truncates the ADDR32NB of the absolute alias; Bald rejects that.
+    "undef_weak_lib": ("g_last_exit_code == LNK_Error_UnresolvedSymbol", [1],
+                       "absolute ADDR32NB relocation value", None),
+}
+
+
+def check_case(work, name, reference, bald, pe_checks, lld=None):
+    lld = lld or {}
     statuses = reference["status"], bald["status"]
     if name in DISABLED and statuses == ("SKIP", "SKIP"):
         return
@@ -94,6 +137,10 @@ def check_case(work, name, reference, bald, pe_checks):
         if pe_checks.get(name, {}).get("status") != "PASS":
             raise ValueError("missing or unsuccessful PE compatibility check")
         assertion, codes, diagnostic = PE_CHECKS[name]
+    elif name in LLD_OUTCOMES:
+        assertion, codes, diagnostic, replay = LLD_OUTCOMES[name]
+        if replay and lld.get(name, {}).get("status") != "PASS":
+            raise ValueError("missing or unsuccessful lld-link replay")
     elif name in REJECTIONS:
         assertion, diagnostic = REJECTIONS[name]
         codes = [1]
@@ -105,14 +152,68 @@ def check_case(work, name, reference, bald, pe_checks):
         raise ValueError(f"expected {assertion!r}, exits {codes}, diagnostic {diagnostic!r}; got {errors}, exits {exits}")
 
 
-def check(work, names, reference, candidate):
+def image_summary(path):
+    from rad_pe_compatibility import PE
+
+    return PE.pe_image_base(path), PE.pe_sections(path)
+
+
+def replay_case(work, bald, lld, name, timeout, env):
+    compare_images = LLD_OUTCOMES[name][3] == IMAGE
+    from upstream_testsuite import run
+
+    case = work / "bald" / name
+    links = json.loads((case / "links.json").read_text())
+    output = work / "lld-parity" / name
+    output.mkdir(parents=True, exist_ok=True)
+    for index, link in enumerate(links):
+        if not link["command"].startswith(str(bald)):
+            raise ValueError("the trace names another linker")
+        args = shlex.split(link["command"][len(str(bald)):].lstrip(), posix=False)
+        if sum(arg.lower().startswith("/out:") for arg in args) > 1:
+            raise ValueError("more than one fixture output")
+        args = [arg for arg in args if not arg.lower().startswith("/out:")]
+        images = {}
+        for side, linker in (("bald", bald), ("lld", lld)):
+            image = output / f"{side}-{index}.exe"
+            image.unlink(missing_ok=True)
+            code = run([linker, *args, f"/out:{image}"], case / "artifacts" / name,
+                       output / f"{side}-{index}.log", env=env, timeout=timeout)
+            images[side] = code, image_summary(image) if code == 0 and compare_images else image.exists()
+        if images["bald"][0] != link["returncode"]:
+            raise ValueError(f"link {index} replay exit {images['bald'][0]}, traced {link['returncode']}")
+        if images["bald"] != images["lld"]:
+            raise ValueError(f"link {index} differs from lld-link, see {output}")
+
+
+def lld_parity(work, bald, names, timeout, env):
+    """Replay the selected LLD_OUTCOMES cases with Bald and lld-link."""
+    from reference_lld import reference_lld
+
+    lld = reference_lld("lld-link")
+    results = {}
+    for name in names:
+        try:
+            replay_case(work, bald, lld, name, timeout, env)
+            results[name] = {"status": "PASS"}
+        except (OSError, ValueError, KeyError) as error:
+            results[name] = {"status": "FAIL", "reason": str(error)}
+        print(f"lld-link parity {name}: {results[name]['status']} {results[name].get('reason', '')}", flush=True)
+    (work / "lld-parity-results.json").write_text(json.dumps(results, indent=2) + "\n")
+    return results
+
+
+def check(work, names, reference, candidate, bald=None, timeout=60, env=None):
     pe_file = work / "pe-compatibility-results.json"
     pe_checks = json.loads(pe_file.read_text()) if pe_file.exists() else {}
+    replays = [name for name in names if LLD_OUTCOMES.get(name, (0, 0, 0, None))[3]
+               and candidate.get("linker/" + name, {}).get("status") == "FAIL"]
+    lld = lld_parity(work, bald, replays, timeout, env) if bald and replays else {}
     failures = {}
     for name in names:
         key = "linker/" + name
         try:
-            check_case(work, name, reference[key], candidate[key], pe_checks)
+            check_case(work, name, reference[key], candidate[key], pe_checks, lld)
         except (KeyError, OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
             failures[key] = str(error)
             print(f"Windows RAD check failed for {key}: {error}", flush=True)
