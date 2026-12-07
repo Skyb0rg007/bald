@@ -309,7 +309,7 @@ bald-elf-types = { path = "crates/bald-elf-types", version = "1.0.0" }
 bald-elf-x86-64 = { path = "crates/bald-elf-x86-64", version = "1.0.0" }
 bald-elf64-view = { path = "crates/bald-elf64-view", version = "1.0.0" }
 bald-default-cache = { path = "crates/bald-default-cache", version = "1.0.0" }
-bald-env = { path = "crates/bald-env", version = "2.2.0" }
+bald-env = { path = "crates/bald-env", version = "2.3.0" }
 bald-error = { path = "crates/bald-error", version = "1.0.0" }
 bald-error-core = { path = "crates/bald-error-core", version = "1.0.0" }
 bald-execution = { path = "crates/bald-execution", version = "1.1.0" }
@@ -1191,6 +1191,7 @@ bald-cache-domain = { path = "crates/bald-cache-domain", version = "1.0.0" }
 bald-resolve-occ = { path = "crates/bald-resolve-occ", version = "1.0.0" }
 bald-resolve-names = { path = "crates/bald-resolve-names", version = "1.0.0" }
 bald-resolve-name-keys = { path = "crates/bald-resolve-name-keys", version = "1.0.0" }
+bald-resolve-extract-onepass = { path = "crates/bald-resolve-extract-onepass", version = "1.0.0" }
 bald-elf-gc-report = { path = "crates/bald-elf-gc-report", version = "1.0.0" }
 bald-version-codes = { path = "crates/bald-version-codes", version = "1.0.0" }
 bald-version-script-quoted = { path = "crates/bald-version-script-quoted", version = "1.0.0" }

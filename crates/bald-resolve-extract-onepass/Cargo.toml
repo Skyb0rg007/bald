@@ -1,0 +1,26 @@
+[package]
+name = "bald-resolve-extract-onepass"
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-env.workspace = true
+bald-input-materialize.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
+bald-performance-policy.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-scan-order.workspace = true
+hashbrown.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

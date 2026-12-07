@@ -1841,6 +1841,7 @@ dependencies = [
  "bald-output-prepopulate",
  "bald-rayon",
  "bald-resolve-extract",
+ "bald-resolve-extract-onepass",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
  "bald-script-name",
@@ -3990,7 +3991,7 @@ dependencies = [
 
 [[package]]
 name = "bald-env"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "bald-default-cache",
  "windows-sys",
@@ -16927,6 +16928,24 @@ dependencies = [
  "bald-resolve-name-keys",
  "bald-resolve-queries",
  "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-resolve-extract-onepass"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-env",
+ "bald-input-materialize",
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-performance-policy",
+ "bald-rayon",
+ "bald-resolve-extract-types",
+ "bald-resolve-scan-order",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]

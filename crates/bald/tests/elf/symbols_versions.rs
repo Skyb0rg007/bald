@@ -3484,12 +3484,17 @@ fn ld_lld_weak_archive_definitions_follow_reference_extraction() {
     t.archive("weak.a", &[&helper, &reader], "rcs");
     let bald_lld = t.path("ld.lld");
     bald_test_support_lld::stage_elf_linker(bald_bfd_executable(), &bald_lld).unwrap();
-    for (calls, expected) in [("call reader", 3), ("call reader\n call helper\n call reader", 42)] {
+    // Two members define a weak `x`. Which loads first decides the winner:
+    // lld's depth-first extraction, or, in Bald's ld.lld driver, any
+    // deterministic member load order (output-order-policy.md, requirement
+    // 1). With `helper` read first, both orders agree.
+    for (calls, expected) in [("call reader", None), ("call reader\n call helper\n call reader", Some(42))] {
         let main = t.obj(
             "start.s",
             &format!(".text\n.globl _start\n_start:\n {calls}\n mov %eax,%edi\n mov $60,%eax\n syscall\n"),
             &[],
         );
+        let mut winners = Vec::new();
         for linker in [reference_lld_path(Flavor::LdLld), bald_lld.clone()] {
             let exe = t.path("out");
             let out = Command::new(&linker)
@@ -3500,7 +3505,14 @@ fn ld_lld_weak_archive_definitions_follow_reference_extraction() {
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{}: {}", linker.display(), String::from_utf8_lossy(&out.stderr));
-            assert_eq!(run(&exe).status.code(), Some(expected), "{}", linker.display());
+            winners.push(run(&exe).status.code());
+        }
+        match expected {
+            Some(expected) => assert_eq!(winners, [Some(expected), Some(expected)], "{calls}"),
+            None => {
+                assert_eq!(winners[0], Some(3), "lld: {calls}");
+                assert!(matches!(winners[1], Some(3 | 42)), "bald: {calls}: {:?}", winners[1]);
+            }
         }
     }
 }

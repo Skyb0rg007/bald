@@ -9,6 +9,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bald-resolve-extract-onepass.workspace = true
 bald-elf-gc-backrefs.workspace = true
 bald-lto-extraction-history.workspace = true
 bald-input-origin.workspace = true

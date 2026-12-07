@@ -880,3 +880,90 @@ custom-sections and archive-25 showed no difference).
 Not done, and why: retiring the shard maps outright (unkeyed names still
 need them) and a deterministic definition filter (the route hash reads
 three words: too many collisions to filter with).
+
+## Plan: one-pass front end (2026-12-07, started)
+
+### Evidence
+
+Bald's front end trails Wild's on every large link while its write phase
+leads: front end plus layout, Bald / Wild, Zed 566 / 354 ms, Bevy dylib
+827 / 581, rustc-driver 67 / 52, w8-gc 28 / 20. Targeted fixes to single
+passes measured as noise (see `wild-gap` notes): the cost is the number of
+passes over the same input metadata. Per member, Bald runs a summary scan
+(expand), an archive name table build, member row resolution, an
+extraction drain or order-free plan, a full parse (section headers, names,
+symbols, relocations, classification, hints) and a second interning of
+every loaded global into resolution shards. Each is memory-latency bound and
+re-reads what an earlier pass read.
+
+Wild (libwild, mapped 2026-12-07) parses every member as zero-copy views,
+walks each symbol table once, hashes each global *definition* name once into
+per-group, per-shard lists, builds one map per shard in group order, and runs
+member selection and undefined-symbol resolution as one work-stealing graph
+walk that hashes undefined names only in files that load.
+
+### Prototype (`crates/bald-frontend-proto`, branch proto/front-end)
+
+The Wild model for member selection alone: map inputs, split archives, parse
+ELF views, read symbols into a per-shard name map, select members by graph
+walk. A name no object defines loads its first defining member in
+command-line order.
+
+| Link | Prototype (open to member selection) | Members vs Bald `--why-extract` |
+|---|---:|---|
+| synthetic front-load | 8.3-9.3 ms | identical (2850) |
+| Zed debug | 95-103 ms (read symbols 40, walk 22) | identical but one (a libc member reached through shared-library inputs the prototype ignores) |
+
+Bald's corresponding work on Zed is expand (79 ms) plus archive table
+(30), member rows (13) and drain, and on front-load ~20 ms; Wild's open,
+read and resolve-symbols phases are ~130 ms on Zed, ~13 ms on front-load.
+
+### Stages
+
+Each stage is a fast path with a proof of equivalence, falling back to the
+current pipeline where it cannot decide (as order-free extraction does),
+and a verification mode that runs both and compares.
+
+1. Member selection from one symbol read. For LLD-personality ELF links
+   without LTO members, `--wrap`, `--whole-archive` mixes or script-defined
+   symbols, replace the member summary scan, archive name table, member
+   rows and drain with the symbol read, name map and walk. Shared libraries
+   and the order-sensitive cases (several providers of a name, definitions
+   that tie with a reference's read point) go through the same rules as the
+   order-free planner, or fall back. Loaded members still parse as today,
+   taking their global metadata (route and confirm hashes) from the symbol
+   read. Gate: identical member sets and outputs; front-load, Zed and the
+   scorecard faster.
+   Result (2026-12-07, `bald-resolve-extract-onepass`): member selection
+   from one map of archive definitions, built in one parallel pass over the
+   member summaries, and the planner's relaxation run only over members that
+   load. Eligible: lld driver, no script expressions, LTO, `--wrap`,
+   versioned archive names, COMDAT-upgradeable COMMONs, or shared-library
+   references to archive names; it falls back to the engine otherwise
+   (rustc-driver's libLLVM references some). It covers Zed, Bevy, Mold and
+   every synthetic shape. `BALD_INTERNAL_VERIFY_ONEPASS=1` runs both and
+   compares: no difference on the scorecard, the synthetic shapes or the
+   ELF suite. Members load in (time, input position) order on every
+   eligible link, as the order-free planner already did on large ones
+   (output-order-policy requirement 1); one test that pinned lld's
+   depth-first winner between two weak definitions now accepts either.
+   Paired wall time against main: front-scan -15%, front-load -11%,
+   archive-scan -10%, debug -8%, Zed -2.2%, Bevy -1.4%. Front-load and
+   front-scan now beat Wild. Member parses start when a member is first
+   proposed, overlapping the plan: noise on Zed and front-load, but w8-gc
+   -3% and w6-nogc -2.5%, where parsing outweighs the plan. Links that must
+   fall back check shared-library references while the summaries are read,
+   before building the map (rustc-driver had paid +3% for a discarded map).
+   Scorecard (10 rounds, `--equivalent`): every row level or faster (musl,
+   archive-01/25/100 +4 to +7%, w6/w8/w10-rust-dbg +2 to +3%, Zed +1.7%);
+   six rows differ from main only in member order, with identical loaded
+   members by `--why-extract`. On Zed the extract
+   stage is now ~43 ms of selection plus ~70 ms of member parsing, and
+   resolve ~100 ms (phase 1 ~11, numbering and rules ~50, GC setup ~12,
+   finish beside the GC drain ~23).
+2. Resolution from the name map: the map's entries are the link's names, so
+   resolution numbers globals by entry and applies precedence per name from
+   its definition list instead of walking every occurrence through shard
+   maps.
+3. Section resolution in one pass per loaded object (scan, classification,
+   hints and name lengths fused, each name read once).

@@ -335,16 +335,21 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     }
     // `take` makes the selector closure own a mutable slot rather than the
     // borrow itself, so it can run beside the eager-object GC scan.
-    let mut select = || {
-        population.select_live(
-            storage,
-            bald_resolve_extract_types::Roots { undefined: &roots, ..root_options },
-            pre.as_ref(),
-            (merge_pipeline.is_some() || gc_pipeline.is_some())
-                .then_some(&analyze as &(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)),
-            why.take(),
-            globs,
-        )
+    let mut select = || -> Result<bald_resolve_extract_types::Selection> {
+        let roots = bald_resolve_extract_types::Roots { undefined: &roots, ..root_options };
+        let on_parsed = (merge_pipeline.is_some() || gc_pipeline.is_some())
+            .then_some(&analyze as &(dyn Fn(usize, &'link ObjectFile<'link>) + Sync));
+        // Plain lld links: one map of archive definitions decides.
+        let simple = why.is_none() && globs.is_none();
+        let units = population.units();
+        if let Some(selection) =
+            bald_resolve_extract_onepass::select(storage, units, &roots, (pre.as_ref(), on_parsed), simple)
+        {
+            return Ok(selection);
+        }
+        let selection = population.select_live(storage, roots, pre.as_ref(), on_parsed, why.take(), globs)?;
+        bald_resolve_extract_onepass::check_plan(&selection.live);
+        Ok(selection)
     };
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers

@@ -113,10 +113,39 @@ def main():
                     output.unlink()
         if goldens["control"] != goldens["candidate"]:
             firsts = [output_dir / (name + "-" + arm + ".first") for arm in ("control", "candidate")]
-            if not args.equivalent or subprocess.run(
-                [str(ROOT / "target/release/bald-elf-equiv"), *map(str, firsts)], capture_output=True
-            ).returncode != 0:
+            equiv = str(ROOT / "target/release/bald-elf-equiv")
+            if not args.equivalent:
                 raise RuntimeError((name, "control/candidate outputs differ"))
+            if subprocess.run([equiv, *map(str, firsts)], capture_output=True).returncode != 0:
+                # A different member placement moves code: compare with
+                # relocations kept, which the tool normalizes.
+                relocated = []
+                for arm in ("control", "candidate"):
+                    out = output_dir / (name + "-" + arm + ".relocs")
+                    command = list(commands[arm])
+                    command[command.index("-o") + 1] = str(out)
+                    run(command + ["--emit-relocs"], cwd=workload.cwd, environment=env, timeout=300)
+                    relocated.append(str(out))
+                same = subprocess.run([equiv, *relocated], capture_output=True).returncode == 0
+                for out in relocated:
+                    Path(out).unlink(missing_ok=True)
+                if not same:
+                    # Member load order may differ (lld driver, output-order
+                    # policy requirement 1): then the same members must load.
+                    loaded = []
+                    for arm in ("control", "candidate"):
+                        why = output_dir / (name + "-" + arm + ".why")
+                        out = output_dir / (name + "-" + arm + ".why.out")
+                        command = list(commands[arm])
+                        command[command.index("-o") + 1] = str(out)
+                        run(command + [f"--why-extract={why}"], cwd=workload.cwd, environment=env, timeout=300)
+                        rows = why.read_text().splitlines()[1:]
+                        loaded.append(sorted({row.split("\t")[1] for row in rows if "\t" in row}))
+                        why.unlink(missing_ok=True)
+                        out.unlink(missing_ok=True)
+                    if loaded[0] != loaded[1]:
+                        raise RuntimeError((name, "control/candidate outputs differ"))
+                    report.setdefault("member_order_only", []).append(name)
         for arm in ("control", "candidate"):
             (output_dir / (name + "-" + arm + ".first")).unlink(missing_ok=True)
         speedup = math.exp(statistics.mean(
