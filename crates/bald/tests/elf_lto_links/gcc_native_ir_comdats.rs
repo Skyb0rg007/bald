@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::cc;
 use bald_test_support_base::bald_bfd_executable;
+use bald_test_support_host_tools::host_ld;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -11,7 +12,7 @@ fn gnu_ld() -> PathBuf {
     let fallback = PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
     configured
         .into_iter()
-        .chain([fallback.clone(), PathBuf::from("/usr/bin/ld")])
+        .chain([fallback.clone(), host_ld()])
         .find(|program| {
             Command::new(program).arg("--version").output().is_ok_and(|output| {
                 output.status.success()

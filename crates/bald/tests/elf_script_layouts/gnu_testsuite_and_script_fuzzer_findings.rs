@@ -2,6 +2,7 @@
 use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
+use bald_test_support_host_tools::host_ld;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -246,7 +247,7 @@ fn header_size_cycles_converge_without_losing_runtime_metadata() {
       .data ALIGN(128) : { *(.data .data.*) } }\n",
     )
     .unwrap();
-    for (label, linker) in [("gnu", PathBuf::from("/usr/bin/ld")), ("bald", bald_bfd_executable())] {
+    for (label, linker) in [("gnu", host_ld()), ("bald", bald_bfd_executable())] {
         let driver = t.path(label);
         std::fs::create_dir(&driver).unwrap();
         bald_test_support_lld::stage_elf_linker(linker, driver.join("ld")).unwrap();

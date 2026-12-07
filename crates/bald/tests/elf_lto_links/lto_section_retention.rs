@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
+use bald_test_support_host_tools::host_ld;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::{path::Path, process::Command};
 
@@ -124,7 +125,7 @@ fn gnu_plugin_retention_is_unchanged() {
         let t = TestDir::new();
         compile(&t, mode, DEAD, "dead");
         let options = [mode, "-Wl,--gc-sections"];
-        let expected = link(&t, Path::new("/usr/bin/ld"), "ref", &["dead.o"], &options);
+        let expected = link(&t, &host_ld(), "ref", &["dead.o"], &options);
         let actual = link(&t, &bald_as(t.dir.path(), "ld"), "out", &["dead.o"], &options);
         assert_eq!(actual, expected);
         assert_eq!(actual, "4 2\n");

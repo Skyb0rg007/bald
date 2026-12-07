@@ -11,6 +11,14 @@ pub fn gnu_ld() -> PathBuf {
         .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
 }
 
+/// The host's own GNU ld, as distinct from the pinned [`gnu_ld`]: the `ld` that
+/// PATH selects, which most distributions install as `/usr/bin/ld`.
+pub fn host_ld() -> PathBuf {
+    std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("ld")).find(|ld| ld.is_file()))
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/ld"))
+}
+
 /// The GNU ld for PPC64 that `BALD_REFERENCE_PPC64_LD` names, if any.
 pub fn reference_ppc64_ld() -> Option<PathBuf> {
     std::env::var_os("BALD_REFERENCE_PPC64_LD").filter(|path| !path.is_empty()).map(PathBuf::from)

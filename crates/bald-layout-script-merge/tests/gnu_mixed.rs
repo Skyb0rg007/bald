@@ -45,7 +45,7 @@ vector_table: .space 16
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         bytes.push(fs::read(dir.join(format!("{index}.o"))).unwrap());
     }
-    let reference = Command::new("/usr/bin/ld")
+    let reference = Command::new("ld")
         .current_dir(dir)
         .args(["-m", "elf_x86_64", "0.o", "1.o", "2.o", "-o", "gnu.out"])
         .output()

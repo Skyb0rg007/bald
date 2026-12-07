@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::available;
-use std::path::{Path, PathBuf};
+use bald_test_support_host_tools::host_ld;
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 struct Case {
@@ -39,7 +40,7 @@ impl Case {
     /// does not depend on the linker under test.
     fn shared(&self, name: &str, object: &str) {
         let out =
-            Command::new("/usr/bin/ld").args(["-shared", "-o", name, object]).current_dir(&self.dir).output().unwrap();
+            Command::new(host_ld()).args(["-shared", "-o", name, object]).current_dir(&self.dir).output().unwrap();
         assert!(out.status.success(), "ld -shared: {}", String::from_utf8_lossy(&out.stderr));
     }
 
@@ -63,7 +64,7 @@ impl Case {
 }
 
 fn tools() -> bool {
-    let present = available("as") && Path::new("/usr/bin/ld").exists();
+    let present = available("as") && host_ld().exists();
     if !present {
         eprintln!("skipping: needs GNU as and ld");
     }

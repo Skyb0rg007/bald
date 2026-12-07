@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
+use bald_test_support_host_tools::host_ld;
 use std::{path::Path, process::Command};
 
 fn link(t: &TestDir, ld: &Path, output: &str) -> String {
@@ -67,7 +68,7 @@ fn native_and_llvm_common_controls_preserve_optional_references_including_opaque
                         .args(["rcs", "lib.a", "member.o"]),
                     "archive",
                 );
-                let reference = link(&t, Path::new("/usr/bin/ld"), "ref");
+                let reference = link(&t, &host_ld(), "ref");
                 assert_eq!(reference, "0 -1\n", "{compiler} weak={weak} missing={missing}");
                 let ld = bald_as(t.dir.path(), "ld");
                 assert_eq!(link(&t, &ld, "out"), reference, "{compiler} weak={weak} missing={missing}");

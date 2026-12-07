@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_bfd_executable;
-use bald_test_support_host_tools::works;
+use bald_test_support_host_tools::{host_ld, works};
 
 struct Case {
     _tmp: tempfile::TempDir,
@@ -191,8 +191,7 @@ fn named_dynamic_relocations(case: &Case, exe: &str, symbol: &str) -> Vec<String
 /// hidden and unexported definitions must retain their local bindings.
 #[test]
 fn gnu_exported_object_got_binding_preserves_direct_words_pie_and_visibility() {
-    let reference =
-        std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(|| PathBuf::from("/usr/bin/ld"), PathBuf::from);
+    let reference = std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(host_ld, PathBuf::from);
     if !works("g++", &["--version"]) || !works("readelf", &["--version"]) || !reference.is_file() {
         eprintln!("skipping: g++, readelf or GNU ld unavailable");
         return;
@@ -283,8 +282,7 @@ fn gnu_arm_exported_tls_index_respects_pie_and_visibility() {
 /// dynamic layout; their exported fixed GOT slots follow the object rule too.
 #[test]
 fn gnu_exported_common_and_absolute_object_got_slots_stay_symbolic() {
-    let reference =
-        std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(|| PathBuf::from("/usr/bin/ld"), PathBuf::from);
+    let reference = std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(host_ld, PathBuf::from);
     if !works("g++", &["--version"]) || !works("readelf", &["--version"]) || !reference.is_file() {
         eprintln!("skipping: g++, readelf or GNU ld unavailable");
         return;
@@ -384,8 +382,7 @@ fn gnu_aarch64_object_got_relaxation_follows_final_export_selection() {
 /// numeric NOTYPE assignments or ordinary pointer words.
 #[test]
 fn gnu_exported_typed_object_alias_got_slots_stay_symbolic() {
-    let reference =
-        std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(|| PathBuf::from("/usr/bin/ld"), PathBuf::from);
+    let reference = std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(host_ld, PathBuf::from);
     if !works("g++", &["--version"]) || !works("readelf", &["--version"]) || !reference.is_file() {
         eprintln!("skipping: g++, readelf or GNU ld unavailable");
         return;

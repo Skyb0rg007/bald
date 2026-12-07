@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_bfd_executable;
+use bald_test_support_host_tools::host_ld;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -34,7 +35,7 @@ fn symbol_addresses(path: &Path) -> BTreeMap<String, String> {
 
 #[test]
 fn positional_insert_prefixes_match_gnu_with_a_default_or_explicit_layout() {
-    if !["llvm-mc", "readelf", "/usr/bin/ld"]
+    if !["llvm-mc", "readelf", "ld"]
         .iter()
         .all(|tool| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()))
     {
@@ -74,7 +75,7 @@ fn positional_insert_prefixes_match_gnu_with_a_default_or_explicit_layout() {
         &["first.ld", "middle.ld", "third.ld"][..],
     ] {
         let mut expected = None;
-        for (arm, driver) in [("gnu", std::path::PathBuf::from("/usr/bin/ld")), ("bald", dir.join("ld"))] {
+        for (arm, driver) in [("gnu", host_ld()), ("bald", dir.join("ld"))] {
             let out = Command::new(driver)
                 .current_dir(dir)
                 .args(args)

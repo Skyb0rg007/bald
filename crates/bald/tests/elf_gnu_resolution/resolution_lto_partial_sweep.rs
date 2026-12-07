@@ -3,7 +3,7 @@
 use crate::support::cc;
 use crate::support::{gcc_link_and_run, have_gcc_lto, run_ok};
 use bald_test_support_base::bald_bfd_executable;
-use bald_test_support_host_tools::have;
+use bald_test_support_host_tools::{have, host_ld};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,12 +15,12 @@ fn gnu_ld() -> &'static Path {
         }
         let pinned = PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
         if !pinned.is_file()
-            && Command::new("/usr/bin/ld").arg("--version").output().is_ok_and(|out| {
+            && Command::new(host_ld()).arg("--version").output().is_ok_and(|out| {
                 out.status.success()
                     && String::from_utf8_lossy(&out.stdout).lines().next().is_some_and(|line| line.ends_with(" 2.44"))
             })
         {
-            PathBuf::from("/usr/bin/ld")
+            host_ld()
         } else {
             pinned
         }

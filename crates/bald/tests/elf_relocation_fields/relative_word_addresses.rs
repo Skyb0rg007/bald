@@ -4,6 +4,7 @@ use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, read_at_va, sym_addr};
 use bald_test_support_elf::elf_debug::relr_places;
+use bald_test_support_host_tools::host_ld;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::process::Command;
 
@@ -46,7 +47,7 @@ fn relr_split_settles_after_odd_output_bases_and_input_alignment() {
             format!("SECTIONS {{ .words {base:#x} : {subalign} {{ *(.data.words) }} }} INSERT AFTER .data;\n"),
         )
         .unwrap();
-        for reference in [std::path::PathBuf::from("/usr/bin/ld"), reference_lld_path(Flavor::LdLld)] {
+        for reference in [host_ld(), reference_lld_path(Flavor::LdLld)] {
             let expected = t.path("reference.so");
             output_ok(
                 Command::new(&reference)
