@@ -2,6 +2,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::fs::make_file_link;
 use bald_test_support_base::{bald_as, bald_bfd_executable};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -10,16 +11,16 @@ use std::process::Command;
 fn driver(t: &TestDir, lld: bool) -> PathBuf {
     let directory = t.path(if lld { "lld-driver" } else { "gnu-driver" });
     std::fs::create_dir_all(&directory).unwrap();
+    // Bald takes its personality from the name it runs as, so the script runs
+    // it through a link with that name (POSIX sh has no `exec -a`).
+    let personality = directory.join("bald").join(if lld { "ld.lld" } else { "ld.bfd" });
+    std::fs::create_dir_all(personality.parent().unwrap()).unwrap();
+    if personality.symlink_metadata().is_err() {
+        make_file_link(bald_bfd_executable(), &personality).unwrap();
+    }
     let script = directory.join("ld");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/bash\nexec -a {} \"{}\" --no-fork --threads=1 \"$@\"\n",
-            if lld { "ld.lld" } else { "ld.bfd" },
-            bald_bfd_executable().display()
-        ),
-    )
-    .unwrap();
+    std::fs::write(&script, format!("#!/bin/sh\nexec \"{}\" --no-fork --threads=1 \"$@\"\n", personality.display()))
+        .unwrap();
     std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
     directory
 }

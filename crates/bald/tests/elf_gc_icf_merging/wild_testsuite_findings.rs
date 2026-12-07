@@ -2,6 +2,7 @@
 use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{bald_ok, read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_base::fs::make_file_link;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,12 +10,16 @@ use std::process::Command;
 fn cc_link(t: &TestDir, inputs: &[&Path], flags: &[&str]) -> PathBuf {
     let directory = t.path("driver");
     std::fs::create_dir_all(&directory).unwrap();
+    // Bald takes its personality from the name it runs as, so the script runs
+    // it through a link named `ld` (POSIX sh has no `exec -a`).
+    let personality = directory.join("bald").join("ld");
+    std::fs::create_dir_all(personality.parent().unwrap()).unwrap();
+    if personality.symlink_metadata().is_err() {
+        make_file_link(bald_bfd_executable(), &personality).unwrap();
+    }
     let script = directory.join("ld");
-    std::fs::write(
-        &script,
-        format!("#!/bin/bash\nexec -a ld \"{}\" --no-fork --threads=1 \"$@\"\n", bald_bfd_executable().display()),
-    )
-    .unwrap();
+    std::fs::write(&script, format!("#!/bin/sh\nexec \"{}\" --no-fork --threads=1 \"$@\"\n", personality.display()))
+        .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let image = t.path("cc-image");
     output_ok(
