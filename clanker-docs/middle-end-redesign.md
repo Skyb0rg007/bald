@@ -881,7 +881,7 @@ Not done, and why: retiring the shard maps outright (unkeyed names still
 need them) and a deterministic definition filter (the route hash reads
 three words: too many collisions to filter with).
 
-## Plan: one-pass front end (2026-12-07, started)
+## Plan: one-pass front end (2026-12-07; stage 1 landed, stage 2 dropped)
 
 ### Evidence
 
@@ -965,5 +965,26 @@ and a verification mode that runs both and compares.
    resolution numbers globals by entry and applies precedence per name from
    its definition list instead of walking every occurrence through shard
    maps.
+   Result (2026-12-07, dropped; patch `mapped-resolution-stage2.patch` in
+   the scratch area): the map published with dense keys (bucket base plus
+   place), one file-parallel pass probing each loaded row's key and merging
+   per-name facts with atomic minimums and ors (first strong reference,
+   first undefined declaration and its type, strictest visibility, the
+   definition, the name), globals of order-free names built in key order,
+   and the shard walk run over the rest only (several definitions, COMMON,
+   UNIQUE, TLS, discarded or excluded copies, a reference and the
+   definition in one file, unkeyed names). On Zed 98% of the 4.48M rows
+   take the keyed path, yet resolve stays level (108-114 against 115 ms)
+   and uses as much CPU: the pass probes one 2.2M-name map and touches one
+   32-byte state per row at random (~32 ms with phase 1's neighbours), and
+   most loaded files have discarded COMDAT copies (8,916 of 14,540), which
+   must be found again after deduplication. The shard walk is cache-local
+   (each worker's shard map and global region stay in cache) and the keyed
+   pass is not; the 2026-12-06 aggregate-resolution attempt measured the
+   same. Bald already uses about a third less CPU than Wild on Zed (11.3
+   against 17.0 CPU-s); Wild's wall-time lead there comes from running on
+   ~24 hardware threads, and Bald's phases do not scale past ~16 (memory
+   bound), so passes that trade locality for fewer reads do not pay on this
+   host.
 3. Section resolution in one pass per loaded object (scan, classification,
    hints and name lengths fused, each name read once).
