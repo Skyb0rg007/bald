@@ -15,6 +15,8 @@ fn fixture(version: u64, pointer: usize, big: bool, coverage: bool) -> Vec<u8> {
         (9, 4) => (112, 48, 32, 72, 80, 2),
         (10, 8) => (128, 64, 48, 72, 80, 3),
         (10, 4) => (128, 48, 32, 72, 80, 3),
+        (11, 8) => (152, 72, 56, 96, 104, 3),
+        (11, 4) => (152, 56, 36, 96, 104, 3),
         _ => unreachable!(),
     };
     let mut b = vec![0; header + 2 * stride + 16 + 16];
@@ -42,7 +44,7 @@ fn fixture(version: u64, pointer: usize, big: bool, coverage: bool) -> Vec<u8> {
 
 #[test]
 fn raw_wire_versions_pointer_widths_endianness_and_byte_coverage() {
-    for version in 8..=10 {
+    for version in 8..=11 {
         for pointer in [4, 8] {
             for big in [false, true] {
                 for coverage in [false, true] {
@@ -94,16 +96,15 @@ fn corrupted_raw_metadata_fails_without_panics() {
 
 #[test]
 fn incomplete_profiles_require_correlation_instead_of_losing_traces() {
-    for version in 8..=10 {
+    for version in 8..=11 {
         for pointer in [4, 8] {
             for big in [false, true] {
-                let header = match version {
-                    8 => 88,
-                    9 => 112,
-                    _ => 128,
+                let (header, names_offset, delta_offset) = match version {
+                    8 => (88, 56, 64),
+                    9 => (112, 72, 80),
+                    10 => (128, 72, 80),
+                    _ => (152, 96, 104),
                 };
-                let names_offset = if version == 8 { 56 } else { 72 };
-                let delta_offset = if version == 8 { 64 } else { 80 };
                 let mut empty = fixture(version, pointer, big, false)[..header].to_vec();
                 for offset in [24, 40, names_offset, delta_offset] {
                     put(&mut empty, offset, 8, 0, big);
@@ -128,4 +129,12 @@ fn incomplete_profiles_require_correlation_instead_of_losing_traces() {
             }
         }
     }
+}
+
+#[test]
+fn offload_uniform_counters_are_refused() {
+    let mut b = fixture(11, 8, false, false);
+    assert!(read(&b).is_ok());
+    put(&mut b, 72, 8, 1, false); // NumUniformCounters
+    assert!(read(&b).unwrap_err().to_string().contains("uniform counters"));
 }
