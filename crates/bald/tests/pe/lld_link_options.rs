@@ -2015,6 +2015,11 @@ fn print_search_paths_lists_lld_links_order() {
     }
     let t = P::new();
     let object = t.cc("m.c", "int mainCRTStartup(void){ return 0; }\n");
+    // The `lib` beside the reference LLD's own `bin`, wherever it is installed.
+    let own_lib = reference_lld_path(Flavor::LldLink)
+        .canonicalize()
+        .ok()
+        .and_then(|lld| Some(lld.parent()?.parent()?.join("lib").display().to_string()));
     let listing = |mut command: Command| {
         let output = command
             .args(["/nodefaultlib", "/subsystem:console", "/libpath:/first"])
@@ -2030,6 +2035,7 @@ fn print_search_paths_lists_lld_links_order() {
             // lld-link also lists its own toolchain's directories, such as
             // the reference installation's `lib` (bald has none of its own).
             .filter(|line| !line.contains("clang") && !line.contains("rustlib") && !line.contains("bald-reference-lld"))
+            .filter(|line| own_lib.as_deref() != Some(line.trim()))
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
