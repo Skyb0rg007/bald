@@ -5,6 +5,7 @@ use bald_test_support_base::{
     bald_executable,
     elf_core::{TestDir, output_ok},
 };
+use std::os::unix::fs::PermissionsExt as _;
 use std::process::Command;
 
 fn compile(t: &TestDir, name: &str, source: &str, options: &[&str]) {
@@ -93,6 +94,9 @@ fn a_replaced_plugin_links_in_full() {
     let found = bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path().expect("clang's LLVMgold.so");
     let plugin = t.path("LLVMgold.so");
     std::fs::copy(found, &plugin).unwrap();
+    // The copy keeps the original's mode, which a packaged plugin need not
+    // let its user write (Nix's store is read-only).
+    std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o644)).unwrap();
     compile(&t, "a", "int entry(void){return 0;}\n", &["-flto"]);
     let ld = t.path("ld.bfd");
     std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
