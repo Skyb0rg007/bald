@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::elf_tools::tools_available;
+use bald_test_support_dynamic::elf_dynamic::gcc_lto_plugin_path;
 use std::path::Path;
 use std::process::Command;
 
@@ -97,11 +98,7 @@ fn gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_libra
     if !tools_available(&["gcc", "readelf"]) {
         return;
     }
-    if !Command::new("gcc")
-        .arg("-print-file-name=liblto_plugin.so")
-        .output()
-        .is_ok_and(|out| out.status.success() && Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_absolute())
-    {
+    if gcc_lto_plugin_path().is_none() {
         eprintln!("skipping: no GCC LTO plugin");
         return;
     }

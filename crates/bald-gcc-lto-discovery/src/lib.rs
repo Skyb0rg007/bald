@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 /// Ask an installed compiler for one of its private runtime artifacts. GCC
 /// may place `liblto_plugin.so` under `lib/gcc` and `lto-wrapper` under
 /// `libexec/gcc`, so each path must be queried independently.
+///
+/// `argument` names the file with `-print-file-name=`, which searches GCC's
+/// library directories, or `-print-prog-name=`, which searches its program
+/// directories. GCC prints the bare name when it finds nothing.
 fn compiler_artifact(argument: &str) -> Option<PathBuf> {
     ["gcc", "cc"].into_iter().find_map(|driver| {
         let output = std::process::Command::new(driver).arg(argument).output().ok()?;
@@ -22,7 +26,11 @@ fn compiler_artifact(argument: &str) -> Option<PathBuf> {
 /// pass `-plugin`. This avoids baking a host architecture, multiarch tuple, or
 /// GCC installation layout into the linker.
 pub fn default_plugin() -> Option<String> {
-    let plugin = compiler_artifact("-print-file-name=liblto_plugin.so");
+    // GCC installs the plugin among its programs (`libexec/gcc/<target>/<version>`),
+    // where only `-print-prog-name` looks; Debian and its derivatives also link
+    // it into the library directory that `-print-file-name` searches.
+    let plugin = compiler_artifact("-print-file-name=liblto_plugin.so")
+        .or_else(|| compiler_artifact("-print-prog-name=liblto_plugin.so"));
     #[cfg(all(target_os = "linux", target_env = "musl"))]
     let plugin = plugin.or_else(|| {
         // Alpine installs the GCC plugin in the system binutils directory.

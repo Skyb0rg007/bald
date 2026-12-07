@@ -5,6 +5,7 @@
 use crate::native_links::{NativeLinks, bytes, contains, joined, ok, read};
 use bald_binary_read::endian::{ByteOrder, Le};
 use bald_test_support_base::bald_as;
+use bald_test_support_dynamic::elf_dynamic::gcc_lto_plugin_path;
 use bald_test_support_host_tools::{gnu_ld, have};
 use bald_test_support_lld::Flavor;
 use bald_test_support_macho::image::load_commands;
@@ -86,11 +87,12 @@ fn gcc_lto_staging_under_a_native_tmpdir() {
     gcc("chosen.c", &member);
     ok(t.command("ar").args(["rcs", "chosen.a"]).arg(&member));
     let ask = |query: &str| String::from_utf8(ok(t.command("gcc").arg(query)).stdout).unwrap().trim().to_owned();
-    let (plugin, wrapper) = (ask("-print-file-name=liblto_plugin.so"), ask("-print-prog-name=lto-wrapper"));
-    if !Path::new(&plugin).is_file() || !Path::new(&wrapper).is_file() {
+    let wrapper = ask("-print-prog-name=lto-wrapper");
+    let Some(plugin) = gcc_lto_plugin_path().filter(|_| Path::new(&wrapper).is_file()) else {
         eprintln!("skipping: GCC LTO plugin or wrapper unavailable");
         return;
-    }
+    };
+    let plugin = plugin.display().to_string();
     for (name, linker) in [("gnu", gnu_ld()), ("bald", bald_as(t.root(), "bald"))] {
         ok(t.command(linker)
             .env("TMPDIR", &native)

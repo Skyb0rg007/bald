@@ -75,6 +75,17 @@ pub fn clang_file(name: &str) -> Option<PathBuf> {
     beside.is_file().then_some(beside)
 }
 
+/// GCC's LTO plugin, as `gcc -flto` hands it to the linker. GCC installs it
+/// among its programs, where `-print-prog-name` finds it; Debian also links it
+/// into the library directory that `-print-file-name` searches.
+pub fn gcc_lto_plugin_path() -> Option<PathBuf> {
+    ["-print-file-name=liblto_plugin.so", "-print-prog-name=liblto_plugin.so"].into_iter().find_map(|query| {
+        let output = Command::new("gcc").arg(query).output().ok()?;
+        let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+        (output.status.success() && path.is_file()).then_some(path)
+    })
+}
+
 /// The gold plugin belonging to the Clang selected by PATH.
 pub fn clang_llvmgold_path() -> Option<PathBuf> {
     clang_file("LLVMgold.so")

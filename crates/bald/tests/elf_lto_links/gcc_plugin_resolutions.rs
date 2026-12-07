@@ -1,5 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::bald_bfd_executable;
+use bald_test_support_dynamic::elf_dynamic::gcc_lto_plugin_path;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -19,7 +20,7 @@ fn gcc_lto_missing() -> Option<String> {
     if !probe("-print-prog-name=lto1").is_some_and(|path| path.is_file()) {
         return Some("gcc has no lto1".into());
     }
-    if !probe("-print-file-name=liblto_plugin.so").is_some_and(|path| path.is_file()) {
+    if gcc_lto_plugin_path().is_none() {
         return Some("gcc has no liblto_plugin.so".into());
     }
     if !Command::new("ar").arg("--version").output().is_ok_and(|out| out.status.success()) {

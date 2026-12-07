@@ -4,7 +4,7 @@
 
 use super::support::have_gcc_lto;
 use bald_test_support_base::elf_core::elf_x86_64_host;
-use bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path;
+use bald_test_support_dynamic::elf_dynamic::{clang_llvmgold_path, gcc_lto_plugin_path};
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_host_tools::gnu_ld;
 
@@ -29,8 +29,8 @@ fn llvmgold() -> Option<String> {
     Some(path?.to_str()?.to_owned())
 }
 
-fn gcc_plugin(t: &AsmLinks) -> String {
-    t.tool("gcc", &["-print-file-name=liblto_plugin.so"]).trim().to_owned()
+fn gcc_plugin() -> String {
+    gcc_lto_plugin_path().expect("GCC's LTO plugin").display().to_string()
 }
 
 /// `entry.s.o`, whose `_start` exits with the result of `callee`.
@@ -43,7 +43,7 @@ fn entry(t: &AsmLinks, callee: &str) -> String {
 fn multiple_plugins_keep_their_own_options_in_either_order() {
     let Some(t) = gcc_links() else { return };
     let Some(llvm) = llvmgold() else { return };
-    let gcc = gcc_plugin(&t);
+    let gcc = gcc_plugin();
     let entry = entry(&t, "gcc_func");
     for flag in ["-flto=full", "-flto=thin"] {
         let a = t.compile(
@@ -71,7 +71,7 @@ fn multiple_plugins_keep_their_own_options_in_either_order() {
 fn a_weak_definition_in_one_plugin_yields_to_the_other_plugins_strong_one() {
     let Some(t) = gcc_links() else { return };
     let Some(llvm) = llvmgold() else { return };
-    let gcc = gcc_plugin(&t);
+    let gcc = gcc_plugin();
     let entry = entry(&t, "gcc_func");
     let a = t.compile(
         "gcc",
@@ -118,7 +118,7 @@ fn llvm_plugin_override_only_applies_to_automatic_bitcode_links() {
 #[test]
 fn ld_lld_ignores_a_collect2_plugin_and_its_options() {
     let Some(t) = links() else { return };
-    let plugin = gcc_plugin(&t);
+    let plugin = gcc_plugin();
     let entry = t.compile("clang", "entry.c", &["-flto"], "void _start(void){}\n");
     let options = ["-plugin-opt=/not/a/lto-wrapper", "-plugin-opt=-fresolution=/not/a/resolution"];
     t.link_ok(

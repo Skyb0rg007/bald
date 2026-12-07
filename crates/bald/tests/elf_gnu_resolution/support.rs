@@ -5,6 +5,7 @@
 
 use bald_test_support_base::bald_bfd_executable;
 use bald_test_support_base::elf_tools::tools_available;
+use bald_test_support_dynamic::elf_dynamic::gcc_lto_plugin_path;
 use bald_test_support_host_tools::{gnu_ld, ok, works};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -39,15 +40,7 @@ pub(crate) fn gcc_link_and_run(dir: &Path, linker: &str, args: &[&str]) -> Resul
 
 /// GCC's LTO plugin, which `gcc -flto` hands to the linker.
 pub(crate) fn have_gcc_lto() -> bool {
-    let output = Command::new("gcc").arg("-print-prog-name=liblto_plugin.so").output();
-    let found = output.is_ok_and(|output| {
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        Path::new(&path).is_file()
-            || Command::new("gcc")
-                .arg("-print-file-name=liblto_plugin.so")
-                .output()
-                .is_ok_and(|o| Path::new(String::from_utf8_lossy(&o.stdout).trim()).is_file())
-    });
+    let found = gcc_lto_plugin_path().is_some();
     if !found {
         eprintln!("skipping: GCC LTO plugin missing");
     }

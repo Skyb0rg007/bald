@@ -4,6 +4,7 @@
 //! each bald link also matches its fresh incremental twin.
 
 use bald_test_support_base::bald_as;
+use bald_test_support_dynamic::elf_dynamic::gcc_lto_plugin_path;
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_host_tools::elf_image::Image;
 use bald_test_support_host_tools::gnu_ld;
@@ -162,8 +163,7 @@ fn nested_groups_rescan_the_outer_group() {
 #[test]
 fn plugin_libraries_inherit_the_final_bstatic() {
     let Some(t) = AsmLinks::ready(&["gcc"], false) else { return };
-    let plugin = t.tool("gcc", &["--print-file-name=liblto_plugin.so"]);
-    if !Path::new(plugin.trim()).is_file() {
+    if gcc_lto_plugin_path().is_none() {
         eprintln!("skipping: GCC has no linker plugin");
         return;
     }
