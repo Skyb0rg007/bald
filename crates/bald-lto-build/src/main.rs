@@ -25,7 +25,7 @@ fn run() -> Result<()> {
             "Build the in-process LLVM helper against a shared LLVM SDK.\n\
              Usage: bald-lto-build [OPTIONS]\n\n\
              --llvm-config PATH  SDK configuration tool (default: llvm-config)\n\
-             --cxx PATH          C++ compiler (default: SDK's clang++)\n\
+             --cxx PATH          C++ compiler (default: $CXX, else the SDK's clang++)\n\
              --output PATH       Exact helper path (default: target/ci-test/{}bald-lto{})\n\
              --install-dir DIR   Install a versioned helper; excludes --output\n\
              --bundle-dir DIR    Add an offline release helper to a catalog\n\

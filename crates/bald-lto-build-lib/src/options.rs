@@ -24,7 +24,8 @@ impl Options {
     pub fn parse(args: Vec<OsString>) -> Result<Action> {
         let mut options = Self {
             llvm_config: "llvm-config".into(),
-            cxx: None,
+            // As the build script that embeds the helper in Bald does.
+            cxx: std::env::var_os("CXX").filter(|cxx| !cxx.is_empty()),
             output: None,
             install_dir: None,
             bundle_dir: None,
